@@ -132,7 +132,6 @@ func newTelegramUpdateClaimToken() (string, error) {
 		value[0:4], value[4:6], value[6:8], value[8:10], value[10:16]), nil
 }
 
-
 // pruneExpired removes old completed receipts. Telegram can reset update_id after
 // a sufficiently long period without updates; retaining receipts forever could
 // incorrectly suppress a new event after that reset. The 48-hour retention is
