@@ -3,6 +3,8 @@
 -- grant the smallest required set explicitly.
 GRANT SELECT, INSERT, UPDATE
     ON ALL TABLES IN SCHEMA public TO bible_runtime;
+REVOKE SELECT
+    ON ALL SEQUENCES IN SCHEMA public FROM bible_runtime;
 GRANT USAGE
     ON ALL SEQUENCES IN SCHEMA public TO bible_runtime;
 
