@@ -65,6 +65,13 @@ type staffLoginSuccessRecorder interface {
 	RecordSuccessfulLogin(context.Context, string, string) error
 }
 
+// staffMFAStagedRateLimiter reserves a source-IP slot before challenge lookup,
+// then reserves account-scoped counters without charging the IP bucket twice.
+type staffMFAStagedRateLimiter interface {
+	BeginMFAIPOnly(context.Context, string) (func(StaffLoginAttemptOutcome) error, time.Duration, bool, error)
+	BeginMFAAccountAuthentication(context.Context, string, string, bool) (func(StaffLoginAttemptOutcome) error, time.Duration, bool, error)
+}
+
 type loginRatePolicy struct {
 	window                 time.Duration
 	failureLimit           int
@@ -135,6 +142,12 @@ func (l *staffLoginLimiter) beginRecoveryCodeAuthentication(clientIP, email stri
 func (l *staffLoginLimiter) beginWithFactor(
 	clientIP, email string, factor staffLoginAuthenticationFactor,
 ) (func(loginAttemptOutcome), time.Duration, bool) {
+	return l.beginWithFactorScope(clientIP, email, factor, true)
+}
+
+func (l *staffLoginLimiter) beginWithFactorScope(
+	clientIP, email string, factor staffLoginAuthenticationFactor, includeIP bool,
+) (func(loginAttemptOutcome), time.Duration, bool) {
 	if l == nil {
 		return nil, time.Second, false
 	}
@@ -142,9 +155,18 @@ func (l *staffLoginLimiter) beginWithFactor(
 	activeKeys := keys
 	if factor != staffLoginFactorPassword && !staffLoginHasAccountIdentity(email) {
 		// An invalid, expired or unknown challenge has no trustworthy account
-		// identity. Apply the IP bucket only; never derive an account key from
-		// the caller-controlled challenge token.
-		activeKeys = keys[:1]
+		// identity. Apply only the IP bucket; never derive an account key from a challenge token.
+		if includeIP {
+			activeKeys = keys[:1]
+		} else {
+			activeKeys = nil
+		}
+	} else if !includeIP {
+		// The IP bucket was reserved before the PostgreSQL challenge-owner lookup.
+		activeKeys = keys[1:]
+	}
+	if len(activeKeys) == 0 {
+		return nil, staffLoginConcurrentRetryDelay, false
 	}
 
 	l.mu.Lock()
@@ -498,6 +520,29 @@ func (l *staffLoginLimiter) BeginRecoveryCodeAuthentication(
 	_ context.Context, clientIP, email string,
 ) (func(StaffLoginAttemptOutcome) error, time.Duration, bool, error) {
 	finish, retryAfter, allowed := l.beginRecoveryCodeAuthentication(clientIP, email)
+	if !allowed {
+		return nil, retryAfter, false, nil
+	}
+	return func(outcome StaffLoginAttemptOutcome) error { finish(outcome); return nil }, retryAfter, true, nil
+}
+
+func (l *staffLoginLimiter) BeginMFAIPOnly(
+	ctx context.Context, clientIP string,
+) (func(StaffLoginAttemptOutcome) error, time.Duration, bool, error) {
+	return l.BeginTOTPAuthentication(ctx, clientIP, "")
+}
+
+func (l *staffLoginLimiter) BeginMFAAccountAuthentication(
+	_ context.Context, clientIP, email string, recoveryCode bool,
+) (func(StaffLoginAttemptOutcome) error, time.Duration, bool, error) {
+	if !staffLoginHasAccountIdentity(email) {
+		return nil, 0, false, nil
+	}
+	factor := staffLoginFactorTOTP
+	if recoveryCode {
+		factor = staffLoginFactorRecovery
+	}
+	finish, retryAfter, allowed := l.beginWithFactorScope(clientIP, email, factor, false)
 	if !allowed {
 		return nil, retryAfter, false, nil
 	}

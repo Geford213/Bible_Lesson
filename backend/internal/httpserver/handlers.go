@@ -703,43 +703,92 @@ func (h handlers) staffMFAVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve the account behind the opaque password-authenticated challenge.
-	// The lookup is read-only and remains available after the challenge's own
-	// five verification attempts are exhausted, so new challenges cannot reset
-	// the account-global MFA bucket. Unknown/expired challenges are limited by IP
-	// only; never turn a caller-controlled challenge token into an account key.
+	stagedLimiter, ok := h.loginLimiter.(staffMFAStagedRateLimiter)
+	if !ok {
+		h.logger.Error("двухэтапный MFA rate limiter не настроен")
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
+		return
+	}
+	clientIP := loginClientIP(r)
+	ipFinish, ipRetryAfter, ipAllowed, limitErr := stagedLimiter.BeginMFAIPOnly(r.Context(), clientIP)
+	if limitErr != nil {
+		h.logger.Error("предварительный IP-лимитер MFA недоступен", "error", limitErr)
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
+		return
+	}
+	if !ipAllowed {
+		w.Header().Set("Retry-After", formatRetryAfter(ipRetryAfter))
+		writeJSON(w, http.StatusTooManyRequests, apiErrorResponse{Error: "rate_limited"})
+		return
+	}
+
+	ipCompleted := false
+	var accountFinish func(StaffLoginAttemptOutcome) error
+	accountCompleted := false
+	finishAttempt := func(outcome StaffLoginAttemptOutcome) error {
+		var firstErr error
+		if accountFinish != nil && !accountCompleted {
+			accountCompleted = true
+			if err := accountFinish(outcome); err != nil { firstErr = err }
+		}
+		if !ipCompleted {
+			ipCompleted = true
+			if err := ipFinish(outcome); firstErr == nil && err != nil { firstErr = err }
+		}
+		return firstErr
+	}
+	defer func() {
+		if !ipCompleted || (accountFinish != nil && !accountCompleted) {
+			if err := finishAttempt(LoginOutcomeNeutral); err != nil {
+				h.logger.Error("не удалось освободить MFA rate-limit reservation", "error", err)
+			}
+		}
+	}()
+
+	// The IP reservation protects this lookup, including unknown/expired challenges.
+	// A caller-controlled challenge token is never used as an account identity.
 	limiterIdentity := ""
 	email, identityErr := mfaAPI.MFAChallengeEmail(r.Context(), input.ChallengeToken)
 	switch {
 	case identityErr == nil && strings.TrimSpace(email) != "":
-		limiterIdentity = email
+		limiterIdentity = strings.ToLower(strings.TrimSpace(email))
 	case errors.Is(identityErr, service.ErrInvalidMFACode):
-		// The challenge is unknown, expired, consumed or invalid. IP limits still apply.
+		// Unknown/expired challenge is constrained by the preliminary IP bucket.
 	case identityErr != nil:
+		_ = finishAttempt(LoginOutcomeNeutral)
 		h.logger.Error("не удалось определить владельца MFA challenge", "error", identityErr)
 		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
 		return
 	default:
+		_ = finishAttempt(LoginOutcomeNeutral)
 		h.logger.Error("сервис MFA вернул пустой идентификатор владельца challenge")
 		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
 		return
 	}
+
 	recoveryCode := service.IsStaffMFARecoveryCode(input.Code)
-	finish, retryAfter, allowed, limitErr := beginStaffMFAAuthenticationAttempt(
-		r.Context(), h.loginLimiter, loginClientIP(r), limiterIdentity, recoveryCode,
-	)
-	if limitErr != nil {
-		h.logger.Error("ограничитель MFA недоступен", "error", limitErr)
-		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
-		return
-	}
-	if !allowed {
-		w.Header().Set("Retry-After", formatRetryAfter(retryAfter))
-		writeJSON(w, http.StatusTooManyRequests, apiErrorResponse{Error: "rate_limited"})
-		return
+	var retryAfter time.Duration
+	if limiterIdentity != "" {
+		reservedFinish, accountRetryAfter, allowed, reserveErr := stagedLimiter.BeginMFAAccountAuthentication(
+			r.Context(), clientIP, limiterIdentity, recoveryCode,
+		)
+		retryAfter = accountRetryAfter
+		if reserveErr != nil {
+			_ = finishAttempt(LoginOutcomeNeutral)
+			h.logger.Error("account-level MFA rate limiter недоступен", "error", reserveErr)
+			writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
+			return
+		}
+		if !allowed {
+			_ = finishAttempt(LoginOutcomeNeutral)
+			w.Header().Set("Retry-After", formatRetryAfter(retryAfter))
+			writeJSON(w, http.StatusTooManyRequests, apiErrorResponse{Error: "rate_limited"})
+			return
+		}
+		accountFinish = reservedFinish
 	}
 	if !waitForStaffAuthenticationDelay(r.Context(), retryAfter) {
-		_ = finish(LoginOutcomeNeutral)
+		_ = finishAttempt(LoginOutcomeNeutral)
 		return
 	}
 
@@ -749,13 +798,13 @@ func (h handlers) staffMFAVerify(w http.ResponseWriter, r *http.Request) {
 	}); ok {
 		result, err = deviceAPI.VerifyMFAWithDevice(
 			r.Context(), input.ChallengeToken, input.Code,
-			normalizeStaffUserAgent(r.UserAgent()), staffRemoteIP(r.RemoteAddr),
+			normalizeStaffUserAgent(r.UserAgent()), clientIP,
 		)
 	} else {
 		result, err = mfaAPI.VerifyMFA(r.Context(), input.ChallengeToken, input.Code)
 	}
 	if errors.Is(err, service.ErrInvalidMFACode) {
-		if finishErr := finish(LoginOutcomeFailure); finishErr != nil {
+		if finishErr := finishAttempt(LoginOutcomeFailure); finishErr != nil {
 			h.logger.Error("не удалось учесть неудачную проверку MFA", "error", finishErr)
 			writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
 			return
@@ -764,19 +813,19 @@ func (h handlers) staffMFAVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		_ = finish(LoginOutcomeNeutral)
+		_ = finishAttempt(LoginOutcomeNeutral)
 		h.logger.Error("ошибка подтверждения MFA сотрудника", "error", err)
 		writeJSON(w, http.StatusInternalServerError, apiErrorResponse{Error: "internal_error"})
 		return
 	}
 	if result.StaffID <= 0 || result.SessionToken == "" || result.CSRFToken == "" ||
 		!result.ExpiresAt.After(time.Now()) {
-		_ = finish(LoginOutcomeNeutral)
+		_ = finishAttempt(LoginOutcomeNeutral)
 		h.logger.Error("сервис MFA вернул неполные данные сессии")
 		writeJSON(w, http.StatusInternalServerError, apiErrorResponse{Error: "internal_error"})
 		return
 	}
-	if finishErr := finish(LoginOutcomeSuccess); finishErr != nil {
+	if finishErr := finishAttempt(LoginOutcomeSuccess); finishErr != nil {
 		h.logger.Error("не удалось завершить учёт успешной проверки MFA", "error", finishErr)
 		if revokeErr := h.staffAuth.Logout(r.Context(), result.SessionToken); revokeErr != nil {
 			h.logger.Error("не удалось отозвать сессию после ошибки лимитера MFA", "error", revokeErr)

@@ -36,6 +36,7 @@ local delay_after_ten_ms = tonumber(ARGV[13])
 local delay_after_fifteen_ms = tonumber(ARGV[14])
 local account_scoped = tonumber(ARGV[15]) == 1
 local shared_mfa = tonumber(ARGV[16]) == 1
+local include_ip = tonumber(ARGV[17]) == 1
 
 local global_failures_key = KEYS[3]
 local global_in_flight_key = KEYS[6]
@@ -91,9 +92,8 @@ if account_scoped then
 end
 
 local wait_ms = 0
-local checks = {
-  {KEYS[1], ip_limit}
-}
+local checks = {}
+if include_ip then table.insert(checks, {KEYS[1], ip_limit}) end
 if account_scoped then
   table.insert(checks, {KEYS[2], account_ip_limit})
 end
@@ -107,7 +107,7 @@ for _, check in ipairs(checks) do
 end
 if wait_ms > 0 then return {0, wait_ms, 0} end
 
-redis.call('ZREMRANGEBYSCORE', KEYS[4], '-inf', now)
+if include_ip then redis.call('ZREMRANGEBYSCORE', KEYS[4], '-inf', now) end
 if account_scoped then
   redis.call('ZREMRANGEBYSCORE', KEYS[5], '-inf', now)
   redis.call('ZREMRANGEBYSCORE', KEYS[6], '-inf', now)
@@ -123,10 +123,12 @@ if account_scoped then
   if redis.call('ZCARD', KEYS[5]) >= account_ip_concurrency then return {0, 1000, 0} end
   if global_in_flight >= account_global_concurrency then return {0, 1000, 0} end
 end
-if redis.call('ZCARD', KEYS[4]) >= ip_concurrency then return {0, 1000, 0} end
+if include_ip and redis.call('ZCARD', KEYS[4]) >= ip_concurrency then return {0, 1000, 0} end
 
-redis.call('ZADD', KEYS[4], now + in_flight_ttl_ms, attempt)
-redis.call('PEXPIRE', KEYS[4], in_flight_ttl_ms * 2)
+if include_ip then
+  redis.call('ZADD', KEYS[4], now + in_flight_ttl_ms, attempt)
+  redis.call('PEXPIRE', KEYS[4], in_flight_ttl_ms * 2)
+end
 if account_scoped then
   redis.call('ZADD', KEYS[5], now + in_flight_ttl_ms, attempt)
   redis.call('PEXPIRE', KEYS[5], in_flight_ttl_ms * 2)
@@ -151,8 +153,9 @@ local account_global_block_ms = tonumber(ARGV[7])
 local outcome_record_ttl_ms = tonumber(ARGV[8])
 local account_scoped = tonumber(ARGV[9]) == 1
 local shared_mfa = tonumber(ARGV[10]) == 1
+local include_ip = tonumber(ARGV[11]) == 1
 
-redis.call('ZREM', KEYS[4], attempt)
+if include_ip then redis.call('ZREM', KEYS[4], attempt) end
 if account_scoped then
   redis.call('ZREM', KEYS[5], attempt)
   redis.call('ZREM', KEYS[6], attempt)
@@ -162,10 +165,12 @@ end
 if outcome == 'failure' then
   local recorded = redis.call('SET', KEYS[11], 'failure', 'PX', outcome_record_ttl_ms, 'NX')
   if recorded then
-    if redis.call('EXISTS', KEYS[1]) == 0 then
-      redis.call('SET', KEYS[1], 1, 'PX', ip_window_ms)
-    else
-      redis.call('INCR', KEYS[1])
+    if include_ip then
+      if redis.call('EXISTS', KEYS[1]) == 0 then
+        redis.call('SET', KEYS[1], 1, 'PX', ip_window_ms)
+      else
+        redis.call('INCR', KEYS[1])
+      end
     end
 
     if account_scoped then
@@ -268,7 +273,7 @@ func (l *RedisStaffLoginLimiter) BeginAuthentication(
 func (l *RedisStaffLoginLimiter) BeginPasswordAuthentication(
 	ctx context.Context, clientIP, email string,
 ) (func(StaffLoginAttemptOutcome) error, time.Duration, bool, error) {
-	return l.begin(ctx, clientIP, email, staffLoginFactorPassword)
+	return l.begin(ctx, clientIP, email, staffLoginFactorPassword, true)
 }
 
 // BeginMFAAuthentication is retained as a TOTP-compatible alias. New callers
@@ -282,19 +287,36 @@ func (l *RedisStaffLoginLimiter) BeginMFAAuthentication(
 func (l *RedisStaffLoginLimiter) BeginTOTPAuthentication(
 	ctx context.Context, clientIP, email string,
 ) (func(StaffLoginAttemptOutcome) error, time.Duration, bool, error) {
-	return l.begin(ctx, clientIP, email, staffLoginFactorTOTP)
+	return l.begin(ctx, clientIP, email, staffLoginFactorTOTP, true)
 }
 
 func (l *RedisStaffLoginLimiter) BeginRecoveryCodeAuthentication(
 	ctx context.Context, clientIP, email string,
 ) (func(StaffLoginAttemptOutcome) error, time.Duration, bool, error) {
-	return l.begin(ctx, clientIP, email, staffLoginFactorRecovery)
+	return l.begin(ctx, clientIP, email, staffLoginFactorRecovery, true)
+}
+
+func (l *RedisStaffLoginLimiter) BeginMFAIPOnly(
+	ctx context.Context, clientIP string,
+) (func(StaffLoginAttemptOutcome) error, time.Duration, bool, error) {
+	return l.BeginTOTPAuthentication(ctx, clientIP, "")
+}
+
+func (l *RedisStaffLoginLimiter) BeginMFAAccountAuthentication(
+	ctx context.Context, clientIP, email string, recoveryCode bool,
+) (func(StaffLoginAttemptOutcome) error, time.Duration, bool, error) {
+	factor := staffLoginFactorTOTP
+	if recoveryCode {
+		factor = staffLoginFactorRecovery
+	}
+	return l.begin(ctx, clientIP, email, factor, false)
 }
 
 func (l *RedisStaffLoginLimiter) begin(
 	ctx context.Context,
 	clientIP, email string,
 	factor staffLoginAuthenticationFactor,
+	includeIP bool,
 ) (func(StaffLoginAttemptOutcome) error, time.Duration, bool, error) {
 	if l == nil || l.client == nil {
 		return nil, 0, false, errors.New("Redis login limiter client is not configured")
@@ -316,6 +338,10 @@ func (l *RedisStaffLoginLimiter) begin(
 	if sharedMFA {
 		sharedMFAValue = 1
 	}
+	includeIPValue := 0
+	if includeIP {
+		includeIPValue = 1
+	}
 
 	raw, err := beginStaffLoginScript.Run(ctx, l.client, keys,
 		attemptID,
@@ -331,6 +357,7 @@ func (l *RedisStaffLoginLimiter) begin(
 		staffLoginGlobalDelayAfterFifteen.Milliseconds(),
 		accountScopedValue,
 		sharedMFAValue,
+		includeIPValue,
 	).Result()
 	if err != nil {
 		return nil, 0, false, fmt.Errorf("reserve login attempt in Redis: %w", err)
@@ -384,6 +411,7 @@ func (l *RedisStaffLoginLimiter) begin(
 				staffLoginOutcomeRecordTTL.Milliseconds(),
 				accountScopedValue,
 				sharedMFAValue,
+				includeIPValue,
 			).Result()
 			if finishErr != nil {
 				finishErr = fmt.Errorf("finish login attempt in Redis: %w", finishErr)

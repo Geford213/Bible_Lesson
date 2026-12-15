@@ -783,3 +783,18 @@ func TestStaffPasswordProgressiveThrottleCapsAtFiveSecondsWithoutAccountLockout(
 	}
 	finish(LoginOutcomeNeutral)
 }
+
+
+func TestLoginClientIPRejectsUntrustedXForwardedForEvenWhenXRealIPIsPresent(t *testing.T) {
+	t.Parallel()
+	request := httptest.NewRequest(http.MethodPost, "https://admin.example.test/api/v1/staff/auth/login", nil)
+	request.RemoteAddr = "192.0.2.55:4321"
+	request.Header.Set("X-Forwarded-For", "198.51.100.99")
+	request.Header.Set("X-Real-IP", "203.0.113.99")
+	var got string
+	wrapped := WithTrustedProxyCIDRs(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got = loginClientIP(r)
+	}), mustParseTrustedProxyCIDRs(t, "172.30.250.10/32"))
+	wrapped.ServeHTTP(httptest.NewRecorder(), request)
+	if got != "192.0.2.55" { t.Fatalf("got %q; untrusted forwarded headers must not override RemoteAddr", got) }
+}
