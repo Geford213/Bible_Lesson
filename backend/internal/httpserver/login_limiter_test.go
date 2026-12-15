@@ -26,6 +26,7 @@ func failedLoginAttempt(t *testing.T, limiter *staffLoginLimiter, ip, email stri
 }
 
 func TestStaffLoginLimiterBlocksRepeatedFailuresForAccountAndIP(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 
@@ -53,6 +54,7 @@ func TestStaffLoginLimiterBlocksRepeatedFailuresForAccountAndIP(t *testing.T) {
 }
 
 func TestStaffLoginLimiterBlocksDistributedMFAAttemptsAcrossDifferentIPs(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	const email = "admin@example.test"
@@ -72,6 +74,7 @@ func TestStaffLoginLimiterBlocksDistributedMFAAttemptsAcrossDifferentIPs(t *test
 }
 
 func TestStaffMFAAuthenticationEnforcesFixedNonExtendableCooldown(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	const email = "admin@example.test"
@@ -107,6 +110,7 @@ func TestStaffMFAAuthenticationEnforcesFixedNonExtendableCooldown(t *testing.T) 
 }
 
 func TestStaffMFAAuthenticationRejectsGlobalConcurrencyOverflow(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	finishers := make([]func(loginAttemptOutcome), 0, staffLoginGlobalAccountConcurrency)
@@ -137,6 +141,7 @@ func TestStaffMFAAuthenticationRejectsGlobalConcurrencyOverflow(t *testing.T) {
 }
 
 func TestStaffLoginAuthenticationStillEnforcesIPAndConcurrencyLimits(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 
@@ -171,6 +176,7 @@ func TestStaffLoginAuthenticationStillEnforcesIPAndConcurrencyLimits(t *testing.
 }
 
 func TestStaffLoginLimiterBlocksIPAcrossDifferentAccounts(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 
@@ -187,6 +193,7 @@ func TestStaffLoginLimiterBlocksIPAcrossDifferentAccounts(t *testing.T) {
 }
 
 func TestSuccessfulLoginResetsAccountBucketsButNotIPBucket(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 
@@ -216,6 +223,7 @@ func TestSuccessfulLoginResetsAccountBucketsButNotIPBucket(t *testing.T) {
 }
 
 func TestStaffLoginLimiterBoundsConcurrentAttempts(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	finishers := make([]func(loginAttemptOutcome), 0, staffLoginAccountConcurrency)
@@ -236,6 +244,7 @@ func TestStaffLoginLimiterBoundsConcurrentAttempts(t *testing.T) {
 }
 
 func TestStaffLoginLimiterMemoryIsBounded(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	limiter.maxEntries = 4
@@ -252,6 +261,7 @@ func TestStaffLoginLimiterMemoryIsBounded(t *testing.T) {
 }
 
 func TestLoginClientIPTrustsXRealIPOnlyFromConfiguredProxy(t *testing.T) {
+	t.Parallel()
 	request := httptest.NewRequest(http.MethodPost, "https://admin.example.test/api/v1/staff/auth/login", nil)
 	request.RemoteAddr = "172.30.250.10:8080"
 	request.Header.Set("X-Real-IP", "198.51.100.27")
@@ -267,6 +277,7 @@ func TestLoginClientIPTrustsXRealIPOnlyFromConfiguredProxy(t *testing.T) {
 }
 
 func TestLoginClientIPIgnoresSpoofedXRealIPFromUntrustedSource(t *testing.T) {
+	t.Parallel()
 	request := httptest.NewRequest(http.MethodPost, "https://admin.example.test/api/v1/staff/auth/login", nil)
 	request.RemoteAddr = "192.0.2.5:1234"
 	request.Header.Set("X-Real-IP", "198.51.100.27")
@@ -282,6 +293,7 @@ func TestLoginClientIPIgnoresSpoofedXRealIPFromUntrustedSource(t *testing.T) {
 }
 
 func TestLoginClientIPFallsBackWhenTrustedProxyHeaderIsInvalid(t *testing.T) {
+	t.Parallel()
 	request := httptest.NewRequest(http.MethodPost, "https://admin.example.test/api/v1/staff/auth/login", nil)
 	request.RemoteAddr = "172.30.250.10:8080"
 	request.Header.Set("X-Real-IP", "not-an-ip")
@@ -297,6 +309,7 @@ func TestLoginClientIPFallsBackWhenTrustedProxyHeaderIsInvalid(t *testing.T) {
 }
 
 func TestLoginClientIPSupportsIPv4AndIPv6(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		remoteAddr string
@@ -345,6 +358,7 @@ func TestLoginClientIPSupportsIPv4AndIPv6(t *testing.T) {
 }
 
 func TestLoginClientIPWithoutTrustedProxyCIDRsIgnoresXRealIP(t *testing.T) {
+	t.Parallel()
 	request := httptest.NewRequest(http.MethodPost, "https://admin.example.test/api/v1/staff/auth/login", nil)
 	request.RemoteAddr = "192.0.2.5:1234"
 	request.Header.Set("X-Real-IP", "198.51.100.27")
@@ -355,6 +369,7 @@ func TestLoginClientIPWithoutTrustedProxyCIDRsIgnoresXRealIP(t *testing.T) {
 }
 
 func TestLoginClientIPNeverUsesXForwardedFor(t *testing.T) {
+	t.Parallel()
 	request := httptest.NewRequest(http.MethodPost, "https://admin.example.test/api/v1/staff/auth/login", nil)
 	request.RemoteAddr = "172.30.250.10:8080"
 	request.Header.Set("X-Forwarded-For", "203.0.113.8, 198.51.100.10")
@@ -370,6 +385,7 @@ func TestLoginClientIPNeverUsesXForwardedFor(t *testing.T) {
 }
 
 func TestLoginClientIPReturnsUnknownForInvalidRemoteAddress(t *testing.T) {
+	t.Parallel()
 	request := httptest.NewRequest(http.MethodPost, "https://admin.example.test/api/v1/staff/auth/login", nil)
 	request.RemoteAddr = "not-a-network-address"
 	request.Header.Set("X-Real-IP", "198.51.100.27")
@@ -393,6 +409,7 @@ func mustParseTrustedProxyCIDRs(t *testing.T, cidrs ...string) []*net.IPNet {
 }
 
 func TestSuccessfulMFALoginResetsAccountBucketsButKeepsIPFailures(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	ip := "192.0.2.90"
@@ -429,6 +446,7 @@ func TestSuccessfulMFALoginResetsAccountBucketsButKeepsIPFailures(t *testing.T) 
 }
 
 func TestStaffMFACooldownIsClearedAfterSuccessfulAuthentication(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	const email = "admin@example.test"
@@ -456,6 +474,7 @@ func TestStaffMFACooldownIsClearedAfterSuccessfulAuthentication(t *testing.T) {
 }
 
 func TestStaffLoginLimiterCountsOutstandingMFAReservationsAgainstGlobalFailureLimit(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	const email = "admin@example.test"
@@ -484,6 +503,7 @@ func TestStaffLoginLimiterCountsOutstandingMFAReservationsAgainstGlobalFailureLi
 }
 
 func TestStaffLoginProgressiveDelaySchedule(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		failures int
 		want     time.Duration
@@ -505,6 +525,7 @@ func TestStaffLoginProgressiveDelaySchedule(t *testing.T) {
 }
 
 func TestStaffPasswordAndMFAHaveIndependentGlobalBuckets(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		fail          func(*staffLoginLimiter, string, string) (func(loginAttemptOutcome), time.Duration, bool)
@@ -568,6 +589,7 @@ func TestStaffPasswordAndMFAHaveIndependentGlobalBuckets(t *testing.T) {
 }
 
 func TestStaffTOTPAndRecoveryHaveSeparateCountersAndSharedGlobalMFALimit(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	const email = "admin@example.test"
@@ -621,6 +643,7 @@ func TestStaffTOTPAndRecoveryHaveSeparateCountersAndSharedGlobalMFALimit(t *test
 }
 
 func TestStaffUnknownMFAChallengeUsesOnlyIPFailureBucket(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	const email = "admin@example.test"
@@ -647,6 +670,7 @@ func TestStaffUnknownMFAChallengeUsesOnlyIPFailureBucket(t *testing.T) {
 }
 
 func TestPasswordAuthenticatedChallengeCreationDoesNotResetMFABucket(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	const email = "admin@example.test"
@@ -680,6 +704,7 @@ func TestPasswordAuthenticatedChallengeCreationDoesNotResetMFABucket(t *testing.
 }
 
 func TestSuccessfulAuthenticationClearsPasswordTOTPAndRecoveryBuckets(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	const email = "admin@example.test"
@@ -736,6 +761,7 @@ func TestSuccessfulAuthenticationClearsPasswordTOTPAndRecoveryBuckets(t *testing
 }
 
 func TestStaffPasswordProgressiveThrottleCapsAtFiveSecondsWithoutAccountLockout(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
 	limiter := newClockedLoginLimiter(&now)
 	const email = "admin@example.test"
