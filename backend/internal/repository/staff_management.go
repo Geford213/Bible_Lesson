@@ -620,7 +620,9 @@ func assignStudentCuratorTx(
 	}
 	if previousCuratorID.Valid {
 		if _, err := tx.Exec(ctx, `
-			UPDATE student_curator_assignments SET status = 'ended', ended_at = now()
+			UPDATE student_curator_assignments
+		SET status = 'ended',
+		    ended_at = GREATEST(clock_timestamp(), assigned_at)
 			WHERE student_id = $1 AND status = 'active'
 		`, studentID); err != nil {
 			return mapDatabaseError("завершить предыдущее назначение куратора", err)
@@ -878,7 +880,9 @@ func (r *StaffManagementRepository) EndStudentCuratorAssignment(ctx context.Cont
 		return mapDatabaseError("найти активное назначение для завершения", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE student_curator_assignments SET status = 'ended', ended_at = now()
+		UPDATE student_curator_assignments
+		SET status = 'ended',
+		    ended_at = GREATEST(clock_timestamp(), assigned_at)
 		WHERE student_id = $1 AND status = 'active'
 	`, studentID); err != nil {
 		return mapDatabaseError("завершить назначение куратора", err)
