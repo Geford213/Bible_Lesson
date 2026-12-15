@@ -11,25 +11,25 @@ import (
 
 const (
 	staffSensitiveActionGlobalBurst       = 30
-	staffSensitiveActionGlobalRefill       = 2 * time.Second
+	staffSensitiveActionGlobalRefill      = 2 * time.Second
 	staffSensitiveActionLimiterMaxEntries = 16_384
 	staffSensitiveActionLimiterIdleTTL    = 24 * time.Hour
-	staffSensitiveActionCleanupInterval  = 5 * time.Minute
+	staffSensitiveActionCleanupInterval   = 5 * time.Minute
 )
 
 const (
 	staffActionCredentialReset = "credential_reset"
-	staffActionMFASecurity      = "mfa_security"
-	staffActionAccessControl    = "access_control"
-	staffActionAccountCreate    = "account_create"
-	staffActionStudentAssign    = "student_assignment"
-	staffActionSessionControl   = "session_control"
-	staffActionTelegramLink     = "telegram_link"
-	staffActionContentWrite     = "content_write"
-	staffActionContentPublish   = "content_publish"
-	staffActionContentReview    = "content_review"
-	staffActionReferralLink     = "referral_link"
-	staffActionStudentData      = "student_data"
+	staffActionMFASecurity     = "mfa_security"
+	staffActionAccessControl   = "access_control"
+	staffActionAccountCreate   = "account_create"
+	staffActionStudentAssign   = "student_assignment"
+	staffActionSessionControl  = "session_control"
+	staffActionTelegramLink    = "telegram_link"
+	staffActionContentWrite    = "content_write"
+	staffActionContentPublish  = "content_publish"
+	staffActionContentReview   = "content_review"
+	staffActionReferralLink    = "referral_link"
+	staffActionStudentData     = "student_data"
 )
 
 type staffSensitiveActionPolicy struct {
@@ -41,18 +41,18 @@ var staffSensitiveActionPolicies = map[string]staffSensitiveActionPolicy{
 	// Three immediate resets, then one additional reset every five minutes.
 	staffActionCredentialReset: {burst: 3, refillPeriod: 5 * time.Minute},
 	// MFA device and recovery-code changes share one account-wide action bucket.
-	staffActionMFASecurity: {burst: 5, refillPeriod: 3 * time.Minute},
-	staffActionAccessControl: {burst: 10, refillPeriod: time.Minute},
-	staffActionAccountCreate: {burst: 5, refillPeriod: 2 * time.Minute},
-	staffActionStudentAssign: {burst: 10, refillPeriod: 30 * time.Second},
+	staffActionMFASecurity:    {burst: 5, refillPeriod: 3 * time.Minute},
+	staffActionAccessControl:  {burst: 10, refillPeriod: time.Minute},
+	staffActionAccountCreate:  {burst: 5, refillPeriod: 2 * time.Minute},
+	staffActionStudentAssign:  {burst: 10, refillPeriod: 30 * time.Second},
 	staffActionSessionControl: {burst: 10, refillPeriod: time.Minute},
-	staffActionTelegramLink: {burst: 3, refillPeriod: 200 * time.Second},
+	staffActionTelegramLink:   {burst: 3, refillPeriod: 200 * time.Second},
 	// Content editing and answer review can be repetitive during normal work.
-	staffActionContentWrite: {burst: 20, refillPeriod: 3 * time.Second},
+	staffActionContentWrite:   {burst: 20, refillPeriod: 3 * time.Second},
 	staffActionContentPublish: {burst: 5, refillPeriod: 2 * time.Minute},
-	staffActionContentReview: {burst: 20, refillPeriod: 3 * time.Second},
-	staffActionReferralLink: {burst: 3, refillPeriod: 200 * time.Second},
-	staffActionStudentData: {burst: 20, refillPeriod: 3 * time.Second},
+	staffActionContentReview:  {burst: 20, refillPeriod: 3 * time.Second},
+	staffActionReferralLink:   {burst: 3, refillPeriod: 200 * time.Second},
+	staffActionStudentData:    {burst: 20, refillPeriod: 3 * time.Second},
 }
 
 // StaffSensitiveActionRateLimiter protects authenticated staff mutations.
@@ -106,6 +106,9 @@ func (l *staffSensitiveActionLimiter) Allow(
 ) (time.Duration, bool, error) {
 	if l == nil {
 		return 0, false, errors.New("staff sensitive action limiter is not configured")
+	}
+	if ctx == nil {
+		return 0, false, errors.New("staff sensitive action limiter requires a context")
 	}
 	if err := ctx.Err(); err != nil {
 		return 0, false, err

@@ -90,6 +90,9 @@ func (l *RedisStaffSensitiveActionLimiter) Allow(
 	if l == nil || l.client == nil {
 		return 0, false, errors.New("Redis staff sensitive action limiter client is not configured")
 	}
+	if ctx == nil {
+		return 0, false, errors.New("Redis staff sensitive action limiter requires a context")
+	}
 	if staffID <= 0 {
 		return 0, false, errors.New("staff sensitive action limiter requires a valid staff ID")
 	}

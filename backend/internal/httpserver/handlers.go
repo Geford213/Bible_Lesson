@@ -409,7 +409,7 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 		staffReferral: staffReferral, botUsernameProvider: botUsernameProvider,
 		cookieSecure: cookieSecure, loginLimiter: limiter,
 		staffActionLimiter: staffActionLimiter,
-		websocketLimiter: newStaffWebSocketLimiter(),
+		websocketLimiter:   newStaffWebSocketLimiter(),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", h.live)
