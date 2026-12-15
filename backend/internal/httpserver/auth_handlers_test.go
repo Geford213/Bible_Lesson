@@ -359,23 +359,34 @@ func TestStaffLogoutRevokesSessionAndClearsCookies(t *testing.T) {
 		t.Fatalf("logout service call = (%d, %q), want (1, token)", api.logoutCalls, api.logoutToken)
 	}
 	cookies := recorder.Result().Cookies()
-	if len(cookies) != 2 {
-		t.Fatalf("clear-cookie count = %d, want 2", len(cookies))
+	if len(cookies) != 3 {
+		t.Fatalf("clear-cookie count = %d, want session, root CSRF and legacy CSRF cookies", len(cookies))
 	}
+	sessionCleared, rootCSRFCleared, legacyCSRFCleared := false, false, false
 	for _, cookie := range cookies {
-		expectedPath := staffAuthCookiePath
-		if cookie.Name == staffCSRFCookieName {
-			expectedPath = staffCSRFCookiePath
-		}
-		if cookie.MaxAge != -1 || cookie.Value != "" || !cookie.Secure || cookie.Path != expectedPath || cookie.SameSite != http.SameSiteStrictMode {
+		if cookie.MaxAge != -1 || cookie.Value != "" || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
 			t.Errorf("cookie not securely expired: %+v", cookie)
 		}
-		if cookie.Name == staffSessionCookieName && !cookie.HttpOnly {
-			t.Error("cleared session cookie did not retain HttpOnly")
+		switch {
+		case cookie.Name == staffSessionCookieName && cookie.Path == staffAuthCookiePath:
+			sessionCleared = true
+			if !cookie.HttpOnly {
+				t.Error("cleared session cookie did not retain HttpOnly")
+			}
+		case cookie.Name == staffCSRFCookieName && cookie.Path == staffCSRFCookiePath:
+			rootCSRFCleared = true
+			if cookie.HttpOnly {
+				t.Error("cleared root CSRF cookie must remain readable by the SPA")
+			}
+		case cookie.Name == staffCSRFCookieName && cookie.Path == staffAuthCookiePath:
+			legacyCSRFCleared = true
+		default:
+			t.Errorf("unexpected cleared authentication cookie: %+v", cookie)
 		}
-		if cookie.Name == staffCSRFCookieName && cookie.HttpOnly {
-			t.Error("cleared CSRF cookie must remain readable by the SPA")
-		}
+	}
+	if !sessionCleared || !rootCSRFCleared || !legacyCSRFCleared {
+		t.Errorf("not all session/CSRF cookie paths were cleared: session=%v root=%v legacy=%v",
+			sessionCleared, rootCSRFCleared, legacyCSRFCleared)
 	}
 }
 
@@ -428,24 +439,37 @@ func TestStaffLogoutRetainsCookiesWhenRevocationFailsAndAllowsRetry(t *testing.T
 	}
 
 	cookies := second.Result().Cookies()
-	if len(cookies) != 2 {
-		t.Fatalf("successful retry emitted %d clearing cookies, want 2", len(cookies))
+	if len(cookies) != 3 {
+		t.Fatalf("successful retry emitted %d clearing cookies, want session, root CSRF and legacy CSRF", len(cookies))
 	}
+	sessionCleared, rootCSRFCleared, legacyCSRFCleared := false, false, false
 	for _, cookie := range cookies {
-		expectedPath := staffAuthCookiePath
-		if cookie.Name == staffCSRFCookieName {
-			expectedPath = staffCSRFCookiePath
-		}
-		if cookie.MaxAge != -1 || cookie.Value != "" || cookie.Path != expectedPath ||
-			cookie.SameSite != http.SameSiteStrictMode {
+		if cookie.MaxAge != -1 || cookie.Value != "" || cookie.SameSite != http.SameSiteStrictMode || cookie.Secure {
 			t.Errorf("cookie not correctly expired after confirmed revocation: %+v", cookie)
 		}
-		if cookie.Name == staffSessionCookieName && (!cookie.HttpOnly || cookie.Secure) {
-			t.Errorf("session cookie deletion attributes do not match issuance: %+v", cookie)
+		switch {
+		case cookie.Name == staffSessionCookieName && cookie.Path == staffAuthCookiePath:
+			sessionCleared = true
+			if !cookie.HttpOnly {
+				t.Errorf("session cookie deletion attributes do not match issuance: %+v", cookie)
+			}
+		case cookie.Name == staffCSRFCookieName && cookie.Path == staffCSRFCookiePath:
+			rootCSRFCleared = true
+			if cookie.HttpOnly {
+				t.Errorf("root CSRF cookie deletion attributes do not match issuance: %+v", cookie)
+			}
+		case cookie.Name == staffCSRFCookieName && cookie.Path == staffAuthCookiePath:
+			legacyCSRFCleared = true
+			if cookie.HttpOnly {
+				t.Errorf("legacy CSRF cookie deletion attributes do not match issuance: %+v", cookie)
+			}
+		default:
+			t.Errorf("unexpected cleared authentication cookie: %+v", cookie)
 		}
-		if cookie.Name == staffCSRFCookieName && (cookie.HttpOnly || cookie.Secure) {
-			t.Errorf("CSRF cookie deletion attributes do not match issuance: %+v", cookie)
-		}
+	}
+	if !sessionCleared || !rootCSRFCleared || !legacyCSRFCleared {
+		t.Errorf("not all session/CSRF cookie paths were cleared: session=%v root=%v legacy=%v",
+			sessionCleared, rootCSRFCleared, legacyCSRFCleared)
 	}
 }
 
@@ -2000,29 +2024,37 @@ func TestSuccessfulStaffMFAResetsAccountLoginFailures(t *testing.T) {
 		t.Fatalf("successful MFA status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
 	}
 	cookies := recorder.Result().Cookies()
-	if len(cookies) != 2 {
-		t.Fatalf("MFA verification issued %d cookies, want session and CSRF cookies", len(cookies))
+	if len(cookies) != 3 {
+		t.Fatalf("MFA verification issued %d cookies, want session, root CSRF and legacy-path cleanup", len(cookies))
 	}
+	sessionIssued, rootCSRFIssued, legacyCSRFCleared := false, false, false
 	for _, cookie := range cookies {
-		expectedPath := staffAuthCookiePath
-		if cookie.Name == staffCSRFCookieName {
-			expectedPath = staffCSRFCookiePath
-		}
-		if cookie.Path != expectedPath || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
+		if !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
 			t.Errorf("MFA cookie has incorrect security attributes: %+v", cookie)
 		}
-		switch cookie.Name {
-		case staffSessionCookieName:
+		switch {
+		case cookie.Name == staffSessionCookieName && cookie.Path == staffAuthCookiePath:
+			sessionIssued = true
 			if !cookie.HttpOnly || cookie.Value != "mfa-session-token" {
 				t.Errorf("MFA session cookie has unsafe attributes: %+v", cookie)
 			}
-		case staffCSRFCookieName:
-			if cookie.HttpOnly || cookie.Value != "mfa-csrf-token" {
+		case cookie.Name == staffCSRFCookieName && cookie.Path == staffCSRFCookiePath:
+			rootCSRFIssued = true
+			if cookie.HttpOnly || cookie.Value != "mfa-csrf-token" || cookie.MaxAge < 1 {
 				t.Errorf("unexpected MFA CSRF cookie attributes: %+v", cookie)
 			}
+		case cookie.Name == staffCSRFCookieName && cookie.Path == staffAuthCookiePath:
+			legacyCSRFCleared = true
+			if cookie.HttpOnly || cookie.Value != "" || cookie.MaxAge >= 0 {
+				t.Errorf("legacy CSRF cookie was not safely expired: %+v", cookie)
+			}
 		default:
-			t.Errorf("unexpected MFA cookie name %q", cookie.Name)
+			t.Errorf("unexpected MFA cookie: %+v", cookie)
 		}
+	}
+	if !sessionIssued || !rootCSRFIssued || !legacyCSRFCleared {
+		t.Errorf("MFA cookie set is incomplete: session=%v root_csrf=%v legacy_cleanup=%v",
+			sessionIssued, rootCSRFIssued, legacyCSRFCleared)
 	}
 	if strings.Contains(recorder.Body.String(), "mfa-session-token") || strings.Contains(recorder.Body.String(), "mfa-csrf-token") {
 		t.Fatal("MFA verification response exposed raw session credentials")
@@ -2342,8 +2374,8 @@ func TestStaffSessionManagementUsesCurrentAccountAndProtectsAllMutations(t *test
 	api.revokeSessionErr = nil
 	api.revokeSessionCurrent = true
 	currentResponse := mutation(http.MethodDelete, "/api/v1/staff/auth/sessions/11")
-	if currentResponse.Code != http.StatusNoContent || len(currentResponse.Result().Cookies()) != 2 {
-		t.Fatalf("revoking current session should clear auth cookies; status=%d cookies=%v",
+	if currentResponse.Code != http.StatusNoContent || len(currentResponse.Result().Cookies()) != 3 {
+		t.Fatalf("revoking current session should clear the session cookie and both CSRF cookie paths; status=%d cookies=%v",
 			currentResponse.Code, currentResponse.Result().Cookies())
 	}
 }
@@ -2401,5 +2433,55 @@ func TestStaffListCoursesAllowsAdministratorToSeeDrafts(t *testing.T) {
 	}
 	if !strings.Contains(response.Body.String(), "Draft course") || !strings.Contains(response.Body.String(), "\"status\":\"draft\"") {
 		t.Fatalf("administrator did not receive draft course metadata: %s", response.Body.String())
+	}
+}
+
+
+func TestStaffMeMigratesLegacyCSRFCookieToSPARootPath(t *testing.T) {
+	const csrfToken = "legacy-csrf-token-for-migration"
+	api := &fakeStaffAuthAPI{authIdentity: domain.StaffSessionIdentity{
+		StaffID: 91, DisplayName: "Staff", Email: "staff@example.test",
+		CSRFTokenHash: auth.HashToken(csrfToken), ExpiresAt: time.Now().Add(time.Hour),
+		MFAAuthenticated: true,
+	}}
+	handler := NewHandlerWithStaffAuth(fakePinger{}, testLogger(), nil, api, true)
+	request := httptest.NewRequest(http.MethodGet, "https://staff.example.test/api/v1/staff/auth/me", nil)
+	request.AddCookie(&http.Cookie{Name: staffSessionCookieName, Value: "active-session-cookie"})
+	request.AddCookie(&http.Cookie{Name: staffCSRFCookieName, Value: csrfToken})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("staff session check status = %d, want 200; body=%s", response.Code, response.Body.String())
+	}
+	rootCookieIssued, legacyCookieCleared := false, false
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name != staffCSRFCookieName {
+			continue
+		}
+		switch cookie.Path {
+		case staffCSRFCookiePath:
+			rootCookieIssued = cookie.Value == csrfToken && !cookie.HttpOnly &&
+				cookie.Secure && cookie.SameSite == http.SameSiteStrictMode && cookie.MaxAge > 0
+		case staffAuthCookiePath:
+			legacyCookieCleared = cookie.Value == "" && cookie.MaxAge < 0
+		}
+	}
+	if !rootCookieIssued || !legacyCookieCleared {
+		t.Fatalf("legacy CSRF cookie migration incomplete: root_issued=%v legacy_cleared=%v cookies=%v",
+			rootCookieIssued, legacyCookieCleared, response.Result().Cookies())
+	}
+}
+
+func TestCSRFMatchesCurrentTokenWhenLegacyAndRootCookiesCoexist(t *testing.T) {
+	const currentToken = "current-root-csrf-token"
+	request := httptest.NewRequest(http.MethodPost, "https://staff.example.test/api/v1/staff/protected", nil)
+	request.AddCookie(&http.Cookie{Name: staffCSRFCookieName, Value: "stale-legacy-csrf-token"})
+	request.AddCookie(&http.Cookie{Name: staffCSRFCookieName, Value: currentToken})
+	request.Header.Set("X-CSRF-Token", currentToken)
+	identity := domain.StaffSessionIdentity{CSRFTokenHash: auth.HashToken(currentToken)}
+
+	if !csrfMatches(request, identity) {
+		t.Fatal("matching CSRF cookie was not found after a stale same-name cookie")
 	}
 }
