@@ -108,9 +108,72 @@ func TestRuntimeRoleCannotAccessMigrationLedgerAndKeepsApplicationCRUD(t *testin
 		})
 	}
 
-	// A future table created by the migration role must still inherit runtime
-	// CRUD and sequence USAGE. The generated name contains only safe SQL digits
-	// and underscores, so it can be used in the DDL below.
+	// Runtime privileges are intentionally narrower than CRUD.
+	var narrowACL bool
+	if err := runtimePool.QueryRow(ctx, `
+		SELECT
+		    has_table_privilege(current_user, 'public.students', 'SELECT')
+		AND has_table_privilege(current_user, 'public.students', 'INSERT')
+		AND has_table_privilege(current_user, 'public.students', 'UPDATE')
+		AND NOT has_table_privilege(current_user, 'public.students', 'DELETE')
+		AND has_table_privilege(current_user, 'public.audit_events', 'SELECT')
+		AND has_table_privilege(current_user, 'public.audit_events', 'INSERT')
+		AND NOT has_table_privilege(current_user, 'public.audit_events', 'UPDATE')
+		AND NOT has_table_privilege(current_user, 'public.audit_events', 'DELETE')
+		AND has_table_privilege(current_user, 'public.staff_roles', 'SELECT')
+		AND NOT has_table_privilege(current_user, 'public.staff_roles', 'INSERT')
+		AND NOT has_table_privilege(current_user, 'public.staff_roles', 'UPDATE')
+		AND NOT has_table_privilege(current_user, 'public.staff_roles', 'DELETE')
+		AND has_table_privilege(current_user, 'public.staff_accounts', 'SELECT')
+		AND has_table_privilege(current_user, 'public.staff_accounts', 'INSERT')
+		AND has_table_privilege(current_user, 'public.staff_accounts', 'UPDATE')
+		AND NOT has_table_privilege(current_user, 'public.staff_accounts', 'DELETE')
+		AND has_table_privilege(current_user, 'public.staff_role_assignments', 'SELECT')
+		AND has_table_privilege(current_user, 'public.staff_role_assignments', 'INSERT')
+		AND has_table_privilege(current_user, 'public.staff_role_assignments', 'UPDATE')
+		AND NOT has_table_privilege(current_user, 'public.staff_role_assignments', 'DELETE')
+		AND has_table_privilege(current_user, 'public.staff_sessions', 'SELECT')
+		AND has_table_privilege(current_user, 'public.staff_sessions', 'INSERT')
+		AND has_table_privilege(current_user, 'public.staff_sessions', 'UPDATE')
+		AND NOT has_table_privilege(current_user, 'public.staff_sessions', 'DELETE')
+		AND has_table_privilege(current_user, 'public.staff_mfa_recovery_codes', 'SELECT')
+		AND has_table_privilege(current_user, 'public.staff_mfa_recovery_codes', 'INSERT')
+		AND NOT has_table_privilege(current_user, 'public.staff_mfa_recovery_codes', 'UPDATE')
+		AND has_table_privilege(current_user, 'public.staff_mfa_recovery_codes', 'DELETE')
+		AND has_table_privilege(current_user, 'public.student_answer_options', 'SELECT')
+		AND has_table_privilege(current_user, 'public.student_answer_options', 'INSERT')
+		AND NOT has_table_privilege(current_user, 'public.student_answer_options', 'UPDATE')
+		AND has_table_privilege(current_user, 'public.student_answer_options', 'DELETE')
+		AND has_table_privilege(current_user, 'public.question_options', 'DELETE')
+		AND has_table_privilege(current_user, 'public.question_criteria', 'DELETE')
+		AND has_table_privilege(current_user, 'public.question_common_mistakes', 'DELETE')
+		AND has_table_privilege(current_user, 'public.question_bible_passages', 'DELETE')
+		AND has_table_privilege(current_user, 'public.bible_passages', 'DELETE')
+		AND has_table_privilege(current_user, 'public.staff_mfa_challenges', 'DELETE')
+		AND has_table_privilege(current_user, 'public.staff_telegram_link_tokens', 'DELETE')
+		AND NOT EXISTS (
+		    SELECT 1
+		    FROM pg_class c
+		    JOIN pg_namespace n ON n.oid = c.relnamespace
+		    WHERE n.nspname = 'public'
+		      AND c.relkind IN ('r', 'p')
+		      AND c.relname <> 'schema_migrations'
+		      AND c.relname NOT IN (
+		          'question_options', 'question_criteria', 'question_common_mistakes',
+		          'question_bible_passages', 'bible_passages', 'student_answer_options',
+		          'staff_mfa_challenges', 'staff_mfa_recovery_codes', 'staff_telegram_link_tokens'
+		      )
+		      AND has_table_privilege(current_user, c.oid, 'DELETE')
+		)
+	`).Scan(&narrowACL); err != nil {
+		t.Fatalf("inspect least-privilege application ACLs: %v", err)
+	}
+	if !narrowACL {
+		t.Fatal("bible_runtime has an unexpected UPDATE/DELETE privilege or is missing an operation required by the application")
+	}
+
+	// New migration-created tables are private by default. A migration must
+	// explicitly grant only the operations needed by the feature.
 	tableName := fmt.Sprintf("runtime_acl_regression_%d", time.Now().UnixNano())
 	qualifiedTable := "public." + tableName
 	qualifiedSequence := "public." + tableName + "_id_seq"
@@ -130,6 +193,33 @@ func TestRuntimeRoleCannotAccessMigrationLedgerAndKeepsApplicationCRUD(t *testin
 		}
 	})
 
+	var futureTablePrivate bool
+	if err := runtimePool.QueryRow(ctx, `
+		SELECT
+		    NOT has_table_privilege(current_user, $1::regclass, 'SELECT')
+		AND NOT has_table_privilege(current_user, $1::regclass, 'INSERT')
+		AND NOT has_table_privilege(current_user, $1::regclass, 'UPDATE')
+		AND NOT has_table_privilege(current_user, $1::regclass, 'DELETE')
+		AND NOT has_sequence_privilege(current_user, $2::regclass, 'USAGE')
+	`, qualifiedTable, qualifiedSequence).Scan(&futureTablePrivate); err != nil {
+		t.Fatalf("inspect default privileges on a future table: %v", err)
+	}
+	if !futureTablePrivate {
+		t.Fatal("a new migration-created table inherited runtime privileges without an explicit GRANT")
+	}
+
+	// The migration can safely opt a new table into runtime access explicitly.
+	if _, err := migratorPool.Exec(ctx, fmt.Sprintf(
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE %s TO bible_runtime", qualifiedTable,
+	)); err != nil {
+		t.Fatalf("grant explicit runtime table privileges: %v", err)
+	}
+	if _, err := migratorPool.Exec(ctx, fmt.Sprintf(
+		"GRANT USAGE ON SEQUENCE %s TO bible_runtime", qualifiedSequence,
+	)); err != nil {
+		t.Fatalf("grant explicit runtime sequence privilege: %v", err)
+	}
+
 	var ordinaryTableOwner string
 	if err := adminPool.QueryRow(ctx, `
 		SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = $1::regclass
@@ -140,36 +230,21 @@ func TestRuntimeRoleCannotAccessMigrationLedgerAndKeepsApplicationCRUD(t *testin
 		t.Fatalf("ordinary table owner = %q, want bible_migrator", ordinaryTableOwner)
 	}
 
-	var runtimeCRUDAndSequenceUsage bool
-	if err := runtimePool.QueryRow(ctx, `
-		SELECT
-		    has_table_privilege(current_user, $1::regclass, 'SELECT')
-		AND has_table_privilege(current_user, $1::regclass, 'INSERT')
-		AND has_table_privilege(current_user, $1::regclass, 'UPDATE')
-		AND has_table_privilege(current_user, $1::regclass, 'DELETE')
-		AND has_sequence_privilege(current_user, $2::regclass, 'USAGE')
-	`, qualifiedTable, qualifiedSequence).Scan(&runtimeCRUDAndSequenceUsage); err != nil {
-		t.Fatalf("inspect runtime defaults on ordinary table: %v", err)
-	}
-	if !runtimeCRUDAndSequenceUsage {
-		t.Fatal("bible_runtime did not inherit CRUD and sequence USAGE on a new ordinary table")
-	}
-
 	var insertedID int64
 	if err := runtimePool.QueryRow(ctx, "INSERT INTO "+qualifiedTable+" (value) VALUES ('before') RETURNING id").Scan(&insertedID); err != nil {
-		t.Fatalf("runtime INSERT on ordinary table: %v", err)
+		t.Fatalf("runtime INSERT on explicitly granted table: %v", err)
 	}
 	if _, err := runtimePool.Exec(ctx, "UPDATE "+qualifiedTable+" SET value = 'after' WHERE id = $1", insertedID); err != nil {
-		t.Fatalf("runtime UPDATE on ordinary table: %v", err)
+		t.Fatalf("runtime UPDATE on explicitly granted table: %v", err)
 	}
 	var value string
 	if err := runtimePool.QueryRow(ctx, "SELECT value FROM "+qualifiedTable+" WHERE id = $1", insertedID).Scan(&value); err != nil {
-		t.Fatalf("runtime SELECT on ordinary table: %v", err)
+		t.Fatalf("runtime SELECT on explicitly granted table: %v", err)
 	}
 	if value != "after" {
 		t.Fatalf("ordinary table value = %q, want after", value)
 	}
 	if _, err := runtimePool.Exec(ctx, "DELETE FROM "+qualifiedTable+" WHERE id = $1", insertedID); err != nil {
-		t.Fatalf("runtime DELETE on ordinary table: %v", err)
+		t.Fatalf("runtime DELETE on explicitly granted table: %v", err)
 	}
 }
