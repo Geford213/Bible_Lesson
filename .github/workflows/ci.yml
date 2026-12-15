@@ -328,7 +328,13 @@ jobs:
         working-directory: backend
         run: go test ./internal/telegrambot -run '^(TestUpdateWorkerPoolLoadProfiles|TestTelegramAPILoadProfiles)$' -count=1 -v
 
-      - name: Run race tests across all backend packages
+      - name: Run race tests for critical backend packages
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        working-directory: backend
+        run: go test -race ./internal/auth ./internal/httpserver ./internal/repository ./internal/service ./internal/telegrambot
+
+      - name: Run full backend race suite
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         working-directory: backend
         run: go test -race ./...
 
