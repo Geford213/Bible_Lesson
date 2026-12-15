@@ -212,6 +212,14 @@ func ensureCoordinatorAssignedTx(ctx context.Context, tx pgx.Tx, studentID int64
 		return mapDatabaseError("получить прежнее назначение перед выбором координатора", err)
 	}
 
+	// Selecting the least-loaded curator needs the global assignment count.
+	// Temporarily lift only the transaction-local student RLS scope for this
+	// fixed, server-owned query, then restore student isolation before any
+	// subsequent operation in the transaction.
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.rls_system_access', 'on', true)"); err != nil {
+		return mapDatabaseError("разрешить системный подсчёт нагрузки координаторов", err)
+	}
+
 	var curatorStaffID int64
 	err = tx.QueryRow(ctx, `
 		SELECT staff.id
@@ -238,6 +246,9 @@ func ensureCoordinatorAssignedTx(ctx context.Context, tx pgx.Tx, studentID int64
 		FOR UPDATE OF staff
 		LIMIT 1
 	`).Scan(&curatorStaffID)
+	if _, scopeErr := tx.Exec(ctx, "SELECT set_config('app.rls_system_access', 'off', true)"); scopeErr != nil {
+		return mapDatabaseError("восстановить изоляцию ученика после подсчёта нагрузки координаторов", scopeErr)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNoAvailableLinkedCoordinator
 	}
