@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,10 +24,7 @@ func integrationPool(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("разобрать TEST_DATABASE_URL: %v", err)
 	}
-	databaseName := strings.ToLower(strings.TrimSpace(cfg.ConnConfig.Database))
-	if !strings.HasSuffix(databaseName, "_test") {
-		t.Fatalf("отказ от запуска интеграционных тестов: имя БД %q не заканчивается на _test", cfg.ConnConfig.Database)
-	}
+	requireTestDatabaseName(t, cfg.ConnConfig.Database)
 	if os.Getenv("TEST_DATABASE_ALLOW_RESET") != "1" {
 		t.Fatal("интеграционные тесты очищают данные через TRUNCATE ... CASCADE; для отдельной БД *_test явно установи TEST_DATABASE_ALLOW_RESET=1")
 	}
