@@ -2512,14 +2512,17 @@ func TestCSRFMatchesCurrentTokenWhenLegacyAndRootCookiesCoexist(t *testing.T) {
 	}
 }
 
-
 func TestStaffMFAPreliminaryIPLimitRunsBeforeChallengeOwnerLookup(t *testing.T) {
 	const clientIP = "198.51.100.220"
 	limiter := newStaffLoginLimiter()
 	for attempt := 0; attempt < staffLoginIPFailureLimit; attempt++ {
 		finish, _, allowed, err := limiter.BeginMFAIPOnly(context.Background(), clientIP)
-		if err != nil || !allowed { t.Fatalf("IP failure %d: allowed=%v err=%v", attempt+1, allowed, err) }
-		if err := finish(LoginOutcomeFailure); err != nil { t.Fatal(err) }
+		if err != nil || !allowed {
+			t.Fatalf("IP failure %d: allowed=%v err=%v", attempt+1, allowed, err)
+		}
+		if err := finish(LoginOutcomeFailure); err != nil {
+			t.Fatal(err)
+		}
 	}
 	api := &fakeStaffMFAAuthAPI{fakeStaffAuthAPI: &fakeStaffAuthAPI{}}
 	handler := NewHandlerWithStaffAuthAndLoginLimiter(fakePinger{}, testLogger(), nil, api, limiter, true)
@@ -2530,7 +2533,9 @@ func TestStaffMFAPreliminaryIPLimitRunsBeforeChallengeOwnerLookup(t *testing.T) 
 	request.Header.Set("Origin", "https://admin.example.test")
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusTooManyRequests { t.Fatalf("status=%d body=%s", response.Code, response.Body.String()) }
+	if response.Code != http.StatusTooManyRequests {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
 	if api.challengeLookups != 0 || api.verifyCalls != 0 {
 		t.Fatalf("preblocked request reached PostgreSQL/MFA: lookups=%d verify=%d", api.challengeLookups, api.verifyCalls)
 	}
@@ -2540,11 +2545,19 @@ func TestStaffMFAStagedReservationCountsOneIPFailureAndOneAccountFailure(t *test
 	const clientIP, email = "203.0.113.230", "staff@example.test"
 	limiter := newStaffLoginLimiter()
 	ipFinish, _, allowed, err := limiter.BeginMFAIPOnly(context.Background(), clientIP)
-	if err != nil || !allowed { t.Fatalf("IP reservation: allowed=%v err=%v", allowed, err) }
+	if err != nil || !allowed {
+		t.Fatalf("IP reservation: allowed=%v err=%v", allowed, err)
+	}
 	accountFinish, _, allowed, err := limiter.BeginMFAAccountAuthentication(context.Background(), clientIP, email, false)
-	if err != nil || !allowed { t.Fatalf("account reservation: allowed=%v err=%v", allowed, err) }
-	if err := accountFinish(LoginOutcomeFailure); err != nil { t.Fatal(err) }
-	if err := ipFinish(LoginOutcomeFailure); err != nil { t.Fatal(err) }
+	if err != nil || !allowed {
+		t.Fatalf("account reservation: allowed=%v err=%v", allowed, err)
+	}
+	if err := accountFinish(LoginOutcomeFailure); err != nil {
+		t.Fatal(err)
+	}
+	if err := ipFinish(LoginOutcomeFailure); err != nil {
+		t.Fatal(err)
+	}
 	keys := loginRateKeysForFactor(clientIP, email, staffLoginFactorTOTP)
 	limiter.mu.Lock()
 	ipFailures := limiter.entries[keys[0].value].Value.(*loginRateEntry).failures
@@ -2575,8 +2588,12 @@ func TestTrustedProxyClientIPIsPersistedForMFASessionDeviceMetadata(t *testing.T
 	request.Header.Set("Origin", "https://admin.example.test")
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK { t.Fatalf("MFA status=%d body=%s", response.Code, response.Body.String()) }
-	if api.deviceIP != clientIP { t.Fatalf("saved session IP=%q; want trusted client IP %q, not frontend %q", api.deviceIP, clientIP, frontendIP) }
+	if response.Code != http.StatusOK {
+		t.Fatalf("MFA status=%d body=%s", response.Code, response.Body.String())
+	}
+	if api.deviceIP != clientIP {
+		t.Fatalf("saved session IP=%q; want trusted client IP %q, not frontend %q", api.deviceIP, clientIP, frontendIP)
+	}
 }
 
 func TestStaffLoginIPBucketsAreIndependentForDifferentClients(t *testing.T) {
@@ -2584,13 +2601,21 @@ func TestStaffLoginIPBucketsAreIndependentForDifferentClients(t *testing.T) {
 	firstIP, secondIP := "198.51.100.31", "198.51.100.32"
 	for attempt := 0; attempt < staffLoginIPFailureLimit; attempt++ {
 		finish, _, allowed, err := limiter.BeginPasswordAuthentication(context.Background(), firstIP, fmt.Sprintf("user-%d@example.test", attempt))
-		if err != nil || !allowed { t.Fatalf("first IP attempt %d: allowed=%v err=%v", attempt+1, allowed, err) }
-		if err := finish(LoginOutcomeFailure); err != nil { t.Fatal(err) }
+		if err != nil || !allowed {
+			t.Fatalf("first IP attempt %d: allowed=%v err=%v", attempt+1, allowed, err)
+		}
+		if err := finish(LoginOutcomeFailure); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, _, allowed, err := limiter.BeginPasswordAuthentication(context.Background(), firstIP, "another@example.test"); err != nil || allowed {
 		t.Fatalf("first IP should be blocked: allowed=%v err=%v", allowed, err)
 	}
 	finish, _, allowed, err := limiter.BeginPasswordAuthentication(context.Background(), secondIP, "another@example.test")
-	if err != nil || !allowed { t.Fatalf("second IP was blocked by first IP failures: allowed=%v err=%v", allowed, err) }
-	if err := finish(LoginOutcomeNeutral); err != nil { t.Fatal(err) }
+	if err != nil || !allowed {
+		t.Fatalf("second IP was blocked by first IP failures: allowed=%v err=%v", allowed, err)
+	}
+	if err := finish(LoginOutcomeNeutral); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -729,11 +729,15 @@ func (h handlers) staffMFAVerify(w http.ResponseWriter, r *http.Request) {
 		var firstErr error
 		if accountFinish != nil && !accountCompleted {
 			accountCompleted = true
-			if err := accountFinish(outcome); err != nil { firstErr = err }
+			if err := accountFinish(outcome); err != nil {
+				firstErr = err
+			}
 		}
 		if !ipCompleted {
 			ipCompleted = true
-			if err := ipFinish(outcome); firstErr == nil && err != nil { firstErr = err }
+			if err := ipFinish(outcome); firstErr == nil && err != nil {
+				firstErr = err
+			}
 		}
 		return firstErr
 	}

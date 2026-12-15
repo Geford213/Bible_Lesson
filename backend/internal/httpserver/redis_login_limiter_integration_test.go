@@ -727,3 +727,114 @@ func TestRedisPasswordFailuresAreProgressivelyThrottledButNeverAccountLocked(t *
 		t.Fatal(err)
 	}
 }
+
+  
+func TestRedisStaffLoginLimiterStagedMFAChargesIPExactlyOnce(t *testing.T) {
+	t.Parallel()
+	client := integrationRedisClient(t)
+	limiter := NewRedisStaffLoginLimiter(client)
+	ip, email := uniqueLimiterIdentity(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	ipFinish, _, allowed, err := limiter.BeginMFAIPOnly(ctx, ip)
+	if err != nil || !allowed {
+		t.Fatalf("preliminary IP reservation: allowed=%v err=%v", allowed, err)
+	}
+	accountFinish, _, allowed, err := limiter.BeginMFAAccountAuthentication(ctx, ip, email, false)
+	if err != nil || !allowed {
+		_ = ipFinish(LoginOutcomeNeutral)
+		t.Fatalf("account reservation after IP stage: allowed=%v err=%v", allowed, err)
+	}
+	if err := accountFinish(LoginOutcomeFailure); err != nil {
+		t.Fatalf("finish account reservation: %v", err)
+	}
+	if err := ipFinish(LoginOutcomeFailure); err != nil {
+		t.Fatalf("finish IP reservation: %v", err)
+	}
+
+	keys := redisLoginKeysForFactor(ip, email, staffLoginFactorTOTP)
+	ipFailures, err := client.Get(ctx, keys[0]).Int()
+	if err != nil || ipFailures != 1 {
+		t.Fatalf("IP failures = %d, err=%v; want exactly 1", ipFailures, err)
+	}
+	accountIPFailures, err := client.Get(ctx, keys[1]).Int()
+	if err != nil || accountIPFailures != 1 {
+		t.Fatalf("account/IP failures = %d, err=%v; want exactly 1", accountIPFailures, err)
+	}
+	accountGlobalFailures, err := client.Get(ctx, keys[7]).Int()
+	if err != nil || accountGlobalFailures != 1 {
+		t.Fatalf("account-global MFA failures = %d, err=%v; want exactly 1", accountGlobalFailures, err)
+	}
+}
+
+func TestRedisStaffLoginLimiterStagedMFAUsesSharedAccountBudgetAcrossIPsAndMethods(t *testing.T) {
+	t.Parallel()
+	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
+	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
+	_, email := uniqueLimiterIdentity(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+
+	for attempt := 0; attempt < staffLoginGlobalFailureLimit; attempt++ {
+		clientIP := fmt.Sprintf("198.51.100.%d", attempt+1)
+		ipFinish, _, ipAllowed, err := limiterA.BeginMFAIPOnly(ctx, clientIP)
+		if err != nil || !ipAllowed {
+			t.Fatalf("preliminary IP reservation %d: allowed=%v err=%v", attempt+1, ipAllowed, err)
+		}
+		accountFinish, _, accountAllowed, err := limiterA.BeginMFAAccountAuthentication(
+			ctx, clientIP, email, attempt%2 == 1,
+		)
+		if err != nil || !accountAllowed {
+			_ = ipFinish(LoginOutcomeNeutral)
+			t.Fatalf("account reservation %d: allowed=%v err=%v", attempt+1, accountAllowed, err)
+		}
+		if err := accountFinish(LoginOutcomeFailure); err != nil {
+			t.Fatalf("finish account failure %d: %v", attempt+1, err)
+		}
+		if err := ipFinish(LoginOutcomeFailure); err != nil {
+			t.Fatalf("finish IP failure %d: %v", attempt+1, err)
+		}
+	}
+
+	// A new IP can still reserve its IP stage, but the shared account MFA
+	// cooldown rejects both TOTP and Recovery Code in the account stage.
+	for _, recovery := range []bool{false, true} {
+		clientIP := "203.0.113.240"
+		ipFinish, _, ipAllowed, err := limiterB.BeginMFAIPOnly(ctx, clientIP)
+		if err != nil || !ipAllowed {
+			t.Fatalf("new IP preliminary stage: allowed=%v err=%v", ipAllowed, err)
+		}
+		if _, wait, accountAllowed, err := limiterB.BeginMFAAccountAuthentication(
+			ctx, clientIP, email, recovery,
+		); err != nil || accountAllowed || wait <= 0 {
+			_ = ipFinish(LoginOutcomeNeutral)
+			t.Fatalf("method recovery=%v bypassed shared account cooldown: allowed=%v wait=%s err=%v",
+				recovery, accountAllowed, wait, err)
+		}
+		if err := ipFinish(LoginOutcomeNeutral); err != nil {
+			t.Fatalf("release IP-only reservation: %v", err)
+		}
+	}
+}
+
+func TestRedisStaffLoginLimiterStagedMFAFailsClosedWhenRedisIsUnavailable(t *testing.T) {
+	t.Parallel()
+	client := redis.NewClient(&redis.Options{
+		Addr: "127.0.0.1:1", DialTimeout: 50 * time.Millisecond,
+		ReadTimeout: 50 * time.Millisecond, WriteTimeout: 50 * time.Millisecond,
+		MaxRetries: -1,
+	})
+	defer client.Close()
+	limiter := NewRedisStaffLoginLimiter(client)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, _, allowed, err := limiter.BeginMFAIPOnly(ctx, "192.0.2.40"); err == nil || allowed {
+		t.Fatalf("preliminary MFA limiter must fail closed: allowed=%v err=%v", allowed, err)
+	}
+	if _, _, allowed, err := limiter.BeginMFAAccountAuthentication(
+		ctx, "192.0.2.40", "staff@example.test", false,
+	); err == nil || allowed {
+		t.Fatalf("account MFA limiter must fail closed: allowed=%v err=%v", allowed, err)
+	}
+}

@@ -316,7 +316,7 @@ jobs:
           set -euo pipefail
           docker rm -f nginx-security-smoke nginx-security-backend >/dev/null 2>&1 || true
           docker network rm nginx-security-smoke >/dev/null 2>&1 || true
-          docker network create nginx-security-smoke
+          docker network create --subnet=192.0.2.0/24 nginx-security-smoke
           mkdir -p /tmp/nginx-security-backend
           cat > /tmp/nginx-security-backend/default.conf <<'NGINX'
           server {
@@ -353,6 +353,12 @@ jobs:
             echo "Frontend Nginx did not overwrite caller-supplied forwarding headers: $observed_real_ip"
             exit 1
           fi
+          # A trusted upstream proxy may forward a chain; real_ip_recursive must
+          # select its verified client address and discard a spoofed left entry.
+          trusted_client_ipv4="$(docker run --rm --network nginx-security-smoke --ip 192.0.2.10 --entrypoint /bin/sh nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae -ec 'wget -qO- --header="X-Forwarded-For: 203.0.113.88, 198.51.100.77" http://nginx-security-smoke:8080/api/ip-echo')"
+          test "$trusted_client_ipv4" = "198.51.100.77"
+          trusted_client_ipv6="$(docker run --rm --network nginx-security-smoke --ip 192.0.2.10 --entrypoint /bin/sh nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae -ec 'wget -qO- --header="X-Forwarded-For: 2001:db8::44" http://nginx-security-smoke:8080/api/ip-echo')"
+          test "$trusted_client_ipv6" = "2001:db8::44"
           grep -Fqi "content-security-policy: default-src 'self';" /tmp/web-entry-headers
           grep -Fqi "img-src 'self' data: blob:;" /tmp/web-entry-headers
           grep -Fqi "connect-src 'self' wss://127.0.0.1:*;" /tmp/web-entry-headers
