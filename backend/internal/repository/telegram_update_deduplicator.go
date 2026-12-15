@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,7 +17,9 @@ var ErrTelegramUpdateClaimLost = errors.New("telegram update processing claim wa
 // TelegramUpdateDeduplicator persists update processing state across bot restarts.
 // Active claims have a bounded lease so a crashed worker cannot block redelivery forever.
 type TelegramUpdateDeduplicator struct {
-	pool *pgxpool.Pool
+	pool        *pgxpool.Pool
+	cleanupMu   sync.Mutex
+	lastCleanup time.Time
 }
 
 func NewTelegramUpdateDeduplicator(pool *pgxpool.Pool) *TelegramUpdateDeduplicator {
@@ -33,6 +37,9 @@ func (r *TelegramUpdateDeduplicator) ClaimUpdate(
 	}
 	if updateID <= 0 {
 		return "", false, false, fmt.Errorf("telegram update ID must be positive")
+	}
+	if err := r.pruneExpired(ctx); err != nil {
+		return "", false, false, err
 	}
 	token, err = newTelegramUpdateClaimToken()
 	if err != nil {
@@ -123,4 +130,26 @@ func newTelegramUpdateClaimToken() (string, error) {
 	value[8] = (value[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x",
 		value[0:4], value[4:6], value[6:8], value[8:10], value[10:16]), nil
+}
+
+
+// pruneExpired removes old completed receipts. Telegram can reset update_id after
+// a sufficiently long period without updates; retaining receipts forever could
+// incorrectly suppress a new event after that reset. The 48-hour retention is
+// longer than Telegram's maximum 24-hour update retention.
+func (r *TelegramUpdateDeduplicator) pruneExpired(ctx context.Context) error {
+	r.cleanupMu.Lock()
+	defer r.cleanupMu.Unlock()
+
+	if time.Since(r.lastCleanup) < time.Hour {
+		return nil
+	}
+	if _, err := r.pool.Exec(ctx, `
+		DELETE FROM telegram_update_receipts
+		WHERE processed_at < now() - interval '48 hours'
+	`); err != nil {
+		return fmt.Errorf("prune telegram update receipts: %w", err)
+	}
+	r.lastCleanup = time.Now()
+	return nil
 }
