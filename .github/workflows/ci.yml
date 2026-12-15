@@ -102,10 +102,6 @@ jobs:
           cache: true
           cache-dependency-path: backend/go.sum
 
-      - name: Check Go module metadata
-        working-directory: backend
-        run: go mod tidy -diff
-
       - name: Guard pgx against known vulnerable versions
         working-directory: backend
         run: |
@@ -296,24 +292,9 @@ jobs:
             "$CI_POSTGRES_IMAGE" psql "$UPGRADE_DATABASE_URL" \
             -v ON_ERROR_STOP=1 -f /fixtures/migration_upgrade_assert_latest.sql
 
-      - name: Check Go formatting
-        working-directory: backend
-        run: |
-          files="$(gofmt -l ./cmd ./internal)"
-          if [ -n "$files" ]; then
-            echo "Go files need gofmt:"
-            echo "$files"
-            gofmt -d ./cmd ./internal
-            exit 1
-          fi
-
-      - name: Verify downloaded Go module checksums
-        working-directory: backend
-        run: go mod verify
-
       - name: Run Go tests
         working-directory: backend
-        run: go test ./...
+        run: go test -p=4 -parallel=4 ./...
 
       - name: Run PostgreSQL navigation load profiles (1/5/10 students)
         if: github.event_name == 'workflow_dispatch' && inputs.run_performance_tests
@@ -333,12 +314,12 @@ jobs:
       - name: Run race tests for critical backend packages
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         working-directory: backend
-        run: go test -race ./internal/auth ./internal/httpserver ./internal/repository ./internal/service ./internal/telegrambot
+        run: go test -race -p=4 -parallel=4 ./internal/auth ./internal/httpserver ./internal/repository ./internal/service ./internal/telegrambot
 
       - name: Run full backend race suite
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         working-directory: backend
-        run: go test -race ./...
+        run: go test -race -p=4 -parallel=4 ./...
 
       - name: Benchmark Telegram update worker pool
         if: github.event_name == 'workflow_dispatch' && inputs.run_performance_tests
@@ -349,6 +330,46 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.run_performance_tests
         working-directory: backend
         run: go test ./internal/repository -run '^$' -bench '^(BenchmarkQuestionNavigationPaths|BenchmarkStudentInteractionExitQueries)$' -benchtime=30x -count=1
+
+      - name: Clean up hardened PostgreSQL test container
+        if: always()
+        run: docker rm -f ci-postgres >/dev/null 2>&1 || true
+
+  backend-quality:
+    name: Go formatting, static analysis and dependency security
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Check Go module metadata
+        working-directory: backend
+        run: go mod tidy -diff
+
+      - name: Check Go formatting
+        working-directory: backend
+        run: |
+          files="$(gofmt -l ./cmd ./internal)"
+          if [ -n "$files" ]; then
+            echo "Go files need gofmt:"
+            echo "$files"
+            gofmt -d ./cmd ./internal
+            exit 1
+          fi
+
+      - name: Verify downloaded Go module checksums
+        working-directory: backend
+        run: go mod verify
 
       - name: Run go vet
         working-directory: backend
@@ -365,10 +386,6 @@ jobs:
         working-directory: backend
         run: |
           "$(go env GOPATH)/bin/govulncheck" -scan=package ./...
-
-      - name: Clean up hardened PostgreSQL test container
-        if: always()
-        run: docker rm -f ci-postgres >/dev/null 2>&1 || true
 
   frontend:
     name: Frontend checks and Compose configuration
