@@ -278,6 +278,7 @@ func run(logger *slog.Logger) error {
 			telegramAPI, studentService, catalogService, learningService,
 			logger, chapterPublisher, conversationService, staffTelegramService, staffReferralService,
 		)
+		bot.SetUpdateDeduplicator(repository.NewTelegramUpdateDeduplicator(pool))
 		if err := bot.SetWebAppURL(os.Getenv("TELEGRAM_WEBAPP_URL")); err != nil {
 			return err
 		}

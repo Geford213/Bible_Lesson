@@ -424,6 +424,7 @@ type Bot struct {
 
 	updateWorkerCount   int
 	updateQueueCapacity int
+	updateDeduplicator   UpdateDeduplicator
 
 	// ID основного сообщения — только кэш Telegram UI, не источник состояния обучения.
 	messageMu     sync.RWMutex
@@ -700,7 +701,7 @@ func (b *Bot) claimCallbackAcknowledgement(callbackID string) bool {
 	return true
 }
 
-func (b *Bot) processUpdate(ctx context.Context, update Update) bool {
+func (b *Bot) processUpdateBusiness(ctx context.Context, update Update) bool {
 	if update.CallbackQuery != nil {
 		return b.handleCallbackWithUpdateID(ctx, update.UpdateID, *update.CallbackQuery)
 	}
