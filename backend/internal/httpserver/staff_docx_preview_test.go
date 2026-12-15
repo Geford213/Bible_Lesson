@@ -378,7 +378,6 @@ func TestStaffDOCXImportRejectsInvalidLessonWithoutPersistence(t *testing.T) {
 	}
 }
 
-
 func previewMultipartWithExtra(t *testing.T, filename string, file []byte) (*bytes.Buffer, string) {
 	t.Helper()
 	var body bytes.Buffer
@@ -422,8 +421,8 @@ func previewMultipartWithTransferEncoding(t *testing.T, filename string, file []
 func TestStaffDOCXPreviewRejectsAdditionalPartsAndEncodedTransfer(t *testing.T) {
 	file := docxBytes(t, previewDOCXXML)
 	tests := []struct {
-		name       string
-		makeBody   func() (*bytes.Buffer, string)
+		name     string
+		makeBody func() (*bytes.Buffer, string)
 	}{
 		{name: "additional multipart field", makeBody: func() (*bytes.Buffer, string) {
 			return previewMultipartWithExtra(t, "lesson.docx", file)
