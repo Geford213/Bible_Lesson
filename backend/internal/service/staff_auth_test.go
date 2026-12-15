@@ -431,9 +431,9 @@ func TestStaffSessionManagementHashesCurrentTokenAndUsesAccountScope(t *testing.
 		StaffID: 73, Roles: []string{"administrator"}, MFAAuthenticated: true,
 	}
 	store := &fakeStaffAuthStore{
-		sessionViews:      []domain.StaffSessionInfo{{ID: 1, IsCurrent: true}},
+		sessionViews:       []domain.StaffSessionInfo{{ID: 1, IsCurrent: true}},
 		revokedByIDCurrent: true,
-		revokeOthersCount: 2,
+		revokeOthersCount:  2,
 	}
 	svc := NewStaffAuthService(store)
 

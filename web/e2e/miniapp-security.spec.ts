@@ -10,6 +10,7 @@ const composeFile = process.env.E2E_COMPOSE_FILE
 if (!botToken || !redisPassword || !composeProject || !composeFile) {
   throw new Error('E2E runner environment is incomplete; run npm run test:e2e')
 }
+const telegramBotToken: string = botToken
 
 const STUDENT_A = {
   id: 900000001,
@@ -106,7 +107,7 @@ function signedTelegramInitData(
 
   // Telegram Web App secret derivation: HMAC_SHA256("WebAppData", BOT_TOKEN),
   // followed by HMAC_SHA256(secret, data_check_string).
-  const secretKey = createHmac('sha256', 'WebAppData').update(botToken).digest()
+  const secretKey = createHmac('sha256', 'WebAppData').update(telegramBotToken).digest()
   const hash = createHmac('sha256', secretKey).update(dataCheckString).digest('hex')
   values.set('hash', hash)
   return values.toString()

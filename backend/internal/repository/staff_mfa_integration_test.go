@@ -260,8 +260,8 @@ func TestGetMFAChallengeRejectsExpiredChallenge(t *testing.T) {
 	})
 	challengeHash := sha256.Sum256([]byte(prefix + "expired-challenge"))
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO staff_mfa_challenges (token_hash, staff_id, challenge_type, expires_at)
-		VALUES ($1, $2, 'login', now() - INTERVAL '1 second')
+		INSERT INTO staff_mfa_challenges (token_hash, staff_id, challenge_type, created_at, expires_at)
+		VALUES ($1, $2, 'login', now() - INTERVAL '2 seconds', now() - INTERVAL '1 second')
 	`, challengeHash[:], staffID); err != nil {
 		t.Fatalf("create expired challenge: %v", err)
 	}

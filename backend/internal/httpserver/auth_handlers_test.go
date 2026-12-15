@@ -2336,7 +2336,7 @@ func TestStaffSessionManagementUsesCurrentAccountAndProtectsAllMutations(t *test
 func TestCuratorCannotReadDraftInclusiveStaffCourseListings(t *testing.T) {
 	identity := domain.StaffSessionIdentity{
 		StaffID: 88, Email: "curator@example.test", Roles: []string{"curator"},
-		ExpiresAt:     time.Now().Add(time.Hour), MFAAuthenticated: true,
+		ExpiresAt: time.Now().Add(time.Hour), MFAAuthenticated: true,
 	}
 	authAPI := &fakeStaffAuthAPI{authIdentity: identity}
 	authoring := &fakeStaffAuthoringAPI{
@@ -2367,7 +2367,7 @@ func TestCuratorCannotReadDraftInclusiveStaffCourseListings(t *testing.T) {
 func TestStaffListCoursesAllowsAdministratorToSeeDrafts(t *testing.T) {
 	identity := domain.StaffSessionIdentity{
 		StaffID: 42, Roles: []string{"administrator"}, DisplayName: "Admin", Email: "admin@example.test",
-		ExpiresAt:     time.Now().Add(time.Hour), MFAAuthenticated: true,
+		ExpiresAt: time.Now().Add(time.Hour), MFAAuthenticated: true,
 	}
 	authAPI := &fakeStaffAuthAPI{authIdentity: identity}
 	authoring := &fakeStaffAuthoringAPI{
