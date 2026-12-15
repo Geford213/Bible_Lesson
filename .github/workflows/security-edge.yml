@@ -70,6 +70,7 @@ jobs:
           docker compose config --quiet
           docker compose config --format json > /tmp/compose.json
           python3 - <<'PY'
+          import ipaddress
           import json
           from pathlib import Path
 
@@ -95,14 +96,27 @@ jobs:
           networks = config["networks"]
           app_network = next(value for key, value in networks.items() if key.endswith("app_net"))
           subnet = app_network["ipam"]["config"][0]
-          assert subnet["subnet"] == "172.30.250.0/24"
-          assert subnet["gateway"] == "172.30.250.1"
+          app_cidr = ipaddress.ip_network(subnet["subnet"])
+          gateway = ipaddress.ip_address(subnet["gateway"])
+          assert str(app_cidr) == "172.30.250.0/24"
+          assert gateway == ipaddress.ip_address("172.30.250.1")
           frontend_env = services["frontend"]["environment"]
           assert frontend_env["TRUSTED_UPSTREAM_PROXY_CIDR"] == "172.30.250.1/32"
-          backend_env = services["backend"]["environment"]
-          assert backend_env["TRUSTED_PROXY_CIDRS"] == "", (
-              "backend must ignore X-Real-IP unless an immediate frontend proxy host is explicitly configured"
+          frontend_network = next(name for name in networks if name.endswith("app_net"))
+          frontend_ip_text = services["frontend"]["networks"][frontend_network]["ipv4_address"]
+          frontend_ip = ipaddress.ip_address(frontend_ip_text)
+          assert frontend_ip in app_cidr, "static frontend address must belong to app_net"
+          assert frontend_ip not in (app_cidr.network_address, app_cidr.broadcast_address, gateway), (
+              "frontend static IP must not collide with app_net network, broadcast or gateway"
           )
+          backend_env = services["backend"]["environment"]
+          trusted_frontend = ipaddress.ip_network(backend_env["TRUSTED_PROXY_CIDRS"])
+          assert trusted_frontend.prefixlen == 32 and trusted_frontend.network_address == frontend_ip, (
+              "backend must trust exactly the static frontend Nginx IPv4 peer (/32)"
+          )
+          data_network = next(name for name in networks if name.endswith("data_net"))
+          data_cidr = ipaddress.ip_network(networks[data_network]["ipam"]["config"][0]["subnet"])
+          assert not app_cidr.overlaps(data_cidr), "app_net and data_net CIDRs must not overlap"
           service_networks = {
               name: set(value.get("networks", {}))
               for name, value in services.items()
