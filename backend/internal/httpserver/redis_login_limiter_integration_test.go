@@ -728,7 +728,7 @@ func TestRedisPasswordFailuresAreProgressivelyThrottledButNeverAccountLocked(t *
 	}
 }
 
-  
+
 func TestRedisStaffLoginLimiterStagedMFAChargesIPExactlyOnce(t *testing.T) {
 	t.Parallel()
 	client := integrationRedisClient(t)
