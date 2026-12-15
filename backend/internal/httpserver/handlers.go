@@ -29,7 +29,7 @@ const (
 	staffAuthCookiePath    = "/api/v1/staff/"
 	// The SPA is served from /, so its JavaScript must be able to read this
 	// double-submit token. The HttpOnly session cookie remains API-scoped.
-	staffCSRFCookiePath = "/"
+	staffCSRFCookiePath    = "/"
 )
 
 type databasePinger interface {
