@@ -326,6 +326,8 @@ jobs:
       - name: Run Telegram fake API load and failure profiles
         if: github.event_name == 'workflow_dispatch' && inputs.run_performance_tests
         working-directory: backend
+        env:
+          RUN_LOAD_PROFILE: "1"
         run: go test ./internal/telegrambot -run '^(TestUpdateWorkerPoolLoadProfiles|TestTelegramAPILoadProfiles)$' -count=1 -v
 
       - name: Run race tests for critical backend packages
