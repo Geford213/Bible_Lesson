@@ -24,7 +24,7 @@ func (t *studentInteractionSQLTracer) TraceQueryStart(
 	_ *pgx.Conn,
 	data pgx.TraceQueryStartData,
 ) context.Context {
-	sql := strings.ToUpper(strings.TrimSpace(data.SQL))
+	sql := strings.Join(strings.Fields(strings.ToUpper(data.SQL)), " ")
 	// Count application statements only. The RLS adapter deliberately adds
 	// transaction boundaries and one transaction-local set_config statement;
 	// those are security plumbing, not additional business queries.
