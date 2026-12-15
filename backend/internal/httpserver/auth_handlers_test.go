@@ -363,11 +363,18 @@ func TestStaffLogoutRevokesSessionAndClearsCookies(t *testing.T) {
 		t.Fatalf("clear-cookie count = %d, want 2", len(cookies))
 	}
 	for _, cookie := range cookies {
-		if cookie.MaxAge != -1 || cookie.Value != "" || !cookie.Secure || cookie.Path != staffAuthCookiePath || cookie.SameSite != http.SameSiteStrictMode {
+		expectedPath := staffAuthCookiePath
+		if cookie.Name == staffCSRFCookieName {
+			expectedPath = staffCSRFCookiePath
+		}
+		if cookie.MaxAge != -1 || cookie.Value != "" || !cookie.Secure || cookie.Path != expectedPath || cookie.SameSite != http.SameSiteStrictMode {
 			t.Errorf("cookie not securely expired: %+v", cookie)
 		}
 		if cookie.Name == staffSessionCookieName && !cookie.HttpOnly {
 			t.Error("cleared session cookie did not retain HttpOnly")
+		}
+		if cookie.Name == staffCSRFCookieName && cookie.HttpOnly {
+			t.Error("cleared CSRF cookie must remain readable by the SPA")
 		}
 	}
 }
@@ -425,7 +432,11 @@ func TestStaffLogoutRetainsCookiesWhenRevocationFailsAndAllowsRetry(t *testing.T
 		t.Fatalf("successful retry emitted %d clearing cookies, want 2", len(cookies))
 	}
 	for _, cookie := range cookies {
-		if cookie.MaxAge != -1 || cookie.Value != "" || cookie.Path != staffAuthCookiePath ||
+		expectedPath := staffAuthCookiePath
+		if cookie.Name == staffCSRFCookieName {
+			expectedPath = staffCSRFCookiePath
+		}
+		if cookie.MaxAge != -1 || cookie.Value != "" || cookie.Path != expectedPath ||
 			cookie.SameSite != http.SameSiteStrictMode {
 			t.Errorf("cookie not correctly expired after confirmed revocation: %+v", cookie)
 		}
@@ -1993,8 +2004,12 @@ func TestSuccessfulStaffMFAResetsAccountLoginFailures(t *testing.T) {
 		t.Fatalf("MFA verification issued %d cookies, want session and CSRF cookies", len(cookies))
 	}
 	for _, cookie := range cookies {
-		if cookie.Path != staffAuthCookiePath || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
-			t.Errorf("MFA cookie has incorrect shared security attributes: %+v", cookie)
+		expectedPath := staffAuthCookiePath
+		if cookie.Name == staffCSRFCookieName {
+			expectedPath = staffCSRFCookiePath
+		}
+		if cookie.Path != expectedPath || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
+			t.Errorf("MFA cookie has incorrect security attributes: %+v", cookie)
 		}
 		switch cookie.Name {
 		case staffSessionCookieName:
