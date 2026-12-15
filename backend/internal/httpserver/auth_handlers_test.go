@@ -2436,7 +2436,6 @@ func TestStaffListCoursesAllowsAdministratorToSeeDrafts(t *testing.T) {
 	}
 }
 
-
 func TestStaffMeMigratesLegacyCSRFCookieToSPARootPath(t *testing.T) {
 	const csrfToken = "legacy-csrf-token-for-migration"
 	api := &fakeStaffAuthAPI{authIdentity: domain.StaffSessionIdentity{
