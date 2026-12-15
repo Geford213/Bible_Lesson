@@ -418,8 +418,9 @@ type Bot struct {
 	chapterPublisher ChapterPagePublisher
 	conversations    StudentConversationAPI
 	staffTelegram    StaffTelegramBotAPI
-	studentReferrals StudentReferralAssigner
-	webAppURL        string
+	studentReferrals   StudentReferralAssigner
+	webAppURL          string
+	messageRateLimiter *telegramMessageRateLimiter
 
 	updateWorkerCount   int
 	updateQueueCapacity int
@@ -479,6 +480,7 @@ func NewBotWithChapterPublisherAndConversationsAndStaffTelegramAndStudentReferra
 		api: api, students: students, catalog: catalog, learning: learning, logger: logger,
 		chapterPublisher: publisher, conversations: conversations, staffTelegram: staffTelegram,
 		studentReferrals:  studentReferrals,
+		messageRateLimiter: newTelegramMessageRateLimiter(),
 		updateWorkerCount: defaultUpdateWorkerCount, updateQueueCapacity: defaultUpdateQueueCapacity,
 		mainMessages: make(map[int64]int64), choiceEditing: make(map[answerStateKey]bool),
 		multiDrafts:      make(map[answerStateKey]map[int64]struct{}),
@@ -708,6 +710,11 @@ func (b *Bot) processUpdate(ctx context.Context, update Update) bool {
 	}
 	if message.Chat.ID != message.From.ID ||
 		(message.Chat.Type != "" && message.Chat.Type != "private") {
+		return true
+	}
+	if strings.TrimSpace(message.Text) != "" && !b.allowIncomingTextMessage(ctx, *message) {
+		// Rate-limited updates are intentionally acknowledged so Telegram does not
+		// redeliver the same spam message forever at an unchanged polling offset.
 		return true
 	}
 	if handled, ok := b.handleLinkedStaffUpdate(ctx, *message); !ok {
