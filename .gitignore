@@ -1,0 +1,40 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Go
+/backend/bin/
+/backend/coverage.out
+/backend/coverage.html
+
+# Node.js / Vite
+/web/node_modules/
+/web/dist/
+/web/.vite/
+/web/test-results/
+/web/playwright-report/
+
+# IDE and operating system
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local logs and temporary files
+*.log
+*.tmp
+
+# Local volumes and database backups
+/backups/
+*.dump
+*.backup
+*.sql.gz
+*.tar.gz
+
+# SQL exports must never be committed. Re-include only source SQL directories.
+*.sql
+!/backend/db/bootstrap/*.sql
+!/backend/db/migrations/*.sql
+!/backend/db/testdata/*.sql
+!/web/e2e/*.sql

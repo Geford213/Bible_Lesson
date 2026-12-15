@@ -1,0 +1,4 @@
+# Source is fetched from the exact upstream release tag/commit in Dockerfile.
+*
+!.dockerignore
+!Dockerfile

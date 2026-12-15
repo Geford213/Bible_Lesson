@@ -1,0 +1,388 @@
+name: Edge security configuration
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: "41 3 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: telegram-bot-edge-security-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  edge-security:
+    name: Validate edge limits and service exposure
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Guard frontend against unsafe DOM and Telegram auth APIs
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          root = Path("web/src")
+          sources = sorted(
+              path for path in root.rglob("*")
+              if path.is_file() and path.suffix in {".ts", ".tsx"}
+          )
+          if not sources:
+              raise SystemExit("No frontend TypeScript sources were found.")
+
+          forbidden = {
+              "unsafe HTML or script execution sink": re.compile(
+                  r"dangerouslySetInnerHTML|(?:\.|\b|\[\s*['\"])(?:innerHTML|outerHTML)(?:['\"]\s*\])?\s*=|"
+                  r"insertAdjacentHTML\s*\(|document\.write(?:ln)?\s*\(|"
+                  r"createContextualFragment\s*\(|\bsrcdoc\s*=|\beval\s*\(|"
+                  r"\bFunction\s*\("
+              ),
+              "unverified Telegram identity shortcut": re.compile(r"\binitDataUnsafe\b"),
+          }
+          failures = []
+          for path in sources:
+              for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                  for label, pattern in forbidden.items():
+                      if pattern.search(line):
+                          failures.append(f"{path}:{line_number}: {label}")
+
+          if failures:
+              raise SystemExit("\n".join(failures))
+          print(f"Checked {len(sources)} frontend source files: no forbidden DOM sinks or initDataUnsafe.")
+          PY
+
+      - name: Validate Compose network and host bindings
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          docker compose config --format json > /tmp/compose.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          config = json.loads(Path("/tmp/compose.json").read_text())
+          services = config["services"]
+          for name in ("postgres", "backend", "frontend"):
+              ports = services[name].get("ports", [])
+              assert ports, f"{name} must retain its localhost-only development binding"
+              for port in ports:
+                  assert port.get("host_ip") == "127.0.0.1", (
+                      f"{name} is published beyond localhost: {port!r}"
+                  )
+          assert not services["redis"].get("ports"), "Redis must not publish a host port"
+          networks = config["networks"]
+          app_network = next(value for key, value in networks.items() if key.endswith("app_net"))
+          subnet = app_network["ipam"]["config"][0]
+          assert subnet["subnet"] == "172.30.250.0/24"
+          assert subnet["gateway"] == "172.30.250.1"
+          frontend_env = services["frontend"]["environment"]
+          assert frontend_env["TRUSTED_UPSTREAM_PROXY_CIDR"] == "172.30.250.1/32"
+          backend_env = services["backend"]["environment"]
+          assert backend_env["TRUSTED_PROXY_CIDRS"] == "", (
+              "backend must ignore X-Real-IP unless an immediate frontend proxy host is explicitly configured"
+          )
+          service_networks = {
+              name: set(value.get("networks", {}))
+              for name, value in services.items()
+          }
+          frontend_network = next(name for name in networks if name.endswith("app_net"))
+          data_network = next(name for name in networks if name.endswith("data_net"))
+          assert networks[data_network].get("internal") is True
+          assert frontend_network in service_networks["frontend"]
+          assert data_network not in service_networks["frontend"]
+          assert data_network in service_networks["postgres"]
+          assert data_network in service_networks["redis"]
+          assert data_network in service_networks["backend"]
+          assert frontend_network in service_networks["backend"]
+          assert services["backend"]["read_only"] is True
+          assert "ALL" in services["backend"]["cap_drop"]
+          assert services["frontend"]["read_only"] is True
+          assert "ALL" in services["frontend"]["cap_drop"]
+          assert services["backend"].get("healthcheck")
+          assert services["frontend"].get("healthcheck")
+          assert services["frontend"]["depends_on"]["backend"]["condition"] == "service_healthy"
+          print("Compose service bindings, network isolation, hardening and healthchecks are valid.")
+          PY
+
+      - name: Build patched BuildKit image from pinned source
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          docker build --pull --file buildkit/Dockerfile \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --tag telegramm-bot/buildkit:0.35.1-hardened buildkit
+
+      - name: Set up Buildx with the locally rebuilt BuildKit image
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          docker buildx rm telegramm-bot-hardened >/dev/null 2>&1 || true
+          docker buildx create \
+            --name telegramm-bot-hardened \
+            --driver docker-container \
+            --driver-opt image=telegramm-bot/buildkit:0.35.1-hardened \
+            --use
+          docker buildx inspect --bootstrap telegramm-bot-hardened
+
+      - name: Build production PostgreSQL, migration, backend and frontend images
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: BUILD_VCS_REF="${GITHUB_SHA}" docker compose build --progress plain --pull postgres migrate backend frontend redis
+
+      - name: Export OCI images with BuildKit SBOM and provenance
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          VITE_API_BASE_URL: ""
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/supply-chain
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=mode=max \
+            --sbom=generator=docker/buildkit-syft-scanner:edge@sha256:1f40ced0bc28b064d72350d78afef113b8cfa196f6d2dd9ce206718f48658738 \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --output "type=oci,dest=/tmp/supply-chain/postgres.oci.tar" \
+            --file postgres/Dockerfile postgres
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=mode=max \
+            --sbom=generator=docker/buildkit-syft-scanner:edge@sha256:1f40ced0bc28b064d72350d78afef113b8cfa196f6d2dd9ce206718f48658738 \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --output "type=oci,dest=/tmp/supply-chain/migrate.oci.tar" \
+            --file migrate/Dockerfile migrate
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=mode=max \
+            --sbom=generator=docker/buildkit-syft-scanner:edge@sha256:1f40ced0bc28b064d72350d78afef113b8cfa196f6d2dd9ce206718f48658738 \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --output "type=oci,dest=/tmp/supply-chain/backend.oci.tar" \
+            --file backend/Dockerfile backend
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=mode=max \
+            --sbom=generator=docker/buildkit-syft-scanner:edge@sha256:1f40ced0bc28b064d72350d78afef113b8cfa196f6d2dd9ce206718f48658738 \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --build-arg VITE_API_BASE_URL="$VITE_API_BASE_URL" \
+            --output "type=oci,dest=/tmp/supply-chain/frontend.oci.tar" \
+            --file web/Dockerfile web
+          python3 scripts/ci/verify_oci_attestations.py \
+            /tmp/supply-chain/postgres.oci.tar \
+            /tmp/supply-chain/migrate.oci.tar \
+            /tmp/supply-chain/backend.oci.tar \
+            /tmp/supply-chain/frontend.oci.tar
+
+      - name: Install checksum-verified Trivy scanner
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz \
+            --output /tmp/trivy_0.76.2_Linux-64bit.tar.gz
+          echo 'bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  /tmp/trivy_0.76.2_Linux-64bit.tar.gz' | sha256sum --check
+          mkdir -p /tmp/trivy
+          tar -xzf /tmp/trivy_0.76.2_Linux-64bit.tar.gz -C /tmp/trivy trivy
+          sudo install -m 0755 /tmp/trivy/trivy /usr/local/bin/trivy
+          trivy --version
+
+      - name: Scan runtime images and export SPDX SBOMs
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/supply-chain/reports
+          docker pull docker/buildkit-syft-scanner:edge@sha256:1f40ced0bc28b064d72350d78afef113b8cfa196f6d2dd9ce206718f48658738
+
+          project_name=$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
+          backend_image=$(docker image inspect "${project_name}-backend" --format "{{.Id}}")
+          frontend_image=$(docker image inspect "${project_name}-frontend" --format "{{.Id}}")
+          postgres_image=$(docker image inspect "telegramm-bot/postgres-db:18.7-alpine-hardened" --format "{{.Id}}")
+          migrate_image=$(docker image inspect "telegramm-bot/migrate:4.20.1-hardened" --format "{{.Id}}")
+          buildkit_image=$(docker image inspect "telegramm-bot/buildkit:0.35.1-hardened" --format "{{.Id}}")
+          redis_image=$(docker image inspect "telegramm-bot/redis:8.12.0-alpine-hardened" --format "{{.Id}}")
+
+          scan_failed=0
+          scan_image() {
+            local name="$1"
+            local image="$2"
+            local image_failed=0
+
+            if ! trivy image --scanners vuln --format json --output "/tmp/supply-chain/reports/$name-vulnerabilities.json" --no-progress "$image"; then
+              echo "Trivy vulnerability scan failed for $name image."
+              image_failed=1
+            fi
+            if ! trivy image --format spdx-json --output "/tmp/supply-chain/reports/$name.spdx.json" --no-progress "$image"; then
+              echo "Trivy SBOM generation failed for $name image."
+              image_failed=1
+            fi
+            if [ -s "/tmp/supply-chain/reports/$name-vulnerabilities.json" ]; then
+              if ! python3 scripts/ci/check_trivy_report.py "/tmp/supply-chain/reports/$name-vulnerabilities.json"; then
+                image_failed=1
+              fi
+            else
+              echo "Missing vulnerability report for $name image."
+              image_failed=1
+            fi
+            if [ "$image_failed" -ne 0 ]; then
+              scan_failed=1
+            fi
+          }
+
+          scan_image postgres "$postgres_image"
+          scan_image migrate "$migrate_image"
+          scan_image buildkit "$buildkit_image"
+          scan_image backend "$backend_image"
+          scan_image frontend "$frontend_image"
+          scan_image redis "$redis_image"
+          scan_image sbom-scanner "docker/buildkit-syft-scanner:edge@sha256:1f40ced0bc28b064d72350d78afef113b8cfa196f6d2dd9ce206718f48658738"
+
+          if [ "$scan_failed" -ne 0 ]; then
+            echo "One or more image scans failed or contained fixable HIGH/CRITICAL vulnerabilities."
+            exit 1
+          fi
+
+      - name: Upload OCI images, SBOMs, provenance and vulnerability reports
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stage-3-supply-chain-${{ github.run_id }}
+          path: /tmp/supply-chain/reports/
+          if-no-files-found: warn
+          retention-days: 3
+
+      - name: Verify SQL dumps are ignored while migration SQL remains trackable
+        run: |
+          git check-ignore --no-index -q postgres-security-backup.sql
+          if git check-ignore --no-index -q backend/db/migrations/000001_security-test.up.sql; then
+            echo "Migration SQL must not be ignored."
+            exit 1
+          fi
+
+      - name: Validate Nginx template and API rate-limit directives
+        run: |
+          docker run --rm \
+            --add-host backend:127.0.0.1 \
+            -e TRUSTED_UPSTREAM_PROXY_CIDR=172.30.250.1/32 \
+            -e NGINX_ENVSUBST_FILTER='^TRUSTED_UPSTREAM_PROXY_CIDR$' \
+            -v "$GITHUB_WORKSPACE/web/nginx.conf:/etc/nginx/templates/default.conf.template:ro" \
+            --entrypoint /bin/sh nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae -ec 'rm -f /etc/nginx/conf.d/default.conf; exec /docker-entrypoint.sh nginx -t'
+          grep -Fq 'limit_req zone=api_per_ip burst=40 nodelay;' web/nginx.conf
+          grep -Fq 'limit_conn api_connections_per_ip 50;' web/nginx.conf
+          grep -Fq 'limit_req_zone $binary_remote_addr zone=health_per_ip:10m rate=1r/s;' web/nginx.conf
+          grep -Fq 'limit_req zone=health_per_ip burst=3 nodelay;' web/nginx.conf
+          grep -Fq 'limit_conn api_connections_per_ip 5;' web/nginx.conf
+          grep -Fq 'img-src '"'"'self'"'"' data: blob:; font-src '"'"'self'"'"' data:; connect-src '"'"'self'"'"' wss://$host:*;' web/nginx.conf
+          grep -Fq "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org" web/nginx.conf
+          grep -Fq 'Strict-Transport-Security "max-age=31536000" always;' web/nginx.conf
+          grep -Fq 'set_real_ip_from ${TRUSTED_UPSTREAM_PROXY_CIDR};' web/nginx.conf
+          test "$(grep -Fc 'proxy_set_header X-Real-IP $remote_addr;' web/nginx.conf)" -eq 2
+          if grep -Eq 'proxy_set_header X-Real-IP[[:space:]]+\$http_x_real_ip' web/nginx.conf; then
+            echo "Internal Nginx must overwrite, not forward, the caller-supplied X-Real-IP header."
+            exit 1
+          fi
+          grep -Fq 'geo $realip_remote_addr $trusted_upstream_proxy {' web/nginx.conf
+          grep -Fq 'map "$trusted_upstream_proxy:$http_x_forwarded_proto" $trusted_forwarded_proto {' web/nginx.conf
+          grep -Fq '"~*^1:https$" https;' web/nginx.conf
+          grep -Fq '"~*^1:http$" http;' web/nginx.conf
+          test "$(grep -Fc 'proxy_set_header X-Forwarded-Proto $trusted_forwarded_proto;' web/nginx.conf)" -eq 2
+          if grep -Fq 'proxy_set_header X-Forwarded-Proto $scheme;' web/nginx.conf; then
+            echo "Internal Nginx must not replace the public scheme with its own HTTP scheme."
+            exit 1
+          fi
+          if grep -Fq '\${TRUSTED_UPSTREAM_PROXY_CIDR}' web/nginx.conf; then echo 'Unexpanded escaped proxy variable found'; exit 1; fi
+
+      - name: Smoke-test browser security headers on the SPA entry point
+        run: |
+          set -euo pipefail
+          docker rm -f nginx-security-smoke nginx-security-backend >/dev/null 2>&1 || true
+          docker network rm nginx-security-smoke >/dev/null 2>&1 || true
+          docker network create nginx-security-smoke
+          mkdir -p /tmp/nginx-security-backend
+          cat > /tmp/nginx-security-backend/default.conf <<'NGINX'
+          server {
+              listen 8080;
+              default_type text/plain;
+              location / {
+                  return 200 "$http_x_real_ip";
+              }
+          }
+          NGINX
+          docker run -d --name nginx-security-backend \
+            --network nginx-security-smoke --network-alias backend \
+            -v /tmp/nginx-security-backend/default.conf:/etc/nginx/conf.d/default.conf:ro \
+            nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+          docker run -d --name nginx-security-smoke \
+            --network nginx-security-smoke \
+            -p 127.0.0.1:18080:8080 \
+            -e TRUSTED_UPSTREAM_PROXY_CIDR=192.0.2.10/32 \
+            -e NGINX_ENVSUBST_FILTER='^TRUSTED_UPSTREAM_PROXY_CIDR$' \
+            -v "$GITHUB_WORKSPACE/web/nginx.conf:/etc/nginx/templates/default.conf.template:ro" \
+            -v "$GITHUB_WORKSPACE/web/index.html:/usr/share/nginx/html/index.html:ro" \
+            -v "$GITHUB_WORKSPACE/web/miniapp.html:/usr/share/nginx/html/miniapp.html:ro" \
+            --entrypoint /bin/sh nginx:1.31.10-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae -ec 'rm -f /etc/nginx/conf.d/default.conf; exec /docker-entrypoint.sh nginx -g "daemon off;"'
+          trap 'docker rm -f nginx-security-smoke nginx-security-backend >/dev/null 2>&1 || true; docker network rm nginx-security-smoke >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl -fsSI http://127.0.0.1:18080/ > /tmp/web-entry-headers; then
+              break
+            fi
+            sleep 1
+          done
+          test -s /tmp/web-entry-headers
+          observed_real_ip="$(curl -fsS -H 'X-Real-IP: 198.51.100.77' -H 'X-Forwarded-For: 203.0.113.88' http://127.0.0.1:18080/api/ip-echo)"
+          if [ -z "$observed_real_ip" ] || [ "$observed_real_ip" = "198.51.100.77" ] || [ "$observed_real_ip" = "203.0.113.88" ]; then
+            echo "Frontend Nginx did not overwrite caller-supplied forwarding headers: $observed_real_ip"
+            exit 1
+          fi
+          grep -Fqi "content-security-policy: default-src 'self';" /tmp/web-entry-headers
+          grep -Fqi "img-src 'self' data: blob:;" /tmp/web-entry-headers
+          grep -Fqi "connect-src 'self' wss://127.0.0.1:*;" /tmp/web-entry-headers
+          grep -Fqi "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org" /tmp/web-entry-headers
+          grep -Fqi 'strict-transport-security: max-age=31536000' /tmp/web-entry-headers
+          grep -Fqi 'x-content-type-options: nosniff' /tmp/web-entry-headers
+          grep -Fqi 'referrer-policy: no-referrer' /tmp/web-entry-headers
+          grep -Fqi 'permissions-policy: camera=(), microphone=(), geolocation=()' /tmp/web-entry-headers
+          if grep -Fqi 'x-frame-options:' /tmp/web-entry-headers; then
+            echo "Static HTML must use Telegram-compatible CSP frame-ancestors, not X-Frame-Options."
+            exit 1
+          fi
+          curl -fsSI http://127.0.0.1:18080/miniapp.html > /tmp/miniapp-headers
+          grep -Fqi 'cache-control: no-store' /tmp/miniapp-headers
+          grep -Fqi "content-security-policy: default-src 'self';" /tmp/miniapp-headers
+          grep -Fqi "img-src 'self' data: blob:;" /tmp/miniapp-headers
+          grep -Fqi "connect-src 'self' wss://127.0.0.1:*;" /tmp/miniapp-headers
+          grep -Fqi "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org" /tmp/miniapp-headers
+          if grep -Fqi 'x-frame-options:' /tmp/miniapp-headers; then
+            echo "Mini App HTML must remain embeddable by Telegram via CSP frame-ancestors."
+            exit 1
+          fi
+          for _ in $(seq 1 6); do
+            curl -sS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:18080/health/ready >> /tmp/health-statuses
+          done
+          if ! grep -qx '429' /tmp/health-statuses; then
+            echo "Readiness endpoint did not enforce its per-IP rate limit:"
+            cat /tmp/health-statuses
+            exit 1
+          fi
+
+      - name: Validate the unprivileged read-only frontend image
+        run: |
+          docker run --rm \
+            --add-host backend:127.0.0.1 \
+            --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+            --tmpfs /etc/nginx/conf.d:rw,noexec,nosuid,nodev,size=16m,uid=101,gid=101,mode=755 \
+            -e TRUSTED_UPSTREAM_PROXY_CIDR=172.30.250.1/32 \
+            -e NGINX_ENVSUBST_FILTER="^TRUSTED_UPSTREAM_PROXY_CIDR$" \
+            -v "$GITHUB_WORKSPACE/web/nginx.conf:/etc/nginx/templates/default.conf.template:ro" \
+            ghcr.io/nginx/nginx-unprivileged:1.31.10-alpine3.24@sha256:86628f2c9eaa5e84e3b98d25e26563c4a4f9b0ead9cf5656da4731d86e0621de nginx -t

@@ -1,0 +1,143 @@
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: e2e_admin
+      POSTGRES_PASSWORD: e2e_postgres_root_password
+      POSTGRES_DB: miniapp_e2e
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./seed.sql:/fixtures/seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      - e2e
+
+  redis:
+    image: redis:8.12.0-alpine
+    environment:
+      REDIS_PASSWORD: e2e_redis_password
+    command:
+      - sh
+      - -ec
+      - exec redis-server --save "" --appendonly no --requirepass "$$REDIS_PASSWORD"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q PONG"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      - e2e
+
+  db-bootstrap:
+    image: postgres:18.7-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: e2e_admin
+      POSTGRES_PASSWORD: e2e_postgres_root_password
+      POSTGRES_DB: miniapp_e2e
+      RUNTIME_PASSWORD: e2e_runtime_password
+      MIGRATIONS_PASSWORD: e2e_migrator_password
+    volumes:
+      - ../../backend/db/bootstrap:/bootstrap:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        PGPASSWORD="$${POSTGRES_PASSWORD}" psql --no-psqlrc --host=postgres \
+          --username="$${POSTGRES_USER}" --dbname="$${POSTGRES_DB}" \
+          --set=runtime_password="$${RUNTIME_PASSWORD}" \
+          --set=migrations_password="$${MIGRATIONS_PASSWORD}" \
+          --file=/bootstrap/001_roles.sql
+    networks:
+      - e2e
+
+  migrate:
+    build:
+      context: ../../migrate
+      dockerfile: Dockerfile
+    depends_on:
+      db-bootstrap:
+        condition: service_completed_successfully
+    volumes:
+      - ../../backend/db/migrations:/migrations:ro
+    command:
+      - -path=/migrations
+      - -database=postgres://bible_migrator:e2e_migrator_password@postgres:5432/miniapp_e2e?sslmode=disable
+      - up
+    networks:
+      - e2e
+
+  backend:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+      args:
+        VCS_REF: playwright-e2e
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: test
+      E2E_DISABLE_TELEGRAM_BOT: "true"
+      HTTP_ADDR: ":8080"
+      DATABASE_HOST: postgres
+      DATABASE_PORT: "5432"
+      DATABASE_NAME: miniapp_e2e
+      DATABASE_USER: bible_runtime
+      DATABASE_PASSWORD: e2e_runtime_password
+      DATABASE_SSLMODE: disable
+      DATABASE_MAX_CONNS: "4"
+      DATABASE_MIN_CONNS: "1"
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: e2e_redis_password
+      REDIS_DB: "1"
+      TELEGRAM_BOT_TOKEN: 123456789:PLAYWRIGHT_E2E_ONLY_TOKEN
+      STAFF_MFA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      BOOTSTRAP_ADMIN_EMAIL: e2e-admin@example.invalid
+      BOOTSTRAP_ADMIN_PASSWORD: playwright-e2e-only-admin-password
+    ports:
+      - "127.0.0.1:18080:8080"
+    healthcheck:
+      test: ["CMD", "/api", "healthcheck"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    networks:
+      - e2e
+
+  go-tests:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+      target: build
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      TEST_REDIS_ADDR: redis:6379
+      TEST_REDIS_PASSWORD: e2e_redis_password
+    command:
+      - go
+      - test
+      - ./internal/httpserver
+      - -run
+      - MiniApp
+      - -count=1
+      - -v
+    networks:
+      - e2e
+
+networks:
+  e2e:
+    internal: true
+
+volumes:
+  postgres-data:

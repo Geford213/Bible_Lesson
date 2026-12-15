@@ -1,0 +1,4 @@
+# No repository files are required; the Dockerfile fetches a SHA-pinned source revision.
+*
+!.dockerignore
+!Dockerfile

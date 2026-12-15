@@ -1,0 +1,23 @@
+.git
+.env
+.env.*
+coverage.out
+coverage.html
+bin
+
+# Do not send credentials, TLS material or local backups to the image builder.
+.npmrc
+.netrc
+.dockerconfigjson
+docker-config.json
+secrets/
+backups/
+*.pem
+*.key
+*.p12
+*.pfx
+*.kubeconfig
+*.dump
+*.backup
+*.sql.gz
+postgres-security-backup.sql

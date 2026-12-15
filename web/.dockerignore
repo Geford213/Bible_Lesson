@@ -1,0 +1,25 @@
+.git
+.env
+.env.*
+node_modules
+dist
+.vite
+
+# Do not send credentials, TLS material or local build/package caches to the image builder.
+.npmrc
+.netrc
+.dockerconfigjson
+docker-config.json
+secrets/
+backups/
+*.pem
+*.key
+*.p12
+*.pfx
+*.kubeconfig
+*.dump
+*.backup
+*.sql.gz
+*.log
+*.tgz
+coverage/

@@ -1,0 +1,242 @@
+services:
+  postgres:
+    image: telegramm-bot/postgres-db:18.7-alpine-hardened
+    build:
+      context: ./postgres
+      dockerfile: Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-bible_platform}"
+      POSTGRES_USER: "${POSTGRES_USER:-bible_app}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Укажите POSTGRES_PASSWORD в .env}"
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    networks:
+      - data_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  db-roles:
+    image: telegramm-bot/postgres-db:18.7-alpine-hardened
+    restart: "no"
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-bible_platform}"
+      POSTGRES_USER: "${POSTGRES_USER:-bible_app}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Укажите POSTGRES_PASSWORD в .env}"
+      DATABASE_PASSWORD: "${DATABASE_PASSWORD:?Укажите DATABASE_PASSWORD в .env}"
+      MIGRATIONS_PASSWORD: "${MIGRATIONS_PASSWORD:?Укажите MIGRATIONS_PASSWORD в .env}"
+    user: postgres
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    volumes:
+      - ./backend/db/bootstrap:/bootstrap:ro
+    networks:
+      - data_net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        echo "Provisioning PostgreSQL roles and application object ownership..."
+        PGPASSWORD="$${POSTGRES_PASSWORD}" psql --no-psqlrc \
+          --host=postgres --port=5432 \
+          --username="$${POSTGRES_USER}" --dbname="$${POSTGRES_DB}" \
+          --set=bootstrap_user="$${POSTGRES_USER}" \
+          --set=runtime_password="$${DATABASE_PASSWORD}" \
+          --set=migrations_password="$${MIGRATIONS_PASSWORD}" \
+          --file=/bootstrap/001_roles.sql
+        echo "PostgreSQL role and ownership provisioning completed successfully."
+
+  redis:
+    image: telegramm-bot/redis:8.12.0-alpine-hardened
+    build:
+      context: ./redis
+      dockerfile: Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Укажите REDIS_PASSWORD в .env}"
+    command:
+      - sh
+      - -ec
+      - |
+        exec redis-server --appendonly yes --appendfsync everysec --requirepass "$${REDIS_PASSWORD}" --maxmemory 256mb --maxmemory-policy noeviction
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    volumes:
+      - redis_data:/data
+    networks:
+      - data_net
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 45s
+    environment:
+      HTTP_ADDR: ":8080"
+      TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-}"
+      HTTP_READ_TIMEOUT: "${HTTP_READ_TIMEOUT:-15s}"
+      HTTP_READ_HEADER_TIMEOUT: "${HTTP_READ_HEADER_TIMEOUT:-5s}"
+      HTTP_WRITE_TIMEOUT: "${HTTP_WRITE_TIMEOUT:-15s}"
+      HTTP_IDLE_TIMEOUT: "${HTTP_IDLE_TIMEOUT:-60s}"
+      DATABASE_HOST: postgres
+      DATABASE_PORT: "5432"
+      DATABASE_NAME: "${POSTGRES_DB:-bible_platform}"
+      DATABASE_USER: "${DATABASE_USER:-bible_runtime}"
+      DATABASE_PASSWORD: "${DATABASE_PASSWORD:?Укажите DATABASE_PASSWORD в .env}"
+      DATABASE_SSLMODE: "${DATABASE_SSLMODE:-disable}"
+      DATABASE_CONNECT_TIMEOUT: "${DATABASE_CONNECT_TIMEOUT:-5s}"
+      DATABASE_MAX_CONNS: "${DATABASE_MAX_CONNS:-10}"
+      DATABASE_MIN_CONNS: "${DATABASE_MIN_CONNS:-1}"
+      TELEGRAM_UPDATE_WORKERS: "${TELEGRAM_UPDATE_WORKERS:-}"
+      TELEGRAM_UPDATE_QUEUE_CAPACITY: "${TELEGRAM_UPDATE_QUEUE_CAPACITY:-16}"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_WEBAPP_URL: "${TELEGRAM_WEBAPP_URL:-}"
+      CURATOR_REMINDER_FIRST_AFTER: "${CURATOR_REMINDER_FIRST_AFTER:-4h}"
+      CURATOR_REMINDER_SECOND_AFTER: "${CURATOR_REMINDER_SECOND_AFTER:-24h}"
+      CURATOR_ESCALATION_AFTER: "${CURATOR_ESCALATION_AFTER:-48h}"
+      STAFF_PANEL_URL: "${STAFF_PANEL_URL:-}"
+      TELEGRAPH_ACCESS_TOKEN: "${TELEGRAPH_ACCESS_TOKEN:-}"
+      REDIS_ADDR: "redis:6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Укажите REDIS_PASSWORD в .env}"
+      REDIS_DB: "${REDIS_DB:-0}"
+      STAFF_MFA_ENCRYPTION_KEY: "${STAFF_MFA_ENCRYPTION_KEY:?Укажите STAFF_MFA_ENCRYPTION_KEY в .env}"
+      BOOTSTRAP_ADMIN_EMAIL: "${BOOTSTRAP_ADMIN_EMAIL:-admin@localhost.test}"
+      BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:-}"
+      BOOTSTRAP_ADMIN_PASSWORD_OUTPUT_FILE: /run/bootstrap-admin/initial-password
+    volumes:
+      - bootstrap_admin_secret:/run/bootstrap-admin
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
+    networks:
+      - app_net
+      - data_net
+    healthcheck:
+      test: ["CMD", "/api", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-roles:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: "${VITE_API_BASE_URL:-}"
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    restart: unless-stopped
+    init: true
+    user: "101:101"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+      - /run:size=16m,noexec,nosuid,nodev,uid=101,gid=101,mode=755
+      - /etc/nginx/conf.d:size=16m,noexec,nosuid,nodev,uid=101,gid=101,mode=755
+    environment:
+      TRUSTED_UPSTREAM_PROXY_CIDR: "${TRUSTED_UPSTREAM_PROXY_CIDR:-172.30.250.1/32}"
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8081}:8080"
+    networks:
+      - app_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  migrate:
+    image: telegramm-bot/migrate:4.20.1-hardened
+    build:
+      context: ./migrate
+      dockerfile: Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    profiles: ["tools"]
+    restart: "no"
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./backend/db/migrations:/migrations:ro
+    networks:
+      - data_net
+    depends_on:
+      db-roles:
+        condition: service_completed_successfully
+    command:
+      - "-path=/migrations"
+      - "-database=${MIGRATIONS_DATABASE_URL:-postgres://bible_migrator:${MIGRATIONS_PASSWORD:?Укажите MIGRATIONS_PASSWORD в .env}@postgres:5432/${POSTGRES_DB:-bible_platform}?sslmode=disable}"
+      - "up"
+
+volumes:
+  postgres_data:
+  redis_data:
+  # Restricted persistent storage for the generated initial admin password.
+  bootstrap_admin_secret:
+
+networks:
+  # Edge proxy reaches frontend/backend only; data services are isolated.
+  app_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: "${DOCKER_APP_SUBNET:-172.30.250.0/24}"
+          gateway: "${DOCKER_APP_GATEWAY:-172.30.250.1}"
+  # PostgreSQL/Redis are not reachable from the frontend network.
+  data_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: "${DOCKER_DATA_SUBNET:-172.30.251.0/24}"
+          gateway: "${DOCKER_DATA_GATEWAY:-172.30.251.1}"

@@ -1,0 +1,36 @@
+name: P0.1 authorization regressions
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-bot-authorization-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  backend-authorization:
+    name: Focused staff and Mini App authorization matrix
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Run focused authorization route-matrix regressions
+        working-directory: backend
+        run: >-
+          go test ./internal/httpserver
+          -run '^(TestAllProtectedStaffRoutesRequireMFAAuthenticatedSession|TestAllProtectedStaffMutationRoutesRequireCSRF|TestCuratorCannotInvokeAnyAdministrativeMutationRoute|TestUnrecognizedStaffRoleCannotEnterRoleProtectedAPIAreas|TestAllMiniAppStudentDataRoutesRequireExchangedSession|TestMiniAppRejectsCallerSuppliedStudentAndConversationIDs|TestUnsupportedStaffRolesAreDeniedForEveryRoleProtectedStaffRoute|TestAdministratorIsDeniedFromCuratorOnlyStaffRoutes)$'
+          -count=1 -v

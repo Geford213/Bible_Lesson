@@ -1,0 +1,4 @@
+# All inputs are fetched from exact upstream release tags/commits in Dockerfile.
+*
+!.dockerignore
+!Dockerfile

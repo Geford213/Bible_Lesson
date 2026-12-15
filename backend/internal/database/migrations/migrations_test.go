@@ -1,0 +1,140 @@
+package migrations
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestMigrationsHaveMatchingDirections(t *testing.T) {
+	directory := filepath.Join("..", "..", "..", "db", "migrations")
+	upFiles, err := filepath.Glob(filepath.Join(directory, "*.up.sql"))
+	if err != nil {
+		t.Fatalf("найти up-миграции: %v", err)
+	}
+	if len(upFiles) == 0 {
+		t.Fatal("не найдено ни одной up-миграции")
+	}
+
+	for _, upPath := range upFiles {
+		base := strings.TrimSuffix(upPath, ".up.sql")
+		downPath := base + ".down.sql"
+		if info, err := os.Stat(downPath); err != nil || info.IsDir() {
+			t.Errorf("для %s отсутствует down-миграция %s", filepath.Base(upPath), filepath.Base(downPath))
+		}
+		content, err := os.ReadFile(upPath)
+		if err != nil {
+			t.Fatalf("прочитать %s: %v", upPath, err)
+		}
+		required := []string{}
+		switch {
+		case strings.HasPrefix(filepath.Base(upPath), "000001_"):
+			required = []string{
+				"CREATE TABLE students",
+				"CREATE TABLE lesson_versions",
+				"CREATE TABLE lesson_questions",
+				"CREATE TABLE lesson_enrollments",
+				"CREATE TABLE student_answers",
+				"CREATE TABLE answer_attempts",
+				"CREATE TABLE conversations",
+				"CREATE TABLE ai_operations",
+				"CREATE TABLE audit_events",
+				"FOREIGN KEY",
+				"UNIQUE",
+			}
+		case strings.HasPrefix(filepath.Base(upPath), "000002_"):
+			required = []string{
+				"ALTER TABLE answer_attempts",
+				"evaluation_result",
+				"uncertain",
+			}
+		case strings.HasPrefix(filepath.Base(upPath), "000014_"):
+			required = []string{
+				"RENAME COLUMN code TO legacy_code",
+				"ALTER COLUMN legacy_code DROP NOT NULL",
+				"ADD COLUMN code TEXT",
+				"UPDATE staff_referral_codes",
+				"staff_referral_codes_short_code_key",
+				"^c_[1-9][0-9]*$",
+			}
+		case strings.HasPrefix(filepath.Base(upPath), "000013_"):
+			required = []string{
+				"CREATE TABLE staff_referral_codes",
+				"REFERENCES staff_accounts(id)",
+				"code TEXT NOT NULL UNIQUE",
+				"created_at TIMESTAMPTZ NOT NULL DEFAULT now()",
+				"CHECK (code ~ '^c_[A-Za-z0-9_-]{43}$')",
+			}
+		case strings.HasPrefix(filepath.Base(upPath), "000022_"):
+			required = []string{
+				"DROP CONSTRAINT staff_referral_codes_code_format_check",
+				"left(code, 64)",
+				"^c_[0-9a-f]{62}$",
+			}
+			downPath := filepath.Join(directory, "000022_telegram_start_parameter_length.down.sql")
+			downContent, readErr := os.ReadFile(downPath)
+			if readErr != nil {
+				t.Fatalf("прочитать необратимую down-миграцию: %v", readErr)
+			}
+			if !strings.Contains(string(downContent), "intentionally irreversible") ||
+				!strings.Contains(string(downContent), "RAISE EXCEPTION") {
+				t.Errorf("000022 down-миграция должна запрещать возврат к неработающей длине deep link")
+			}
+		case strings.HasPrefix(filepath.Base(upPath), "000021_"):
+			required = []string{
+				"DROP CONSTRAINT staff_referral_codes_code_format_check",
+				"gen_random_uuid()",
+				"^c_[0-9a-f]{64}$",
+			}
+			downPath := filepath.Join(directory, "000021_secure_staff_referral_codes.down.sql")
+			downContent, readErr := os.ReadFile(downPath)
+			if readErr != nil {
+				t.Fatalf("прочитать необратимую down-миграцию: %v", readErr)
+			}
+			if !strings.Contains(string(downContent), "intentionally irreversible") ||
+				!strings.Contains(string(downContent), "RAISE EXCEPTION") {
+				t.Errorf("000021 down-миграция должна запрещать возврат к предсказуемым кодам")
+			}
+		case strings.HasPrefix(filepath.Base(upPath), "000016_"):
+			required = []string{
+				"ADD COLUMN staff_label TEXT",
+				"students_staff_label_length_chk",
+				"length(btrim(staff_label)) BETWEEN 1 AND 120",
+			}
+		case strings.HasPrefix(filepath.Base(upPath), "000012_"):
+			required = []string{
+				"CREATE TABLE course_enrollments",
+				"CREATE TABLE course_enrollment_lessons",
+				"CREATE TABLE answer_attempt_reviews",
+				"course_enrollments_one_active_uq",
+				"status IN ('awaiting_curator', 'in_progress', 'paused')",
+				"superseded",
+				"prevent_course_enrollment_mode_change",
+				"validate_course_lesson_enrollment",
+				"student_curator_assignments",
+				"lesson_enrollments",
+				"count(DISTINCT le.lesson_id)",
+				"all_lessons_completed THEN 'completed'",
+				"safe_legacy_students AS",
+				"HAVING count(DISTINCT le.mode) > 1",
+				"HAVING count(*) > 1",
+			}
+		}
+		for _, item := range required {
+			if !strings.Contains(string(content), item) {
+				t.Errorf("%s не содержит обязательный элемент %q", filepath.Base(upPath), item)
+			}
+		}
+		if strings.HasPrefix(filepath.Base(upPath), "000012_") {
+			snapshotAt := strings.Index(string(content), "INSERT INTO course_enrollment_lessons")
+			linkAt := strings.Index(string(content), "UPDATE lesson_enrollments le")
+			triggerAt := strings.Index(string(content), "CREATE TRIGGER lesson_enrollments_course_consistency_trg")
+			if snapshotAt < 0 || linkAt < 0 || triggerAt < 0 ||
+				snapshotAt > linkAt || linkAt > triggerAt {
+				t.Errorf("%s должен сначала создать снимок курса, затем привязать старые уроки и только потом включить триггер целостности",
+					filepath.Base(upPath))
+			}
+		}
+	}
+}

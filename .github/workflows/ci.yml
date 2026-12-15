@@ -1,0 +1,426 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "stage-2/**"
+      - "stage-3/**"
+      - "stage-4.1/**"
+      - "stage-4.2/**"
+      - "stage-4.3/**"
+      - "feature/**"
+  pull_request:
+    branches:
+      - main
+      - "stage-3/**"
+      - "stage-4.1/**"
+      - "stage-4.3/**"
+  workflow_dispatch:
+  schedule:
+    - cron: "19 3 * * 0"
+
+concurrency:
+  group: telegram-bot-ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Go tests and PostgreSQL migration
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 90
+    services:
+      redis:
+        image: redis:8.12.0-alpine@sha256:ff55e25203f915f2fe9cc1428e6da969fec257dd6e6feb71a34fd0cf3a86b289
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      CI_POSTGRES_IMAGE: telegramm-bot/postgres-db:18.7-alpine-hardened
+      CI_MIGRATE_IMAGE: telegramm-bot/migrate:4.20.1-hardened
+      TEST_DATABASE_URL: postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
+      MIGRATIONS_DATABASE_URL: postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
+      RUNTIME_DATABASE_URL: postgres://bible_runtime:ci-runtime-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
+      UPGRADE_DATABASE_URL: postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_upgrade_test?sslmode=disable
+      TEST_REDIS_ADDR: 127.0.0.1:6379
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check immutable supply-chain references
+        run: python3 scripts/ci/check_supply_chain_pins.py
+
+      - name: Build and start hardened PostgreSQL test service
+        run: |
+          set -euo pipefail
+          docker rm -f ci-postgres >/dev/null 2>&1 || true
+          docker build --pull --file postgres/Dockerfile \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --tag "$CI_POSTGRES_IMAGE" postgres
+          docker run --detach --name ci-postgres --network host \
+            --env POSTGRES_DB=bible_platform_test \
+            --env POSTGRES_USER=bible_app \
+            --env POSTGRES_PASSWORD=ci-only-password \
+            "$CI_POSTGRES_IMAGE"
+          ready=false
+          for _ in $(seq 1 60); do
+            if docker exec ci-postgres pg_isready -U bible_app -d bible_platform_test; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+
+      - name: Build hardened migration CLI image
+        run: |
+          set -euo pipefail
+          docker build --pull --file migrate/Dockerfile \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --tag "$CI_MIGRATE_IMAGE" migrate
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Check Go module metadata
+        working-directory: backend
+        run: go mod tidy -diff
+
+      - name: Guard pgx against known vulnerable versions
+        working-directory: backend
+        run: |
+          version="$(go list -m -f '{{.Version}}' github.com/jackc/pgx/v5)"
+          python3 - "$version" <<'PY'
+          import re
+          import sys
+
+          match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", sys.argv[1])
+          if not match or tuple(map(int, match.groups())) < (5, 12, 0):
+              raise SystemExit(f"pgx {sys.argv[1]} is below the security fix v5.12.0")
+          print(f"pgx {sys.argv[1]} includes the v5.12.0 security fixes.")
+          PY
+
+      - name: Prepare an existing SERIAL sequence for role-bootstrap regression
+        run: |
+          docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
+              -c "CREATE TABLE public.bootstrap_sequence_fixture (id BIGSERIAL PRIMARY KEY)"
+
+      - name: Create a legacy schema and migration ledger as the bootstrap role
+        run: |
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
+            "$CI_MIGRATE_IMAGE" \
+            -path=/migrations \
+            -database "$TEST_DATABASE_URL" \
+            goto 11
+
+      - name: Provision PostgreSQL least-privilege roles
+        run: |
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/bootstrap:/bootstrap:ro" \
+            -e PGPASSWORD=ci-only-password \
+            "$CI_POSTGRES_IMAGE" \
+            psql --host=127.0.0.1 --username=bible_app --dbname=bible_platform_test \
+              --set=bootstrap_user=bible_app \
+              --set=runtime_password=ci-runtime-password \
+              --set=migrations_password=ci-migrations-password \
+              --file=/bootstrap/001_roles.sql
+
+      - name: Simulate a legacy table owned by the previous runtime role
+        run: |
+          docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
+              -c "GRANT CREATE ON SCHEMA public TO bible_runtime" \
+              -c "ALTER TABLE public.conversation_messages OWNER TO bible_runtime" \
+              -c "REVOKE CREATE ON SCHEMA public FROM bible_runtime"
+
+      - name: Reconcile all legacy object owners regardless of their previous role
+        run: |
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/bootstrap:/bootstrap:ro" \
+            -e PGPASSWORD=ci-only-password \
+            "$CI_POSTGRES_IMAGE" \
+            psql --host=127.0.0.1 --username=bible_app --dbname=bible_platform_test \
+              --set=bootstrap_user=bible_app \
+              --set=runtime_password=ci-runtime-password \
+              --set=migrations_password=ci-migrations-password \
+              --file=/bootstrap/001_roles.sql
+
+      - name: Verify owned SERIAL sequence follows its table owner
+        run: |
+          set -euo pipefail
+          owners="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT pg_get_userbyid(t.relowner) || '|' || pg_get_userbyid(s.relowner) || '|' || pg_get_userbyid(m.relowner) || '|' || pg_get_userbyid(c.relowner)
+             FROM pg_class t
+             JOIN pg_class s ON s.oid = pg_get_serial_sequence('public.bootstrap_sequence_fixture', 'id')::regclass
+             JOIN pg_class m ON m.oid = 'public.schema_migrations'::regclass
+             JOIN pg_class c ON c.oid = 'public.conversation_messages'::regclass
+             WHERE t.oid = 'public.bootstrap_sequence_fixture'::regclass")"
+          test "$owners" = "bible_migrator|bible_migrator|bible_migrator|bible_migrator"
+
+      - name: Apply SQL migrations using the dedicated migration role
+        run: >-
+          docker run --rm --network host --user 65532:65532
+          -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro"
+          "$CI_MIGRATE_IMAGE"
+          -path=/migrations
+          -database "$MIGRATIONS_DATABASE_URL"
+          up
+
+      - name: Verify PostgreSQL backup archive and isolated restore
+        run: |
+          set -euo pipefail
+          archive="$(mktemp)"
+          trap 'rm -f "$archive"' EXIT
+
+          docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
+            -c "SET ROLE bible_migrator" \
+            -c "CREATE TABLE public.backup_restore_probe (id bigint PRIMARY KEY, marker text NOT NULL)" \
+            -c "INSERT INTO public.backup_restore_probe VALUES (1, 'data-survives-restore')"
+
+          docker run --rm --network host \
+            -e TEST_DATABASE_URL="$TEST_DATABASE_URL" \
+            "$CI_POSTGRES_IMAGE" sh -ec \
+            'pg_dump "$TEST_DATABASE_URL" --format=custom --no-owner --no-privileges' \
+            > "$archive"
+
+          test -s "$archive"
+          docker run --rm \
+            -v "$archive:/backup.dump:ro" \
+            "$CI_POSTGRES_IMAGE" pg_restore --list /backup.dump > /dev/null
+
+          docker run --rm --network host \
+            "$CI_POSTGRES_IMAGE" psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
+            -c "CREATE DATABASE bible_platform_restore_test OWNER bible_migrator"
+
+          restore_database_url="postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_restore_test?sslmode=disable"
+          docker run --rm --network host \
+            -e RESTORE_DATABASE_URL="$restore_database_url" \
+            -v "$archive:/backup.dump:ro" \
+            "$CI_POSTGRES_IMAGE" sh -ec \
+            'pg_restore --dbname="$RESTORE_DATABASE_URL" --role=bible_migrator --no-owner --no-privileges --exit-on-error /backup.dump'
+
+          original_tables="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")"
+          restored_tables="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_database_url" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")"
+          original_marker="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT marker FROM public.backup_restore_probe WHERE id = 1")"
+          restored_marker="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_database_url" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT marker FROM public.backup_restore_probe WHERE id = 1")"
+          test "$original_tables" = "$restored_tables"
+          test "$original_marker" = "data-survives-restore"
+          test "$original_marker" = "$restored_marker"
+          echo "PostgreSQL backup restored: table counts and sentinel data match."
+
+      - name: Verify backend runtime role cannot perform DDL
+        run: |
+          set -euo pipefail
+          role_flags="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$RUNTIME_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls FROM pg_roles WHERE rolname = current_user")"
+          test "$role_flags" = "t"
+          dml_rights="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$RUNTIME_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT has_schema_privilege(current_user, 'public', 'USAGE') AND NOT has_schema_privilege(current_user, 'public', 'CREATE') AND has_table_privilege(current_user, 'public.students', 'SELECT') AND has_table_privilege(current_user, 'public.students', 'INSERT') AND has_table_privilege(current_user, 'public.students', 'UPDATE') AND has_table_privilege(current_user, 'public.students', 'DELETE')")"
+          test "$dml_rights" = "t"
+          if docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$RUNTIME_DATABASE_URL" -v ON_ERROR_STOP=1 \
+            -c "CREATE TABLE public.runtime_role_must_not_create(id INTEGER)"; then
+            echo "ERROR: bible_runtime unexpectedly created a table"
+            exit 1
+          fi
+
+      - name: Verify data-preserving migration upgrade (schema v11 to latest)
+        run: |
+          set -euo pipefail
+
+          docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
+            -c "CREATE DATABASE bible_platform_upgrade_test"
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
+            "$CI_MIGRATE_IMAGE" \
+            -path=/migrations -database "$UPGRADE_DATABASE_URL" goto 11
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \
+            "$CI_POSTGRES_IMAGE" psql "$UPGRADE_DATABASE_URL" \
+            -v ON_ERROR_STOP=1 -f /fixtures/migration_upgrade_seed_v11.sql
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
+            "$CI_MIGRATE_IMAGE" \
+            -path=/migrations -database "$UPGRADE_DATABASE_URL" goto 13
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \
+            "$CI_POSTGRES_IMAGE" psql "$UPGRADE_DATABASE_URL" \
+            -v ON_ERROR_STOP=1 -f /fixtures/migration_upgrade_referral_v13.sql
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
+            "$CI_MIGRATE_IMAGE" \
+            -path=/migrations -database "$UPGRADE_DATABASE_URL" up
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \
+            "$CI_POSTGRES_IMAGE" psql "$UPGRADE_DATABASE_URL" \
+            -v ON_ERROR_STOP=1 -f /fixtures/migration_upgrade_assert_latest.sql
+
+      - name: Check Go formatting
+        working-directory: backend
+        run: |
+          files="$(gofmt -l ./cmd ./internal)"
+          if [ -n "$files" ]; then
+            echo "Go files need gofmt:"
+            echo "$files"
+            gofmt -d ./cmd ./internal
+            exit 1
+          fi
+
+      - name: Verify downloaded Go module checksums
+        working-directory: backend
+        run: go mod verify
+
+      - name: Run Go tests
+        working-directory: backend
+        run: go test ./...
+
+      - name: Run PostgreSQL navigation load profiles (1/5/10 students)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        working-directory: backend
+        env:
+          RUN_LOAD_PROFILE: "1"
+          LOAD_PROFILE_ITERATIONS: "1000"
+        run: go test ./internal/repository -run TestQuestionNavigationLoadProfiles -count=1 -v
+
+      - name: Run Telegram fake API load and failure profiles
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        working-directory: backend
+        run: go test ./internal/telegrambot -run 'TestUpdateWorkerPoolLoadProfiles|TestTelegramAPILoadProfiles|TestTelegramHTTPClientHandlesRateLimitServerFailureAndTimeout' -count=1 -v
+
+      - name: Run race tests across all backend packages
+        working-directory: backend
+        run: go test -race ./...
+
+      - name: Benchmark Telegram update worker pool
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        working-directory: backend
+        run: go test ./internal/telegrambot -run '^$' -bench '^BenchmarkUpdateWorkerPoolParallel$' -benchtime=30x -count=1
+
+      - name: Benchmark Telegram navigation and student interaction
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        working-directory: backend
+        run: go test ./internal/repository -run '^$' -bench '^(BenchmarkQuestionNavigationPaths|BenchmarkStudentInteractionExitQueries)$' -benchtime=30x -count=1
+
+      - name: Run go vet
+        working-directory: backend
+        run: go vet ./...
+
+      - name: Scan Go dependencies and reachable code for known vulnerabilities
+        working-directory: backend
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+      - name: Scan imported Go packages for known vulnerabilities
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        working-directory: backend
+        run: |
+          "$(go env GOPATH)/bin/govulncheck" -scan=package ./...
+
+      - name: Clean up hardened PostgreSQL test container
+        if: always()
+        run: docker rm -f ci-postgres >/dev/null 2>&1 || true
+
+  frontend:
+    name: Frontend checks and Compose configuration
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install frontend dependencies from the committed lockfile
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+
+      - name: Guard Vite against known vulnerable versions
+        working-directory: web
+        run: |
+          version="$(node -p "require('./package.json').devDependencies.vite")"
+          python3 - "$version" <<'PY'
+          import re
+          import sys
+
+          match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", sys.argv[1])
+          if not match or tuple(map(int, match.groups())) < (8, 3, 7):
+              raise SystemExit(f"Vite {sys.argv[1]} is below the security fix 8.3.7")
+          print(f"Vite {sys.argv[1]} includes the GHSA-p4f5-76q4-ffq7 security fix.")
+          PY
+
+      - name: Audit frontend dependencies for known vulnerabilities
+        working-directory: web
+        run: npm audit --audit-level=low
+
+      - name: Check TypeScript
+        working-directory: web
+        run: npm run typecheck
+
+      - name: Build frontend for production
+        working-directory: web
+        run: npm run build
+
+      - name: Create local environment file
+        run: cp .env.example .env
+
+      - name: Validate Docker Compose configuration
+        run: |
+          docker compose config --quiet
+          docker compose config --format json > /tmp/compose.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          config = json.loads(Path("/tmp/compose.json").read_text())
+          service = config["services"]["db-roles"]
+          command = service.get("command")
+          assert isinstance(command, list) and len(command) == 1, (
+              "db-roles command must be one shell script argument; "
+              f"got {command!r}"
+          )
+          assert "001_roles.sql" in command[0] and "psql" in command[0], (
+              "db-roles shell script must execute the PostgreSQL bootstrap SQL"
+          )
+          print("db-roles shell command is correctly passed as one script.")
+          PY
