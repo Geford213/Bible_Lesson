@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +26,14 @@ func newBootstrapIntegrationPool(t *testing.T) *pgxpool.Pool {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+
+	dbConfig, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatalf("parse integration database URL: %v", err)
+	}
+	if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(dbConfig.ConnConfig.Database)), "_test") {
+		t.Fatalf("refusing to run bootstrap integration tests against non-test database %q", dbConfig.ConnConfig.Database)
+	}
 
 	adminPool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
