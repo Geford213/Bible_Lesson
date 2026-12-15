@@ -800,7 +800,6 @@ func TestLoginClientIPRejectsUntrustedXForwardedForEvenWhenXRealIPIsPresent(t *t
 	}
 }
 
-
 func TestLoginClientIPDistinguishesTwoClientsBehindSameTrustedProxy(t *testing.T) {
 	t.Parallel()
 	const trustedProxy = "172.30.250.10"
