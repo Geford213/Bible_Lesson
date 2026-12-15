@@ -1,7 +1,6 @@
 package httpserver
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"mime"
@@ -106,6 +105,7 @@ func (h handlers) staffImportDOCX(w http.ResponseWriter, r *http.Request) {
 }
 
 // readStaffDOCXUpload applies the bounded, single-file upload policy to preview and import.
+// Parsing directly from the multipart part avoids retaining a second 8 MiB copy in memory.
 func readStaffDOCXUpload(w http.ResponseWriter, r *http.Request) (docximport.Document, bool) {
 	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
@@ -119,7 +119,7 @@ func readStaffDOCXUpload(w http.ResponseWriter, r *http.Request) (docximport.Doc
 		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_multipart"})
 		return docximport.Document{}, false
 	}
-	part, err := reader.NextPart()
+	part, err := reader.NextRawPart()
 	if err != nil {
 		writeDOCXUploadError(w, err)
 		return docximport.Document{}, false
@@ -129,35 +129,31 @@ func readStaffDOCXUpload(w http.ResponseWriter, r *http.Request) (docximport.Doc
 		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "docx_file_required"})
 		return docximport.Document{}, false
 	}
-	raw, readErr := io.ReadAll(io.LimitReader(part, maxDOCXUploadBytes+1))
+	if strings.TrimSpace(part.Header.Get("Content-Transfer-Encoding")) != "" {
+		_ = part.Close()
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "unsupported_file_transfer_encoding"})
+		return docximport.Document{}, false
+	}
+
+	document, parseErr := docximport.Parse(part)
 	closeErr := part.Close()
-	if readErr != nil {
-		writeDOCXUploadError(w, readErr)
-		return docximport.Document{}, false
-	}
 	if closeErr != nil {
-		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_multipart"})
+		writeDOCXUploadError(w, closeErr)
 		return docximport.Document{}, false
 	}
-	if len(raw) > maxDOCXUploadBytes {
-		writeJSON(w, http.StatusRequestEntityTooLarge, apiErrorResponse{Error: "file_too_large"})
+	if parseErr != nil {
+		if errors.Is(parseErr, docximport.ErrTooLarge) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, apiErrorResponse{Error: "file_too_large"})
+		} else {
+			writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_docx"})
+		}
 		return docximport.Document{}, false
 	}
-	if _, err := reader.NextPart(); err != io.EOF {
+	if _, err := reader.NextRawPart(); err != io.EOF {
 		if err != nil {
 			writeDOCXUploadError(w, err)
 		} else {
 			writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "exactly_one_file_required"})
-		}
-		return docximport.Document{}, false
-	}
-
-	document, err := docximport.Parse(bytes.NewReader(raw))
-	if err != nil {
-		if errors.Is(err, docximport.ErrTooLarge) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, apiErrorResponse{Error: "file_too_large"})
-		} else {
-			writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_docx"})
 		}
 		return docximport.Document{}, false
 	}

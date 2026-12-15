@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"strings"
 	"testing"
 	"time"
@@ -40,19 +41,27 @@ func docxBytes(t *testing.T, documentXML string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	part, err := zw.Create("word/document.xml")
-	if err != nil {
-		t.Fatal(err)
+	entries := []struct {
+		name, content string
+	}{
+		{"[Content_Types].xml", "<?xml version=\\"1.0\\" encoding=\\"UTF-8\\"?><Types xmlns=\\"http://schemas.openxmlformats.org/package/2006/content-types\\"><Default Extension=\\"rels\\" ContentType=\\"application/vnd.openxmlformats-package.relationships+xml\\"/><Default Extension=\\"xml\\" ContentType=\\"application/xml\\"/><Override PartName=\\"/word/document.xml\\" ContentType=\\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\\"/></Types>"},
+		{"_rels/.rels", "<?xml version=\\"1.0\\" encoding=\\"UTF-8\\"?><Relationships xmlns=\\"http://schemas.openxmlformats.org/package/2006/relationships\\"><Relationship Id=\\"rId1\\" Type=\\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\\" Target=\\"word/document.xml\\"/></Relationships>"},
+		{"word/document.xml", documentXML},
 	}
-	if _, err := io.WriteString(part, documentXML); err != nil {
-		t.Fatal(err)
+	for _, entry := range entries {
+		part, err := zw.Create(entry.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(part, entry.content); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
 }
-
 func previewMultipart(t *testing.T, filename string, file []byte) (*bytes.Buffer, string) {
 	t.Helper()
 	var body bytes.Buffer
@@ -366,5 +375,90 @@ func TestStaffDOCXImportRejectsInvalidLessonWithoutPersistence(t *testing.T) {
 	}
 	if recorder.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("validation error response must not be cacheable")
+	}
+}
+
+
+func previewMultipartWithExtra(t *testing.T, filename string, file []byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("document", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WriteField("extra", "unexpected"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &body, writer.FormDataContentType()
+}
+
+func previewMultipartWithTransferEncoding(t *testing.T, filename string, file []byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	headers := make(textproto.MIMEHeader)
+	headers.Set("Content-Disposition", `form-data; name="document"; filename="`+filename+`"`)
+	headers.Set("Content-Transfer-Encoding", "base64")
+	part, err := writer.CreatePart(headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &body, writer.FormDataContentType()
+}
+
+func TestStaffDOCXPreviewRejectsAdditionalPartsAndEncodedTransfer(t *testing.T) {
+	file := docxBytes(t, previewDOCXXML)
+	tests := []struct {
+		name       string
+		makeBody   func() (*bytes.Buffer, string)
+	}{
+		{name: "additional multipart field", makeBody: func() (*bytes.Buffer, string) {
+			return previewMultipartWithExtra(t, "lesson.docx", file)
+		}},
+		{name: "content transfer encoding", makeBody: func() (*bytes.Buffer, string) {
+			return previewMultipartWithTransferEncoding(t, "lesson.docx", file)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := &fakeStaffAuthAPI{authIdentity: domain.StaffSessionIdentity{
+				StaffID: 7, Email: "admin@example.test", Roles: []string{"administrator"},
+				CSRFTokenHash: auth.HashToken("csrf-token"), ExpiresAt: time.Now().Add(time.Hour),
+				MFAAuthenticated: true,
+			}}
+			authoring := &fakeStaffAuthoringAPI{}
+			handler := NewHandlerWithStaffAuthAndAuthoringAndLoginLimiter(
+				fakePinger{}, testLogger(), nil, api, authoring, nil, true,
+			)
+			body, contentType := tt.makeBody()
+			request := httptest.NewRequest(http.MethodPost,
+				"https://admin.example.test/api/v1/staff/admin/import/docx/preview", body)
+			request.Header.Set("Content-Type", contentType)
+			request.Header.Set("Origin", "https://admin.example.test")
+			request.Header.Set("X-CSRF-Token", "csrf-token")
+			request.AddCookie(&http.Cookie{Name: staffSessionCookieName, Value: "session"})
+			request.AddCookie(&http.Cookie{Name: staffCSRFCookieName, Value: "csrf-token"})
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d; body=%s", recorder.Code, http.StatusBadRequest, recorder.Body.String())
+			}
+			if authoring.importLessonCalls != 0 {
+				t.Fatalf("unexpected import calls = %d", authoring.importLessonCalls)
+			}
+		})
 	}
 }

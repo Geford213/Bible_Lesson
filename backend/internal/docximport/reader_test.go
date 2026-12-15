@@ -10,7 +10,30 @@ import (
 	"testing"
 )
 
+const testContentTypes = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+	"<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
+	"<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
+	"<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+	"<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>" +
+	"</Types>"
+
+const testRootRelationships = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+	"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+	"<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>" +
+	"</Relationships>"
+
 func makeDOCX(t *testing.T, entries map[string]string) []byte {
+	t.Helper()
+	if _, ok := entries["[Content_Types].xml"]; !ok {
+		entries["[Content_Types].xml"] = testContentTypes
+	}
+	if _, ok := entries["_rels/.rels"]; !ok {
+		entries["_rels/.rels"] = testRootRelationships
+	}
+	return makeDOCXRaw(t, entries)
+}
+
+func makeDOCXRaw(t *testing.T, entries map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -89,9 +112,117 @@ func TestParseRejectsTooManyEntries(t *testing.T) {
 }
 
 func TestParseRejectsTextLimit(t *testing.T) {
-	xmlText := "<document><body><p><t>" + strings.Repeat("x", maxExtractedBytes+1) + "</t></p></body></document>"
+	xmlText := "<w:document xmlns:w=\"" + wordprocessingNamespace + "\"><w:body><w:p><w:r><w:t>" + strings.Repeat("x", maxExtractedBytes+1) + "</w:t></w:r></w:p></w:body></w:document>"
 	input := makeDOCX(t, map[string]string{documentPart: xmlText})
 	if _, err := Parse(bytes.NewReader(input)); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("Parse() error = %v, want ErrTooLarge", err)
+	}
+}
+
+
+func TestParseRequiresValidOOXMLPackageMetadata(t *testing.T) {
+	t.Run("missing content types", func(t *testing.T) {
+		input := makeDOCXRaw(t, map[string]string{documentPart: validDocument, "_rels/.rels": testRootRelationships})
+		if _, err := Parse(bytes.NewReader(input)); !errors.Is(err, ErrInvalidDOCX) {
+			t.Fatalf("Parse() error = %v, want ErrInvalidDOCX", err)
+		}
+	})
+	t.Run("missing root relationship", func(t *testing.T) {
+		input := makeDOCXRaw(t, map[string]string{documentPart: validDocument, "[Content_Types].xml": testContentTypes})
+		if _, err := Parse(bytes.NewReader(input)); !errors.Is(err, ErrInvalidDOCX) {
+			t.Fatalf("Parse() error = %v, want ErrInvalidDOCX", err)
+		}
+	})
+	t.Run("external main document relationship", func(t *testing.T) {
+		rels := "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"https://attacker.invalid/document.xml\"/></Relationships>"
+		input := makeDOCX(t, map[string]string{documentPart: validDocument, "_rels/.rels": rels})
+		if _, err := Parse(bytes.NewReader(input)); !errors.Is(err, ErrInvalidDOCX) {
+			t.Fatalf("Parse() error = %v, want ErrInvalidDOCX", err)
+		}
+	})
+	t.Run("external relationship in nested part", func(t *testing.T) {
+		rels := "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate\" Target=\"https://attacker.invalid/template.dotx\" TargetMode=\"External\"/></Relationships>"
+		input := makeDOCX(t, map[string]string{documentPart: validDocument, "word/_rels/document.xml.rels": rels})
+		if _, err := Parse(bytes.NewReader(input)); !errors.Is(err, ErrInvalidDOCX) {
+			t.Fatalf("Parse() error = %v, want ErrInvalidDOCX", err)
+		}
+	})
+	t.Run("external hyperlinks are ignored and not fetched", func(t *testing.T) {
+		rels := "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"https://example.invalid/\" TargetMode=\"External\"/></Relationships>"
+		input := makeDOCX(t, map[string]string{documentPart: validDocument, "word/_rels/document.xml.rels": rels})
+		if _, err := Parse(bytes.NewReader(input)); err != nil {
+			t.Fatalf("Parse() should ignore inert external hyperlinks, got %v", err)
+		}
+	})
+}
+
+func TestParseRejectsDuplicateZIPNames(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, entry := range []struct{ name, value string }{
+		{"[Content_Types].xml", testContentTypes},
+		{"_rels/.rels", testRootRelationships},
+		{documentPart, validDocument},
+		{"WORD/DOCUMENT.XML", validDocument},
+	} {
+		w, err := zw.Create(entry.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, entry.value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(bytes.NewReader(buf.Bytes())); !errors.Is(err, ErrInvalidDOCX) {
+		t.Fatalf("Parse() error = %v, want ErrInvalidDOCX", err)
+	}
+}
+
+func TestParseExtractsOnlyWordprocessingMLBody(t *testing.T) {
+	withOtherParts := strings.Replace(validDocument,
+		"</w:body></w:document>",
+		"</w:body><w:footnote><w:p><w:r><w:t>Не включать</w:t></w:r></w:p></w:footnote></w:document>", 1)
+	got, err := Parse(bytes.NewReader(makeDOCX(t, map[string]string{documentPart: withOtherParts})))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if strings.Contains(got.Text, "Не включать") {
+		t.Fatalf("text outside the main document body was extracted: %q", got.Text)
+	}
+}
+
+func TestParseRejectsWrongWordprocessingMLNamespace(t *testing.T) {
+	wrong := strings.ReplaceAll(validDocument, wordprocessingNamespace, "urn:attacker:fake-word")
+	if _, err := Parse(bytes.NewReader(makeDOCX(t, map[string]string{documentPart: wrong}))); !errors.Is(err, ErrInvalidDOCX) {
+		t.Fatalf("Parse() error = %v, want ErrInvalidDOCX", err)
+	}
+}
+
+func TestParseRejectsMacroEnabledContentType(t *testing.T) {
+	contentTypes := strings.Replace(testContentTypes, documentContentType,
+		"application/vnd.ms-word.document.macroEnabled.main+xml", 1)
+	input := makeDOCX(t, map[string]string{documentPart: validDocument, "[Content_Types].xml": contentTypes})
+	if _, err := Parse(bytes.NewReader(input)); !errors.Is(err, ErrInvalidDOCX) {
+		t.Fatalf("Parse() error = %v, want ErrInvalidDOCX", err)
+	}
+}
+
+func TestParseRejectsExcessiveXMLDepth(t *testing.T) {
+	deep := strings.Replace(validDocument, "<w:body>",
+		"<w:body><w:p>"+strings.Repeat("<w:r>", maxXMLDepth)+"<w:t>текст</w:t>"+
+			strings.Repeat("</w:r>", maxXMLDepth)+"</w:p>", 1)
+	if _, err := Parse(bytes.NewReader(makeDOCX(t, map[string]string{documentPart: deep}))); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("Parse() error = %v, want ErrTooLarge", err)
+	}
+}
+
+func TestParseRejectsExcessiveXMLTokens(t *testing.T) {
+	runs := strings.Repeat("<w:r/>", maxXMLTokens/2+1)
+	document := strings.Replace(validDocument, "<w:body>", "<w:body><w:p>"+runs+"<w:r><w:t>Текст</w:t></w:r></w:p>", 1)
+	if _, err := Parse(bytes.NewReader(makeDOCX(t, map[string]string{documentPart: document}))); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("Parse() error = %v, want ErrTooLarge", err)
 	}
 }
