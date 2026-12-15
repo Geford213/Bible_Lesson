@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	telegramMessageRateLimitBurst           = 20
-	telegramMessageRateLimitRefillPerSecond = 1.0
+	telegramMessageRateLimitBurst           = 3
+	telegramMessageRateLimitRefillPerSecond = 3.0
 	telegramMessageRateLimitNoticeInterval  = 30 * time.Second
 	telegramMessageRateLimitIdleTTL         = time.Hour
 	telegramMessageRateLimitCleanupInterval = 5 * time.Minute

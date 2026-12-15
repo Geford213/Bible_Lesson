@@ -22,14 +22,14 @@ func TestTelegramMessageRateLimiterAllowsBurstAndRefills(t *testing.T) {
 		t.Fatalf("message after burst: allowed=%v notify=%v, want false/true", allowed, notify)
 	}
 
-	now = now.Add(500 * time.Millisecond)
+	now = now.Add(166 * time.Millisecond)
 	if allowed, notify := limiter.allow(1001); allowed || notify {
-		t.Fatalf("message after half a refill: allowed=%v notify=%v, want false/false", allowed, notify)
+		t.Fatalf("message before one-third second refill: allowed=%v notify=%v, want false/false", allowed, notify)
 	}
 
-	now = now.Add(500 * time.Millisecond)
+	now = now.Add(168 * time.Millisecond)
 	if allowed, notify := limiter.allow(1001); !allowed || notify {
-		t.Fatalf("message after one-second refill: allowed=%v notify=%v, want true/false", allowed, notify)
+		t.Fatalf("message after one-third second refill: allowed=%v notify=%v, want true/false", allowed, notify)
 	}
 }
 
@@ -65,7 +65,7 @@ func TestTelegramMessageRateLimiterDoesNotRepeatWarningForEveryRejectedMessage(t
 	}
 
 	warnings := 1
-	for elapsed := time.Duration(0); elapsed < telegramMessageRateLimitNoticeInterval; elapsed += 500 * time.Millisecond {
+	for elapsed := 500 * time.Millisecond; elapsed < telegramMessageRateLimitNoticeInterval; elapsed += 500 * time.Millisecond {
 		now = now.Add(500 * time.Millisecond)
 		_, notify := limiter.allow(3001)
 		if notify {
@@ -76,15 +76,17 @@ func TestTelegramMessageRateLimiterDoesNotRepeatWarningForEveryRejectedMessage(t
 		t.Fatalf("warning count inside the cooldown = %d, want 1", warnings)
 	}
 
-	// Keep sending at twice the refill rate so the bucket remains empty.
-	for elapsed := time.Duration(0); elapsed < telegramMessageRateLimitNoticeInterval; elapsed += 500 * time.Millisecond {
-		now = now.Add(500 * time.Millisecond)
-		limiter.allow(3001)
-		now = now.Add(500 * time.Millisecond)
-		limiter.allow(3001)
+	// Keep sending at four messages per second, above the three-per-second
+	// refill rate, so the bucket remains empty until the reminder is due.
+	reminderSent := false
+	for elapsed := 250 * time.Millisecond; elapsed <= telegramMessageRateLimitNoticeInterval; elapsed += 250 * time.Millisecond {
+		now = now.Add(250 * time.Millisecond)
+		_, notify := limiter.allow(3001)
+		if notify {
+			reminderSent = true
+		}
 	}
-	now = now.Add(500 * time.Millisecond)
-	if _, notify := limiter.allow(3001); !notify {
+	if !reminderSent {
 		t.Fatal("a persistent flood should be allowed one reminder after the cooldown")
 	}
 }

@@ -2,8 +2,8 @@
 
 The bot applies a per-user token bucket to non-empty text messages received in private chats:
 
-- Initial burst: 20 messages.
-- Refill: 1 message per second, up to the burst capacity.
+- Initial burst: 3 messages.
+- Refill: 3 messages per second (one token every 333 milliseconds), up to the burst capacity.
 - User-facing warning: at most once every 30 seconds while the user remains over the limit.
 - Idle limiter entries are removed after one hour; the in-memory registry is capped at 10,000 users.
 
