@@ -10,7 +10,7 @@ Compose использует три отдельные роли:
 
 Backend не получает пароль `POSTGRES_PASSWORD`. Он подключается только как `bible_runtime`. Миграции запускаются как `bible_migrator`.
 
-`public.schema_migrations` — служебный журнал `golang-migrate`. Он принадлежит `bible_migrator`; у `bible_runtime` нет прав на таблицу или её столбцы. Bootstrap удаляет старые table-level и column-level ACL runtime-роли, а также старые глобальные и schema-specific default privileges перед созданием журнала на чистой установке. После создания журнала default privileges выдают CRUD только новым таблицам миграций, поэтому обычные прикладные таблицы продолжают быть доступны backend.
+`public.schema_migrations` — служебный журнал `golang-migrate`. Он принадлежит `bible_migrator`; у `bible_runtime` нет прав на таблицу или её столбцы. Bootstrap удаляет старые table-level и column-level ACL runtime-роли, а также старые глобальные и schema-specific default privileges. Будущие таблицы и последовательности не получают доступ runtime автоматически: необходимые права выдаются явными миграциями.
 
 ## Ограничение DML и новые миграции
 
@@ -87,9 +87,9 @@ GRANT USAGE ON SEQUENCE public.new_feature_table_id_seq TO bible_runtime;
 bash backend/db/bootstrap/tests/postgres_roles_regression.sh
 ```
 
-Скрипт запускает изолированный временный PostgreSQL 18 и проверяет существующий журнал с прежними широкими ACL, чистую установку без журнала, повторный bootstrap, владельца таблиц, запрет table-level и column-level привилегий для runtime, а также реальный CRUD и sequence access на новых таблицах миграций. Требуется установленный и запущенный Docker; данные текущих контейнеров и volume проекта не затрагиваются.
+Скрипт запускает изолированный временный PostgreSQL 18 и проверяет существующий журнал с прежними широкими ACL, чистую установку без журнала, повторный bootstrap, владельца таблиц, запрет table-level и column-level привилегий для runtime и отсутствие неявных привилегий на таблицах, созданных после bootstrap. Требуется установленный и запущенный Docker; данные текущих контейнеров и volume проекта не затрагиваются.
 
 В CI также проверяется существующая БД с заранее созданным журналом миграций: bootstrap выполняется до миграций, затем проверяется владение legacy-объектами и работа runtime-роли.
 
 
-В Go integration tests также есть `TestRuntimeRoleCannotAccessMigrationLedgerAndKeepsApplicationCRUD`: он проверяет владение журналом, отсутствие table-level и column-level ACL у runtime-роли, реальные отказы `SELECT/INSERT/UPDATE/DELETE` на журнале и обычный CRUD/sequence access на прикладной таблице.
+В Go integration tests также есть `TestRuntimeRoleCannotAccessMigrationLedgerAndKeepsApplicationCRUD`: он проверяет владение журналом, отсутствие table-level и column-level ACL у runtime-роли, реальные отказы на журнале, разрешённые и запрещённые операции на критических таблицах, отсутствие автоматических прав на новые таблицы и работоспособность после явной выдачи разрешений миграцией.
