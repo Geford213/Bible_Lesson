@@ -106,6 +106,7 @@ func TestQuestionNavigationLoadProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("разобрать TEST_DATABASE_URL: %v", err)
 	}
+	requireTestDatabaseName(t, poolConfig.ConnConfig.Database)
 	tracer := &navigationLoadTracer{}
 	poolConfig.ConnConfig.Tracer = tracer
 	poolConfig.MaxConns = 10
