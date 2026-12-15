@@ -119,7 +119,6 @@ func TestParseRejectsTextLimit(t *testing.T) {
 	}
 }
 
-
 func TestParseRequiresValidOOXMLPackageMetadata(t *testing.T) {
 	t.Run("missing content types", func(t *testing.T) {
 		input := makeDOCXRaw(t, map[string]string{documentPart: validDocument, "_rels/.rels": testRootRelationships})
