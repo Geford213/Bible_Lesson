@@ -329,7 +329,7 @@ go test ./...
 docker compose exec postgres createdb -U bible_app bible_platform_test
 ```
 
-Задай для мигратора URI тестовой базы и примени к ней миграции:
+Временно укажи `MIGRATIONS_DATABASE_URL` в локальном `.env` на тестовую базу внутри Docker и примени миграции:
 
 ```bash
 docker compose --profile tools run --rm migrate
