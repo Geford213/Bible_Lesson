@@ -25,8 +25,8 @@ const (
 	maxStaffLoginBodyBytes = 8 << 10
 	maxStaffAdminBodyBytes = 16 << 10
 	staffSessionCookieName = "staff_session"
-	staffCSRFCookieName = "staff_csrf"
-	staffAuthCookiePath = "/api/v1/staff/"
+	staffCSRFCookieName    = "staff_csrf"
+	staffAuthCookiePath    = "/api/v1/staff/"
 	// The SPA is served from /, so its JavaScript must be able to read this
 	// double-submit token. The HttpOnly session cookie remains API-scoped.
 	staffCSRFCookiePath = "/"
