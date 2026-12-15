@@ -715,7 +715,6 @@ func TestSupersededLegacyCourseRunResumesWithoutLosingItsMode(t *testing.T) {
 	}
 }
 
-
 func TestLessonStartWaitsForCourseSuspension(t *testing.T) {
 	pool := integrationPool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
