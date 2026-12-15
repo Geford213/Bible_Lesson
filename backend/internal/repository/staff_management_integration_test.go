@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestStudentCuratorAssignmentScopesStudentsAndTransfersAtomically(t *testing.T) {
@@ -389,6 +391,10 @@ func TestAssignStudentCuratorRollsBackEntireTransferWhenPostgresInsertFails(t *t
 	)
 	if err == nil {
 		t.Fatal("перевод куратора завершился успешно, несмотря на принудительную ошибку PostgreSQL")
+	}
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "P0001" {
+		t.Fatalf("ожидалась ошибка P0001 от тестового триггера PostgreSQL, получено: %v", err)
 	}
 
 	var activeCount, endedCount int
