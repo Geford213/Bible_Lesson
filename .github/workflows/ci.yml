@@ -36,7 +36,7 @@ permissions:
 jobs:
   backend:
     name: Go tests and PostgreSQL migration
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     services:
       redis:
@@ -337,7 +337,7 @@ jobs:
 
   backend-quality:
     name: Go formatting, static analysis and dependency security
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout repository
@@ -389,7 +389,7 @@ jobs:
 
   frontend:
     name: Frontend checks and Compose configuration
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout repository
@@ -401,6 +401,8 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
           package-manager-cache: false
 
       - name: Install frontend dependencies from the committed lockfile

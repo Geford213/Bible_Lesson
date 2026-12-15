@@ -13,7 +13,7 @@ concurrency:
 jobs:
   backend-authorization:
     name: Focused staff and Mini App authorization matrix
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout repository

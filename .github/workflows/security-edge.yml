@@ -21,7 +21,7 @@ permissions:
 jobs:
   edge-security:
     name: Validate edge limits and service exposure
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - name: Checkout repository
