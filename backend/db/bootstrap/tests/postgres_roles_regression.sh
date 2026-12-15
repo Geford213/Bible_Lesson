@@ -133,6 +133,8 @@ test_runtime_dml() {
         "INSERT INTO public.$table(marker) VALUES ('runtime-inserted')"
     psql_runtime "$database" --command \
         "UPDATE public.$table SET marker = 'runtime-updated' WHERE marker = 'runtime-inserted'"
+    assert_sql_true "$database" "bible_runtime cannot read identity sequence values on public.$table" \
+        "SELECT NOT has_sequence_privilege('bible_runtime', pg_get_serial_sequence('public.$table', 'id'), 'SELECT')"
     local stored
     stored="$(psql_runtime "$database" --tuples-only --no-align --command \
         "SELECT marker FROM public.$table WHERE marker = 'runtime-updated'")"
@@ -186,6 +188,7 @@ psql_admin bootstrap_legacy --command "
         marker TEXT NOT NULL
     );
     INSERT INTO public.bootstrap_existing_fixture(marker) VALUES ('preserved-row');
+    GRANT SELECT ON SEQUENCE public.bootstrap_existing_fixture_id_seq TO bible_runtime;
     RESET ROLE;
 "
 
