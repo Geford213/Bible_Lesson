@@ -335,3 +335,117 @@ func TestConcurrentCuratorTransfersKeepOneActiveAssignment(t *testing.T) {
 			conversationCount, conversationCuratorID, activeCuratorID)
 	}
 }
+
+func TestAssignStudentCuratorRollsBackEntireTransferWhenPostgresInsertFails(t *testing.T) {
+	pool := integrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	fixture := createConversationFixture(t, pool, true)
+	conversationRepo := NewConversationRepository(pool)
+	conversation, err := conversationRepo.GetOrCreateForStudent(ctx, fixture.studentID)
+	if err != nil {
+		t.Fatalf("создать диалог до проверки отката: %v", err)
+	}
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	functionName := "reject_curator_participant_" + suffix
+	triggerName := functionName + "_trigger"
+	functionSQL := fmt.Sprintf(`
+		CREATE FUNCTION %s() RETURNS trigger
+		LANGUAGE plpgsql
+		AS $$
+		BEGIN
+			IF NEW.staff_id = %d THEN
+				RAISE EXCEPTION 'forced curator participant insert failure';
+			END IF;
+			RETURN NEW;
+		END;
+		$$
+	`, functionName, fixture.curator2ID)
+	if _, err := pool.Exec(ctx, functionSQL); err != nil {
+		t.Fatalf("создать функцию принудительной ошибки PostgreSQL: %v", err)
+	}
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`
+		CREATE TRIGGER %s
+		BEFORE INSERT ON conversation_participants
+		FOR EACH ROW EXECUTE FUNCTION %s()
+	`, triggerName, functionName)); err != nil {
+		t.Fatalf("создать триггер принудительной ошибки PostgreSQL: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		if _, err := pool.Exec(cleanupCtx, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON conversation_participants", triggerName)); err != nil {
+			t.Errorf("удалить триггер проверки отката: %v", err)
+		}
+		if _, err := pool.Exec(cleanupCtx, fmt.Sprintf("DROP FUNCTION IF EXISTS %s()", functionName)); err != nil {
+			t.Errorf("удалить функцию проверки отката: %v", err)
+		}
+	})
+
+	err = NewStaffManagementRepository(pool).AssignStudentCurator(
+		ctx, fixture.adminID, fixture.studentID, fixture.curator2ID,
+	)
+	if err == nil {
+		t.Fatal("перевод куратора завершился успешно, несмотря на принудительную ошибку PostgreSQL")
+	}
+
+	var activeCount, endedCount int
+	var activeCuratorID int64
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE status = 'active'),
+		       count(*) FILTER (WHERE status = 'ended'),
+		       COALESCE(max(curator_staff_id) FILTER (WHERE status = 'active'), 0)
+		FROM student_curator_assignments
+		WHERE student_id = $1
+	`, fixture.studentID).Scan(&activeCount, &endedCount, &activeCuratorID); err != nil {
+		t.Fatalf("проверить назначения после неудачного перевода: %v", err)
+	}
+	if activeCount != 1 || endedCount != 0 || activeCuratorID != fixture.curator1ID {
+		t.Fatalf("частичное назначение не откатилось: active=%d ended=%d curator=%d",
+			activeCount, endedCount, activeCuratorID)
+	}
+
+	var conversationCuratorID int64
+	if err := pool.QueryRow(ctx, `
+		SELECT assigned_curator_staff_id
+		FROM conversations
+		WHERE id = $1
+	`, conversation.ID).Scan(&conversationCuratorID); err != nil {
+		t.Fatalf("проверить назначение куратора в диалоге после отката: %v", err)
+	}
+	if conversationCuratorID != fixture.curator1ID {
+		t.Fatalf("диалог частично переведён на нового куратора: got=%d want=%d",
+			conversationCuratorID, fixture.curator1ID)
+	}
+
+	var previousCuratorActive, newCuratorActive int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE staff_id = $2 AND left_at IS NULL),
+		       count(*) FILTER (WHERE staff_id = $3 AND left_at IS NULL)
+		FROM conversation_participants
+		WHERE conversation_id = $1
+	`, conversation.ID, fixture.curator1ID, fixture.curator2ID).Scan(
+		&previousCuratorActive, &newCuratorActive,
+	); err != nil {
+		t.Fatalf("проверить участников диалога после отката: %v", err)
+	}
+	if previousCuratorActive != 1 || newCuratorActive != 0 {
+		t.Fatalf("участники диалога изменились частично: previous=%d new=%d",
+			previousCuratorActive, newCuratorActive)
+	}
+
+	var transferAuditCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM audit_events
+		WHERE entity_type = 'student' AND entity_id = $1
+		  AND action = 'student.curator.transfer'
+	`, fixture.studentID).Scan(&transferAuditCount); err != nil {
+		t.Fatalf("проверить аудит неудачного перевода: %v", err)
+	}
+	if transferAuditCount != 0 {
+		t.Fatalf("неудачный перевод оставил %d записей аудита, want 0", transferAuditCount)
+	}
+}
