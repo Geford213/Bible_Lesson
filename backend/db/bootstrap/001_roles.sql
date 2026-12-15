@@ -200,7 +200,7 @@ GRANT USAGE
     ON ALL SEQUENCES IN SCHEMA public TO bible_runtime;
 
 -- Existing application tables receive only the DML needed for routine work.
--- DELETE is granted explicitly by migration 000025 to the small set of tables
+-- DELETE is granted explicitly by migration 000026 to the small set of tables
 -- for which the application has a real delete operation.
 -- The migration ledger is a service table and must remain inaccessible to runtime.
 DO $$
