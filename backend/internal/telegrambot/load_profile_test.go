@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"os"
 	"net/http/httptest"
 	"sort"
 	"sync"
@@ -15,6 +16,9 @@ import (
 )
 
 func TestTelegramAPILoadProfiles(t *testing.T) {
+	if os.Getenv("RUN_LOAD_PROFILE") != "1" {
+		t.Skip("нагрузочный профиль запускается только при RUN_LOAD_PROFILE=1")
+	}
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -168,6 +172,9 @@ func telegramLatencyPercentiles(samples []time.Duration) map[string]float64 {
 }
 
 func TestUpdateWorkerPoolLoadProfiles(t *testing.T) {
+	if os.Getenv("RUN_LOAD_PROFILE") != "1" {
+		t.Skip("нагрузочный профиль запускается только при RUN_LOAD_PROFILE=1")
+	}
 	const operationsPerStudent = 100
 	for _, students := range []int{1, 5, 10} {
 		pool, err := NewUpdateWorkerPool(context.Background(), 4, 16, func(ctx context.Context, _ Update) bool {
