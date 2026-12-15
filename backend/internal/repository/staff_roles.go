@@ -20,7 +20,7 @@ func (r *CatalogRepository) AssignStaffRole(ctx context.Context, actorStaffID, t
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var administratorRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator' FOR UPDATE").Scan(&administratorRoleID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&administratorRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidState
 		}
@@ -28,7 +28,7 @@ func (r *CatalogRepository) AssignStaffRole(ctx context.Context, actorStaffID, t
 	}
 	roleID := administratorRoleID
 	if roleCode != "administrator" {
-		if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = $1 FOR UPDATE", roleCode).Scan(&roleID); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = $1", roleCode).Scan(&roleID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrInvalidInput
 			}
@@ -87,7 +87,7 @@ func (r *CatalogRepository) RevokeStaffRole(ctx context.Context, actorStaffID, t
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var administratorRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator' FOR UPDATE").Scan(&administratorRoleID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&administratorRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidState
 		}
@@ -95,7 +95,7 @@ func (r *CatalogRepository) RevokeStaffRole(ctx context.Context, actorStaffID, t
 	}
 	roleID := administratorRoleID
 	if roleCode != "administrator" {
-		if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = $1 FOR UPDATE", roleCode).Scan(&roleID); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = $1", roleCode).Scan(&roleID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrInvalidInput
 			}
