@@ -1,5 +1,5 @@
 # Rebuild BuildKit v0.35.1 and all bundled Go executables with a patched Go standard library.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:0b07b382df676c9676f48b3a675e0bf1b7fdd9b99d359351f2358fe9244d6eeb AS build
 
 RUN apk add --no-cache git bash file clang lld gcc musl-dev pkgconfig make libseccomp-dev libseccomp-static
 WORKDIR /src

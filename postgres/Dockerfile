@@ -1,5 +1,5 @@
 # Rebuild the entrypoint privilege-drop utility from pinned source with a patched Go toolchain.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS gosu-build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:0b07b382df676c9676f48b3a675e0bf1b7fdd9b99d359351f2358fe9244d6eeb AS gosu-build
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -43,7 +43,7 @@ RUN apk add --no-cache --upgrade \
       'libxml2=2.13.9-r5' \
       'libcrypto3=3.5.10-r0' \
       'libssl3=3.5.10-r0' \
-    && gosu --version | grep -F '1.20 (go1.27.4 ' \
+    && gosu --version | grep -F '1.20 (go1.27.5 ' \
     && gosu nobody true
 
 ARG VCS_REF=unknown
