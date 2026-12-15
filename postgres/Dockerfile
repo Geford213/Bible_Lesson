@@ -30,7 +30,7 @@ RUN go test ./... \
 
 # Keep PostgreSQL's official entrypoint and data layout, but replace vulnerable
 # Alpine packages and the upstream gosu binary built with an older Go runtime.
-FROM postgres:18.7-alpine@sha256:b6972e1115a4ff8eba5d7f7d19184926d1e16d7d1136ae1e1a7ebf286da0f015
+FROM postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
 
 USER root
 COPY --from=gosu-build --chmod=0755 /out/gosu /usr/local/bin/gosu
