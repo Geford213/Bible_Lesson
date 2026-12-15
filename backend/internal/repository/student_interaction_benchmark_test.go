@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,20 +17,30 @@ type studentInteractionSQLTracer struct {
 	queries atomic.Int64
 }
 
+type studentInteractionCountQueryKey struct{}
+
 func (t *studentInteractionSQLTracer) TraceQueryStart(
 	ctx context.Context,
 	_ *pgx.Conn,
-	_ pgx.TraceQueryStartData,
+	data pgx.TraceQueryStartData,
 ) context.Context {
-	return ctx
+	sql := strings.ToUpper(strings.TrimSpace(data.SQL))
+	// Count application statements only. The RLS adapter deliberately adds
+	// transaction boundaries and one transaction-local set_config statement;
+	// those are security plumbing, not additional business queries.
+	count := sql != "BEGIN" && sql != "COMMIT" && sql != "ROLLBACK" &&
+		!strings.HasPrefix(sql, "SELECT SET_CONFIG(")
+	return context.WithValue(ctx, studentInteractionCountQueryKey{}, count)
 }
 
 func (t *studentInteractionSQLTracer) TraceQueryEnd(
-	_ context.Context,
+	ctx context.Context,
 	_ *pgx.Conn,
 	_ pgx.TraceQueryEndData,
 ) {
-	t.queries.Add(1)
+	if count, _ := ctx.Value(studentInteractionCountQueryKey{}).(bool); count {
+		t.queries.Add(1)
+	}
 }
 
 type studentInteractionBenchmarkFixture struct {
