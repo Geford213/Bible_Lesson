@@ -129,7 +129,7 @@ func (r *StaffManagementRepository) CreateStaffAccount(ctx context.Context, acto
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var administratorRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator' FOR UPDATE").Scan(&administratorRoleID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&administratorRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.StaffAccountSummary{}, ErrInvalidState
 		}
@@ -151,7 +151,7 @@ func (r *StaffManagementRepository) CreateStaffAccount(ctx context.Context, acto
 	}
 
 	var roleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = $1 FOR UPDATE", roleCode).Scan(&roleID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = $1", roleCode).Scan(&roleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.StaffAccountSummary{}, ErrInvalidInput
 		}
@@ -437,7 +437,7 @@ func (r *StaffManagementRepository) AssignStudentCurator(ctx context.Context, ac
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var adminRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator' FOR UPDATE").Scan(&adminRoleID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidState
 		}
@@ -839,7 +839,7 @@ func (r *StaffManagementRepository) EndStudentCuratorAssignment(ctx context.Cont
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var adminRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator' FOR UPDATE").Scan(&adminRoleID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidState
 		}
@@ -955,7 +955,7 @@ func (r *StaffManagementRepository) SetStaffAccountStatus(ctx context.Context, a
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var adminRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator' FOR UPDATE").Scan(&adminRoleID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidState
 		}
@@ -1072,7 +1072,7 @@ func (r *StaffManagementRepository) ResetStaffMFA(
 	// Serializes resets so concurrent requests cannot disable the last usable administrator.
 	var adminRoleID int64
 	if err := tx.QueryRow(ctx,
-		"SELECT id FROM staff_roles WHERE role_code = 'administrator' FOR UPDATE",
+		"SELECT id FROM staff_roles WHERE role_code = 'administrator'",
 	).Scan(&adminRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidState
@@ -1264,7 +1264,7 @@ func (r *StaffManagementRepository) ResetStaffPassword(ctx context.Context, acto
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var adminRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator' FOR UPDATE").Scan(&adminRoleID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidState
 		}
