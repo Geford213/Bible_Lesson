@@ -714,3 +714,189 @@ func TestSupersededLegacyCourseRunResumesWithoutLosingItsMode(t *testing.T) {
 		t.Fatalf("другой курс не должен вытеснять возобновлённый старый: progress=%+v err=%v", blocked, err)
 	}
 }
+
+
+func TestLessonStartWaitsForCourseSuspension(t *testing.T) {
+	pool := integrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	student, err := NewStudentRepository(pool).Create(ctx, CreateStudentParams{
+		TelegramID: time.Now().UnixNano(), DisplayName: "lesson-start-course-state-race",
+	})
+	if err != nil {
+		t.Fatalf("создать ученика: %v", err)
+	}
+	adminID := createStaffForCourseTest(t, ctx, pool, "administrator")
+	curatorID := createStaffForCourseTest(t, ctx, pool, "curator")
+	if err := NewStaffManagementRepository(pool).AssignStudentCurator(
+		ctx, adminID, student.ID, curatorID,
+	); err != nil {
+		t.Fatalf("назначить куратора: %v", err)
+	}
+	courseID, lessonIDs, versionIDs := createCourseForEnrollmentTest(
+		t, ctx, pool, fmt.Sprintf("%d", time.Now().UnixNano()), "Курс для гонки старта урока", 1,
+	)
+	run, err := NewCourseEnrollmentRepository(pool).Start(ctx, student.ID, courseID, "curator")
+	if err != nil {
+		t.Fatalf("начать курс: %v", err)
+	}
+
+	// Удерживаем блокировку курса и одновременно запускаем создание урока.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("начать блокирующую транзакцию: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var lockedCourseID int64
+	if err := tx.QueryRow(ctx,
+		"SELECT id FROM course_enrollments WHERE id = $1 FOR UPDATE", run.Enrollment.ID,
+	).Scan(&lockedCourseID); err != nil {
+		t.Fatalf("заблокировать курс: %v", err)
+	}
+
+	startDone := make(chan error, 1)
+	go func() {
+		_, startErr := NewEnrollmentRepository(pool).Start(ctx, StartEnrollmentParams{
+			StudentID: student.ID, LessonID: lessonIDs[0], LessonVersionID: versionIDs[0],
+			CourseEnrollmentID: run.Enrollment.ID, Mode: "curator",
+		})
+		startDone <- startErr
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for pool.Stat().AcquiredConns() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pool.Stat().AcquiredConns() < 2 {
+		t.Fatal("конкурентный запрос не получил отдельное соединение")
+	}
+	select {
+	case startErr := <-startDone:
+		t.Fatalf("урок стартовал до фиксации приостановки курса: %v", startErr)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE course_enrollments
+		SET status = 'awaiting_curator', updated_at = now()
+		WHERE id = $1
+	`, lockedCourseID); err != nil {
+		t.Fatalf("приостановить курс: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("зафиксировать приостановку курса: %v", err)
+	}
+
+	select {
+	case startErr := <-startDone:
+		if !errors.Is(startErr, ErrInvalidState) {
+			t.Fatalf("ожидался отказ старта урока после приостановки курса, получено: %v", startErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("старт урока не завершился после снятия блокировки курса")
+	}
+
+	var lessonEnrollments int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM lesson_enrollments WHERE course_enrollment_id = $1
+	`, run.Enrollment.ID).Scan(&lessonEnrollments); err != nil {
+		t.Fatalf("проверить отсутствие прохождения урока: %v", err)
+	}
+	if lessonEnrollments != 0 {
+		t.Fatalf("создано %d прохождений урока в приостановленном курсе", lessonEnrollments)
+	}
+}
+
+func TestLessonAnswerSubmissionAndCompletionSerialize(t *testing.T) {
+	pool := integrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	student, err := NewStudentRepository(pool).Create(ctx, CreateStudentParams{
+		TelegramID: time.Now().UnixNano(), DisplayName: "lesson-submit-complete-race",
+	})
+	if err != nil {
+		t.Fatalf("создать ученика: %v", err)
+	}
+	courseID, lessonIDs, versionIDs := createCourseForEnrollmentTest(
+		t, ctx, pool, fmt.Sprintf("%d", time.Now().UnixNano()), "Курс для гонки отправки урока", 1,
+	)
+	run, err := NewCourseEnrollmentRepository(pool).Start(ctx, student.ID, courseID, "ai")
+	if err != nil {
+		t.Fatalf("начать курс: %v", err)
+	}
+	enrollments := NewEnrollmentRepository(pool)
+	lessonRun, err := enrollments.Start(ctx, StartEnrollmentParams{
+		StudentID: student.ID, LessonID: lessonIDs[0], LessonVersionID: versionIDs[0],
+		CourseEnrollmentID: run.Enrollment.ID, Mode: "ai",
+	})
+	if err != nil {
+		t.Fatalf("начать урок: %v", err)
+	}
+	var questionID int64
+	if err := pool.QueryRow(ctx,
+		"SELECT id FROM lesson_questions WHERE lesson_version_id = $1", versionIDs[0],
+	).Scan(&questionID); err != nil {
+		t.Fatalf("получить вопрос урока: %v", err)
+	}
+
+	start := make(chan struct{})
+	submitDone := make(chan error, 1)
+	completeDone := make(chan error, 1)
+	go func() {
+		<-start
+		_, submitErr := NewAnswerRepository(pool).Submit(ctx, AnswerSubmission{
+			StudentID: student.ID, EnrollmentID: lessonRun.ID, QuestionID: questionID,
+			AnswerText: "Ответ, отправленный одновременно с завершением урока",
+		})
+		submitDone <- submitErr
+	}()
+	go func() {
+		<-start
+		_, completeErr := enrollments.Complete(ctx, student.ID, lessonRun.ID)
+		completeDone <- completeErr
+	}()
+	close(start)
+
+	if submitErr := <-submitDone; submitErr != nil {
+		t.Fatalf("отправка ответа потерялась при конкурентном завершении: %v", submitErr)
+	}
+	completeErr := <-completeDone
+	if completeErr != nil {
+		if !errors.Is(completeErr, ErrInvalidState) {
+			t.Fatalf("неожиданная ошибка конкурентного завершения: %v", completeErr)
+		}
+		_, completeErr = enrollments.Complete(ctx, student.ID, lessonRun.ID)
+		if completeErr != nil {
+			t.Fatalf("повторное завершение после сохранения ответа не удалось: %v", completeErr)
+		}
+	}
+
+	var lessonStatus, courseStatus string
+	if err := pool.QueryRow(ctx, `
+		SELECT lesson.status, course.status
+		FROM lesson_enrollments lesson
+		JOIN course_enrollments course ON course.id = lesson.course_enrollment_id
+		WHERE lesson.id = $1
+	`, lessonRun.ID).Scan(&lessonStatus, &courseStatus); err != nil {
+		t.Fatalf("получить итоговое состояние прохождения: %v", err)
+	}
+	if lessonStatus != "completed" || courseStatus != "completed" {
+		t.Fatalf("гонка оставила неверный статус: lesson=%q course=%q", lessonStatus, courseStatus)
+	}
+	var answerCount, attemptCount int
+	if err := pool.QueryRow(ctx,
+		"SELECT count(*) FROM student_answers WHERE enrollment_id = $1", lessonRun.ID,
+	).Scan(&answerCount); err != nil {
+		t.Fatalf("посчитать ответы: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		"SELECT count(*) FROM answer_attempts WHERE enrollment_id = $1", lessonRun.ID,
+	).Scan(&attemptCount); err != nil {
+		t.Fatalf("посчитать попытки ответов: %v", err)
+	}
+	if answerCount != 1 || attemptCount != 1 {
+		t.Fatalf("ответ потерян или продублирован: answers=%d attempts=%d", answerCount, attemptCount)
+	}
+}
