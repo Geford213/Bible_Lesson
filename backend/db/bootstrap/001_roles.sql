@@ -174,10 +174,13 @@ ALTER DEFAULT PRIVILEGES
     REVOKE ALL PRIVILEGES ON TABLES FROM bible_runtime;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
     REVOKE ALL PRIVILEGES ON TABLES FROM bible_runtime;
+ALTER DEFAULT PRIVILEGES
+    REVOKE ALL PRIVILEGES ON SEQUENCES FROM bible_runtime;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+    REVOKE ALL PRIVILEGES ON SEQUENCES FROM bible_runtime;
 
 -- golang-migrate creates this table on first use. Creating the standard,
--- empty ledger now ensures it exists before application-table defaults
--- grant CRUD to future migration-created tables.
+-- empty ledger now ensures it exists before application migrations run.
 CREATE TABLE IF NOT EXISTS public.schema_migrations (
     version BIGINT NOT NULL PRIMARY KEY,
     dirty BOOLEAN NOT NULL
@@ -191,12 +194,14 @@ GRANT USAGE, CREATE ON SCHEMA public TO bible_migrator;
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
 
-GRANT SELECT, INSERT, UPDATE, DELETE
+GRANT SELECT, INSERT, UPDATE
     ON ALL TABLES IN SCHEMA public TO bible_runtime;
-GRANT USAGE, SELECT
+GRANT USAGE
     ON ALL SEQUENCES IN SCHEMA public TO bible_runtime;
 
--- The broad grant above intentionally covers application tables only.
+-- Existing application tables receive only the DML needed for routine work.
+-- DELETE is granted explicitly by migration 000025 to the small set of tables
+-- for which the application has a real delete operation.
 -- The migration ledger is a service table and must remain inaccessible to runtime.
 DO $$
 DECLARE
@@ -256,16 +261,17 @@ WHERE n.nspname = 'public'
   AND t.typtype IN ('d', 'e', 'r', 'm')
 \gexec
 
--- Objects created by future migrations automatically receive the same runtime grants.
+-- Fail closed for future migrations: new tables and sequences receive no
+-- runtime DML privileges unless that migration explicitly grants them.
 SET ROLE bible_migrator;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
     REVOKE ALL ON TABLES FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
     REVOKE ALL ON SEQUENCES FROM PUBLIC;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
-    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO bible_runtime;
+    REVOKE ALL ON TABLES FROM bible_runtime;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
-    GRANT USAGE, SELECT ON SEQUENCES TO bible_runtime;
+    REVOKE ALL ON SEQUENCES FROM bible_runtime;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
     GRANT USAGE ON TYPES TO bible_runtime;
 
