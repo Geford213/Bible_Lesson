@@ -313,13 +313,15 @@ Unit-тесты и статические проверки миграций вы
 ```bash
 cd backend
 gofmt -w ./cmd ./internal
-go test ./...
+go test -p=4 -parallel=4 ./...
 ```
 
 Интеграционные тесты PostgreSQL пропускаются, если `TEST_DATABASE_URL` не задан. Они требуют отдельную базу с уже применёнными миграциями. Часть тестов в `internal/repository` очищает данные через `TRUNCATE ... CASCADE`, поэтому для запуска обязательно нужны **оба** условия:
 
 - имя базы должно оканчиваться на `_test` (например, `bible_platform_test`);
 - нужно явно установить `TEST_DATABASE_ALLOW_RESET=1`.
+
+Для локального запуска, совпадающего с CI, используй `go test -p=4 -parallel=4 ./...`: Go одновременно выполняет до четырёх пакетов и до четырёх тестов, явно помеченных `t.Parallel()`, внутри каждого пакета. Параллельность включается только для независимых тестов; тесты, очищающие общую PostgreSQL-базу, не помечены для параллельного запуска.
 
 Не запускай эти тесты на основной локальной, staging или production-базе. Флаг разрешает очистку только для отдельной одноразовой тестовой базы; он не заменяет проверку имени базы.
 
@@ -344,7 +346,7 @@ Linux / macOS:
 ```bash
 cd backend
 TEST_DATABASE_URL='postgres://bible_app:URL_ENCODED_PASSWORD@localhost:5432/bible_platform_test?sslmode=disable' \
-TEST_DATABASE_ALLOW_RESET=1 go test ./...
+TEST_DATABASE_ALLOW_RESET=1 go test -p=4 -parallel=4 ./...
 ```
 
 Windows PowerShell:
@@ -353,7 +355,7 @@ Windows PowerShell:
 $env:TEST_DATABASE_URL = "postgres://bible_app:URL_ENCODED_PASSWORD@localhost:5432/bible_platform_test?sslmode=disable"
 $env:TEST_DATABASE_ALLOW_RESET = "1"
 Set-Location backend
-go test ./...
+go test -p=4 -parallel=4 ./...
 Remove-Item Env:TEST_DATABASE_URL
 Remove-Item Env:TEST_DATABASE_ALLOW_RESET
 Set-Location ..
