@@ -1,6 +1,7 @@
 package telegrambot
 
 import (
+	"context"
 	"sync"
 	"time"
 )
