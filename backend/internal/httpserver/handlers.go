@@ -1379,19 +1379,24 @@ func sameOriginOrNoOrigin(r *http.Request) bool {
 }
 
 func csrfMatches(r *http.Request, identity domain.StaffSessionIdentity) bool {
-	csrfCookie, err := r.Cookie(staffCSRFCookieName)
-	if err != nil || csrfCookie.Value == "" {
-		return false
-	}
 	headerToken := r.Header.Get("X-CSRF-Token")
-	if headerToken == "" || len(headerToken) > 128 || len(csrfCookie.Value) > 128 {
-		return false
-	}
-	if subtle.ConstantTimeCompare([]byte(csrfCookie.Value), []byte(headerToken)) != 1 {
+	if headerToken == "" || len(headerToken) > 128 {
 		return false
 	}
 	digest := auth.HashToken(headerToken)
-	return subtle.ConstantTimeCompare(digest[:], identity.CSRFTokenHash[:]) == 1
+	if subtle.ConstantTimeCompare(digest[:], identity.CSRFTokenHash[:]) != 1 {
+		return false
+	}
+	// Browsers can send both the legacy API-scoped cookie and the new root-scoped
+	// cookie during migration. Accept only the cookie that matches this session
+	// and the request header, regardless of duplicate-cookie ordering.
+	for _, cookie := range r.Cookies() {
+		if cookie.Name == staffCSRFCookieName && len(cookie.Value) <= 128 &&
+			subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(headerToken)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func isUnsafeMethod(method string) bool {
@@ -1612,6 +1617,7 @@ func (h handlers) staffMe(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
 	}
+	refreshStaffCSRFCookieForSPA(w, r, identity, h.cookieSecure)
 	writeJSON(w, http.StatusOK, staffMeResponse{
 		Staff: staffIdentityResponse{
 			ID: identity.StaffID, DisplayName: identity.DisplayName, Email: identity.Email,
@@ -1633,6 +1639,7 @@ func setStaffAuthCookies(w http.ResponseWriter, sessionToken, csrfToken string, 
 		Expires: expiresAt, MaxAge: maxAge, HttpOnly: true,
 		Secure: secure, SameSite: http.SameSiteStrictMode,
 	}).String())
+	clearLegacyStaffCSRFCookie(w, secure)
 	w.Header().Add("Set-Cookie", (&http.Cookie{
 		Name: staffCSRFCookieName, Value: csrfToken, Path: staffCSRFCookiePath,
 		Expires: expiresAt, MaxAge: maxAge, HttpOnly: false,
@@ -1650,6 +1657,53 @@ func clearStaffAuthCookies(w http.ResponseWriter, secure bool) {
 	w.Header().Add("Set-Cookie", (&http.Cookie{
 		Name: staffCSRFCookieName, Value: "", Path: staffCSRFCookiePath,
 		Expires: expired, MaxAge: -1, HttpOnly: false,
+		Secure: secure, SameSite: http.SameSiteStrictMode,
+	}).String())
+	clearLegacyStaffCSRFCookie(w, secure)
+}
+
+// clearLegacyStaffCSRFCookie removes the CSRF cookie issued before it was moved
+// to the SPA root path. The path must match the old cookie's Path attribute.
+func clearLegacyStaffCSRFCookie(w http.ResponseWriter, secure bool) {
+	w.Header().Add("Set-Cookie", (&http.Cookie{
+		Name: staffCSRFCookieName, Value: "", Path: staffAuthCookiePath,
+		Expires: time.Unix(1, 0).UTC(), MaxAge: -1, HttpOnly: false,
+		Secure: secure, SameSite: http.SameSiteStrictMode,
+	}).String())
+}
+
+// refreshStaffCSRFCookieForSPA migrates existing sessions without requiring users
+// to log in again. Only a token whose digest matches the authenticated session
+// may be reissued at the root path where the SPA can read it.
+func refreshStaffCSRFCookieForSPA(
+	w http.ResponseWriter,
+	r *http.Request,
+	identity domain.StaffSessionIdentity,
+	secure bool,
+) {
+	var token string
+	for _, cookie := range r.Cookies() {
+		if cookie.Name != staffCSRFCookieName || cookie.Value == "" || len(cookie.Value) > 128 {
+			continue
+		}
+		digest := auth.HashToken(cookie.Value)
+		if subtle.ConstantTimeCompare(digest[:], identity.CSRFTokenHash[:]) == 1 {
+			token = cookie.Value
+			break
+		}
+	}
+	if token == "" {
+		return
+	}
+
+	maxAge := int(time.Until(identity.ExpiresAt).Seconds())
+	if maxAge < 1 {
+		return
+	}
+	clearLegacyStaffCSRFCookie(w, secure)
+	w.Header().Add("Set-Cookie", (&http.Cookie{
+		Name: staffCSRFCookieName, Value: token, Path: staffCSRFCookiePath,
+		Expires: identity.ExpiresAt, MaxAge: maxAge, HttpOnly: false,
 		Secure: secure, SameSite: http.SameSiteStrictMode,
 	}).String())
 }
