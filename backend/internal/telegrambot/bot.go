@@ -424,7 +424,7 @@ type Bot struct {
 
 	updateWorkerCount   int
 	updateQueueCapacity int
-	updateDeduplicator   UpdateDeduplicator
+	updateDeduplicator  UpdateDeduplicator
 
 	// ID основного сообщения — только кэш Telegram UI, не источник состояния обучения.
 	messageMu     sync.RWMutex
