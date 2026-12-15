@@ -41,6 +41,7 @@ func uniqueLimiterIdentity(t *testing.T) (string, string) {
 	return ip, email
 }
 func TestRedisStaffLoginLimiterSharesFailureCountsAcrossClients(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	ip, email := uniqueLimiterIdentity(t)
@@ -61,6 +62,7 @@ func TestRedisStaffLoginLimiterSharesFailureCountsAcrossClients(t *testing.T) {
 	}
 }
 func TestRedisStaffLoginLimiterBlocksDistributedAttemptsAcrossIPs(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	_, email := uniqueLimiterIdentity(t)
@@ -83,6 +85,7 @@ func TestRedisStaffLoginLimiterBlocksDistributedAttemptsAcrossIPs(t *testing.T) 
 }
 
 func TestRedisStaffLoginLimiterAuthenticationEnforcesFixedGlobalCooldown(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	_, email := uniqueLimiterIdentity(t)
@@ -115,6 +118,7 @@ func TestRedisStaffLoginLimiterAuthenticationEnforcesFixedGlobalCooldown(t *test
 }
 
 func TestRedisStaffLoginLimiterRejectsGlobalConcurrencyOverflowAcrossClients(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	_, email := uniqueLimiterIdentity(t)
@@ -155,6 +159,7 @@ func TestRedisStaffLoginLimiterRejectsGlobalConcurrencyOverflowAcrossClients(t *
 }
 
 func TestRedisStaffLoginLimiterAuthenticationReservationsAreSharedAndAtomic(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	ip, email := uniqueLimiterIdentity(t)
@@ -185,6 +190,7 @@ func TestRedisStaffLoginLimiterAuthenticationReservationsAreSharedAndAtomic(t *t
 }
 
 func TestRedisStaffLoginLimiterSharesConcurrencyReservations(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	ip, email := uniqueLimiterIdentity(t)
@@ -221,6 +227,7 @@ func TestRedisStaffLoginLimiterSharesConcurrencyReservations(t *testing.T) {
 	}
 }
 func TestRedisLoginKeysDoNotExposeIPOrEmail(t *testing.T) {
+	t.Parallel()
 	ip, email := "203.0.113.123", "private-admin@example.test"
 	for _, key := range redisLoginKeys(ip, email) {
 		if strings.Contains(key, ip) || strings.Contains(key, email) {
@@ -230,6 +237,7 @@ func TestRedisLoginKeysDoNotExposeIPOrEmail(t *testing.T) {
 }
 
 func TestRedisLimiterFailsClosedWhenRedisIsUnavailable(t *testing.T) {
+	t.Parallel()
 	client := redis.NewClient(&redis.Options{
 		Addr: "127.0.0.1:1", DialTimeout: 50 * time.Millisecond,
 		ReadTimeout: 50 * time.Millisecond, WriteTimeout: 50 * time.Millisecond,
@@ -254,6 +262,7 @@ func TestRedisLimiterFailsClosedWhenRedisIsUnavailable(t *testing.T) {
 }
 
 func TestRedisStaffLoginLimiterSuccessfulMFAResetsAccountBuckets(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	ip, email := uniqueLimiterIdentity(t)
@@ -285,6 +294,7 @@ func TestRedisStaffLoginLimiterSuccessfulMFAResetsAccountBuckets(t *testing.T) {
 }
 
 func TestRedisStaffLoginLimiterRecordsFailureAfterInflightReservationExpires(t *testing.T) {
+	t.Parallel()
 	client := integrationRedisClient(t)
 	limiter := NewRedisStaffLoginLimiter(client)
 	ip, email := uniqueLimiterIdentity(t)
@@ -311,6 +321,7 @@ func TestRedisStaffLoginLimiterRecordsFailureAfterInflightReservationExpires(t *
 }
 
 func TestRedisStaffLoginLimiterConcurrentRequestsRespectGlobalReservationLimit(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	_, email := uniqueLimiterIdentity(t)
@@ -368,6 +379,7 @@ func TestRedisStaffLoginLimiterConcurrentRequestsRespectGlobalReservationLimit(t
 }
 
 func TestRedisStaffLoginLimiterSuccessfulLoginClearsGlobalCooldown(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	_, email := uniqueLimiterIdentity(t)
@@ -399,6 +411,7 @@ func TestRedisStaffLoginLimiterSuccessfulLoginClearsGlobalCooldown(t *testing.T)
 }
 
 func TestRedisStaffLoginLimiterCountsOutstandingReservationsAgainstGlobalFailureLimit(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	_, email := uniqueLimiterIdentity(t)
@@ -434,6 +447,7 @@ func TestRedisStaffLoginLimiterCountsOutstandingReservationsAgainstGlobalFailure
 }
 
 func TestRedisStaffLoginLimiterSeparatesPasswordAndSharesSecondFactorBudget(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	_, email := uniqueLimiterIdentity(t)
@@ -468,6 +482,7 @@ func TestRedisStaffLoginLimiterSeparatesPasswordAndSharesSecondFactorBudget(t *t
 }
 
 func TestRedisStaffLoginLimiterTracksTOTPAndRecoverySeparatelyButBlocksThemTogether(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	_, email := uniqueLimiterIdentity(t)
@@ -535,6 +550,7 @@ func TestRedisStaffLoginLimiterTracksTOTPAndRecoverySeparatelyButBlocksThemToget
 }
 
 func TestRedisStaffLoginLimiterIdentitylessMFAUsesOnlyIPBucket(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	_, email := uniqueLimiterIdentity(t)
@@ -566,6 +582,7 @@ func TestRedisStaffLoginLimiterIdentitylessMFAUsesOnlyIPBucket(t *testing.T) {
 }
 
 func TestRedisStaffLoginLimiterSuccessfulLoginClearsPasswordTOTPAndRecoveryBuckets(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	_, email := uniqueLimiterIdentity(t)
@@ -642,6 +659,7 @@ func TestRedisStaffLoginLimiterSuccessfulLoginClearsPasswordTOTPAndRecoveryBucke
 }
 
 func TestRedisLoginKeysSeparatePasswordTOTPAndRecoveryButShareMFAKeys(t *testing.T) {
+	t.Parallel()
 	ip, email := "203.0.113.123", "private-admin@example.test"
 	passwordKeys := redisLoginKeysForFactor(ip, email, staffLoginFactorPassword)
 	totpKeys := redisLoginKeysForFactor(ip, email, staffLoginFactorTOTP)
@@ -670,6 +688,7 @@ func TestRedisLoginKeysSeparatePasswordTOTPAndRecoveryButShareMFAKeys(t *testing
 }
 
 func TestRedisPasswordFailuresAreProgressivelyThrottledButNeverAccountLocked(t *testing.T) {
+	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
 	_, email := uniqueLimiterIdentity(t)
