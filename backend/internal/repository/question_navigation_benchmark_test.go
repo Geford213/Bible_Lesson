@@ -51,6 +51,7 @@ func newNavigationBenchmarkFixture(b *testing.B) *navigationBenchmarkFixture {
 	if err != nil {
 		b.Fatalf("разобрать TEST_DATABASE_URL: %v", err)
 	}
+	requireTestDatabaseName(b, config.ConnConfig.Database)
 	tracer := &navigationBenchmarkTracer{}
 	config.ConnConfig.Tracer = tracer
 	config.MaxConns = 4
