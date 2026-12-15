@@ -771,12 +771,12 @@ func TestRedisStaffLoginLimiterStagedMFAUsesSharedAccountBudgetAcrossIPsAndMetho
 	t.Parallel()
 	clientA, clientB := integrationRedisClient(t), integrationRedisClient(t)
 	limiterA, limiterB := NewRedisStaffLoginLimiter(clientA), NewRedisStaffLoginLimiter(clientB)
-	_, email := uniqueLimiterIdentity(t)
+	ipSeed, email := uniqueLimiterIdentity(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 
 	for attempt := 0; attempt < staffLoginGlobalFailureLimit; attempt++ {
-		clientIP := fmt.Sprintf("198.51.100.%d", attempt+1)
+		clientIP := fmt.Sprintf("staged-mfa-%s-%d", ipSeed, attempt+1)
 		ipFinish, _, ipAllowed, err := limiterA.BeginMFAIPOnly(ctx, clientIP)
 		if err != nil || !ipAllowed {
 			t.Fatalf("preliminary IP reservation %d: allowed=%v err=%v", attempt+1, ipAllowed, err)
@@ -799,7 +799,7 @@ func TestRedisStaffLoginLimiterStagedMFAUsesSharedAccountBudgetAcrossIPsAndMetho
 	// A new IP can still reserve its IP stage, but the shared account MFA
 	// cooldown rejects both TOTP and Recovery Code in the account stage.
 	for _, recovery := range []bool{false, true} {
-		clientIP := "203.0.113.240"
+		clientIP := "staged-mfa-" + ipSeed + "-after"
 		ipFinish, _, ipAllowed, err := limiterB.BeginMFAIPOnly(ctx, clientIP)
 		if err != nil || !ipAllowed {
 			t.Fatalf("new IP preliminary stage: allowed=%v err=%v", ipAllowed, err)

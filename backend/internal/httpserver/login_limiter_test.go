@@ -799,3 +799,32 @@ func TestLoginClientIPRejectsUntrustedXForwardedForEvenWhenXRealIPIsPresent(t *t
 		t.Fatalf("got %q; untrusted forwarded headers must not override RemoteAddr", got)
 	}
 }
+
+
+func TestLoginClientIPDistinguishesTwoClientsBehindSameTrustedProxy(t *testing.T) {
+	t.Parallel()
+	const trustedProxy = "172.30.250.10"
+	clients := []string{"198.51.100.101", "203.0.113.202"}
+	got := make([]string, 0, len(clients))
+
+	for _, clientIP := range clients {
+		request := httptest.NewRequest(http.MethodPost, "https://admin.example.test/api/v1/staff/auth/login", nil)
+		request.RemoteAddr = trustedProxy + ":8080"
+		request.Header.Set("X-Real-IP", clientIP)
+		request.Header.Set("X-Forwarded-For", "192.0.2.99")
+
+		var resolved string
+		handler := WithTrustedProxyCIDRs(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			resolved = loginClientIP(r)
+		}), mustParseTrustedProxyCIDRs(t, trustedProxy+"/32"))
+		handler.ServeHTTP(httptest.NewRecorder(), request)
+		got = append(got, resolved)
+	}
+
+	if got[0] != clients[0] || got[1] != clients[1] {
+		t.Fatalf("trusted proxy resolved client IPs as %v; want %v", got, clients)
+	}
+	if got[0] == got[1] {
+		t.Fatalf("different clients behind one trusted proxy collapsed to one IP: %q", got[0])
+	}
+}
