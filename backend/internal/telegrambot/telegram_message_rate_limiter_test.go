@@ -83,6 +83,7 @@ func TestTelegramMessageRateLimiterDoesNotRepeatWarningForEveryRejectedMessage(t
 		now = now.Add(500 * time.Millisecond)
 		limiter.allow(3001)
 	}
+	now = now.Add(500 * time.Millisecond)
 	if _, notify := limiter.allow(3001); !notify {
 		t.Fatal("a persistent flood should be allowed one reminder after the cooldown")
 	}

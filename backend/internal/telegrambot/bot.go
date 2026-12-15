@@ -410,14 +410,14 @@ type StudentReferralAssigner interface {
 }
 
 type Bot struct {
-	api              TelegramAPI
-	students         StudentRegistrar
-	catalog          CourseCatalog
-	learning         LearningNavigator
-	logger           *slog.Logger
-	chapterPublisher ChapterPagePublisher
-	conversations    StudentConversationAPI
-	staffTelegram    StaffTelegramBotAPI
+	api                TelegramAPI
+	students           StudentRegistrar
+	catalog            CourseCatalog
+	learning           LearningNavigator
+	logger             *slog.Logger
+	chapterPublisher   ChapterPagePublisher
+	conversations      StudentConversationAPI
+	staffTelegram      StaffTelegramBotAPI
 	studentReferrals   StudentReferralAssigner
 	webAppURL          string
 	messageRateLimiter *telegramMessageRateLimiter
@@ -479,9 +479,9 @@ func NewBotWithChapterPublisherAndConversationsAndStaffTelegramAndStudentReferra
 	return &Bot{
 		api: api, students: students, catalog: catalog, learning: learning, logger: logger,
 		chapterPublisher: publisher, conversations: conversations, staffTelegram: staffTelegram,
-		studentReferrals:  studentReferrals,
+		studentReferrals:   studentReferrals,
 		messageRateLimiter: newTelegramMessageRateLimiter(),
-		updateWorkerCount: defaultUpdateWorkerCount, updateQueueCapacity: defaultUpdateQueueCapacity,
+		updateWorkerCount:  defaultUpdateWorkerCount, updateQueueCapacity: defaultUpdateQueueCapacity,
 		mainMessages: make(map[int64]int64), choiceEditing: make(map[answerStateKey]bool),
 		multiDrafts:      make(map[answerStateKey]map[int64]struct{}),
 		callbackAckSeen:  make(map[string]struct{}),

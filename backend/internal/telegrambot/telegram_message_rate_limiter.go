@@ -6,20 +6,20 @@ import (
 )
 
 const (
-	telegramMessageRateLimitBurst             = 20
-	telegramMessageRateLimitRefillPerSecond   = 1.0
-	telegramMessageRateLimitNoticeInterval   = 30 * time.Second
-	telegramMessageRateLimitIdleTTL          = time.Hour
-	telegramMessageRateLimitCleanupInterval  = 5 * time.Minute
-	telegramMessageRateLimitMaxTrackedUsers  = 10_000
-	telegramMessageRateLimitNotice            = "Слишком много сообщений подряд. Подождите немного и продолжайте — ограничение временное."
+	telegramMessageRateLimitBurst           = 20
+	telegramMessageRateLimitRefillPerSecond = 1.0
+	telegramMessageRateLimitNoticeInterval  = 30 * time.Second
+	telegramMessageRateLimitIdleTTL         = time.Hour
+	telegramMessageRateLimitCleanupInterval = 5 * time.Minute
+	telegramMessageRateLimitMaxTrackedUsers = 10_000
+	telegramMessageRateLimitNotice          = "Слишком много сообщений подряд. Подождите немного и продолжайте — ограничение временное."
 )
 
 type telegramMessageRateLimitBucket struct {
-	tokens            float64
-	lastRefill        time.Time
-	lastSeen          time.Time
-	lastNotification  time.Time
+	tokens           float64
+	lastRefill       time.Time
+	lastSeen         time.Time
+	lastNotification time.Time
 }
 
 // telegramMessageRateLimiter applies a per-Telegram-user token bucket to
