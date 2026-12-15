@@ -143,10 +143,7 @@ func (r *TelegramUpdateDeduplicator) pruneExpired(ctx context.Context) error {
 	if time.Since(r.lastCleanup) < time.Hour {
 		return nil
 	}
-	if _, err := r.pool.Exec(ctx, `
-		DELETE FROM telegram_update_receipts
-		WHERE processed_at < now() - interval '48 hours'
-	`); err != nil {
+	if _, err := r.pool.Exec(ctx, "SELECT public.prune_telegram_update_receipts()"); err != nil {
 		return fmt.Errorf("prune telegram update receipts: %w", err)
 	}
 	r.lastCleanup = time.Now()

@@ -28,6 +28,21 @@ func TestTelegramUpdateReceiptsAreAtomicAndIdempotentForRuntimeRole(t *testing.T
 		)
 	})
 
+	var hasDeletePrivilege, hasPrunePrivilege bool
+	if err := runtimePool.QueryRow(ctx, `
+		SELECT
+		    has_table_privilege(current_user, 'public.telegram_update_receipts', 'DELETE'),
+		    has_function_privilege(current_user, 'public.prune_telegram_update_receipts()', 'EXECUTE')
+	`).Scan(&hasDeletePrivilege, &hasPrunePrivilege); err != nil {
+		t.Fatalf("inspect runtime receipt privileges: %v", err)
+	}
+	if hasDeletePrivilege {
+		t.Fatal("runtime role must not have direct DELETE privilege on Telegram receipts")
+	}
+	if !hasPrunePrivilege {
+		t.Fatal("runtime role must be able to execute the narrow receipt cleanup function")
+	}
+
 	repo := NewTelegramUpdateDeduplicator(runtimePool)
 	token, claimed, processed, err := repo.ClaimUpdate(ctx, updateID)
 	if err != nil || !claimed || processed || token == "" {
