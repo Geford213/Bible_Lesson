@@ -148,9 +148,33 @@ func TestTelegramUpdateClaimIsReleasedAfterRetryableHandlerFailure(t *testing.T)
 		t.Fatalf("receipt completion calls = %d, want 1", receipts.completeCalls)
 	}
 	api.mu.Lock()
-	defer api.mu.Unlock()
-	if len(api.messages) != 1 {
-		t.Fatalf("outgoing menu messages = %d, want 1 after successful retry", len(api.messages))
+	messageCount := len(api.messages)
+	api.mu.Unlock()
+	if messageCount != 2 {
+		t.Fatalf("outgoing messages = %d, want 2 (retry notice and menu)", messageCount)
+	}
+
+	students.mu.Lock()
+	studentCalls := students.calls
+	studentCount := len(students.byID)
+	students.mu.Unlock()
+	if studentCalls != 2 || studentCount != 1 {
+		t.Fatalf("after retry: registration calls=%d students=%d, want calls=2 and one student", studentCalls, studentCount)
+	}
+
+	// Once the receipt is completed, another redelivery must not repeat either
+	// the registration operation or the Telegram UI response.
+	if !bot.processUpdate(context.Background(), update) {
+		t.Fatal("completed redelivery should be acknowledged")
+	}
+	api.mu.Lock()
+	messageCount = len(api.messages)
+	api.mu.Unlock()
+	students.mu.Lock()
+	studentCalls = students.calls
+	students.mu.Unlock()
+	if messageCount != 2 || studentCalls != 2 {
+		t.Fatalf("completed redelivery repeated side effects: messages=%d registration_calls=%d", messageCount, studentCalls)
 	}
 }
 
