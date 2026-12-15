@@ -262,6 +262,7 @@ type handlers struct {
 	botUsernameProvider TelegramBotUsernameProvider
 	cookieSecure        bool
 	loginLimiter        StaffLoginRateLimiter
+	staffActionLimiter  StaffSensitiveActionRateLimiter
 	websocketLimiter    *staffWebSocketLimiter
 }
 
@@ -339,10 +340,12 @@ func NewHandlerWithStaffAuthAndAuthoringAndManagementAndLoginLimiterAndConversat
 	botUsernameProvider TelegramBotUsernameProvider,
 	limiter StaffLoginRateLimiter,
 	cookieSecure bool,
+	sensitiveActionLimiters ...StaffSensitiveActionRateLimiter,
 ) http.Handler {
 	return newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndReferralLinks(
 		database, logger, catalog, staffAuth, authoring, management,
 		conversations, staffTelegram, courseLearning, staffReferral, botUsernameProvider, cookieSecure, limiter,
+		sensitiveActionLimiters...,
 	)
 }
 
@@ -387,6 +390,7 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 	botUsernameProvider TelegramBotUsernameProvider,
 	cookieSecure bool,
 	limiter StaffLoginRateLimiter,
+	sensitiveActionLimiters ...StaffSensitiveActionRateLimiter,
 ) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
@@ -394,12 +398,17 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 	if limiter == nil {
 		limiter = newStaffLoginLimiter()
 	}
+	var staffActionLimiter StaffSensitiveActionRateLimiter = newStaffSensitiveActionLimiter()
+	if len(sensitiveActionLimiters) > 0 && sensitiveActionLimiters[0] != nil {
+		staffActionLimiter = sensitiveActionLimiters[0]
+	}
 	h := handlers{
 		database: database, logger: logger, catalog: catalog,
 		staffAuth: staffAuth, authoring: authoring, management: management,
 		conversations: conversations, staffTelegram: staffTelegram, courseLearning: courseLearning,
 		staffReferral: staffReferral, botUsernameProvider: botUsernameProvider,
 		cookieSecure: cookieSecure, loginLimiter: limiter,
+		staffActionLimiter: staffActionLimiter,
 		websocketLimiter: newStaffWebSocketLimiter(),
 	}
 	mux := http.NewServeMux()
@@ -416,45 +425,45 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 		mux.HandleFunc("POST /api/v1/staff/auth/login", h.staffLogin)
 		mux.HandleFunc("POST /api/v1/staff/auth/mfa/verify", h.staffMFAVerify)
 		mux.Handle("GET /api/v1/staff/auth/me", h.staffSessionMiddleware(http.HandlerFunc(h.staffMe)))
-		mux.Handle("POST /api/v1/staff/auth/password", h.staffSessionMiddleware(http.HandlerFunc(h.staffChangePassword)))
+		mux.Handle("POST /api/v1/staff/auth/password", h.staffSessionMiddleware(h.staffSensitiveActionMiddleware(staffActionCredentialReset, http.HandlerFunc(h.staffChangePassword))))
 		mux.Handle("GET /api/v1/staff/auth/mfa/status", h.staffSessionMiddleware(http.HandlerFunc(h.staffMFASecurityStatus)))
-		mux.Handle("POST /api/v1/staff/auth/mfa/device/rotation/start", h.staffSessionMiddleware(http.HandlerFunc(h.staffMFADeviceRotationStart)))
-		mux.Handle("POST /api/v1/staff/auth/mfa/device/rotation/complete", h.staffSessionMiddleware(http.HandlerFunc(h.staffMFADeviceRotationComplete)))
-		mux.Handle("POST /api/v1/staff/auth/mfa/device/rotation/cancel", h.staffSessionMiddleware(http.HandlerFunc(h.staffMFADeviceRotationCancel)))
-		mux.Handle("POST /api/v1/staff/auth/mfa/recovery-codes/rotate", h.staffSessionMiddleware(http.HandlerFunc(h.staffMFARecoveryCodesRotate)))
+		mux.Handle("POST /api/v1/staff/auth/mfa/device/rotation/start", h.staffSessionMiddleware(h.staffSensitiveActionMiddleware(staffActionMFASecurity, http.HandlerFunc(h.staffMFADeviceRotationStart))))
+		mux.Handle("POST /api/v1/staff/auth/mfa/device/rotation/complete", h.staffSessionMiddleware(h.staffSensitiveActionMiddleware(staffActionMFASecurity, http.HandlerFunc(h.staffMFADeviceRotationComplete))))
+		mux.Handle("POST /api/v1/staff/auth/mfa/device/rotation/cancel", h.staffSessionMiddleware(h.staffSensitiveActionMiddleware(staffActionMFASecurity, http.HandlerFunc(h.staffMFADeviceRotationCancel))))
+		mux.Handle("POST /api/v1/staff/auth/mfa/recovery-codes/rotate", h.staffSessionMiddleware(h.staffSensitiveActionMiddleware(staffActionMFASecurity, http.HandlerFunc(h.staffMFARecoveryCodesRotate))))
 		mux.Handle("GET /api/v1/staff/auth/sessions", h.staffSessionMiddleware(http.HandlerFunc(h.staffListSessions)))
-		mux.Handle("DELETE /api/v1/staff/auth/sessions/{sessionID}", h.staffSessionMiddleware(http.HandlerFunc(h.staffRevokeSession)))
-		mux.Handle("POST /api/v1/staff/auth/sessions/revoke-others", h.staffSessionMiddleware(http.HandlerFunc(h.staffRevokeOtherSessions)))
+		mux.Handle("DELETE /api/v1/staff/auth/sessions/{sessionID}", h.staffSessionMiddleware(h.staffSensitiveActionMiddleware(staffActionSessionControl, http.HandlerFunc(h.staffRevokeSession))))
+		mux.Handle("POST /api/v1/staff/auth/sessions/revoke-others", h.staffSessionMiddleware(h.staffSensitiveActionMiddleware(staffActionSessionControl, http.HandlerFunc(h.staffRevokeOtherSessions))))
 		mux.HandleFunc("POST /api/v1/staff/auth/logout", h.staffLogout)
 		// All future staff data routes must be registered on this subrouter.
 		// The whole namespace is protected, so route handlers cannot accidentally bypass auth/CSRF.
 		staffAdminMux := http.NewServeMux()
 		if h.authoring != nil {
-			staffAdminMux.HandleFunc("POST /api/v1/staff/admin/import/docx/preview", h.staffPreviewDOCX)
-			staffAdminMux.HandleFunc("POST /api/v1/staff/admin/courses/{courseID}/import/docx", h.staffImportDOCX)
-			staffAdminMux.HandleFunc("POST /api/v1/staff/admin/staff/{staffID}/roles", h.staffAssignRole)
-			staffAdminMux.HandleFunc("DELETE /api/v1/staff/admin/staff/{staffID}/roles/{roleCode}", h.staffRevokeRole)
+			staffAdminMux.Handle("POST /api/v1/staff/admin/import/docx/preview", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffPreviewDOCX)))
+			staffAdminMux.Handle("POST /api/v1/staff/admin/courses/{courseID}/import/docx", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffImportDOCX)))
+			staffAdminMux.Handle("POST /api/v1/staff/admin/staff/{staffID}/roles", h.staffSensitiveActionMiddleware(staffActionAccessControl, http.HandlerFunc(h.staffAssignRole)))
+			staffAdminMux.Handle("DELETE /api/v1/staff/admin/staff/{staffID}/roles/{roleCode}", h.staffSensitiveActionMiddleware(staffActionAccessControl, http.HandlerFunc(h.staffRevokeRole)))
 			staffAdminMux.HandleFunc("GET /api/v1/staff/admin/courses", h.staffListCourses)
 			staffAdminMux.HandleFunc("GET /api/v1/staff/admin/courses/{courseID}/lessons", h.staffListLessonsForCourse)
 			staffAdminMux.HandleFunc("GET /api/v1/staff/admin/lesson-versions/{versionID}/questions", h.staffListQuestionsForVersion)
-			staffAdminMux.HandleFunc("POST /api/v1/staff/admin/courses", h.staffCreateDraftCourse)
-			staffAdminMux.HandleFunc("POST /api/v1/staff/admin/courses/{courseID}/lessons", h.staffCreateDraftLesson)
-			staffAdminMux.HandleFunc("PUT /api/v1/staff/admin/lesson-versions/{versionID}", h.staffUpdateDraftLessonVersion)
-			staffAdminMux.HandleFunc("POST /api/v1/staff/admin/courses/{courseID}/publish", h.staffPublishCourse)
-			staffAdminMux.HandleFunc("POST /api/v1/staff/admin/lessons/{lessonID}/revisions", h.staffCreateDraftRevision)
-			staffAdminMux.HandleFunc("POST /api/v1/staff/admin/lesson-versions/{versionID}/questions", h.staffCreateQuestion)
-			staffAdminMux.HandleFunc("PUT /api/v1/staff/admin/lesson-versions/{versionID}/questions/{questionID}", h.staffUpdateQuestion)
-			staffAdminMux.HandleFunc("POST /api/v1/staff/admin/lesson-versions/{versionID}/publish", h.staffPublishLessonVersion)
+			staffAdminMux.Handle("POST /api/v1/staff/admin/courses", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffCreateDraftCourse)))
+			staffAdminMux.Handle("POST /api/v1/staff/admin/courses/{courseID}/lessons", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffCreateDraftLesson)))
+			staffAdminMux.Handle("PUT /api/v1/staff/admin/lesson-versions/{versionID}", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffUpdateDraftLessonVersion)))
+			staffAdminMux.Handle("POST /api/v1/staff/admin/courses/{courseID}/publish", h.staffSensitiveActionMiddleware(staffActionContentPublish, http.HandlerFunc(h.staffPublishCourse)))
+			staffAdminMux.Handle("POST /api/v1/staff/admin/lessons/{lessonID}/revisions", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffCreateDraftRevision)))
+			staffAdminMux.Handle("POST /api/v1/staff/admin/lesson-versions/{versionID}/questions", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffCreateQuestion)))
+			staffAdminMux.Handle("PUT /api/v1/staff/admin/lesson-versions/{versionID}/questions/{questionID}", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffUpdateQuestion)))
+			staffAdminMux.Handle("POST /api/v1/staff/admin/lesson-versions/{versionID}/publish", h.staffSensitiveActionMiddleware(staffActionContentPublish, http.HandlerFunc(h.staffPublishLessonVersion)))
 		}
 		if h.management != nil {
 			staffAdminMux.HandleFunc("GET /api/v1/staff/admin/staff", h.staffListAccounts)
-			staffAdminMux.HandleFunc("POST /api/v1/staff/admin/staff", h.staffCreateAccount)
-			staffAdminMux.HandleFunc("PATCH /api/v1/staff/admin/staff/{staffID}/status", h.staffSetAccountStatus)
-			staffAdminMux.HandleFunc("POST /api/v1/staff/admin/staff/{staffID}/reset-password", h.staffResetPassword)
-			staffAdminMux.HandleFunc("POST /api/v1/staff/admin/staff/{staffID}/reset-mfa", h.staffResetMFA)
+			staffAdminMux.Handle("POST /api/v1/staff/admin/staff", h.staffSensitiveActionMiddleware(staffActionAccountCreate, http.HandlerFunc(h.staffCreateAccount)))
+			staffAdminMux.Handle("PATCH /api/v1/staff/admin/staff/{staffID}/status", h.staffSensitiveActionMiddleware(staffActionAccessControl, http.HandlerFunc(h.staffSetAccountStatus)))
+			staffAdminMux.Handle("POST /api/v1/staff/admin/staff/{staffID}/reset-password", h.staffSensitiveActionMiddleware(staffActionCredentialReset, http.HandlerFunc(h.staffResetPassword)))
+			staffAdminMux.Handle("POST /api/v1/staff/admin/staff/{staffID}/reset-mfa", h.staffSensitiveActionMiddleware(staffActionCredentialReset, http.HandlerFunc(h.staffResetMFA)))
 			staffAdminMux.HandleFunc("GET /api/v1/staff/admin/students", h.staffListStudents)
-			staffAdminMux.HandleFunc("PUT /api/v1/staff/admin/students/{studentID}/curator", h.staffAssignStudentCurator)
-			staffAdminMux.HandleFunc("DELETE /api/v1/staff/admin/students/{studentID}/curator", h.staffEndStudentCuratorAssignment)
+			staffAdminMux.Handle("PUT /api/v1/staff/admin/students/{studentID}/curator", h.staffSensitiveActionMiddleware(staffActionStudentAssign, http.HandlerFunc(h.staffAssignStudentCurator)))
+			staffAdminMux.Handle("DELETE /api/v1/staff/admin/students/{studentID}/curator", h.staffSensitiveActionMiddleware(staffActionStudentAssign, http.HandlerFunc(h.staffEndStudentCuratorAssignment)))
 		}
 		mux.Handle("/api/v1/staff/admin/", h.staffAdminMiddleware(staffAdminMux))
 		if h.conversations != nil {
@@ -475,7 +484,7 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 				staffStudentMux.HandleFunc("POST /api/v1/staff/students/{studentID}/conversation", h.staffEnsureStudentConversation)
 			}
 			if h.management != nil {
-				staffStudentMux.HandleFunc("PUT /api/v1/staff/students/{studentID}/label", h.staffSetStudentLabel)
+				staffStudentMux.Handle("PUT /api/v1/staff/students/{studentID}/label", h.staffSensitiveActionMiddleware(staffActionStudentData, http.HandlerFunc(h.staffSetStudentLabel)))
 			}
 			mux.Handle("/api/v1/staff/students/", h.staffCuratorOrAdminMiddleware(staffStudentMux))
 		}
@@ -489,13 +498,13 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 			}
 			staffCourseLearningMux.HandleFunc("GET /api/v1/staff/course-learning/students/{studentID}/courses/{courseEnrollmentID}/lessons", h.staffCuratorCourseLessons)
 			staffCourseLearningMux.HandleFunc("GET /api/v1/staff/course-learning/students/{studentID}/courses/{courseEnrollmentID}/lessons/{lessonID}/answers", h.staffCuratorLessonAnswers)
-			staffCourseLearningMux.HandleFunc("POST /api/v1/staff/course-learning/attempts/{attemptID}/review", h.staffCuratorReviewAttempt)
+			staffCourseLearningMux.Handle("POST /api/v1/staff/course-learning/attempts/{attemptID}/review", h.staffSensitiveActionMiddleware(staffActionContentReview, http.HandlerFunc(h.staffCuratorReviewAttempt)))
 			mux.Handle("/api/v1/staff/course-learning/", h.staffCourseLearningMiddleware(staffCourseLearningMux))
 		}
 		if h.staffReferral != nil {
 			staffReferralMux := http.NewServeMux()
 			staffReferralMux.HandleFunc("GET /api/v1/staff/referral-link", h.staffReferralLink)
-			staffReferralMux.HandleFunc("POST /api/v1/staff/referral-link", h.staffCreateReferralLink)
+			staffReferralMux.Handle("POST /api/v1/staff/referral-link", h.staffSensitiveActionMiddleware(staffActionReferralLink, http.HandlerFunc(h.staffCreateReferralLink)))
 			mux.Handle("/api/v1/staff/referral-link", h.staffCuratorMiddleware(staffReferralMux))
 		}
 		if h.staffTelegram != nil {
@@ -504,7 +513,7 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 			staffTelegramMux.HandleFunc("GET /api/v1/staff/telegram/notifications", h.staffTelegramNotifications)
 			staffTelegramMux.HandleFunc("GET /api/v1/staff/telegram/preferences", h.staffTelegramPreferences)
 			staffTelegramMux.HandleFunc("PUT /api/v1/staff/telegram/preferences", h.staffTelegramPreferences)
-			staffTelegramMux.HandleFunc("POST /api/v1/staff/telegram/link-token", h.staffTelegramLinkToken)
+			staffTelegramMux.Handle("POST /api/v1/staff/telegram/link-token", h.staffSensitiveActionMiddleware(staffActionTelegramLink, http.HandlerFunc(h.staffTelegramLinkToken)))
 			mux.Handle("/api/v1/staff/telegram/", h.staffNotificationMiddleware(staffTelegramMux))
 		}
 	}

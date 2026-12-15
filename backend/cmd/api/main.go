@@ -140,6 +140,7 @@ func run(logger *slog.Logger) error {
 	cancelRedis()
 	defer redisClient.Close()
 	loginLimiter := httpserver.NewRedisStaffLoginLimiter(redisClient)
+	staffActionLimiter := httpserver.NewRedisStaffSensitiveActionLimiter(redisClient)
 	miniAppRateLimiter := httpserver.NewRedisMiniAppRequestRateLimiter(redisClient)
 
 	studentRepository := repository.NewStudentRepository(pool)
@@ -201,7 +202,7 @@ func run(logger *slog.Logger) error {
 					authoringService,
 					staffManagementService,
 					conversationService, staffTelegramService, curatorLearningService,
-					staffReferralService, botUsernameProvider, loginLimiter, true,
+					staffReferralService, botUsernameProvider, loginLimiter, true, staffActionLimiter,
 				),
 				httpserver.MiniAppDependencies{
 					BotToken:      cfg.TelegramBotToken,
