@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
@@ -262,5 +263,77 @@ func TestStudentCuratorAssignmentScopesStudentsAndTransfersAtomically(t *testing
 	}
 	if accounts, err := repo.listStaffAccountsForCurrentAdmin(ctx, adminID); err != nil || len(accounts) != 0 {
 		t.Fatalf("финальный SQL-запрос раскрыл список сотрудников после отзыва роли администратора: accounts=%+v err=%v", accounts, err)
+	}
+}
+
+
+
+func TestConcurrentCuratorTransfersKeepOneActiveAssignment(t *testing.T) {
+	pool := integrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	student, err := NewStudentRepository(pool).Create(ctx, CreateStudentParams{
+		TelegramID: time.Now().UnixNano(), DisplayName: "concurrent-curator-transfer-test",
+	})
+	if err != nil {
+		t.Fatalf("создать ученика: %v", err)
+	}
+	adminID := createStaffForCourseTest(t, ctx, pool, "administrator")
+	firstCuratorID := createStaffForCourseTest(t, ctx, pool, "curator")
+	secondCuratorID := createStaffForCourseTest(t, ctx, pool, "curator")
+
+	const workers = 12
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	var wait sync.WaitGroup
+	staff := NewStaffManagementRepository(pool)
+	for i := 0; i < workers; i++ {
+		curatorID := firstCuratorID
+		if i%2 == 1 {
+			curatorID = secondCuratorID
+		}
+		wait.Add(1)
+		go func(targetCuratorID int64) {
+			defer wait.Done()
+			<-start
+			errs <- staff.AssignStudentCurator(ctx, adminID, student.ID, targetCuratorID)
+		}(curatorID)
+	}
+	close(start)
+	wait.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("параллельное назначение куратора завершилось ошибкой: %v", err)
+		}
+	}
+
+	var assignmentCount int
+	var activeCuratorID int64
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*), COALESCE(max(curator_staff_id), 0)
+		FROM student_curator_assignments
+		WHERE student_id = $1 AND status = 'active'
+	`, student.ID).Scan(&assignmentCount, &activeCuratorID); err != nil {
+		t.Fatalf("получить итоговое назначение: %v", err)
+	}
+	if assignmentCount != 1 || (activeCuratorID != firstCuratorID && activeCuratorID != secondCuratorID) {
+		t.Fatalf("после конкурентных назначений ожидалась одна активная запись: count=%d curator=%d",
+			assignmentCount, activeCuratorID)
+	}
+
+	var conversationCount int
+	var conversationCuratorID int64
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*), COALESCE(max(assigned_curator_staff_id), 0)
+		FROM conversations
+		WHERE student_id = $1 AND status = 'active'
+	`, student.ID).Scan(&conversationCount, &conversationCuratorID); err != nil {
+		t.Fatalf("проверить синхронизацию активного диалога: %v", err)
+	}
+	if conversationCount != 1 || conversationCuratorID != activeCuratorID {
+		t.Fatalf("назначение и активный диалог расходятся: conversations=%d curator=%d assignment=%d",
+			conversationCount, conversationCuratorID, activeCuratorID)
 	}
 }
