@@ -19,7 +19,7 @@ func roleRegressionPool(t *testing.T, envName string) *pgxpool.Pool {
 		t.Skipf("%s is not set; PostgreSQL role regression requires the CI role-specific DSNs", envName)
 	}
 
-		config, err := pgxpool.ParseConfig(dsn)
+	config, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		t.Fatalf("parse %s: %v", envName, err)
 	}
