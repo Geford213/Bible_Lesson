@@ -266,8 +266,6 @@ func TestStudentCuratorAssignmentScopesStudentsAndTransfersAtomically(t *testing
 	}
 }
 
-
-
 func TestConcurrentCuratorTransfersKeepOneActiveAssignment(t *testing.T) {
 	pool := integrationPool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
