@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	"github.com/jackc/pgx/v5"
@@ -36,24 +37,26 @@ func (r *EnrollmentRepository) Start(ctx context.Context, params StartEnrollment
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if params.CourseEnrollmentID > 0 {
-		var valid bool
+		// Serialize lesson creation with course suspension, completion and curator transfers.
+		// A plain EXISTS check could observe an active course and insert the lesson
+		// after another transaction had already moved that course to awaiting_curator.
+		var validCourseEnrollmentID int64
 		if err := tx.QueryRow(ctx, `
-			SELECT EXISTS (
-				SELECT 1
-				FROM course_enrollments ce
-				JOIN course_enrollment_lessons cel ON cel.course_enrollment_id = ce.id
-				WHERE ce.id = $1
-				  AND ce.student_id = $2
-				  AND ce.mode = $3
-				  AND ce.status = 'in_progress'
-				  AND cel.lesson_id = $4
-				  AND cel.lesson_version_id = $5
-			)
-		`, params.CourseEnrollmentID, params.StudentID, params.Mode, params.LessonID, params.LessonVersionID).Scan(&valid); err != nil {
+			SELECT ce.id
+			FROM course_enrollments ce
+			JOIN course_enrollment_lessons cel ON cel.course_enrollment_id = ce.id
+			WHERE ce.id = $1
+			  AND ce.student_id = $2
+			  AND ce.mode = $3
+			  AND ce.status = 'in_progress'
+			  AND cel.lesson_id = $4
+			  AND cel.lesson_version_id = $5
+			FOR UPDATE OF ce
+		`, params.CourseEnrollmentID, params.StudentID, params.Mode, params.LessonID, params.LessonVersionID).Scan(&validCourseEnrollmentID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return Enrollment{}, ErrInvalidState
+			}
 			return Enrollment{}, mapDatabaseError("проверить право начать урок в выбранном курсе", err)
-		}
-		if !valid {
-			return Enrollment{}, ErrInvalidState
 		}
 	} else {
 		var published bool
