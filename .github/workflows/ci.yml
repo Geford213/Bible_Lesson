@@ -17,6 +17,12 @@ on:
       - "stage-4.1/**"
       - "stage-4.3/**"
   workflow_dispatch:
+    inputs:
+      run_performance_tests:
+        description: "Run PostgreSQL and Telegram load profiles and benchmarks"
+        required: false
+        type: boolean
+        default: false
   schedule:
     - cron: "19 3 * * 0"
 
@@ -46,6 +52,7 @@ jobs:
       CI_POSTGRES_IMAGE: telegramm-bot/postgres-db:18.7-alpine-hardened
       CI_MIGRATE_IMAGE: telegramm-bot/migrate:4.20.1-hardened
       TEST_DATABASE_URL: postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
+      TEST_DATABASE_ALLOW_RESET: "1"
       MIGRATIONS_DATABASE_URL: postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
       RUNTIME_DATABASE_URL: postgres://bible_runtime:ci-runtime-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
       UPGRADE_DATABASE_URL: postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_upgrade_test?sslmode=disable
@@ -309,7 +316,7 @@ jobs:
         run: go test ./...
 
       - name: Run PostgreSQL navigation load profiles (1/5/10 students)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.run_performance_tests
         working-directory: backend
         env:
           RUN_LOAD_PROFILE: "1"
@@ -317,21 +324,126 @@ jobs:
         run: go test ./internal/repository -run TestQuestionNavigationLoadProfiles -count=1 -v
 
       - name: Run Telegram fake API load and failure profiles
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.run_performance_tests
         working-directory: backend
-        run: go test ./internal/telegrambot -run 'TestUpdateWorkerPoolLoadProfiles|TestTelegramAPILoadProfiles|TestTelegramHTTPClientHandlesRateLimitServerFailureAndTimeout' -count=1 -v
+        run: go test ./internal/telegrambot -run '^(TestUpdateWorkerPoolLoadProfiles|TestTelegramAPILoadProfiles)
 
       - name: Run race tests across all backend packages
         working-directory: backend
         run: go test -race ./...
 
       - name: Benchmark Telegram update worker pool
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.run_performance_tests
         working-directory: backend
         run: go test ./internal/telegrambot -run '^$' -bench '^BenchmarkUpdateWorkerPoolParallel$' -benchtime=30x -count=1
 
       - name: Benchmark Telegram navigation and student interaction
+        if: github.event_name == 'workflow_dispatch' && inputs.run_performance_tests
+        working-directory: backend
+        run: go test ./internal/repository -run '^$' -bench '^(BenchmarkQuestionNavigationPaths|BenchmarkStudentInteractionExitQueries)$' -benchtime=30x -count=1
+
+      - name: Run go vet
+        working-directory: backend
+        run: go vet ./...
+
+      - name: Scan Go dependencies and reachable code for known vulnerabilities
+        working-directory: backend
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+      - name: Scan imported Go packages for known vulnerabilities
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        working-directory: backend
+        run: |
+          "$(go env GOPATH)/bin/govulncheck" -scan=package ./...
+
+      - name: Clean up hardened PostgreSQL test container
+        if: always()
+        run: docker rm -f ci-postgres >/dev/null 2>&1 || true
+
+  frontend:
+    name: Frontend checks and Compose configuration
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install frontend dependencies from the committed lockfile
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+
+      - name: Guard Vite against known vulnerable versions
+        working-directory: web
+        run: |
+          version="$(node -p "require('./package.json').devDependencies.vite")"
+          python3 - "$version" <<'PY'
+          import re
+          import sys
+
+          match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", sys.argv[1])
+          if not match or tuple(map(int, match.groups())) < (8, 3, 7):
+              raise SystemExit(f"Vite {sys.argv[1]} is below the security fix 8.3.7")
+          print(f"Vite {sys.argv[1]} includes the GHSA-p4f5-76q4-ffq7 security fix.")
+          PY
+
+      - name: Audit frontend dependencies for known vulnerabilities
+        working-directory: web
+        run: npm audit --audit-level=low
+
+      - name: Check TypeScript
+        working-directory: web
+        run: npm run typecheck
+
+      - name: Build frontend for production
+        working-directory: web
+        run: npm run build
+
+      - name: Create local environment file
+        run: cp .env.example .env
+
+      - name: Validate Docker Compose configuration
+        run: |
+          docker compose config --quiet
+          docker compose config --format json > /tmp/compose.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          config = json.loads(Path("/tmp/compose.json").read_text())
+          service = config["services"]["db-roles"]
+          command = service.get("command")
+          assert isinstance(command, list) and len(command) == 1, (
+              "db-roles command must be one shell script argument; "
+              f"got {command!r}"
+          )
+          assert "001_roles.sql" in command[0] and "psql" in command[0], (
+              "db-roles shell script must execute the PostgreSQL bootstrap SQL"
+          )
+          print("db-roles shell command is correctly passed as one script.")
+          PY
+ -count=1 -v
+
+      - name: Run race tests across all backend packages
+        working-directory: backend
+        run: go test -race ./...
+
+      - name: Benchmark Telegram update worker pool
+        if: github.event_name == 'workflow_dispatch' && inputs.run_performance_tests
+        working-directory: backend
+        run: go test ./internal/telegrambot -run '^$' -bench '^BenchmarkUpdateWorkerPoolParallel$' -benchtime=30x -count=1
+
+      - name: Benchmark Telegram navigation and student interaction
+        if: github.event_name == 'workflow_dispatch' && inputs.run_performance_tests
         working-directory: backend
         run: go test ./internal/repository -run '^$' -bench '^(BenchmarkQuestionNavigationPaths|BenchmarkStudentInteractionExitQueries)$' -benchtime=30x -count=1
 
