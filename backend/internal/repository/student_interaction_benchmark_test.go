@@ -49,6 +49,7 @@ func newStudentInteractionTracedPool(tb testing.TB) (*pgxpool.Pool, *studentInte
 	if err != nil {
 		tb.Fatalf("разобрать TEST_DATABASE_URL: %v", err)
 	}
+	requireTestDatabaseName(tb, config.ConnConfig.Database)
 	tracer := &studentInteractionSQLTracer{}
 	config.ConnConfig.Tracer = tracer
 	config.MaxConns = 4
