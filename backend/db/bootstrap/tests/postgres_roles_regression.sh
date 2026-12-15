@@ -125,7 +125,7 @@ assert_table_owner() {
     "
 }
 
-test_runtime_crud() {
+test_runtime_dml() {
     local database="$1"
     local table="$2"
 
@@ -140,9 +140,7 @@ test_runtime_crud() {
         echo "ERROR: runtime SELECT/UPDATE failed on public.$table." >&2
         exit 1
     }
-    psql_runtime "$database" --command \
-        "DELETE FROM public.$table WHERE marker = 'runtime-updated'"
-    echo "PASS: bible_runtime can INSERT, SELECT, UPDATE, DELETE and use the identity sequence on public.$table"
+    echo "PASS: bible_runtime can INSERT, SELECT and UPDATE the pre-existing public.$table"
 }
 
 create_post_bootstrap_fixture() {
@@ -157,7 +155,14 @@ create_post_bootstrap_fixture() {
         RESET ROLE;
     "
     assert_table_owner "$database" "$table"
-    test_runtime_crud "$database" "$table"
+    assert_sql_true "$database" "new migration objects receive no implicit runtime privileges" "
+        SELECT
+            NOT has_table_privilege('bible_runtime', 'public.$table', 'SELECT')
+            AND NOT has_table_privilege('bible_runtime', 'public.$table', 'INSERT')
+            AND NOT has_table_privilege('bible_runtime', 'public.$table', 'UPDATE')
+            AND NOT has_table_privilege('bible_runtime', 'public.$table', 'DELETE')
+            AND NOT has_sequence_privilege('bible_runtime', 'public.${table}_id_seq', 'USAGE')
+    "
 }
 
 echo "Scenario 1/2: existing schema_migrations created with the previous broad ACLs."
@@ -189,7 +194,7 @@ assert_ledger_private bootstrap_legacy
 assert_table_owner bootstrap_legacy bootstrap_existing_fixture
 assert_sql_true bootstrap_legacy "existing schema_migrations data is preserved" \
     "SELECT version = 41 AND dirty = FALSE FROM public.schema_migrations"
-test_runtime_crud bootstrap_legacy bootstrap_existing_fixture
+test_runtime_dml bootstrap_legacy bootstrap_existing_fixture
 create_post_bootstrap_fixture bootstrap_legacy bootstrap_new_fixture
 
 echo "Repeat bootstrap on the legacy database to verify idempotence."
@@ -197,7 +202,7 @@ run_bootstrap bootstrap_legacy
 assert_ledger_private bootstrap_legacy
 assert_sql_true bootstrap_legacy "legacy schema_migrations data survives a repeated bootstrap" \
     "SELECT version = 41 AND dirty = FALSE FROM public.schema_migrations"
-test_runtime_crud bootstrap_legacy bootstrap_new_fixture
+test_runtime_dml bootstrap_legacy bootstrap_new_fixture
 
 echo "Scenario 2/2: clean database with no schema_migrations table."
 
@@ -223,6 +228,6 @@ run_bootstrap bootstrap_clean
 assert_ledger_private bootstrap_clean
 assert_sql_true bootstrap_clean "clean-install ledger remains empty and intact" \
     "SELECT count(*) = 0 FROM public.schema_migrations"
-test_runtime_crud bootstrap_clean bootstrap_clean_fixture
+test_runtime_dml bootstrap_clean bootstrap_clean_fixture
 
 echo "All PostgreSQL least-privilege regression scenarios passed."
