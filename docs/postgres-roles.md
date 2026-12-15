@@ -5,12 +5,32 @@ Compose использует три отдельные роли:
 | Роль | Назначение | Права |
 |---|---|---|
 | `bible_app` | исходная административная роль образа PostgreSQL | суперпользователь; используется только при инициализации/настройке |
-| `bible_runtime` | backend приложения | `SELECT`, `INSERT`, `UPDATE`, `DELETE` на прикладных таблицах, кроме служебного `schema_migrations`; `USAGE/SELECT` на последовательностях; без DDL и управления ролями |
+| `bible_runtime` | backend приложения | `SELECT`, `INSERT`, `UPDATE` на прикладных таблицах; `DELETE` только на таблицах, где он нужен конкретной операции; `USAGE` на последовательностях; без DDL и управления ролями |
 | `bible_migrator` | `golang-migrate` | владелец прикладной БД, схемы `public` и её объектов; может применять миграции; не суперпользователь |
 
 Backend не получает пароль `POSTGRES_PASSWORD`. Он подключается только как `bible_runtime`. Миграции запускаются как `bible_migrator`.
 
 `public.schema_migrations` — служебный журнал `golang-migrate`. Он принадлежит `bible_migrator`; у `bible_runtime` нет прав на таблицу или её столбцы. Bootstrap удаляет старые table-level и column-level ACL runtime-роли, а также старые глобальные и schema-specific default privileges перед созданием журнала на чистой установке. После создания журнала default privileges выдают CRUD только новым таблицам миграций, поэтому обычные прикладные таблицы продолжают быть доступны backend.
+
+## Ограничение DML и новые миграции
+
+Миграция `000025_runtime_dml_least_privilege` убирает `DELETE` у runtime-роли по умолчанию. Он оставлен только для таблиц, которые приложение действительно очищает или заменяет: `question_options`, `question_criteria`, `question_common_mistakes`, `question_bible_passages`, `bible_passages`, `student_answer_options`, `staff_mfa_challenges`, `staff_mfa_recovery_codes` и `staff_telegram_link_tokens`.
+
+Дополнительные ограничения:
+- `staff_roles`: только чтение; роли создаются и меняются миграциями.
+- `audit_events`: чтение и добавление; изменение и удаление истории запрещены.
+- `staff_accounts`, `staff_role_assignments`, `staff_sessions`: удаление запрещено.
+- `staff_mfa_recovery_codes` и `student_answer_options`: обновление запрещено; приложение заменяет эти записи через удаление и вставку.
+
+Bootstrap больше не раздаёт автоматические DML-права объектам будущих миграций. Это сделано намеренно: новая таблица или последовательность недоступна backend до явного `GRANT`. Для новой миграции добавляй только необходимые права, например:
+
+```sql
+GRANT SELECT, INSERT, UPDATE ON TABLE public.new_feature_table TO bible_runtime;
+GRANT USAGE ON SEQUENCE public.new_feature_table_id_seq TO bible_runtime;
+-- Добавляй DELETE только при наличии конкретной операции удаления.
+```
+
+Миграция `000025` раздаёт необходимые права уже существующим объектам; новые миграции после неё должны продолжать этот принцип. Регрессионный Go-тест проверяет запрет неразрешённых операций и отсутствие неявных прав на новую таблицу.
 
 ## Настройка
 
