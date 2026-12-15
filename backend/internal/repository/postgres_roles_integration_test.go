@@ -153,11 +153,11 @@ func TestRuntimeRoleCannotAccessMigrationLedgerAndKeepsApplicationCRUD(t *testin
 		AND has_table_privilege(current_user, 'public.staff_telegram_link_tokens', 'DELETE')
 		AND NOT EXISTS (
 		    SELECT 1
-		    FROM pg_class sequence
-		    JOIN pg_namespace n ON n.oid = sequence.relnamespace
+		    FROM pg_class seq
+		    JOIN pg_namespace n ON n.oid = seq.relnamespace
 		    WHERE n.nspname = 'public'
-		      AND sequence.relkind = 'S'
-		      AND has_sequence_privilege(current_user, sequence.oid, 'SELECT')
+		      AND seq.relkind = 'S'
+		      AND has_sequence_privilege(current_user, seq.oid, 'SELECT')
 		)
 		AND NOT EXISTS (
 		    SELECT 1
