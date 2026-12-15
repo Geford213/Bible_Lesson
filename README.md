@@ -331,6 +331,10 @@ docker compose exec postgres createdb -U bible_app bible_platform_test
 
 Временно укажи `MIGRATIONS_DATABASE_URL` в локальном `.env` на тестовую базу внутри Docker и примени миграции:
 
+```text
+postgres://bible_app:URL_ENCODED_PASSWORD@postgres:5432/bible_platform_test?sslmode=disable
+```
+
 ```bash
 docker compose --profile tools run --rm migrate
 ```
