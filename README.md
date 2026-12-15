@@ -367,7 +367,7 @@ Set-Location ..
 
 ```bash
 RUN_LOAD_PROFILE=1 LOAD_PROFILE_ITERATIONS=1000 go test ./internal/repository -run '^TestQuestionNavigationLoadProfiles$' -count=1 -v
-go test ./internal/telegrambot -run '^(TestUpdateWorkerPoolLoadProfiles|TestTelegramAPILoadProfiles)$' -count=1 -v
+RUN_LOAD_PROFILE=1 go test ./internal/telegrambot -run '^(TestUpdateWorkerPoolLoadProfiles|TestTelegramAPILoadProfiles)$' -count=1 -v
 go test ./internal/telegrambot -run '^$' -bench '^BenchmarkUpdateWorkerPoolParallel$' -benchtime=30x -count=1
 go test ./internal/repository -run '^$' -bench '^(BenchmarkQuestionNavigationPaths|BenchmarkStudentInteractionExitQueries)$' -benchtime=30x -count=1
 ```
