@@ -83,6 +83,15 @@ jobs:
                       f"{name} is published beyond localhost: {port!r}"
                   )
           assert not services["redis"].get("ports"), "Redis must not publish a host port"
+          redis_command = " ".join(services["redis"].get("command", []))
+          assert "--appendonly yes" in redis_command, "Redis AOF must remain enabled for Mini App replay markers"
+          assert "--appendfsync always" in redis_command, (
+              "Redis must fsync replay-marker writes before acknowledging them"
+          )
+          assert any(
+              mount.get("type") == "volume" and mount.get("target") == "/data"
+              for mount in services["redis"].get("volumes", [])
+          ), "Redis AOF must be stored in a persistent named volume"
           networks = config["networks"]
           app_network = next(value for key, value in networks.items() if key.endswith("app_net"))
           subnet = app_network["ipam"]["config"][0]

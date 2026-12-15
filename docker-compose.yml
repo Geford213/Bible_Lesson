@@ -74,7 +74,8 @@ services:
       - sh
       - -ec
       - |
-        exec redis-server --appendonly yes --appendfsync everysec --requirepass "$${REDIS_PASSWORD}" --maxmemory 256mb --maxmemory-policy noeviction
+        # Keep replay markers durable before Redis acknowledges the session exchange.
+        exec redis-server --appendonly yes --appendfsync always --requirepass "${REDIS_PASSWORD}" --maxmemory 256mb --maxmemory-policy noeviction
     read_only: true
     cap_drop: [ALL]
     security_opt:
