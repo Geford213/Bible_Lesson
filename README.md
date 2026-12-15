@@ -316,7 +316,12 @@ gofmt -w ./cmd ./internal
 go test ./...
 ```
 
-Если `TEST_DATABASE_URL` не задан, интеграционные тесты пропускаются. Для них нужна отдельная тестовая PostgreSQL-база с уже применёнными миграциями. **Тесты очищают `students`, `courses` и `lessons` с помощью `TRUNCATE ... CASCADE`, затрагивая связанные таблицы. Не запускай их на базе с пользовательскими данными или на основной локальной базе.**
+Интеграционные тесты PostgreSQL пропускаются, если `TEST_DATABASE_URL` не задан. Они требуют отдельную базу с уже применёнными миграциями. Часть тестов в `internal/repository` очищает данные через `TRUNCATE ... CASCADE`, поэтому для запуска обязательно нужны **оба** условия:
+
+- имя базы должно оканчиваться на `_test` (например, `bible_platform_test`);
+- нужно явно установить `TEST_DATABASE_ALLOW_RESET=1`.
+
+Не запускай эти тесты на основной локальной, staging или production-базе. Флаг разрешает очистку только для отдельной одноразовой тестовой базы; он не заменяет проверку имени базы.
 
 Пример безопасного создания отдельной тестовой базы из корня проекта:
 
@@ -324,34 +329,46 @@ go test ./...
 docker compose exec postgres createdb -U bible_app bible_platform_test
 ```
 
-Временно укажи `MIGRATIONS_DATABASE_URL` в локальном `.env` на тестовую базу внутри Docker и примени миграции:
-
-```text
-postgres://bible_app:URL_ENCODED_PASSWORD@postgres:5432/bible_platform_test?sslmode=disable
-```
+Задай для мигратора URI тестовой базы и примени к ней миграции:
 
 ```bash
 docker compose --profile tools run --rm migrate
 ```
 
-Затем запусти интеграционные тесты с URI для подключения с хоста. Linux / macOS:
+Linux / macOS:
 
 ```bash
 cd backend
-TEST_DATABASE_URL='postgres://bible_app:URL_ENCODED_PASSWORD@localhost:5432/bible_platform_test?sslmode=disable' go test ./...
+TEST_DATABASE_URL='postgres://bible_app:URL_ENCODED_PASSWORD@localhost:5432/bible_platform_test?sslmode=disable' \
+TEST_DATABASE_ALLOW_RESET=1 go test ./...
 ```
 
 Windows PowerShell:
 
 ```powershell
 $env:TEST_DATABASE_URL = "postgres://bible_app:URL_ENCODED_PASSWORD@localhost:5432/bible_platform_test?sslmode=disable"
+$env:TEST_DATABASE_ALLOW_RESET = "1"
 Set-Location backend
 go test ./...
 Remove-Item Env:TEST_DATABASE_URL
+Remove-Item Env:TEST_DATABASE_ALLOW_RESET
 Set-Location ..
 ```
 
-Если использовался временный `MIGRATIONS_DATABASE_URL`, верни его к пустому значению после тестирования.
+### Нагрузочные профили и benchmarks
+
+Нагрузочные профили PostgreSQL/Telegram и benchmark-тесты **не запускаются автоматически по расписанию**. В GitHub Actions открой workflow **CI → Run workflow** и включи параметр `run_performance_tests`. По умолчанию он выключен, поэтому обычный ручной запуск CI также не запускает нагрузочные проверки.
+
+Локально их можно запускать отдельно из каталога `backend` с `TEST_DATABASE_URL`, указывающим на отдельную базу с суффиксом `_test`:
+
+```bash
+RUN_LOAD_PROFILE=1 LOAD_PROFILE_ITERATIONS=1000 go test ./internal/repository -run '^TestQuestionNavigationLoadProfiles$' -count=1 -v
+go test ./internal/telegrambot -run '^(TestUpdateWorkerPoolLoadProfiles|TestTelegramAPILoadProfiles)$' -count=1 -v
+go test ./internal/telegrambot -run '^$' -bench '^BenchmarkUpdateWorkerPoolParallel$' -benchtime=30x -count=1
+go test ./internal/repository -run '^$' -bench '^(BenchmarkQuestionNavigationPaths|BenchmarkStudentInteractionExitQueries)$' -benchtime=30x -count=1
+```
+
+Нагрузочные профили и benchmark измеряют производительность и выполняются только по отдельному запросу. Обычные unit-, интеграционные, race- и security-проверки продолжают выполняться по своим правилам CI.
 
 ## Структура важных файлов
 
