@@ -13,16 +13,17 @@ import (
 )
 
 type ConversationRepository struct {
-	pool *pgxpool.Pool
+	pool *scopedPool
 }
 
 func NewConversationRepository(pool *pgxpool.Pool) *ConversationRepository {
-	return &ConversationRepository{pool: pool}
+	return &ConversationRepository{pool: newScopedPool(pool)}
 }
 
 // GetOrCreateForStudent сериализует создание через блокировку строки ученика.
 // GetForStudent читает существующий активный диалог, не создавая участников и не меняя состояние.
 func (r *ConversationRepository) GetForStudent(ctx context.Context, studentID int64) (domain.Conversation, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
 		return domain.Conversation{}, ErrInvalidInput
 	}
@@ -51,6 +52,7 @@ func (r *ConversationRepository) GetForStudent(ctx context.Context, studentID in
 }
 
 func (r *ConversationRepository) GetOrCreateForStudent(ctx context.Context, studentID int64) (domain.Conversation, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
 		return domain.Conversation{}, ErrInvalidInput
 	}
@@ -76,6 +78,7 @@ func (r *ConversationRepository) GetOrCreateForStudent(ctx context.Context, stud
 // already-assigned student. The assignment is checked while the student row is
 // locked, so a curator cannot provision a chat for another curator's student.
 func (r *ConversationRepository) GetOrCreateForCurator(ctx context.Context, curatorStaffID, studentID int64) (domain.Conversation, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if curatorStaffID <= 0 || studentID <= 0 {
 		return domain.Conversation{}, ErrInvalidInput
 	}
@@ -344,6 +347,7 @@ func getOrCreateConversationTx(ctx context.Context, tx pgx.Tx, studentID int64) 
 }
 
 func (r *ConversationRepository) CreateStudentMessage(ctx context.Context, params domain.CreateStudentConversationMessageParams) (domain.ConversationMessage, error) {
+	ctx = withStudentRLS(ctx, params.StudentID)
 	body := strings.TrimSpace(params.BodyText)
 	if params.StudentID <= 0 || params.TelegramChatID <= 0 || params.TelegramMessageID <= 0 || body == "" {
 		return domain.ConversationMessage{}, ErrInvalidInput
@@ -425,6 +429,7 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 	ctx context.Context,
 	params domain.CreateStudentMiniAppConversationMessageParams,
 ) (domain.ConversationMessage, error) {
+	ctx = withStudentRLS(ctx, params.StudentID)
 	body := strings.TrimSpace(params.BodyText)
 	clientMessageID := strings.TrimSpace(params.ClientMessageID)
 	if params.StudentID <= 0 || params.ConversationID <= 0 ||
@@ -779,6 +784,7 @@ func (r *ConversationRepository) ListMessagesForCurator(ctx context.Context, sta
 }
 
 func (r *ConversationRepository) ListMessagesForStudent(ctx context.Context, studentID, conversationID, beforeID int64, limit int) ([]domain.ConversationMessage, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || conversationID <= 0 || beforeID < 0 {
 		return nil, ErrInvalidInput
 	}
@@ -962,6 +968,7 @@ func (r *ConversationRepository) MarkReadForCurator(ctx context.Context, staffID
 }
 
 func (r *ConversationRepository) MarkReadForStudent(ctx context.Context, studentID, conversationID int64) (int64, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || conversationID <= 0 {
 		return 0, ErrInvalidInput
 	}
@@ -1044,6 +1051,7 @@ func (r *ConversationRepository) UnreadCountForCurator(ctx context.Context, staf
 }
 
 func (r *ConversationRepository) UnreadCountForStudent(ctx context.Context, studentID int64) (int64, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
 		return 0, ErrInvalidInput
 	}

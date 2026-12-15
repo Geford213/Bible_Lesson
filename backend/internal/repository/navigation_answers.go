@@ -16,6 +16,7 @@ func (r *AnswerRepository) GetNavigationAnswerState(
 	ctx context.Context,
 	studentID, enrollmentID, questionID int64,
 ) (*domain.SavedAnswer, *domain.AnswerAttempt, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || enrollmentID <= 0 || questionID <= 0 {
 		return nil, nil, ErrInvalidInput
 	}

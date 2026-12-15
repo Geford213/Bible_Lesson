@@ -11,6 +11,7 @@ import (
 )
 
 func (r *StudentRepository) EnsureByTelegramID(ctx context.Context, params EnsureStudentParams) (Student, error) {
+	ctx = withTelegramRLS(ctx, params.TelegramID)
 	displayName := strings.TrimSpace(params.DisplayName)
 	if params.TelegramID <= 0 || displayName == "" {
 		return Student{}, ErrInvalidInput
@@ -155,6 +156,7 @@ func sameOptionalString(left, right *string) bool {
 }
 
 func (r *StudentRepository) GetByID(ctx context.Context, studentID int64) (Student, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
 		return Student{}, ErrInvalidInput
 	}
@@ -174,6 +176,7 @@ func (r *StudentRepository) GetByID(ctx context.Context, studentID int64) (Stude
 }
 
 func (r *StudentRepository) UpdateProfile(ctx context.Context, params UpdateStudentProfileParams) (Student, error) {
+	ctx = withStudentRLS(ctx, params.StudentID)
 	if params.StudentID <= 0 || strings.TrimSpace(params.DisplayName) == "" {
 		return Student{}, ErrInvalidInput
 	}
@@ -207,6 +210,7 @@ func (r *StudentRepository) UpdateProfile(ctx context.Context, params UpdateStud
 // EnsureCuratorAssigned assigns an unassigned active student to the least-loaded
 // active curator with a linked Telegram account.
 func (r *StudentRepository) EnsureCuratorAssigned(ctx context.Context, studentID int64) error {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
 		return ErrInvalidInput
 	}

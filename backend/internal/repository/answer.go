@@ -13,11 +13,11 @@ import (
 )
 
 type AnswerRepository struct {
-	pool *pgxpool.Pool
+	pool *scopedPool
 }
 
 func NewAnswerRepository(pool *pgxpool.Pool) *AnswerRepository {
-	return &AnswerRepository{pool: pool}
+	return &AnswerRepository{pool: newScopedPool(pool)}
 }
 
 type SaveTextAnswerParams = domain.SaveTextAnswerParams
@@ -132,6 +132,7 @@ func (r *AnswerRepository) FailAttempt(ctx context.Context, params AttemptFailur
 }
 
 func (r *AnswerRepository) ListAttemptHistory(ctx context.Context, studentID, enrollmentID, questionID int64) ([]AnswerAttempt, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || enrollmentID <= 0 || questionID <= 0 {
 		return nil, ErrInvalidInput
 	}

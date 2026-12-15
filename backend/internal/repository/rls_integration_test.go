@@ -1,0 +1,101 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// This test uses the real bible_runtime role. It intentionally omits
+// student_id predicates from the SELECT/UPDATE statements: RLS must enforce
+// ownership independently of application SQL filters.
+func TestRuntimeRLSBlocksCrossStudentQueriesAndWrites(t *testing.T) {
+	adminPool := roleRegressionPool(t, "TEST_DATABASE_URL")
+	runtimePool := roleRegressionPool(t, "RUNTIME_DATABASE_URL")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	var studentA, studentB, courseID int64
+	if err := adminPool.QueryRow(ctx, `
+		INSERT INTO students (telegram_id, display_name)
+		VALUES ($1, $2) RETURNING id
+	`, time.Now().UnixNano(), "rls-student-a-"+suffix).Scan(&studentA); err != nil {
+		t.Fatalf("create student A: %v", err)
+	}
+	if err := adminPool.QueryRow(ctx, `
+		INSERT INTO students (telegram_id, display_name)
+		VALUES ($1, $2) RETURNING id
+	`, time.Now().UnixNano()+1, "rls-student-b-"+suffix).Scan(&studentB); err != nil {
+		t.Fatalf("create student B: %v", err)
+	}
+	if err := adminPool.QueryRow(ctx, `
+		INSERT INTO courses (slug, title, status, published_at)
+		VALUES ($1, $2, 'published', now()) RETURNING id
+	`, "rls-course-"+suffix, "RLS test course").Scan(&courseID); err != nil {
+		t.Fatalf("create RLS test course: %v", err)
+	}
+	for i, studentID := range []int64{studentA, studentB} {
+		if _, err := adminPool.Exec(ctx, `
+			INSERT INTO course_enrollments (student_id, course_id, run_number, mode, status)
+			VALUES ($1, $2, 1, 'ai', 'in_progress')
+		`, studentID, courseID); err != nil {
+			t.Fatalf("create course enrollment %d: %v", i, err)
+		}
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		_, _ = adminPool.Exec(cleanupCtx, "DELETE FROM course_enrollments WHERE student_id = ANY($1)", []int64{studentA, studentB})
+		_, _ = adminPool.Exec(cleanupCtx, "DELETE FROM courses WHERE id = $1", courseID)
+		_, _ = adminPool.Exec(cleanupCtx, "DELETE FROM students WHERE id = ANY($1)", []int64{studentA, studentB})
+	})
+
+	scoped := newScopedPool(runtimePool)
+	studentCtx := withStudentRLS(ctx, studentA)
+
+	var visibleStudents, visibleRuns int
+	if err := scoped.QueryRow(studentCtx, "SELECT count(*) FROM students").Scan(&visibleStudents); err != nil {
+		t.Fatalf("read student rows under RLS: %v", err)
+	}
+	if visibleStudents != 1 {
+		t.Fatalf("student-scoped SELECT saw %d students, want exactly 1", visibleStudents)
+	}
+	if err := scoped.QueryRow(studentCtx, "SELECT count(*) FROM course_enrollments").Scan(&visibleRuns); err != nil {
+		t.Fatalf("read course enrollment rows under RLS: %v", err)
+	}
+	if visibleRuns != 1 {
+		t.Fatalf("student-scoped SELECT saw %d course runs, want exactly 1", visibleRuns)
+	}
+
+	tag, err := scoped.Exec(studentCtx,
+		"UPDATE course_enrollments SET status = 'cancelled' WHERE student_id = $1", studentB)
+	if err != nil {
+		t.Fatalf("attempt to update another student's run: %v", err)
+	}
+	if tag.RowsAffected() != 0 {
+		t.Fatalf("student-scoped UPDATE changed %d rows owned by another student", tag.RowsAffected())
+	}
+
+	_, err = scoped.Exec(studentCtx, `
+		INSERT INTO course_enrollments (student_id, course_id, run_number, mode, status)
+		VALUES ($1, $2, 99, 'ai', 'in_progress')
+	`, studentB, courseID)
+	var postgresError *pgconn.PgError
+	if !errors.As(err, &postgresError) || postgresError.Code != "42501" {
+		t.Fatalf("cross-student INSERT error = %v, want PostgreSQL insufficient_privilege (42501)", err)
+	}
+
+	// A later unscoped service operation must not inherit the previous
+	// transaction's student identity from a reused pool connection.
+	if err := scoped.QueryRow(ctx, "SELECT count(*) FROM course_enrollments").Scan(&visibleRuns); err != nil {
+		t.Fatalf("read with service scope after student transaction: %v", err)
+	}
+	if visibleRuns != 2 {
+		t.Fatalf("unscoped service query saw %d course runs after scoped request, want 2", visibleRuns)
+	}
+}

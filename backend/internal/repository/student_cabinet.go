@@ -13,6 +13,7 @@ func (r *CourseEnrollmentRepository) GetStudentCabinet(
 	ctx context.Context,
 	studentID int64,
 ) (domain.StudentCabinet, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
 		return domain.StudentCabinet{}, ErrInvalidInput
 	}

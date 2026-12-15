@@ -11,6 +11,7 @@ import (
 )
 
 func (r *AnswerRepository) Submit(ctx context.Context, params AnswerSubmission) (SavedAnswer, error) {
+	ctx = withStudentRLS(ctx, params.StudentID)
 	answerText := strings.TrimSpace(params.AnswerText)
 	if params.StudentID <= 0 || params.EnrollmentID <= 0 || params.QuestionID <= 0 {
 		return SavedAnswer{}, ErrInvalidInput
@@ -237,6 +238,7 @@ func (r *AnswerRepository) Submit(ctx context.Context, params AnswerSubmission) 
 }
 
 func (r *AnswerRepository) GetSavedAnswer(ctx context.Context, studentID, enrollmentID, questionID int64) (SavedAnswer, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || enrollmentID <= 0 || questionID <= 0 {
 		return SavedAnswer{}, ErrInvalidInput
 	}

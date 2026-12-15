@@ -41,6 +41,7 @@ func (r *EnrollmentRepository) changeQuestionPosition(
 	studentID, enrollmentID, expectedQuestionID, fixedQuestionID int64,
 	step int,
 ) (domain.Progress, bool, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || enrollmentID <= 0 {
 		return domain.Progress{}, false, ErrInvalidInput
 	}

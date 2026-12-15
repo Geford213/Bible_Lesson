@@ -16,14 +16,15 @@ type EnsureStudentParams = domain.EnsureStudentParams
 type UpdateStudentProfileParams = domain.UpdateStudentProfileParams
 
 type StudentRepository struct {
-	pool *pgxpool.Pool
+	pool *scopedPool
 }
 
 func NewStudentRepository(pool *pgxpool.Pool) *StudentRepository {
-	return &StudentRepository{pool: pool}
+	return &StudentRepository{pool: newScopedPool(pool)}
 }
 
 func (r *StudentRepository) Create(ctx context.Context, params CreateStudentParams) (Student, error) {
+	ctx = withTelegramRLS(ctx, params.TelegramID)
 	if params.TelegramID <= 0 || strings.TrimSpace(params.DisplayName) == "" {
 		return Student{}, ErrInvalidInput
 	}
@@ -46,6 +47,7 @@ func (r *StudentRepository) Create(ctx context.Context, params CreateStudentPara
 }
 
 func (r *StudentRepository) GetByTelegramID(ctx context.Context, telegramID int64) (Student, error) {
+	ctx = withTelegramRLS(ctx, telegramID)
 	if telegramID <= 0 {
 		return Student{}, ErrInvalidInput
 	}

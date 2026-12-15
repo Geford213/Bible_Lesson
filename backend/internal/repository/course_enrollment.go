@@ -11,11 +11,11 @@ import (
 )
 
 type CourseEnrollmentRepository struct {
-	pool *pgxpool.Pool
+	pool *scopedPool
 }
 
 func NewCourseEnrollmentRepository(pool *pgxpool.Pool) *CourseEnrollmentRepository {
-	return &CourseEnrollmentRepository{pool: pool}
+	return &CourseEnrollmentRepository{pool: newScopedPool(pool)}
 }
 
 // Start возвращает существующий запуск того же курса или создаёт новый.
@@ -26,6 +26,7 @@ func (r *CourseEnrollmentRepository) Start(
 	studentID, courseID int64,
 	mode string,
 ) (domain.CourseEnrollmentProgress, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || courseID <= 0 || (mode != "ai" && mode != "curator") {
 		return domain.CourseEnrollmentProgress{}, ErrInvalidInput
 	}
@@ -302,6 +303,7 @@ func (r *CourseEnrollmentRepository) GetActiveForStudent(
 	ctx context.Context,
 	studentID int64,
 ) (domain.CourseEnrollmentProgress, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
 		return domain.CourseEnrollmentProgress{}, ErrInvalidInput
 	}
@@ -312,6 +314,7 @@ func (r *CourseEnrollmentRepository) GetForStudent(
 	ctx context.Context,
 	studentID, courseEnrollmentID int64,
 ) (domain.CourseEnrollmentProgress, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || courseEnrollmentID <= 0 {
 		return domain.CourseEnrollmentProgress{}, ErrInvalidInput
 	}
@@ -392,6 +395,7 @@ func (r *CourseEnrollmentRepository) GetLessonForRun(
 	ctx context.Context,
 	studentID, courseEnrollmentID, lessonID int64,
 ) (domain.Lesson, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || courseEnrollmentID <= 0 || lessonID <= 0 {
 		return domain.Lesson{}, ErrInvalidInput
 	}
@@ -436,6 +440,7 @@ func (r *CourseEnrollmentRepository) ListLessons(
 	ctx context.Context,
 	studentID, courseEnrollmentID int64,
 ) ([]domain.CourseEnrollmentLesson, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || courseEnrollmentID <= 0 {
 		return nil, ErrInvalidInput
 	}

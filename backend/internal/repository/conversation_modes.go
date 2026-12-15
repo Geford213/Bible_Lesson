@@ -8,6 +8,7 @@ import (
 
 // SetStudentChatMode хранит выбранный учеником режим в PostgreSQL, чтобы перезапуск бота не смешивал ответы уроков и чат.
 func (r *ConversationRepository) SetStudentChatMode(ctx context.Context, studentID int64, enabled bool) error {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
 		return ErrInvalidInput
 	}
@@ -67,6 +68,7 @@ func (r *ConversationRepository) SetStudentChatMode(ctx context.Context, student
 // Незавершённый enrollment сам по себе не блокирует доставку: ученик может выйти с экрана,
 // не завершая урок.
 func (r *ConversationRepository) SetStudentLessonMode(ctx context.Context, studentID int64, enabled bool) error {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
 		return ErrInvalidInput
 	}
@@ -126,6 +128,7 @@ func (r *ConversationRepository) SetStudentLessonMode(ctx context.Context, stude
 // куратора одним SQL-оператором. Отсутствующая строка означает два выключенных
 // режима, поэтому операция не создаёт запись без необходимости.
 func (r *ConversationRepository) LeaveStudentInteraction(ctx context.Context, studentID int64) error {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
 		return ErrInvalidInput
 	}
@@ -174,6 +177,7 @@ func (r *ConversationRepository) LeaveStudentInteraction(ctx context.Context, st
 }
 
 func (r *ConversationRepository) wakeStudentCuratorReplies(ctx context.Context, studentID int64) error {
+	ctx = withStudentRLS(ctx, studentID)
 	_, err := r.pool.Exec(ctx, `
 		UPDATE conversation_message_deliveries delivery
 		SET next_attempt_at = now(), updated_at = now()
@@ -192,6 +196,7 @@ func (r *ConversationRepository) wakeStudentCuratorReplies(ctx context.Context, 
 }
 
 func (r *ConversationRepository) IsStudentChatMode(ctx context.Context, studentID int64) (bool, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
 		return false, ErrInvalidInput
 	}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -30,6 +31,23 @@ func Open(ctx context.Context, cfg config.DatabaseConfig) (*pgxpool.Pool, error)
 	poolConfig.MaxConns = cfg.MaxConns
 	poolConfig.MinConns = cfg.MinConns
 	poolConfig.ConnConfig.ConnectTimeout = cfg.ConnectTimeout
+
+	// Runtime connections default to trusted service scope for existing
+	// curator/admin/background queries. Student-owned repositories override
+	// this with transaction-local student identity; PostgreSQL resets that
+	// override automatically when the transaction ends.
+	poolConfig.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, `
+			SELECT
+				set_config('app.rls_system_access', 'on', false),
+				set_config('app.rls_student_id', '', false),
+				set_config('app.rls_telegram_id', '', false)
+		`)
+		if err != nil {
+			return fmt.Errorf("initialize PostgreSQL row-level security context: %w", err)
+		}
+		return nil
+	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {

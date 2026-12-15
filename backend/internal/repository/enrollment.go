@@ -10,17 +10,18 @@ import (
 )
 
 type EnrollmentRepository struct {
-	pool *pgxpool.Pool
+	pool *scopedPool
 }
 
 func NewEnrollmentRepository(pool *pgxpool.Pool) *EnrollmentRepository {
-	return &EnrollmentRepository{pool: pool}
+	return &EnrollmentRepository{pool: newScopedPool(pool)}
 }
 
 type Enrollment = domain.Enrollment
 type StartEnrollmentParams = domain.StartEnrollmentParams
 
 func (r *EnrollmentRepository) Start(ctx context.Context, params StartEnrollmentParams) (Enrollment, error) {
+	ctx = withStudentRLS(ctx, params.StudentID)
 	if params.StudentID <= 0 || params.LessonID <= 0 || params.LessonVersionID <= 0 {
 		return Enrollment{}, ErrInvalidInput
 	}

@@ -11,6 +11,7 @@ import (
 
 // GetCurrentForStudent находит последнее активное прохождение с сохранённым текущим вопросом.
 func (r *EnrollmentRepository) GetCurrentForStudent(ctx context.Context, studentID int64) (Enrollment, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
 		return Enrollment{}, ErrInvalidInput
 	}
@@ -48,6 +49,7 @@ func (r *EnrollmentRepository) GetCurrentForStudent(ctx context.Context, student
 }
 
 func (r *EnrollmentRepository) GetByIDForStudent(ctx context.Context, studentID, enrollmentID int64) (Enrollment, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || enrollmentID <= 0 {
 		return Enrollment{}, ErrInvalidInput
 	}
@@ -68,6 +70,7 @@ func (r *EnrollmentRepository) GetByIDForStudent(ctx context.Context, studentID,
 }
 
 func (r *EnrollmentRepository) SetCurrentQuestion(ctx context.Context, studentID, enrollmentID, questionID int64) error {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || enrollmentID <= 0 || questionID <= 0 {
 		return ErrInvalidInput
 	}
@@ -111,6 +114,7 @@ func (r *EnrollmentRepository) SetCurrentQuestion(ctx context.Context, studentID
 }
 
 func (r *EnrollmentRepository) GetProgress(ctx context.Context, studentID, enrollmentID int64) (domain.Progress, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	return getProgress(ctx, r.pool, studentID, enrollmentID)
 }
 
@@ -206,6 +210,7 @@ func getProgress(ctx context.Context, queryer progressQueryRower, studentID, enr
 // Complete фиксирует отправку урока после сохранения ответа на каждый вопрос.
 // Для режима curator проверка ответов выполняется отдельно после отправки.
 func (r *EnrollmentRepository) Complete(ctx context.Context, studentID, enrollmentID int64) (Enrollment, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || enrollmentID <= 0 {
 		return Enrollment{}, ErrInvalidInput
 	}
