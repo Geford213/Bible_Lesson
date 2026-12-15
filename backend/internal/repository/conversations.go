@@ -325,7 +325,7 @@ func getOrCreateConversationTx(ctx context.Context, tx pgx.Tx, studentID int64) 
 		return domain.Conversation{}, 0, 0, mapDatabaseError("получить участника-ученика", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE conversation_participants SET left_at = now()
+		UPDATE conversation_participants SET left_at = GREATEST(clock_timestamp(), joined_at)
 		WHERE conversation_id = $1 AND staff_id IS NOT NULL
 		  AND left_at IS NULL AND staff_id <> $2
 	`, conversation.ID, curatorID); err != nil {

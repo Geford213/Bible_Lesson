@@ -574,7 +574,7 @@ func assignStudentCuratorTx(
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE conversation_participants participant
-			SET left_at = now()
+			SET left_at = GREATEST(clock_timestamp(), participant.joined_at)
 			FROM conversations conversation
 			WHERE conversation.id = participant.conversation_id
 			  AND conversation.student_id = $1 AND conversation.status = 'active'
@@ -685,7 +685,7 @@ func assignStudentCuratorTx(
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE conversation_participants participant
-		SET left_at = now()
+		SET left_at = GREATEST(clock_timestamp(), participant.joined_at)
 		FROM conversations conversation
 		WHERE conversation.id = participant.conversation_id
 		  AND conversation.student_id = $1 AND conversation.status = 'active'
@@ -903,7 +903,7 @@ func (r *StaffManagementRepository) EndStudentCuratorAssignment(ctx context.Cont
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE conversation_participants participant
-		SET left_at = now()
+		SET left_at = GREATEST(clock_timestamp(), participant.joined_at)
 		FROM conversations conversation
 		WHERE conversation.id = participant.conversation_id
 		  AND conversation.student_id = $1 AND conversation.status = 'active'
