@@ -14,7 +14,7 @@ Backend не получает пароль `POSTGRES_PASSWORD`. Он подкл�
 
 ## Ограничение DML и новые миграции
 
-Миграция `000025_runtime_dml_least_privilege` убирает `DELETE` у runtime-роли по умолчанию. Он оставлен только для таблиц, которые приложение действительно очищает или заменяет: `question_options`, `question_criteria`, `question_common_mistakes`, `question_bible_passages`, `bible_passages`, `student_answer_options`, `staff_mfa_challenges`, `staff_mfa_recovery_codes` и `staff_telegram_link_tokens`.
+Миграция `000026_runtime_dml_least_privilege` убирает `DELETE` у runtime-роли по умолчанию. Он оставлен только для таблиц, которые приложение действительно очищает или заменяет: `question_options`, `question_criteria`, `question_common_mistakes`, `question_bible_passages`, `bible_passages`, `student_answer_options`, `staff_mfa_challenges`, `staff_mfa_recovery_codes` и `staff_telegram_link_tokens`.
 
 Дополнительные ограничения:
 - `staff_roles`: только чтение; роли создаются и меняются миграциями.
@@ -30,7 +30,7 @@ GRANT USAGE ON SEQUENCE public.new_feature_table_id_seq TO bible_runtime;
 -- Добавляй DELETE только при наличии конкретной операции удаления.
 ```
 
-Миграция `000025` раздаёт необходимые права уже существующим объектам; новые миграции после неё должны продолжать этот принцип. Регрессионный Go-тест проверяет запрет неразрешённых операций и отсутствие неявных прав на новую таблицу.
+Миграция `000026` раздаёт необходимые права уже существующим объектам; новые миграции после неё должны продолжать этот принцип. Регрессионный Go-тест проверяет запрет неразрешённых операций и отсутствие неявных прав на новую таблицу.
 
 ## Настройка
 
