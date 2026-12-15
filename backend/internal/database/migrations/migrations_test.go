@@ -102,6 +102,29 @@ func TestMigrationsHaveMatchingDirections(t *testing.T) {
 				"students_staff_label_length_chk",
 				"length(btrim(staff_label)) BETWEEN 1 AND 120",
 			}
+		case strings.HasPrefix(filepath.Base(upPath), "000027_"):
+			required = []string{
+				"staff_accounts_mfa_secret_not_null_chk",
+				"mfa_enabled = FALSE",
+				"mfa_secret_ciphertext IS NOT NULL",
+				"staff_mfa_enroll_secret_not_null_chk",
+				"challenge_type <> 'enroll'",
+				"pending_secret_ciphertext IS NOT NULL",
+				"DELETE FROM staff_mfa_challenges",
+				"RAISE EXCEPTION",
+			}
+			downContent, readErr := os.ReadFile(downPath)
+			if readErr != nil {
+				t.Fatalf("прочитать down-миграцию MFA constraints: %v", readErr)
+			}
+			for _, item := range []string{
+				"DROP CONSTRAINT IF EXISTS staff_mfa_enroll_secret_not_null_chk",
+				"DROP CONSTRAINT IF EXISTS staff_accounts_mfa_secret_not_null_chk",
+			} {
+				if !strings.Contains(string(downContent), item) {
+					t.Errorf("%s не содержит %q", filepath.Base(downPath), item)
+				}
+			}
 		case strings.HasPrefix(filepath.Base(upPath), "000012_"):
 			required = []string{
 				"CREATE TABLE course_enrollments",

@@ -112,3 +112,52 @@ BEGIN
     INSERT INTO bible_chapter_telegraph_jobs (translation_code, book_id, chapter_number)
     VALUES ('synodal', 40, 1);
 END $$;
+
+-- PostgreSQL CHECK constraints must reject NULL ciphertexts, not treat them
+-- as passing UNKNOWN expressions.
+DO $$
+DECLARE
+    v_mfa_constraint_staff_id BIGINT;
+    v_constraint_name TEXT;
+BEGIN
+    INSERT INTO staff_accounts (display_name, email)
+    VALUES ('MFA constraint regression test', 'mfa-constraint-regression@example.test')
+    RETURNING id INTO v_mfa_constraint_staff_id;
+
+    BEGIN
+        INSERT INTO staff_accounts (
+            display_name, email, mfa_enabled, mfa_secret_ciphertext
+        )
+        VALUES (
+            'Invalid MFA account', 'invalid-mfa-constraint-regression@example.test',
+            TRUE, NULL
+        );
+        RAISE EXCEPTION 'enabled MFA account accepted a NULL TOTP ciphertext';
+    EXCEPTION WHEN check_violation THEN
+        GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
+        IF v_constraint_name <> 'staff_accounts_mfa_secret_not_null_chk' THEN
+            RAISE;
+        END IF;
+    END;
+
+    BEGIN
+        INSERT INTO staff_mfa_challenges (
+            token_hash, staff_id, challenge_type, pending_secret_ciphertext, expires_at
+        )
+        VALUES (
+            decode(repeat('5a', 32), 'hex'),
+            v_mfa_constraint_staff_id,
+            'enroll',
+            NULL,
+            now() + INTERVAL '5 minutes'
+        );
+        RAISE EXCEPTION 'enrollment challenge accepted a NULL pending ciphertext';
+    EXCEPTION WHEN check_violation THEN
+        GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
+        IF v_constraint_name <> 'staff_mfa_enroll_secret_not_null_chk' THEN
+            RAISE;
+        END IF;
+    END;
+
+    DELETE FROM staff_accounts WHERE id = v_mfa_constraint_staff_id;
+END $$;
