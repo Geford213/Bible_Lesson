@@ -614,7 +614,7 @@ export default function StudentsPage({
     {canWorkWithAssignedStudents && <section className="panel review-queue-panel" aria-labelledby="review-queue-title">
       <div className="review-queue-heading">
         <div>
-          <p className="eyebrow">РАБОЧЕЕ МЕСТО КУРАТОРА</p>
+          <p className="eyebrow">{isAdmin ? "СОПРОВОЖДЕНИЕ ПРИГЛАШЁННЫХ УЧЕНИКОВ" : "РАБОЧЕЕ МЕСТО КУРАТОРА"}</p>
           <h2 id="review-queue-title">Уроки на проверку</h2>
           <p>{reviewQueueLoading ? 'Обновляем очередь…' : `${reviewQueue.length} заданий ожидают вашего решения`}</p>
         </div>
