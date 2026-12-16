@@ -50,7 +50,7 @@ func (s *passwordChangeTestStore) UpdatePasswordAndRevokeSessions(_ context.Cont
 
 func TestChangePasswordVerifiesCurrentPasswordAndUpdatesHash(t *testing.T) {
 	const current = "temporary password for test"
-	const next = "a strong replacement password"
+	const next = "pass1234"
 	hash, err := auth.HashPassword(current)
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func TestChangePasswordRejectsWeakOrUnchangedPassword(t *testing.T) {
 		ID: 4, Email: "staff@example.test", AccountStatus: "active", PasswordHash: hash,
 	}}
 	svc := NewStaffAuthService(store)
-	for _, candidate := range []string{"short", "valid current password"} {
+	for _, candidate := range []string{"short", "1234567", "valid current password"} {
 		if err := svc.ChangePassword(context.Background(), 4, "valid current password", candidate); !errors.Is(err, domain.ErrInvalidInput) {
 			t.Errorf("ChangePassword(..., %q) error = %v, want ErrInvalidInput", candidate, err)
 		}
