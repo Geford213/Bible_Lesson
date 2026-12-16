@@ -1044,9 +1044,18 @@ func (h *miniAppHandler) deletePersonalData(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "telegram_auth_invalid"})
 		return
 	}
-	// Revoke the current session first. If PostgreSQL then fails, the user is
-	// logged out and can authenticate again to retry; a deleted account never
-	// leaves a usable browser session behind.
+	// Revoke every indexed session for this Telegram account and explicitly
+	// revoke the current cookie as well (it may predate the Redis session index).
+	// If PostgreSQL subsequently fails, the user is logged out and can retry.
+	revoker, ok := h.deps.Sessions.(MiniAppSessionBulkRevoker)
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "personal_data_unavailable"})
+		return
+	}
+	if err := revoker.RevokeAllForTelegramUser(r.Context(), student.TelegramID); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "personal_data_unavailable"})
+		return
+	}
 	if err := h.deps.Sessions.Revoke(r.Context(), sessionCookie.Value); err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "personal_data_unavailable"})
 		return
