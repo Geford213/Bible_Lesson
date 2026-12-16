@@ -17,6 +17,7 @@ type fakeMiniAppSessionStore struct {
 	expiresAt time.Time
 	replayed  bool
 	revoked   bool
+	revokeErr error
 }
 
 func (s *fakeMiniAppSessionStore) CreateFromInitData(_ context.Context, user telegramWebAppUser, _ string) (string, time.Time, error) {
@@ -38,10 +39,10 @@ func (s *fakeMiniAppSessionStore) Authenticate(_ context.Context, token string) 
 }
 
 func (s *fakeMiniAppSessionStore) Revoke(_ context.Context, token string) error {
-	if token == s.token {
+	if token == s.token && s.revokeErr == nil {
 		s.revoked = true
 	}
-	return nil
+	return s.revokeErr
 }
 
 func TestMiniAppSessionExchangeSetsSecureHttpOnlyCookieAndAuthenticatesRequests(t *testing.T) {
