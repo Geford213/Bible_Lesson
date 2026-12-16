@@ -40,6 +40,11 @@ type MiniAppCabinetReader interface {
 	GetStudentCabinet(context.Context, int64) (domain.StudentCabinet, error)
 }
 
+type MiniAppPersonalDataAPI interface {
+	ExportPersonalData(context.Context, int64) (json.RawMessage, error)
+	DeletePersonalData(context.Context, int64) error
+}
+
 type MiniAppLearningAPI interface {
 	StartCourse(context.Context, int64, int64, string) (domain.CourseEnrollmentProgress, error)
 	ActiveCourse(context.Context, int64) (domain.CourseEnrollmentProgress, error)
@@ -245,6 +250,8 @@ func (h *miniAppHandler) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/miniapp/auth/session", h.checkSession)
 	mux.HandleFunc("POST /api/v1/miniapp/auth/logout", h.logoutSession)
 	mux.HandleFunc("POST /api/v1/miniapp/registration", h.ensureRegisteredStudent)
+	mux.HandleFunc("GET /api/v1/miniapp/privacy/export", h.exportPersonalData)
+	mux.HandleFunc("DELETE /api/v1/miniapp/privacy/data", h.deletePersonalData)
 	mux.HandleFunc("GET /api/v1/miniapp/bootstrap", h.bootstrap)
 	mux.HandleFunc("GET /api/v1/miniapp/conversation", h.studentConversation)
 	mux.HandleFunc("POST /api/v1/miniapp/conversation/read", h.studentConversationRead)
@@ -978,4 +985,81 @@ func parseAndVerifyTelegramWebAppInitData(raw, botToken string) (telegramWebAppU
 		return telegramWebAppUser{}, time.Time{}, errors.New("invalid Telegram Web App user")
 	}
 	return user, time.Unix(authDate, 0), nil
+}
+
+
+func (h *miniAppHandler) exportPersonalData(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	student, ok := h.getStudent(w, r)
+	if !ok {
+		return
+	}
+	privacy, ok := h.deps.Students.(MiniAppPersonalDataAPI)
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "personal_data_unavailable"})
+		return
+	}
+
+	export, err := privacy.ExportPersonalData(r.Context(), student.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		writeJSON(w, http.StatusNotFound, apiErrorResponse{Error: "student_not_found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "personal_data_unavailable"})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", \`attachment; filename="bible-lesson-personal-data.json"\`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(export)
+}
+
+func (h *miniAppHandler) deletePersonalData(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	student, ok := h.getStudent(w, r)
+	if !ok {
+		return
+	}
+	privacy, ok := h.deps.Students.(MiniAppPersonalDataAPI)
+	if !ok || h.deps.Sessions == nil {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "personal_data_unavailable"})
+		return
+	}
+
+	var input struct {
+		Confirmation string `json:"confirmation"`
+	}
+	if !decodeMiniAppJSON(w, r, &input) {
+		return
+	}
+	if strings.TrimSpace(input.Confirmation) != "DELETE" {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "confirmation_required"})
+		return
+	}
+
+	sessionCookie, err := r.Cookie(miniAppSessionCookieName)
+	if err != nil || sessionCookie.Value == "" {
+		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "telegram_auth_invalid"})
+		return
+	}
+	// Revoke the current session first. If PostgreSQL then fails, the user is
+	// logged out and can authenticate again to retry; a deleted account never
+	// leaves a usable browser session behind.
+	if err := h.deps.Sessions.Revoke(r.Context(), sessionCookie.Value); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "personal_data_unavailable"})
+		return
+	}
+	clearMiniAppSessionCookie(w, h.deps.CookieSecure)
+
+	if err := privacy.DeletePersonalData(r.Context(), student.ID); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			writeJSON(w, http.StatusNotFound, apiErrorResponse{Error: "student_not_found"})
+			return
+		}
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "personal_data_unavailable"})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
