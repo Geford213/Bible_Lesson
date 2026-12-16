@@ -15,13 +15,13 @@ import (
 type fakeCourseLearning struct {
 	*fakeLearning
 
-	courseMu         sync.Mutex
-	runsByStudent    map[int64]domain.CourseEnrollmentProgress
-	lessonsByRun     map[int64][]domain.CourseEnrollmentLesson
-	nextRunID        int64
-	startCourseCalls int
-	curatorAvailable bool
-	courseModePolicy string
+	courseMu            sync.Mutex
+	runsByStudent       map[int64]domain.CourseEnrollmentProgress
+	lessonsByRun        map[int64][]domain.CourseEnrollmentLesson
+	nextRunID           int64
+	startCourseCalls    int
+	curatorAvailable    bool
+	courseModePolicy    string
 	courseModePolicyErr error
 }
 
