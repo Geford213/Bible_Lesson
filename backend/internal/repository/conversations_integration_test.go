@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -1801,5 +1802,75 @@ func TestConversationMessagePaginationRejectsForeignConversationIDs(t *testing.T
 	ownPage, err := repo.ListMessagesForStudent(ctx, fixture.studentID, firstConversation.ID, 0, 50)
 	if err != nil || len(ownPage) != 1 || ownPage[0].ID != firstMessage.ID {
 		t.Fatalf("доступ к собственному сообщению должен остаться разрешён: messages=%+v err=%v", ownPage, err)
+	}
+}
+
+
+func TestAdministratorCanManageOnlyStudentsAssignedByTheirReferralLink(t *testing.T) {
+	pool := integrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	fixture := createConversationFixture(t, pool, false)
+	management := NewStaffManagementRepository(pool)
+	referrals := service.NewStaffReferralService(management)
+	referral, err := referrals.GetOrCreateReferralCode(ctx, fixture.adminID)
+	if err != nil {
+		t.Fatalf("создать реферальный код администратора: %v", err)
+	}
+	assigned, err := referrals.AssignStudentByReferral(ctx, fixture.studentID, referral.Code)
+	if err != nil || !assigned.Assigned || assigned.CuratorStaffID != fixture.adminID {
+		t.Fatalf("ученик не закреплён за пригласившим администратором: result=%+v err=%v", assigned, err)
+	}
+
+	repo := NewConversationRepository(pool)
+	conversation, err := repo.GetOrCreateForCurator(ctx, fixture.adminID, fixture.studentID)
+	if err != nil || conversation.AssignedCuratorStaffID != fixture.adminID {
+		t.Fatalf("администратор не получил диалог своего ученика: conversation=%+v err=%v", conversation, err)
+	}
+	studentMessage, err := repo.CreateStudentMessage(ctx, domain.CreateStudentConversationMessageParams{
+		StudentID: fixture.studentID, TelegramChatID: fixture.telegramID,
+		TelegramMessageID: 901, BodyText: "Здравствуйте, у меня вопрос.",
+	})
+	if err != nil || studentMessage.ConversationID != conversation.ID {
+		t.Fatalf("сообщение ученика не сохранилось в диалоге администратора: message=%+v err=%v", studentMessage, err)
+	}
+
+	dialogs, err := repo.ListForCurator(ctx, fixture.adminID)
+	if err != nil || len(dialogs) != 1 || dialogs[0].StudentID != fixture.studentID || dialogs[0].UnreadCount != 1 {
+		t.Fatalf("администратор должен видеть свой диалог и непрочитанное сообщение: dialogs=%+v err=%v", dialogs, err)
+	}
+	messages, err := repo.ListMessagesForCurator(ctx, fixture.adminID, conversation.ID, 0, 50)
+	if err != nil || len(messages) != 1 || messages[0].ID != studentMessage.ID {
+		t.Fatalf("администратор не прочитал историю своего ученика: messages=%+v err=%v", messages, err)
+	}
+	if marked, err := repo.MarkReadForCurator(ctx, fixture.adminID, conversation.ID); err != nil || marked != 1 {
+		t.Fatalf("администратор не смог отметить сообщение прочитанным: marked=%d err=%v", marked, err)
+	}
+	reply, err := repo.SendCuratorMessage(ctx, fixture.adminID, conversation.ID, "Здравствуйте! Конечно, помогу вам.")
+	if err != nil || reply.ConversationID != conversation.ID {
+		t.Fatalf("администратор не смог ответить своему ученику: reply=%+v err=%v", reply, err)
+	}
+
+	var foreignTelegramID int64 = fixture.telegramID + 10_000
+	var foreignStudentID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO students (telegram_id, display_name)
+		VALUES ($1, 'Ученик другого куратора') RETURNING id
+	`, foreignTelegramID).Scan(&foreignStudentID); err != nil {
+		t.Fatalf("создать ученика другого куратора: %v", err)
+	}
+	if err := management.AssignStudentCurator(ctx, fixture.adminID, foreignStudentID, fixture.curator1ID); err != nil {
+		t.Fatalf("назначить второго ученика обычному куратору: %v", err)
+	}
+	if _, err := repo.GetOrCreateForStudent(ctx, foreignStudentID); err != nil {
+		t.Fatalf("создать диалог ученика другого куратора: %v", err)
+	}
+	if _, err := repo.GetOrCreateForCurator(ctx, fixture.adminID, foreignStudentID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("администратор получил доступ к ученику другого куратора: %v", err)
+	}
+	dialogs, err = repo.ListForCurator(ctx, fixture.adminID)
+	if err != nil || len(dialogs) != 1 || dialogs[0].StudentID != fixture.studentID {
+		t.Fatalf("список администратора включает чужого ученика: dialogs=%+v err=%v", dialogs, err)
 	}
 }
