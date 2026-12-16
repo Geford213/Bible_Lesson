@@ -224,7 +224,9 @@ func miniAppSessionTokenDigest(token string) ([32]byte, bool) {
 }
 
 func miniAppSessionRedisKey(digest [32]byte) string {
-	return "miniapp-session:{sessions}:" + hex.EncodeToString(digest[:])
+	// Rotate the namespace so sessions issued before the account-session index
+	// existed cannot remain valid but unindexed after a personal-data erasure.
+	return "miniapp-session:v2:{sessions}:" + hex.EncodeToString(digest[:])
 }
 
 func miniAppSessionUserFromRequest(r *http.Request) (telegramWebAppUser, bool) {
