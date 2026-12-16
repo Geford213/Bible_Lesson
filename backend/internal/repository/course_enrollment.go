@@ -542,7 +542,7 @@ func currentActiveCuratorTx(ctx context.Context, tx pgx.Tx, studentID int64) (in
 		JOIN staff_role_assignments role_assignment
 		  ON role_assignment.staff_id = curator.id AND role_assignment.revoked_at IS NULL
 		JOIN staff_roles role
-		  ON role.id = role_assignment.role_id AND role.role_code = 'curator'
+		  ON role.id = role_assignment.role_id AND role.role_code IN ('curator', 'administrator')
 		WHERE assignment.student_id = $1
 		  AND assignment.status = 'active'
 		  AND curator.account_status = 'active'
