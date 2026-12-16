@@ -103,7 +103,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 			SELECT EXISTS (
 				SELECT 1 FROM staff_role_assignments assignment
 				JOIN staff_roles role ON role.id = assignment.role_id
-				WHERE assignment.staff_id = curator.id AND assignment.revoked_at IS NULL AND role.role_code = 'curator'
+				WHERE assignment.staff_id = curator.id AND assignment.revoked_at IS NULL AND role.role_code IN ('curator', 'administrator')
 			) AS has_curator_role
 		) curator_role ON TRUE
 		LEFT JOIN staff_notification_preferences preferences ON preferences.staff_id = current_assignment.curator_staff_id
@@ -241,7 +241,7 @@ func (r *ConversationDeliveryRepository) CheckCuratorDelivery(ctx context.Contex
 			  AND staff.account_status = 'active' AND staff.telegram_id = $3
 			JOIN staff_role_assignments role_assignment
 			  ON role_assignment.staff_id = staff.id AND role_assignment.revoked_at IS NULL
-			JOIN staff_roles role ON role.id = role_assignment.role_id AND role.role_code = 'curator'
+			JOIN staff_roles role ON role.id = role_assignment.role_id AND role.role_code IN ('curator', 'administrator')
 			WHERE delivery.id = $1
 			  AND delivery.channel IN ('curator_telegram', 'curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h')
 			  AND delivery.delivery_status = 'processing'
