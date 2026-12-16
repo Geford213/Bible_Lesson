@@ -135,7 +135,7 @@ func (h handlers) staffCourseLearningMiddleware(next http.Handler) http.Handler 
 		// Administrators may inspect all learning progress. Only a curator
 		// may submit a review decision; repository authorization independently
 		// verifies the current student assignment.
-		if isUnsafeMethod(r.Method) && !isCurator {
+		if isUnsafeMethod(r.Method) && !isCurator && !isAdministrator {
 			writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
 			return
 		}
