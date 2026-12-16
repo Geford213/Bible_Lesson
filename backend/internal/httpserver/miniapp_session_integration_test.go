@@ -154,7 +154,6 @@ func TestRedisMiniAppSessionStoreFailsClosedWhenRedisUnavailable(t *testing.T) {
 	}
 }
 
-
 func TestRedisMiniAppSessionStoreRevokesEverySessionForTelegramUser(t *testing.T) {
 	client := integrationRedisClient(t)
 	store := NewRedisMiniAppSessionStore(client)
