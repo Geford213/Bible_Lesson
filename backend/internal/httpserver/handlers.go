@@ -422,8 +422,8 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 		mux.HandleFunc("GET /api/v1/lessons/{lessonID}", h.getLesson)
 	}
 	if h.staffAuth != nil {
-		mux.HandleFunc("POST /api/v1/staff/auth/login", h.staffLogin)
-		mux.HandleFunc("POST /api/v1/staff/auth/mfa/verify", h.staffMFAVerify)
+		mux.Handle("POST /api/v1/staff/auth/login", h.staffAuditAttemptMiddleware("staff.auth.login", http.HandlerFunc(h.staffLogin)))
+		mux.Handle("POST /api/v1/staff/auth/mfa/verify", h.staffAuditAttemptMiddleware("staff.auth.mfa.verify", http.HandlerFunc(h.staffMFAVerify)))
 		mux.Handle("GET /api/v1/staff/auth/me", h.staffSessionMiddleware(http.HandlerFunc(h.staffMe)))
 		mux.Handle("POST /api/v1/staff/auth/password", h.staffSessionMiddleware(h.staffSensitiveActionMiddleware(staffActionCredentialReset, http.HandlerFunc(h.staffChangePassword))))
 		mux.Handle("GET /api/v1/staff/auth/mfa/status", h.staffSessionMiddleware(http.HandlerFunc(h.staffMFASecurityStatus)))
@@ -434,10 +434,11 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 		mux.Handle("GET /api/v1/staff/auth/sessions", h.staffSessionMiddleware(http.HandlerFunc(h.staffListSessions)))
 		mux.Handle("DELETE /api/v1/staff/auth/sessions/{sessionID}", h.staffSessionMiddleware(h.staffSensitiveActionMiddleware(staffActionSessionControl, http.HandlerFunc(h.staffRevokeSession))))
 		mux.Handle("POST /api/v1/staff/auth/sessions/revoke-others", h.staffSessionMiddleware(h.staffSensitiveActionMiddleware(staffActionSessionControl, http.HandlerFunc(h.staffRevokeOtherSessions))))
-		mux.HandleFunc("POST /api/v1/staff/auth/logout", h.staffLogout)
+		mux.Handle("POST /api/v1/staff/auth/logout", h.staffAuditAttemptMiddleware("staff.auth.logout", http.HandlerFunc(h.staffLogout)))
 		// All future staff data routes must be registered on this subrouter.
 		// The whole namespace is protected, so route handlers cannot accidentally bypass auth/CSRF.
 		staffAdminMux := http.NewServeMux()
+		staffAdminMux.HandleFunc("GET /api/v1/staff/admin/audit-events", h.staffListAuditEvents)
 		if h.authoring != nil {
 			staffAdminMux.Handle("POST /api/v1/staff/admin/import/docx/preview", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffPreviewDOCX)))
 			staffAdminMux.Handle("POST /api/v1/staff/admin/courses/{courseID}/import/docx", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffImportDOCX)))
@@ -1500,6 +1501,15 @@ func (h handlers) staffAdminMiddleware(next http.Handler) http.Handler {
 
 func (h handlers) staffSessionMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auditWriter := &staffAuditResponseWriter{ResponseWriter: w}
+		w = auditWriter
+		var auditIdentity *domain.StaffSessionIdentity
+		defer func() {
+			if shouldAuditStaffRequest(r) {
+				h.recordStaffAudit(r, auditIdentity, staffAuditActionFromRequest(r), auditWriter.statusCode())
+			}
+		}()
+
 		setNoStoreHeaders(w)
 		sessionCookie, err := r.Cookie(staffSessionCookieName)
 		if err != nil || sessionCookie.Value == "" {
@@ -1521,6 +1531,7 @@ func (h handlers) staffSessionMiddleware(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 			return
 		}
+		auditIdentity = &identity
 		if !identity.MFAAuthenticated {
 			writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "mfa_session_required"})
 			return
@@ -1559,7 +1570,6 @@ func (h handlers) staffSessionMiddleware(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
-
 func (h handlers) staffListSessions(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
 	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
@@ -1794,7 +1804,14 @@ func (h handlers) ready(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.loginLimiter != nil {
 		if err := h.loginLimiter.Ping(ctx); err != nil {
-			h.logger.Error("проверка готовности Redis-лимитера завершилась ошибкой", "error", err)
+			h.logger.Error("проверка готовности Redis-лимитера входа завершилась ошибкой", "error", err)
+			writeJSON(w, http.StatusServiceUnavailable, healthResponse{Status: "unavailable"})
+			return
+		}
+	}
+	if h.staffActionLimiter != nil {
+		if err := h.staffActionLimiter.Ping(ctx); err != nil {
+			h.logger.Error("проверка готовности Redis-лимитера действий сотрудников завершилась ошибкой", "error", err)
 			writeJSON(w, http.StatusServiceUnavailable, healthResponse{Status: "unavailable"})
 			return
 		}
@@ -2013,6 +2030,9 @@ func (h handlers) writeAPIError(w http.ResponseWriter, err error, operation stri
 		writeJSON(w, http.StatusTooManyRequests, apiErrorResponse{Error: "rate_limited"})
 	case errors.Is(err, domain.ErrInvalidState):
 		writeJSON(w, http.StatusConflict, apiErrorResponse{Error: "invalid_state"})
+	case isDatabaseUnavailable(err):
+		h.logger.Warn("PostgreSQL временно недоступен", "operation", operation, "error", err)
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
 	default:
 		h.logger.Error("ошибка API каталога", "operation", operation, "error", err)
 		writeJSON(w, http.StatusInternalServerError, apiErrorResponse{Error: "internal_error"})
