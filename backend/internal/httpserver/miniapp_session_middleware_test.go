@@ -45,6 +45,13 @@ func (s *fakeMiniAppSessionStore) Revoke(_ context.Context, token string) error 
 	return s.revokeErr
 }
 
+func (s *fakeMiniAppSessionStore) RevokeAllForTelegramUser(_ context.Context, telegramID int64) error {
+	if s.user.ID == telegramID && s.revokeErr == nil {
+		s.revoked = true
+	}
+	return s.revokeErr
+}
+
 func TestMiniAppSessionExchangeSetsSecureHttpOnlyCookieAndAuthenticatesRequests(t *testing.T) {
 	const botToken = "miniapp-cookie-test-token"
 	initData := makeMiniAppInitData(botToken, `{"id":1234567,"first_name":"Иван"}`, time.Now().UTC())
