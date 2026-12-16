@@ -120,29 +120,17 @@ func (r *CuratorLearningRepository) ListReviewQueue(
 		        ON assigned_curator_role_definition.id = assigned_curator_role.role_id
 		      WHERE assigned_curator_role.staff_id = assigned_curator.id
 		        AND assigned_curator_role.revoked_at IS NULL
-		        AND assigned_curator_role_definition.role_code = 'curator'
+		        AND assigned_curator_role_definition.role_code IN ('curator', 'administrator')
 		  )
-		  AND (
-		      EXISTS (
-		          SELECT 1
-		          FROM staff_role_assignments actor_assignment
-		          JOIN staff_roles actor_role ON actor_role.id = actor_assignment.role_id
-		          WHERE actor_assignment.staff_id = actor.id
-		            AND actor_assignment.revoked_at IS NULL
-		            AND actor_role.role_code = 'administrator'
-		      )
-		      OR (
-		          ce.curator_staff_id = actor.id
-		          AND assignment.curator_staff_id = actor.id
-		          AND EXISTS (
-		              SELECT 1
-		              FROM staff_role_assignments actor_assignment
-		              JOIN staff_roles actor_role ON actor_role.id = actor_assignment.role_id
-		              WHERE actor_assignment.staff_id = actor.id
-		                AND actor_assignment.revoked_at IS NULL
-		                AND actor_role.role_code = 'curator'
-		          )
-		      )
+		  AND ce.curator_staff_id = actor.id
+		  AND assignment.curator_staff_id = actor.id
+		  AND EXISTS (
+		      SELECT 1
+		      FROM staff_role_assignments actor_assignment
+		      JOIN staff_roles actor_role ON actor_role.id = actor_assignment.role_id
+		      WHERE actor_assignment.staff_id = actor.id
+		        AND actor_assignment.revoked_at IS NULL
+		        AND actor_role.role_code IN ('curator', 'administrator')
 		  )
 		GROUP BY student.id,
 		         COALESCE(NULLIF(BTRIM(student.staff_label), ''), NULLIF(BTRIM(student.preferred_name), ''), student.display_name),
@@ -224,7 +212,7 @@ func (r *CuratorLearningRepository) ListCourseLessons(
 						 AND curator_assignment.revoked_at IS NULL
 						JOIN staff_roles curator_role
 						  ON curator_role.id = curator_assignment.role_id
-						 AND curator_role.role_code = 'curator'
+						 AND curator_role.role_code IN ('curator', 'administrator')
 						WHERE assignment.student_id = ce.student_id
 						  AND assignment.curator_staff_id = actor.id
 						  AND assignment.status = 'active'
@@ -296,7 +284,7 @@ func (r *CuratorLearningRepository) ListCourseLessons(
 		                     AND curator_assignment.revoked_at IS NULL
 		                    JOIN staff_roles curator_role
 		                      ON curator_role.id = curator_assignment.role_id
-		                     AND curator_role.role_code = 'curator'
+		                     AND curator_role.role_code IN ('curator', 'administrator')
 		                    WHERE assignment.student_id = ce.student_id
 		                      AND assignment.curator_staff_id = actor.id
 		                      AND assignment.status = 'active'
@@ -466,7 +454,7 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 			              JOIN staff_role_assignments role_assignment
 			                ON role_assignment.staff_id = actor.id AND role_assignment.revoked_at IS NULL
 			              JOIN staff_roles role
-			                ON role.id = role_assignment.role_id AND role.role_code = 'curator'
+			                ON role.id = role_assignment.role_id AND role.role_code IN ('curator', 'administrator')
 			              WHERE assignment.student_id = ce.student_id
 			                AND assignment.curator_staff_id = actor.id
 			                AND assignment.status = 'active'
@@ -606,7 +594,7 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 		                     AND curator_assignment.revoked_at IS NULL
 		                    JOIN staff_roles curator_role
 		                      ON curator_role.id = curator_assignment.role_id
-		                     AND curator_role.role_code = 'curator'
+		                     AND curator_role.role_code IN ('curator', 'administrator')
 		                    WHERE assignment.student_id = ce.student_id
 		                      AND assignment.curator_staff_id = actor.id
 		                      AND assignment.status = 'active'
@@ -758,7 +746,7 @@ func (r *CuratorLearningRepository) ReviewAttempt(
 			JOIN staff_role_assignments role_assignment
 			  ON role_assignment.staff_id = staff.id AND role_assignment.revoked_at IS NULL
 			JOIN staff_roles role
-			  ON role.id = role_assignment.role_id AND role.role_code = 'curator'
+			  ON role.id = role_assignment.role_id AND role.role_code IN ('curator', 'administrator')
 			WHERE aa.id = $1
 			  AND ce.mode = 'curator'
 			  AND ce.curator_staff_id = $2
@@ -813,7 +801,7 @@ func (r *CuratorLearningRepository) ReviewAttempt(
 		    JOIN staff_accounts staff ON staff.id = assignment.curator_staff_id
 		    JOIN staff_role_assignments role_assignment
 		      ON role_assignment.staff_id = staff.id AND role_assignment.revoked_at IS NULL
-		    JOIN staff_roles role ON role.id = role_assignment.role_id AND role.role_code = 'curator'
+		    JOIN staff_roles role ON role.id = role_assignment.role_id AND role.role_code IN ('curator', 'administrator')
 		    WHERE ce.id = $2 AND ce.student_id = $3
 		      AND ce.mode = 'curator' AND ce.curator_staff_id = $1
 		      AND staff.account_status = 'active'
