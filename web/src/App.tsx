@@ -381,7 +381,7 @@ function App() {
       <div className="workspace-switcher"><div className="workspace-avatar">С</div><div className="workspace-copy"><span>Рабочее пространство</span><strong>Библейская платформа</strong></div><span className="workspace-chevron"><Icon name="chevron" size={15} /></span></div>
       <nav className="primary-nav" aria-label="Основная навигация"><p className="nav-caption">МЕНЮ</p>{navigation.filter((item) => {
             if (item.id === 'staff') return staff.roles.includes('administrator')
-            if (item.id === 'dialogs') return staff.roles.includes('curator')
+            if (item.id === 'dialogs') return staff.roles.includes('curator') || staff.roles.includes('administrator')
             if (item.id === 'telegram') return staff.roles.includes('curator') || staff.roles.includes('administrator')
             if (item.id === 'security') return true
             return true
@@ -464,7 +464,7 @@ function App() {
             setConversationDraft(draft)
             navigate('dialogs', conversationID)
           }} />}
-        {activePage === 'dialogs' && staff.roles.includes('curator') && <ConversationsPage staff={staff}
+        {activePage === 'dialogs' && (staff.roles.includes('curator') || staff.roles.includes('administrator')) && <ConversationsPage staff={staff}
           initialConversationID={initialConversationID} initialDraft={conversationDraft}
           onInitialDraftConsumed={() => setConversationDraft('')}
           onSessionExpired={onSessionExpired} onSelectConversation={(id) => navigate('dialogs', id)} />}
