@@ -102,7 +102,7 @@ export default function StudentsPage({
   const isAdmin = staff.roles.includes('administrator')
   const isCurator = staff.roles.includes('curator')
   const canWorkWithAssignedStudents = isCurator || isAdmin
-  const canManageStudent = (student: AdminStudent) => isCurator || (isAdmin && student.curator_staff_id === staff.id)
+  const canManageStudent = (student: AdminStudent) => isAdmin ? student.curator_staff_id === staff.id : isCurator
   const [students, setStudents] = useState<AdminStudent[]>([])
   const [curators, setCurators] = useState<StaffAccount[]>([])
   const [loading, setLoading] = useState(true)
