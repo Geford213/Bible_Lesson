@@ -6,7 +6,6 @@ REVOKE DELETE ON TABLE
     public.course_enrollment_lessons,
     public.lesson_enrollments,
     public.student_answers,
-    public.student_answer_options,
     public.answer_attempts,
     public.answer_attempt_options,
     public.answer_attempt_reviews,
