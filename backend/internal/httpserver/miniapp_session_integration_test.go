@@ -2,6 +2,8 @@ package httpserver
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -188,5 +190,32 @@ func TestRedisMiniAppSessionStoreRevokesEverySessionForTelegramUser(t *testing.T
 	indexKey := miniAppUserSessionsRedisKey(userID)
 	if count, err := client.Exists(context.Background(), indexKey).Result(); err != nil || count != 0 {
 		t.Fatalf("account session index remains after bulk revoke: exists=%d err=%v", count, err)
+	}
+}
+
+
+func TestRedisMiniAppSessionStoreRejectsLegacyUnindexedSessionKeys(t *testing.T) {
+	client := integrationRedisClient(t)
+	store := NewRedisMiniAppSessionStore(client)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	token, digest, err := auth.NewSessionToken()
+	if err != nil {
+		t.Fatalf("create a legacy session token: %v", err)
+	}
+	payload, err := json.Marshal(miniAppSessionPayload{
+		User:      telegramWebAppUser{ID: time.Now().UnixNano(), FirstName: "Legacy session"},
+		ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("encode legacy session payload: %v", err)
+	}
+	legacyKey := "miniapp-session:{sessions}:" + hex.EncodeToString(digest[:])
+	if err := client.Set(ctx, legacyKey, payload, time.Hour).Err(); err != nil {
+		t.Fatalf("store an unindexed legacy session: %v", err)
+	}
+	if _, err := store.Authenticate(ctx, token); !errors.Is(err, ErrInvalidMiniAppSession) {
+		t.Fatalf("legacy session must be invalid after namespace rotation: %v", err)
 	}
 }
