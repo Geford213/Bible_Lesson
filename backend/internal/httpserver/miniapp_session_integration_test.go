@@ -193,7 +193,6 @@ func TestRedisMiniAppSessionStoreRevokesEverySessionForTelegramUser(t *testing.T
 	}
 }
 
-
 func TestRedisMiniAppSessionStoreRejectsLegacyUnindexedSessionKeys(t *testing.T) {
 	client := integrationRedisClient(t)
 	store := NewRedisMiniAppSessionStore(client)
