@@ -56,10 +56,10 @@ export default function TelegramSettingsPage({ staff, onSessionExpired }: { staf
     void Promise.all([
       getStaffTelegramBindingStatus(controller.signal),
       listCuratorTelegramNotifications(controller.signal),
-      staff.roles.includes('curator')
+      (staff.roles.includes('curator') || staff.roles.includes('administrator'))
         ? getStaffNotificationPreferences(controller.signal)
         : Promise.resolve(null),
-      staff.roles.includes('curator')
+      (staff.roles.includes('curator') || staff.roles.includes('administrator'))
         ? getStaffReferralLink(controller.signal)
         : Promise.resolve(null),
     ]).then(([binding, notifications, prefs, referral]) => {
@@ -185,7 +185,7 @@ export default function TelegramSettingsPage({ staff, onSessionExpired }: { staf
         </div>}
       </div>
     </section>
-    {staff.roles.includes('curator') && <section className="panel telegram-token-panel">
+    {(staff.roles.includes('curator') || staff.roles.includes('administrator')) && <section className="panel telegram-token-panel">
       <h2>Персональная ссылка для приглашения</h2>
       <p>Отправьте эту ссылку ученику. При первом запуске бота он будет закреплён за вами, если у него ещё нет истории назначений куратора. Ссылка не меняет выбранный учеником способ прохождения курса.</p>
       {loading && <p className="catalog-message">Загружаем персональную ссылку…</p>}
@@ -212,7 +212,7 @@ export default function TelegramSettingsPage({ staff, onSessionExpired }: { staf
       <button className="secondary-button" type="button" onClick={() => void copyCommand()}>Скопировать команду</button>
     </section>}
 
-    {staff.roles.includes('curator') && <form className="panel notification-preferences-panel" onSubmit={(event) => void savePreferences(event)}>
+    {(staff.roles.includes('curator') || staff.roles.includes('administrator')) && <form className="panel notification-preferences-panel" onSubmit={(event) => void savePreferences(event)}>
       <div><p className="eyebrow">ПЕРСОНАЛЬНЫЕ ПРАВИЛА</p><h2>Напоминания и тихие часы</h2>
         <p className="page-subtitle">Параметры влияют только на уведомления, отправляемые этому куратору. Сообщения учеников сохраняются независимо от этих настроек.</p>
       </div>
