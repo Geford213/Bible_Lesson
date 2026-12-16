@@ -294,3 +294,55 @@
 .conversation-realtime-status--reconnecting span {
   background: #c59a50;
 }
+
+.telegram-referral-layout {
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+}
+.telegram-referral-qr {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.telegram-referral-qr canvas {
+  display: block;
+  width: 176px;
+  height: 176px;
+  max-width: 100%;
+  border: 9px solid #fff;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 12px rgb(34 55 42 / 10%);
+}
+.telegram-referral-qr span {
+  max-width: 200px;
+  color: #829087;
+  font-size: 11px;
+  line-height: 1.55;
+  text-align: center;
+}
+.telegram-referral-qr button {
+  justify-self: center;
+}
+.telegram-referral-details {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+@media (max-width: 560px) {
+  .telegram-referral-layout {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .telegram-referral-qr {
+    justify-items: center;
+  }
+  .telegram-referral-details {
+    width: 100%;
+  }
+}
