@@ -45,7 +45,7 @@ func (r *StaffManagementRepository) GetReferralCode(
 			JOIN staff_roles role ON role.id = assignment.role_id
 			WHERE staff.id = $1
 			  AND staff.account_status = 'active'
-			  AND role.role_code = 'curator'
+			  AND role.role_code IN ('curator', 'administrator')
 		)
 	`, staffID).Scan(&allowed); err != nil {
 		return domain.StaffReferralCode{}, mapDatabaseError("проверить доступ к реферальному коду", err)
@@ -93,7 +93,7 @@ func (r *StaffManagementRepository) GetOrCreateReferralCode(
 		         JOIN staff_roles role ON role.id = assignment.role_id
 		         WHERE assignment.staff_id = staff.id
 		           AND assignment.revoked_at IS NULL
-		           AND role.role_code = 'curator'
+		           AND role.role_code IN ('curator', 'administrator')
 		       )
 		FROM staff_accounts staff
 		WHERE staff.id = $1
@@ -180,7 +180,7 @@ func (r *StaffManagementRepository) AssignStudentByReferral(
 		    JOIN staff_roles role ON role.id = assignment.role_id
 		    WHERE assignment.staff_id = staff.id
 		      AND assignment.revoked_at IS NULL
-		      AND role.role_code = 'curator'
+		      AND role.role_code IN ('curator', 'administrator')
 		  )
 		FOR UPDATE OF staff
 	`, code).Scan(&curatorStaffID)
