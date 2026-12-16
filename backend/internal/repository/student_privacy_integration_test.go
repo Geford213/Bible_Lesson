@@ -30,7 +30,7 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 		}
 	}
 
-	var courseID int64
+	var courseID, lessonID, lessonVersionID, questionID, optionID int64
 	if err := adminPool.QueryRow(ctx, `
 		INSERT INTO courses (slug, title, status, published_at)
 		VALUES ($1, 'Privacy export course', 'published', now())
@@ -38,11 +38,42 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 	`, "privacy-export-"+suffix).Scan(&courseID); err != nil {
 		t.Fatalf("create shared course: %v", err)
 	}
+	if err := adminPool.QueryRow(ctx, `INSERT INTO lessons DEFAULT VALUES RETURNING id`).Scan(&lessonID); err != nil {
+		t.Fatalf("create lesson: %v", err)
+	}
+	if _, err := adminPool.Exec(ctx, `
+		INSERT INTO course_lessons (course_id, lesson_id, position)
+		VALUES ($1, $2, 1)
+	`, courseID, lessonID); err != nil {
+		t.Fatalf("add lesson to course: %v", err)
+	}
+	if err := adminPool.QueryRow(ctx, `
+		INSERT INTO lesson_versions (lesson_id, version_number, title, description, status)
+		VALUES ($1, 1, 'Privacy lesson', 'Shared lesson description', 'draft')
+		RETURNING id
+	`, lessonID).Scan(&lessonVersionID); err != nil {
+		t.Fatalf("create lesson version: %v", err)
+	}
+	if err := adminPool.QueryRow(ctx, `
+		INSERT INTO lesson_questions (lesson_version_id, question_number, prompt, expected_answer)
+		VALUES ($1, 1, 'Personal answer question?', 'A sample expected answer.')
+		RETURNING id
+	`, lessonVersionID).Scan(&questionID); err != nil {
+		t.Fatalf("create question: %v", err)
+	}
+	if err := adminPool.QueryRow(ctx, `
+		INSERT INTO question_options (question_id, option_key, option_text, sort_order)
+		VALUES ($1, 'a', 'Selected private option', 1)
+		RETURNING id
+	`, questionID).Scan(&optionID); err != nil {
+		t.Fatalf("create question option: %v", err)
+	}
 
 	type studentFixture struct {
-		runID          int64
-		conversationID int64
-		messageID      int64
+		runID              int64
+		lessonEnrollmentID int64
+		conversationID     int64
+		messageID          int64
 	}
 	fixtures := map[int64]studentFixture{}
 	for _, studentID := range []int64{studentA, studentB} {
@@ -53,6 +84,21 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 			RETURNING id
 		`, studentID, courseID).Scan(&fixture.runID); err != nil {
 			t.Fatalf("create course enrollment for student %d: %v", studentID, err)
+		}
+		if _, err := adminPool.Exec(ctx, `
+			INSERT INTO course_enrollment_lessons
+				(course_enrollment_id, lesson_id, lesson_version_id, position)
+			VALUES ($1, $2, $3, 1)
+		`, fixture.runID, lessonID, lessonVersionID); err != nil {
+			t.Fatalf("create curriculum snapshot for student %d: %v", studentID, err)
+		}
+		if err := adminPool.QueryRow(ctx, `
+			INSERT INTO lesson_enrollments
+				(student_id, lesson_id, lesson_version_id, mode, status, course_enrollment_id, started_at)
+			VALUES ($1, $2, $3, 'ai', 'in_progress', $4, now())
+			RETURNING id
+		`, studentID, lessonID, lessonVersionID, fixture.runID).Scan(&fixture.lessonEnrollmentID); err != nil {
+			t.Fatalf("create lesson enrollment for student %d: %v", studentID, err)
 		}
 		if _, err := adminPool.Exec(ctx, `
 			INSERT INTO student_chat_modes (student_id, chat_mode_enabled)
@@ -95,6 +141,42 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 		fixtures[studentID] = fixture
 	}
 
+	var answerID, attemptID int64
+	if err := adminPool.QueryRow(ctx, `
+		INSERT INTO student_answers (enrollment_id, lesson_version_id, question_id, answer_text)
+		VALUES ($1, $2, $3, 'My private written answer')
+		RETURNING id
+	`, fixtures[studentA].lessonEnrollmentID, lessonVersionID, questionID).Scan(&answerID); err != nil {
+		t.Fatalf("create student A answer: %v", err)
+	}
+	if _, err := adminPool.Exec(ctx, `
+		INSERT INTO student_answer_options (answer_id, question_id, option_id)
+		VALUES ($1, $2, $3)
+	`, answerID, questionID, optionID); err != nil {
+		t.Fatalf("create student A selected option: %v", err)
+	}
+	if err := adminPool.QueryRow(ctx, `
+		INSERT INTO answer_attempts
+			(answer_id, enrollment_id, lesson_version_id, question_id, submitted_answer_text)
+		VALUES ($1, $2, $3, $4, 'Submitted private answer attempt')
+		RETURNING id
+	`, answerID, fixtures[studentA].lessonEnrollmentID, lessonVersionID, questionID).Scan(&attemptID); err != nil {
+		t.Fatalf("create student A answer attempt: %v", err)
+	}
+	if _, err := adminPool.Exec(ctx, `
+		INSERT INTO answer_attempt_options (attempt_id, question_id, option_id)
+		VALUES ($1, $2, $3)
+	`, attemptID, questionID, optionID); err != nil {
+		t.Fatalf("create student A attempt option: %v", err)
+	}
+	if _, err := adminPool.Exec(ctx, `
+		INSERT INTO ai_operations
+			(answer_attempt_id, provider, model, operation_type, status, input_tokens, output_tokens, completed_at)
+		VALUES ($1, 'privacy-test-provider', 'privacy-test-model', 'answer-evaluation', 'succeeded', 12, 8, now())
+	`, attemptID); err != nil {
+		t.Fatalf("create student A AI operation: %v", err)
+	}
+
 	if _, err := adminPool.Exec(ctx, `
 		INSERT INTO conversation_message_deliveries (message_id, channel, recipient_chat_id)
 		VALUES ($1, 'telegram', $2)
@@ -129,8 +211,9 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 		t.Fatalf("exported profile does not belong to student A: %#v", document["profile"])
 	}
 	for _, key := range []string{
-		"chat_modes", "course_enrollments", "conversations",
-		"conversation_participants", "conversation_messages",
+		"chat_modes", "course_enrollments", "course_enrollment_lessons",
+		"lesson_enrollments", "answers", "answer_attempts", "ai_operations",
+		"conversations", "conversation_participants", "conversation_messages",
 		"conversation_message_deliveries", "conversation_response_waits",
 		"answers", "answer_attempts", "ai_operations",
 	} {
@@ -143,8 +226,11 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 			t.Fatalf("student A export contains another student's data %q", privateValue)
 		}
 	}
-	if !strings.Contains(string(exported), "Private message for student A") {
-		t.Fatalf("export omitted student A's conversation message: %s", exported)
+	if !strings.Contains(string(exported), "Private message for student A") ||
+		!strings.Contains(string(exported), "My private written answer") ||
+		!strings.Contains(string(exported), "Selected private option") ||
+		!strings.Contains(string(exported), "privacy-test-provider") {
+		t.Fatalf("export omitted the conversation message, answer, selected option or AI usage metadata: %s", exported)
 	}
 	if !strings.Contains(string(exported), "Privacy export course") {
 		t.Fatalf("export omitted the course title: %s", exported)
@@ -161,6 +247,13 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 		{"student profile", "SELECT count(*) FROM students WHERE id = $1"},
 		{"chat mode", "SELECT count(*) FROM student_chat_modes WHERE student_id = $1"},
 		{"course enrollment", "SELECT count(*) FROM course_enrollments WHERE student_id = $1"},
+		{"course curriculum snapshot", `SELECT count(*) FROM course_enrollment_lessons cel
+			JOIN course_enrollments ce ON ce.id = cel.course_enrollment_id WHERE ce.student_id = $1`},
+		{"lesson enrollment", "SELECT count(*) FROM lesson_enrollments WHERE student_id = $1"},
+		{"student answer", `SELECT count(*) FROM student_answers a JOIN lesson_enrollments le
+			ON le.id = a.enrollment_id AND le.lesson_version_id = a.lesson_version_id WHERE le.student_id = $1`},
+		{"answer attempt", `SELECT count(*) FROM answer_attempts a JOIN lesson_enrollments le
+			ON le.id = a.enrollment_id AND le.lesson_version_id = a.lesson_version_id WHERE le.student_id = $1`},
 		{"conversation", "SELECT count(*) FROM conversations WHERE student_id = $1"},
 		{"conversation participant", `SELECT count(*) FROM conversation_participants p
 			JOIN conversations c ON c.id = p.conversation_id WHERE c.student_id = $1`},
