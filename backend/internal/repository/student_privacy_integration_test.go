@@ -29,6 +29,12 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 			t.Fatalf("create student %d: %v", i, err)
 		}
 	}
+	if _, err := adminPool.Exec(ctx, `
+		INSERT INTO audit_events (action, entity_type, entity_id, details)
+		VALUES ('privacy-export-test', 'student', $1, '{"source":"privacy integration test"}'::jsonb)
+	`, studentA); err != nil {
+		t.Fatalf("create student-linked audit event: %v", err)
+	}
 
 	var courseID, lessonID, lessonVersionID, questionID, optionID int64
 	if err := adminPool.QueryRow(ctx, `
@@ -211,7 +217,7 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 		t.Fatalf("exported profile does not belong to student A: %#v", document["profile"])
 	}
 	for _, key := range []string{
-		"chat_modes", "course_enrollments", "course_enrollment_lessons",
+		"audit_events", "chat_modes", "course_enrollments", "course_enrollment_lessons",
 		"lesson_enrollments", "answers", "answer_attempts", "ai_operations",
 		"conversations", "conversation_participants", "conversation_messages",
 		"conversation_message_reads", "conversation_message_deliveries", "conversation_response_waits",
@@ -228,7 +234,8 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 	if !strings.Contains(string(exported), "Private message for student A") ||
 		!strings.Contains(string(exported), "My private written answer") ||
 		!strings.Contains(string(exported), "Selected private option") ||
-		!strings.Contains(string(exported), "privacy-test-provider") {
+		!strings.Contains(string(exported), "privacy-test-provider") ||
+		!strings.Contains(string(exported), "privacy-export-test") {
 		t.Fatalf("export omitted the conversation message, answer, selected option or AI usage metadata: %s", exported)
 	}
 	if !strings.Contains(string(exported), "Privacy export course") {
