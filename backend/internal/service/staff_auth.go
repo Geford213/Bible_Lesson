@@ -157,7 +157,7 @@ type staffPasswordStore interface {
 // ChangePassword verifies the current password and atomically invalidates all existing sessions.
 func (s *StaffAuthService) ChangePassword(ctx context.Context, staffID int64, currentPassword, newPassword string) error {
 	if staffID <= 0 || currentPassword == "" || len(currentPassword) > 1024 ||
-		len(newPassword) < 12 || len(newPassword) > 1024 || currentPassword == newPassword {
+		len(newPassword) < 8 || len(newPassword) > 1024 || currentPassword == newPassword {
 		return domain.ErrInvalidInput
 	}
 	store, ok := s.store.(staffPasswordStore)
