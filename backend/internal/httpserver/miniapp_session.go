@@ -39,6 +39,11 @@ type MiniAppSessionStore interface {
 	Revoke(context.Context, string) error
 }
 
+// MiniAppSessionBulkRevoker invalidates every active session for an account.
+type MiniAppSessionBulkRevoker interface {
+	RevokeAllForTelegramUser(context.Context, int64) error
+}
+
 type miniAppSessionContextKey struct{}
 
 type miniAppSessionPayload struct {
@@ -51,7 +56,18 @@ if redis.call('SET', KEYS[1], '1', 'PX', ARGV[1], 'NX') == false then
   return 0
 end
 redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
+redis.call('SADD', KEYS[3], KEYS[2])
+redis.call('PEXPIRE', KEYS[3], ARGV[3])
 return 1
+`)
+
+var revokeAllMiniAppSessionsScript = redis.NewScript(`
+local session_keys = redis.call('SMEMBERS', KEYS[1])
+for _, session_key in ipairs(session_keys) do
+  redis.call('DEL', session_key)
+end
+redis.call('DEL', KEYS[1])
+return #session_keys
 `)
 
 type RedisMiniAppSessionStore struct {
@@ -94,9 +110,10 @@ func (s *RedisMiniAppSessionStore) CreateFromInitData(
 	// The shared hash tag keeps both keys in the same Redis Cluster slot.
 	replayKey := miniAppInitDataReplayRedisKey(replayDigest)
 	sessionKey := miniAppSessionRedisKey(tokenDigest)
+	userSessionsKey := miniAppUserSessionsRedisKey(user.ID)
 	requestCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	raw, err := createMiniAppSessionScript.Run(requestCtx, s.client, []string{replayKey, sessionKey},
+	raw, err := createMiniAppSessionScript.Run(requestCtx, s.client, []string{replayKey, sessionKey, userSessionsKey},
 		miniAppInitDataReplayTTL.Milliseconds(), string(payload), miniAppSessionTTL.Milliseconds(),
 	).Result()
 	if err != nil {
@@ -153,6 +170,22 @@ func (s *RedisMiniAppSessionStore) Revoke(ctx context.Context, token string) err
 	defer cancel()
 	if err := s.client.Del(requestCtx, miniAppSessionRedisKey(digest)).Err(); err != nil {
 		return fmt.Errorf("revoke Mini App session in Redis: %w", err)
+	}
+	return nil
+}
+
+func (s *RedisMiniAppSessionStore) RevokeAllForTelegramUser(ctx context.Context, telegramID int64) error {
+	if s == nil || s.client == nil {
+		return errors.New("Mini App session store is not configured")
+	}
+	if telegramID <= 0 {
+		return ErrInvalidMiniAppSession
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	key := miniAppUserSessionsRedisKey(telegramID)
+	if err := revokeAllMiniAppSessionsScript.Run(requestCtx, s.client, []string{key}).Err(); err != nil {
+		return fmt.Errorf("revoke all Mini App sessions for Telegram user: %w", err)
 	}
 	return nil
 }
@@ -410,4 +443,9 @@ func clearMiniAppSessionCookie(w http.ResponseWriter, secure bool) {
 		Expires: time.Unix(1, 0).UTC(), MaxAge: -1, HttpOnly: true,
 		Secure: secure, SameSite: http.SameSiteStrictMode,
 	})
+}
+
+
+func miniAppUserSessionsRedisKey(telegramID int64) string {
+	return fmt.Sprintf("miniapp-user-sessions:{sessions}:%d", telegramID)
 }
