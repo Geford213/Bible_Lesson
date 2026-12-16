@@ -136,9 +136,9 @@ func TestReferralEndpointDoesNotEmitOverlongTelegramStartLink(t *testing.T) {
 	}
 }
 
-func TestAdministratorWithoutCuratorRoleCannotGetReferralLink(t *testing.T) {
+func TestAdministratorCanGetPersonalTelegramReferralLink(t *testing.T) {
 	referrals := &fakeStaffReferralLinkAPI{
-		result: domain.StaffReferralCode{StaffID: 42, Code: testStaffReferralCode},
+		result: domain.StaffReferralCode{StaffID: 7, Code: testStaffReferralCode},
 	}
 	username := &fakeTelegramBotUsernameProvider{username: "BibleStudyBot"}
 	handler := referralLinkTestHandler(domain.StaffSessionIdentity{
@@ -148,12 +148,19 @@ func TestAdministratorWithoutCuratorRoleCannotGetReferralLink(t *testing.T) {
 	}, referrals, username)
 
 	recorder := referralLinkRequest(handler, http.MethodGet)
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d; body=%s", recorder.Code, http.StatusForbidden, recorder.Body.String())
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body=%s", recorder.Code, http.StatusOK, recorder.Body.String())
 	}
-	if referrals.readCalls != 0 || referrals.createCalls != 0 || username.calls != 0 {
-		t.Fatalf("unauthorized role triggered referral lookup: read=%d create=%d username=%d",
-			referrals.readCalls, referrals.createCalls, username.calls)
+	var body staffReferralLinkResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode referral link response: %v", err)
+	}
+	if body.Code != testStaffReferralCode || body.URL != "https://t.me/BibleStudyBot?start="+testStaffReferralCode {
+		t.Fatalf("administrator referral response = %+v, want personal Telegram deep link", body)
+	}
+	if referrals.readCalls != 1 || referrals.createCalls != 0 || referrals.staffID != 7 || username.calls != 1 {
+		t.Fatalf("administrator referral lookup did not use the authenticated staff ID: read=%d create=%d staffID=%d username=%d",
+			referrals.readCalls, referrals.createCalls, referrals.staffID, username.calls)
 	}
 }
 
