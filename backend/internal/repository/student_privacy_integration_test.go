@@ -214,7 +214,7 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 		"chat_modes", "course_enrollments", "course_enrollment_lessons",
 		"lesson_enrollments", "answers", "answer_attempts", "ai_operations",
 		"conversations", "conversation_participants", "conversation_messages",
-		"conversation_message_deliveries", "conversation_response_waits",
+		"conversation_message_reads", "conversation_message_deliveries", "conversation_response_waits",
 	} {
 		if _, exists := document[key]; !exists {
 			t.Errorf("export is missing %q", key)
@@ -266,6 +266,8 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 			JOIN conversations c ON c.id = p.conversation_id WHERE c.student_id = $1`},
 		{"conversation message", `SELECT count(*) FROM conversation_messages m
 			JOIN conversations c ON c.id = m.conversation_id WHERE c.student_id = $1`},
+		{"conversation message read", `SELECT count(*) FROM conversation_message_reads r
+			JOIN conversations c ON c.id = r.conversation_id WHERE c.student_id = $1`},
 		{"conversation delivery", `SELECT count(*) FROM conversation_message_deliveries d
 			JOIN conversation_messages m ON m.id = d.message_id
 			JOIN conversations c ON c.id = m.conversation_id WHERE c.student_id = $1`},
