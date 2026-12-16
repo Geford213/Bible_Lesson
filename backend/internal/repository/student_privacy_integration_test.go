@@ -22,20 +22,20 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 		if i == 1 {
 			name = "Privacy student B"
 		}
-		if err := adminPool.QueryRow(ctx, \`
+		if err := adminPool.QueryRow(ctx, `
 			INSERT INTO students (telegram_id, display_name)
 			VALUES ($1, $2) RETURNING id
-		\`, time.Now().UnixNano()+int64(i), name).Scan(destination); err != nil {
+		`, time.Now().UnixNano()+int64(i), name).Scan(destination); err != nil {
 			t.Fatalf("create student %d: %v", i, err)
 		}
 	}
 
 	var courseID int64
-	if err := adminPool.QueryRow(ctx, \`
+	if err := adminPool.QueryRow(ctx, `
 		INSERT INTO courses (slug, title, status, published_at)
 		VALUES ($1, 'Privacy export course', 'published', now())
 		RETURNING id
-	\`, "privacy-export-"+suffix).Scan(&courseID); err != nil {
+	`, "privacy-export-"+suffix).Scan(&courseID); err != nil {
 		t.Fatalf("create shared course: %v", err)
 	}
 
@@ -47,68 +47,68 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 	fixtures := map[int64]studentFixture{}
 	for _, studentID := range []int64{studentA, studentB} {
 		var fixture studentFixture
-		if err := adminPool.QueryRow(ctx, \`
+		if err := adminPool.QueryRow(ctx, `
 			INSERT INTO course_enrollments (student_id, course_id, run_number, mode, status)
 			VALUES ($1, $2, 1, 'ai', 'in_progress')
 			RETURNING id
-		\`, studentID, courseID).Scan(&fixture.runID); err != nil {
+		`, studentID, courseID).Scan(&fixture.runID); err != nil {
 			t.Fatalf("create course enrollment for student %d: %v", studentID, err)
 		}
-		if _, err := adminPool.Exec(ctx, \`
+		if _, err := adminPool.Exec(ctx, `
 			INSERT INTO student_chat_modes (student_id, chat_mode_enabled)
 			VALUES ($1, TRUE)
-		\`, studentID); err != nil {
+		`, studentID); err != nil {
 			t.Fatalf("create chat mode for student %d: %v", studentID, err)
 		}
-		if err := adminPool.QueryRow(ctx, \`
+		if err := adminPool.QueryRow(ctx, `
 			INSERT INTO conversations (student_id, status)
 			VALUES ($1, 'active')
 			RETURNING id
-		\`, studentID).Scan(&fixture.conversationID); err != nil {
+		`, studentID).Scan(&fixture.conversationID); err != nil {
 			t.Fatalf("create conversation for student %d: %v", studentID, err)
 		}
 		var participantID int64
-		if err := adminPool.QueryRow(ctx, \`
+		if err := adminPool.QueryRow(ctx, `
 			INSERT INTO conversation_participants (conversation_id, student_id)
 			VALUES ($1, $2) RETURNING id
-		\`, fixture.conversationID, studentID).Scan(&participantID); err != nil {
+		`, fixture.conversationID, studentID).Scan(&participantID); err != nil {
 			t.Fatalf("create participant for student %d: %v", studentID, err)
 		}
 		message := "Private message for student A"
 		if studentID == studentB {
 			message = "Do not export student B message"
 		}
-		if err := adminPool.QueryRow(ctx, \`
+		if err := adminPool.QueryRow(ctx, `
 			INSERT INTO conversation_messages
 				(conversation_id, sender_participant_id, message_type, body_text)
 			VALUES ($1, $2, 'text', $3)
 			RETURNING id
-		\`, fixture.conversationID, participantID, message).Scan(&fixture.messageID); err != nil {
+		`, fixture.conversationID, participantID, message).Scan(&fixture.messageID); err != nil {
 			t.Fatalf("create message for student %d: %v", studentID, err)
 		}
-		if _, err := adminPool.Exec(ctx, \`
+		if _, err := adminPool.Exec(ctx, `
 			INSERT INTO conversation_message_reads (message_id, participant_id, conversation_id)
 			VALUES ($1, $2, $3)
-		\`, fixture.messageID, participantID, fixture.conversationID); err != nil {
+		`, fixture.messageID, participantID, fixture.conversationID); err != nil {
 			t.Fatalf("create message read for student %d: %v", studentID, err)
 		}
 		fixtures[studentID] = fixture
 	}
 
-	if _, err := adminPool.Exec(ctx, \`
+	if _, err := adminPool.Exec(ctx, `
 		INSERT INTO conversation_message_deliveries (message_id, channel, recipient_chat_id)
 		VALUES ($1, 'telegram', $2)
-	\`, fixtures[studentA].messageID, time.Now().UnixNano()); err != nil {
+	`, fixtures[studentA].messageID, time.Now().UnixNano()); err != nil {
 		t.Fatalf("create student A message delivery: %v", err)
 	}
 	now := time.Now().UTC()
-	if _, err := adminPool.Exec(ctx, \`
+	if _, err := adminPool.Exec(ctx, `
 		INSERT INTO conversation_response_waits
 			(conversation_id, student_message_id, generation, opened_at,
 			 first_reminder_at, second_reminder_at, escalation_at)
 		VALUES ($1, $2, 1, $3, $3 + interval '4 hours',
 		        $3 + interval '24 hours', $3 + interval '48 hours')
-	\`, fixtures[studentA].conversationID, fixtures[studentA].messageID, now); err != nil {
+	`, fixtures[studentA].conversationID, fixtures[studentA].messageID, now); err != nil {
 		t.Fatalf("create student A response wait: %v", err)
 	}
 
@@ -162,15 +162,15 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 		{"chat mode", "SELECT count(*) FROM student_chat_modes WHERE student_id = $1"},
 		{"course enrollment", "SELECT count(*) FROM course_enrollments WHERE student_id = $1"},
 		{"conversation", "SELECT count(*) FROM conversations WHERE student_id = $1"},
-		{"conversation participant", \`SELECT count(*) FROM conversation_participants p
-			JOIN conversations c ON c.id = p.conversation_id WHERE c.student_id = $1\`},
-		{"conversation message", \`SELECT count(*) FROM conversation_messages m
-			JOIN conversations c ON c.id = m.conversation_id WHERE c.student_id = $1\`},
-		{"conversation delivery", \`SELECT count(*) FROM conversation_message_deliveries d
+		{"conversation participant", `SELECT count(*) FROM conversation_participants p
+			JOIN conversations c ON c.id = p.conversation_id WHERE c.student_id = $1`},
+		{"conversation message", `SELECT count(*) FROM conversation_messages m
+			JOIN conversations c ON c.id = m.conversation_id WHERE c.student_id = $1`},
+		{"conversation delivery", `SELECT count(*) FROM conversation_message_deliveries d
 			JOIN conversation_messages m ON m.id = d.message_id
-			JOIN conversations c ON c.id = m.conversation_id WHERE c.student_id = $1\`},
-		{"conversation response wait", \`SELECT count(*) FROM conversation_response_waits w
-			JOIN conversations c ON c.id = w.conversation_id WHERE c.student_id = $1\`},
+			JOIN conversations c ON c.id = m.conversation_id WHERE c.student_id = $1`},
+		{"conversation response wait", `SELECT count(*) FROM conversation_response_waits w
+			JOIN conversations c ON c.id = w.conversation_id WHERE c.student_id = $1`},
 	}
 	for _, check := range checks {
 		var count int
@@ -193,8 +193,8 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 	if err := adminPool.QueryRow(ctx, "SELECT count(*) FROM conversations WHERE student_id = $1", studentB).Scan(&survivingConversations); err != nil {
 		t.Fatal(err)
 	}
-	if err := adminPool.QueryRow(ctx, \`SELECT count(*) FROM conversation_messages m
-		JOIN conversations c ON c.id = m.conversation_id WHERE c.student_id = $1\`, studentB).Scan(&survivingMessages); err != nil {
+	if err := adminPool.QueryRow(ctx, `SELECT count(*) FROM conversation_messages m
+		JOIN conversations c ON c.id = m.conversation_id WHERE c.student_id = $1`, studentB).Scan(&survivingMessages); err != nil {
 		t.Fatal(err)
 	}
 	if survivingStudents != 1 || survivingRuns != 1 || survivingConversations != 1 || survivingMessages != 1 {
