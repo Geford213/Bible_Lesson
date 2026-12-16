@@ -15,13 +15,13 @@ import (
 
 type miniAppPrivacyStudentRegistrar struct {
 	miniAppTestStudentRegistrar
-	exportData json.RawMessage
-	exportErr  error
-	deleteErr  error
-	exportID   int64
-	deleteID   int64
-	exports    int
-	deletions    int
+	exportData    json.RawMessage
+	exportErr     error
+	deleteErr     error
+	exportID      int64
+	deleteID      int64
+	exports       int
+	deletions     int
 	accountStatus string
 }
 
