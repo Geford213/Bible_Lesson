@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
 type miniAppPrivacyStudentRegistrar struct {
