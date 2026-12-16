@@ -161,7 +161,7 @@ func TestRedisMiniAppSessionStoreRevokesEverySessionForTelegramUser(t *testing.T
 	const botToken = "miniapp-revoke-all-test-token"
 	now := time.Now().UTC()
 	userID := now.UnixNano()
-	userJSON := fmt.Sprintf(\`{"id":%d,"first_name":"Privacy test"}\`, userID)
+	userJSON := fmt.Sprintf(`{"id":%d,"first_name":"Privacy test"}`, userID)
 
 	firstInitData := makeMiniAppInitData(botToken, userJSON, now)
 	secondInitData := makeMiniAppInitData(botToken, userJSON, now.Add(time.Second))
