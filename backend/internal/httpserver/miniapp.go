@@ -987,7 +987,6 @@ func parseAndVerifyTelegramWebAppInitData(raw, botToken string) (telegramWebAppU
 	return user, time.Unix(authDate, 0), nil
 }
 
-
 func (h *miniAppHandler) exportPersonalData(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
 	student, ok := h.getStudent(w, r)
