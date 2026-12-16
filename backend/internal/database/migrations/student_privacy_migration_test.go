@@ -53,4 +53,7 @@ func TestStudentPersonalDataPrivacyMigrationLimitsDeletePrivileges(t *testing.T)
 	if strings.Contains(string(down), "GRANT DELETE") {
 		t.Fatal("down migration must not grant DELETE privileges")
 	}
+	if strings.Contains(string(down), "public.student_answer_options") {
+		t.Fatal("down migration must preserve the DELETE privilege granted by migration 000026")
+	}
 }
