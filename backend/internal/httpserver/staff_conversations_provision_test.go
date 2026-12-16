@@ -110,9 +110,9 @@ func TestConversationProvisionEndpointRejectsUnauthorizedRequests(t *testing.T) 
 		wantCalls  int
 	}{
 		{
-			name: "administrator without curator role", roles: []string{"administrator"},
+			name: "administrator reaches assigned-student ownership check", roles: []string{"administrator"},
 			csrf: csrfToken, path: "/api/v1/staff/students/88/conversation",
-			wantStatus: http.StatusForbidden,
+			wantStatus: http.StatusNotFound, wantCalls: 1,
 		},
 		{
 			name: "missing csrf token", roles: []string{"curator"},
@@ -142,7 +142,8 @@ func TestConversationProvisionEndpointRejectsUnauthorizedRequests(t *testing.T) 
 				fakeRealtimeConversationAPI: &fakeRealtimeConversationAPI{events: make(chan struct{}, 1)},
 				err:                         errors.New("unused"),
 			}
-			if tt.name == "student belongs to another curator" {
+			if tt.name == "student belongs to another curator" ||
+				tt.name == "administrator reaches assigned-student ownership check" {
 				provisioner.err = domain.ErrNotFound
 			}
 			handler := curatorConversationProvisionHandler(identity, provisioner)
