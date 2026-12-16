@@ -24,7 +24,22 @@ CREATE INDEX staff_audit_events_denied_idx
 
 -- The runtime application can append and read audit entries, but cannot alter
 -- or delete historical records. The migration role remains the table owner.
-REVOKE ALL ON TABLE public.staff_audit_events FROM PUBLIC;
-REVOKE ALL ON SEQUENCE public.staff_audit_events_id_seq FROM PUBLIC;
+REVOKE ALL ON TABLE public.staff_audit_events FROM PUBLIC, bible_runtime;
+REVOKE ALL ON SEQUENCE public.staff_audit_events_id_seq FROM PUBLIC, bible_runtime;
 GRANT SELECT, INSERT ON TABLE public.staff_audit_events TO bible_runtime;
 GRANT USAGE, SELECT ON SEQUENCE public.staff_audit_events_id_seq TO bible_runtime;
+
+DO $
+BEGIN
+    IF NOT has_table_privilege('bible_runtime', 'public.staff_audit_events', 'SELECT')
+       OR NOT has_table_privilege('bible_runtime', 'public.staff_audit_events', 'INSERT')
+       OR has_table_privilege('bible_runtime', 'public.staff_audit_events', 'UPDATE')
+       OR has_table_privilege('bible_runtime', 'public.staff_audit_events', 'DELETE')
+       OR has_table_privilege('bible_runtime', 'public.staff_audit_events', 'TRUNCATE')
+       OR has_table_privilege('bible_runtime', 'public.staff_audit_events', 'REFERENCES')
+       OR has_table_privilege('bible_runtime', 'public.staff_audit_events', 'TRIGGER')
+       OR has_sequence_privilege('bible_runtime', 'public.staff_audit_events_id_seq', 'UPDATE') THEN
+        RAISE EXCEPTION 'bible_runtime must be limited to SELECT and INSERT on staff_audit_events';
+    END IF;
+END
+$;
