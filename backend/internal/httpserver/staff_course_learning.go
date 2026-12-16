@@ -132,9 +132,9 @@ func (h handlers) staffCourseLearningMiddleware(next http.Handler) http.Handler 
 			writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
 			return
 		}
-		// Administrators may inspect learning progress. Review decisions for both
-		// roles remain constrained by repository authorization to the current assignment.
-		if isUnsafeMethod(r.Method) && !isCurator && !isAdministrator {
+		// Administrators may inspect learning progress, but only curators may
+		// submit review decisions through this endpoint.
+		if isUnsafeMethod(r.Method) && !isCurator {
 			writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
 			return
 		}

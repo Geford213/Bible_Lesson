@@ -251,6 +251,9 @@ func TestCuratorReviewQueueAggregatesCurrentAttemptsAndScopesAssignments(t *test
 		t.Fatalf("начать курс ученика, приглашённого администратором: %v", err)
 	}
 	adminLesson := startCuratorTestLesson(t, ctx, pool, adminReferralStudent.ID, adminRun, lessonIDs[0], "Ответ ученика администратора")
+	if _, err := NewEnrollmentRepository(pool).Complete(ctx, adminReferralStudent.ID, adminLesson.enrollment.ID); err != nil {
+		t.Fatalf("отправить урок ученика администратора перед очередью: %v", err)
+	}
 	adminQueue, err = queueRepo.ListReviewQueue(ctx, adminID)
 	if err != nil || len(adminQueue) != 1 || adminQueue[0].StudentID != adminReferralStudent.ID {
 		t.Fatalf("администратор должен видеть только собственного приглашённого ученика: queue=%+v err=%v", adminQueue, err)

@@ -194,8 +194,10 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 		INSERT INTO conversation_response_waits
 			(conversation_id, student_message_id, generation, opened_at,
 			 first_reminder_at, second_reminder_at, escalation_at)
-		VALUES ($1, $2, 1, $3, $3 + interval '4 hours',
-		        $3 + interval '24 hours', $3 + interval '48 hours')
+		VALUES ($1, $2, 1, $3::timestamptz,
+		        $3::timestamptz + interval '4 hours',
+		        $3::timestamptz + interval '24 hours',
+		        $3::timestamptz + interval '48 hours')
 	`, fixtures[studentA].conversationID, fixtures[studentA].messageID, now); err != nil {
 		t.Fatalf("create student A response wait: %v", err)
 	}

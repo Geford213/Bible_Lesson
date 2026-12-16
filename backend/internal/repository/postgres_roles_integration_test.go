@@ -108,14 +108,15 @@ func TestRuntimeRoleCannotAccessMigrationLedgerAndKeepsApplicationCRUD(t *testin
 		})
 	}
 
-	// Runtime privileges are intentionally narrower than CRUD.
+	// Runtime privileges are narrower than general CRUD. Migration 000031
+	// grants student-owned DELETE operations, which remain restricted by RLS.
 	var narrowACL bool
 	if err := runtimePool.QueryRow(ctx, `
 		SELECT
 		    has_table_privilege(current_user, 'public.students', 'SELECT')
 		AND has_table_privilege(current_user, 'public.students', 'INSERT')
 		AND has_table_privilege(current_user, 'public.students', 'UPDATE')
-		AND NOT has_table_privilege(current_user, 'public.students', 'DELETE')
+		AND has_table_privilege(current_user, 'public.students', 'DELETE')
 		AND has_table_privilege(current_user, 'public.audit_events', 'SELECT')
 		AND has_table_privilege(current_user, 'public.audit_events', 'INSERT')
 		AND NOT has_table_privilege(current_user, 'public.audit_events', 'UPDATE')
@@ -169,7 +170,13 @@ func TestRuntimeRoleCannotAccessMigrationLedgerAndKeepsApplicationCRUD(t *testin
 		      AND c.relname NOT IN (
 		          'question_options', 'question_criteria', 'question_common_mistakes',
 		          'question_bible_passages', 'bible_passages', 'student_answer_options',
-		          'staff_mfa_challenges', 'staff_mfa_recovery_codes', 'staff_telegram_link_tokens'
+		          'staff_mfa_challenges', 'staff_mfa_recovery_codes', 'staff_telegram_link_tokens',
+		          'students', 'student_chat_modes', 'student_curator_assignments',
+		          'course_enrollments', 'course_enrollment_lessons', 'lesson_enrollments',
+		          'student_answers', 'answer_attempts', 'answer_attempt_options',
+		          'answer_attempt_reviews', 'conversations', 'conversation_participants',
+		          'conversation_messages', 'conversation_message_reads',
+		          'conversation_message_deliveries', 'conversation_response_waits'
 		      )
 		      AND has_table_privilege(current_user, c.oid, 'DELETE')
 		)

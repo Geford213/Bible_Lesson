@@ -199,7 +199,7 @@ func (b *Bot) startCourseWithMode(
 				return !isRetryableUpdateError(currentErr)
 			}
 			b.render(ctx, chatID, messageID,
-				"Сейчас нет доступного координатора с подключённым Telegram. Курс не начат, сохранённый режим обучения не изменён. Повторите попытку позже или обратитесь к администратору.",
+				"Сейчас нет доступного координатора с подключённым Telegram. Ваш выбор не изменён: курс не начат, сохранённый режим обучения не изменён. Повторите попытку позже или обратитесь к администратору.",
 				markup([][]InlineKeyboardButton{
 					{button("Повторить", fmt.Sprintf("course:%d", courseID))},
 					{button("К курсам", "courses")},
