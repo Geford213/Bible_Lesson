@@ -38,7 +38,6 @@ func isDatabaseUnavailable(err error) bool {
 	return false
 }
 
-
 func (h handlers) writeInternalError(w http.ResponseWriter, err error, operation string) {
 	if isDatabaseUnavailable(err) {
 		if h.logger != nil {
