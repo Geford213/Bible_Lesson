@@ -608,8 +608,7 @@ func (h handlers) staffLogin(w http.ResponseWriter, r *http.Request) {
 		if !complete(LoginOutcomeNeutral) {
 			return
 		}
-		h.logger.Error("ошибка входа сотрудника", "error", err)
-		writeJSON(w, http.StatusInternalServerError, apiErrorResponse{Error: "internal_error"})
+		h.writeInternalError(w, err, "ошибка входа сотрудника")
 		return
 	}
 	if _, supportsMFA := h.staffAuth.(StaffMFAAuthAPI); !supportsMFA {
@@ -819,8 +818,7 @@ func (h handlers) staffMFAVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		_ = finishAttempt(LoginOutcomeNeutral)
-		h.logger.Error("ошибка подтверждения MFA сотрудника", "error", err)
-		writeJSON(w, http.StatusInternalServerError, apiErrorResponse{Error: "internal_error"})
+		h.writeInternalError(w, err, "ошибка подтверждения MFA сотрудника")
 		return
 	}
 	if result.StaffID <= 0 || result.SessionToken == "" || result.CSRFToken == "" ||
@@ -1291,8 +1289,7 @@ func (h handlers) staffLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.logger.Error("ошибка проверки сессии при выходе сотрудника", "error", err)
-		writeJSON(w, http.StatusInternalServerError, apiErrorResponse{Error: "internal_error"})
+		h.writeInternalError(w, err, "ошибка проверки сессии при выходе сотрудника")
 		return
 	}
 	if !csrfMatches(r, identity) {
@@ -1301,8 +1298,7 @@ func (h handlers) staffLogout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.staffAuth.Logout(r.Context(), sessionCookie.Value); err != nil {
-		h.logger.Error("ошибка выхода сотрудника", "error", err)
-		writeJSON(w, http.StatusInternalServerError, apiErrorResponse{Error: "internal_error"})
+		h.writeInternalError(w, err, "ошибка выхода сотрудника")
 		return
 	}
 	clearStaffAuthCookies(w, h.cookieSecure)
@@ -1523,8 +1519,7 @@ func (h handlers) staffSessionMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		if err != nil {
-			h.logger.Error("ошибка проверки сессии сотрудника", "error", err)
-			writeJSON(w, http.StatusInternalServerError, apiErrorResponse{Error: "internal_error"})
+			h.writeInternalError(w, err, "ошибка проверки сессии сотрудника")
 			return
 		}
 		if identity.StaffID <= 0 || identity.Email == "" || identity.ExpiresAt.IsZero() || !identity.ExpiresAt.After(time.Now()) {
@@ -1561,8 +1556,7 @@ func (h handlers) staffSessionMiddleware(next http.Handler) http.Handler {
 					writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 					return
 				}
-				h.logger.Error("ошибка обновления активности сессии сотрудника", "error", err)
-				writeJSON(w, http.StatusInternalServerError, apiErrorResponse{Error: "internal_error"})
+				h.writeInternalError(w, err, "ошибка обновления активности сессии сотрудника")
 				return
 			}
 		}
