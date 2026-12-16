@@ -153,3 +153,41 @@ func TestRedisMiniAppSessionStoreFailsClosedWhenRedisUnavailable(t *testing.T) {
 		t.Fatal("session authentication unexpectedly succeeded while Redis was unavailable")
 	}
 }
+
+
+func TestRedisMiniAppSessionStoreRevokesEverySessionForTelegramUser(t *testing.T) {
+	client := integrationRedisClient(t)
+	store := NewRedisMiniAppSessionStore(client)
+	const botToken = "miniapp-revoke-all-test-token"
+	now := time.Now().UTC()
+	userID := now.UnixNano()
+	userJSON := fmt.Sprintf(\`{"id":%d,"first_name":"Privacy test"}\`, userID)
+
+	firstInitData := makeMiniAppInitData(botToken, userJSON, now)
+	secondInitData := makeMiniAppInitData(botToken, userJSON, now.Add(time.Second))
+	user, err := validateTelegramWebAppInitData(firstInitData, botToken, now)
+	if err != nil {
+		t.Fatalf("validate first signed Telegram identity: %v", err)
+	}
+	firstToken, _, err := store.CreateFromInitData(context.Background(), user, firstInitData)
+	if err != nil {
+		t.Fatalf("create first session: %v", err)
+	}
+	secondToken, _, err := store.CreateFromInitData(context.Background(), user, secondInitData)
+	if err != nil {
+		t.Fatalf("create second session: %v", err)
+	}
+
+	if err := store.RevokeAllForTelegramUser(context.Background(), userID); err != nil {
+		t.Fatalf("RevokeAllForTelegramUser(): %v", err)
+	}
+	for name, token := range map[string]string{"first": firstToken, "second": secondToken} {
+		if _, err := store.Authenticate(context.Background(), token); !errors.Is(err, ErrInvalidMiniAppSession) {
+			t.Errorf("%s session after account deletion error = %v, want invalid session", name, err)
+		}
+	}
+	indexKey := miniAppUserSessionsRedisKey(userID)
+	if count, err := client.Exists(context.Background(), indexKey).Result(); err != nil || count != 0 {
+		t.Fatalf("account session index remains after bulk revoke: exists=%d err=%v", count, err)
+	}
+}
