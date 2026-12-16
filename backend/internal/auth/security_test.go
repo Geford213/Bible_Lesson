@@ -24,9 +24,12 @@ func TestHashAndVerifyPassword(t *testing.T) {
 	}
 }
 
-func TestHashPasswordRejectsShortPassword(t *testing.T) {
-	if _, err := HashPassword("short"); err != ErrInvalidPassword {
-		t.Fatalf("HashPassword(short) error = %v, want ErrInvalidPassword", err)
+func TestHashPasswordEnforcesEightByteMinimum(t *testing.T) {
+	if _, err := HashPassword("1234567"); err != ErrInvalidPassword {
+		t.Fatalf("HashPassword(seven bytes) error = %v, want ErrInvalidPassword", err)
+	}
+	if _, err := HashPassword("12345678"); err != nil {
+		t.Fatalf("HashPassword(eight bytes) error = %v, want nil", err)
 	}
 }
 
