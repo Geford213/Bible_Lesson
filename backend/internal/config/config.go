@@ -17,7 +17,8 @@ type Config struct {
 	HTTPReadHeaderTimeout       time.Duration
 	HTTPWriteTimeout            time.Duration
 	HTTPIdleTimeout             time.Duration
-	TelegramBotToken            string
+	TelegramBotToken             string
+	NotificationTelegramBotToken string
 	TelegramUpdateWorkers       int
 	TelegramUpdateQueueCapacity int
 	CuratorReminderFirstAfter   time.Duration
@@ -78,6 +79,10 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	cfg.TelegramBotToken = strings.TrimSpace(stringValue(lookup, "TELEGRAM_BOT_TOKEN", ""))
+	cfg.NotificationTelegramBotToken = strings.TrimSpace(stringValue(lookup, "NOTIFICATION_TELEGRAM_BOT_TOKEN", ""))
+	if cfg.TelegramBotToken != "" && cfg.TelegramBotToken == cfg.NotificationTelegramBotToken {
+		return Config{}, fmt.Errorf("NOTIFICATION_TELEGRAM_BOT_TOKEN must be different from TELEGRAM_BOT_TOKEN")
+	}
 
 	if cfg.CuratorReminderFirstAfter, err = durationValue(lookup, "CURATOR_REMINDER_FIRST_AFTER", 4*time.Hour); err != nil {
 		return Config{}, err

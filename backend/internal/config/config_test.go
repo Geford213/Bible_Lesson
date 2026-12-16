@@ -45,6 +45,9 @@ func TestLoadUsesSafeDefaults(t *testing.T) {
 	if cfg.TelegramBotToken != "" {
 		t.Errorf("TelegramBotToken = %q, want empty when not configured", cfg.TelegramBotToken)
 	}
+	if cfg.NotificationTelegramBotToken != "" {
+		t.Errorf("NotificationTelegramBotToken = %q, want empty when not configured", cfg.NotificationTelegramBotToken)
+	}
 	if cfg.TelegramUpdateWorkers != 4 || cfg.TelegramUpdateQueueCapacity != 16 {
 		t.Errorf("unexpected Telegram worker defaults: workers=%d queue=%d",
 			cfg.TelegramUpdateWorkers, cfg.TelegramUpdateQueueCapacity)
@@ -206,5 +209,27 @@ func TestLoadParsesTrustedProxyCIDRs(t *testing.T) {
 	if !cfg.TrustedProxyCIDRs[1].Contains(net.ParseIP("2001:db8::10")) ||
 		cfg.TrustedProxyCIDRs[1].Contains(net.ParseIP("2001:db8::11")) {
 		t.Fatalf("IPv6 trusted proxy CIDR was not parsed as an exact host range: %v", cfg.TrustedProxyCIDRs[1])
+	}
+}
+
+
+func TestLoadTrimsNotificationTelegramToken(t *testing.T) {
+	values := validEnvironment()
+	values["NOTIFICATION_TELEGRAM_BOT_TOKEN"] = "  notification-token  "
+	cfg, err := load(lookupFrom(values))
+	if err != nil {
+		t.Fatalf("load returned error: %v", err)
+	}
+	if cfg.NotificationTelegramBotToken != "notification-token" {
+		t.Fatalf("NotificationTelegramBotToken = %q, want trimmed token", cfg.NotificationTelegramBotToken)
+	}
+}
+
+func TestLoadRejectsReusingLearningBotTokenForNotifications(t *testing.T) {
+	values := validEnvironment()
+	values["TELEGRAM_BOT_TOKEN"] = "same-token"
+	values["NOTIFICATION_TELEGRAM_BOT_TOKEN"] = " same-token "
+	if _, err := load(lookupFrom(values)); err == nil {
+		t.Fatal("same token must not be used by both Telegram bots")
 	}
 }

@@ -229,7 +229,7 @@ func run(logger *slog.Logger) error {
 	appCtx, cancelApp := context.WithCancel(signalCtx)
 	defer cancelApp()
 
-	componentErrors := make(chan error, 4)
+	componentErrors := make(chan error, 8)
 	serverDone := make(chan struct{})
 	go func() {
 		defer close(serverDone)
@@ -240,6 +240,7 @@ func run(logger *slog.Logger) error {
 	}()
 
 	var botDone chan struct{}
+	var notificationBotDone chan struct{}
 	var deliveryDone chan struct{}
 	var chapterWorkerDone chan struct{}
 	if cfg.TelegramBotToken == "" {
@@ -307,6 +308,24 @@ func run(logger *slog.Logger) error {
 		logger.Info("Telegram-бот, приём обновлений и worker доставки запущены")
 	}
 
+	if cfg.NotificationTelegramBotToken == "" {
+		logger.Info("Telegram-бот уведомлений отключён: переменная NOTIFICATION_TELEGRAM_BOT_TOKEN не задана")
+	} else if e2eDisableTelegramWorkers {
+		logger.Info("Notification Telegram bot disabled by isolated E2E test configuration")
+	} else {
+		notificationBotDone = make(chan struct{})
+		notificationAPI := telegrambot.NewHTTPClient(cfg.NotificationTelegramBotToken)
+		notificationBot := telegrambot.NewNotificationBot(notificationAPI, staffTelegramService, logger)
+		notificationBot.SetUpdateDeduplicator(repository.NewTelegramUpdateDeduplicatorForBot(pool, "notifications"))
+		go func() {
+			defer close(notificationBotDone)
+			if err := notificationBot.Run(appCtx); err != nil {
+				componentErrors <- fmt.Errorf("Telegram-бот уведомлений: %w", err)
+			}
+		}()
+		logger.Info("Telegram-бот уведомлений и обработчик привязки запущены")
+	}
+
 	var componentErr error
 	select {
 	case componentErr = <-componentErrors:
@@ -334,6 +353,15 @@ func run(logger *slog.Logger) error {
 	if botDone != nil {
 		select {
 		case <-botDone:
+		case <-shutdownCtx.Done():
+			if shutdownErr == nil {
+				shutdownErr = shutdownCtx.Err()
+			}
+		}
+	}
+	if notificationBotDone != nil {
+		select {
+		case <-notificationBotDone:
 		case <-shutdownCtx.Done():
 			if shutdownErr == nil {
 				shutdownErr = shutdownCtx.Err()

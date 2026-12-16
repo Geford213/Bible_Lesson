@@ -824,47 +824,8 @@ func (b *Bot) handleLinkedStaffUpdate(ctx context.Context, message Message) (boo
 	return true, true
 }
 
-func (b *Bot) handleStaffLinkCommand(ctx context.Context, chatID int64, user User, fields []string) bool {
-	if b.staffTelegram == nil {
-		b.send(ctx, chatID, "Привязка Telegram сотрудника пока недоступна.")
-		return true
-	}
-	if chatID != user.ID || len(fields) != 2 {
-		b.send(ctx, chatID, "Для привязки откройте личный чат с ботом и отправьте команду /link КОД из веб-панели.")
-		return true
-	}
-	account, err := b.staffTelegram.BindTelegramAccount(ctx, user.ID, user.Username, fields[1])
-	if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrInvalidInput) {
-		// The first attempt may have committed the binding and consumed the
-		// one-time token before the polling offset was advanced. Recognize that
-		// replay instead of telling the already-linked employee that the token
-		// merely expired.
-		linked, lookupErr := b.staffTelegram.FindByTelegramID(ctx, user.ID)
-		if lookupErr == nil && linked.AccountStatus == "active" && (linked.IsCurator || linked.IsAdministrator) {
-			b.send(ctx, chatID, "Telegram уже привязан к учётной записи «"+linked.DisplayName+"». Повторный запрос не изменил привязку.")
-			return true
-		}
-		if lookupErr != nil && !errors.Is(lookupErr, domain.ErrNotFound) {
-			b.logger.Error("не удалось проверить повторную Telegram-привязку", "telegram_user_id", user.ID, "error", lookupErr)
-			return !isRetryableUpdateError(lookupErr)
-		}
-		b.send(ctx, chatID, "Код привязки недействителен или истёк. Создайте новый код в веб-панели.")
-		return true
-	}
-	if errors.Is(err, domain.ErrInvalidState) {
-		b.send(ctx, chatID, "Привязка недоступна: учётная запись отключена или у неё больше нет активной роли куратора либо администратора.")
-		return true
-	}
-	if errors.Is(err, domain.ErrConflict) {
-		b.send(ctx, chatID, "Этот Telegram-аккаунт уже привязан к другой учётной записи.")
-		return true
-	}
-	if err != nil {
-		b.logger.Error("не удалось привязать Telegram к учётной записи", "telegram_user_id", user.ID, "error", err)
-		b.send(ctx, chatID, "Не удалось завершить привязку из-за временной ошибки. Создайте новый код позже.")
-		return !isRetryableUpdateError(err)
-	}
-	b.send(ctx, chatID, "Telegram успешно привязан к учётной записи «"+account.DisplayName+"». Уведомления о новых сообщениях будут приходить сюда. Отвечайте ученикам в веб-панели.")
+func (b *Bot) handleStaffLinkCommand(ctx context.Context, chatID int64, _ User, _ []string) bool {
+	b.send(ctx, chatID, "Привязка Telegram сотрудников выполняется только через отдельный бот уведомлений. Откройте настройки Telegram в личном кабинете и используйте выданную там ссылку.")
 	return true
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync"
 	"time"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,12 +19,24 @@ var ErrTelegramUpdateClaimLost = errors.New("telegram update processing claim wa
 // Active claims have a bounded lease so a crashed worker cannot block redelivery forever.
 type TelegramUpdateDeduplicator struct {
 	pool        *pgxpool.Pool
+	botKey      string
 	cleanupMu   sync.Mutex
 	lastCleanup time.Time
 }
 
+const defaultTelegramUpdateBotKey = "learning"
+
 func NewTelegramUpdateDeduplicator(pool *pgxpool.Pool) *TelegramUpdateDeduplicator {
-	return &TelegramUpdateDeduplicator{pool: pool}
+	return NewTelegramUpdateDeduplicatorForBot(pool, defaultTelegramUpdateBotKey)
+}
+
+// NewTelegramUpdateDeduplicatorForBot keeps Telegram update IDs isolated per bot.
+func NewTelegramUpdateDeduplicatorForBot(pool *pgxpool.Pool, botKey string) *TelegramUpdateDeduplicator {
+	botKey = strings.TrimSpace(botKey)
+	if botKey == "" {
+		botKey = defaultTelegramUpdateBotKey
+	}
+	return &TelegramUpdateDeduplicator{pool: pool, botKey: botKey}
 }
 
 // ClaimUpdate atomically claims an unseen update, reports completed duplicates,
@@ -48,9 +61,9 @@ func (r *TelegramUpdateDeduplicator) ClaimUpdate(
 
 	var storedToken string
 	err = r.pool.QueryRow(ctx, `
-		INSERT INTO telegram_update_receipts (update_id, processing_token, lease_until)
-		VALUES ($1, $2::uuid, now() + interval '5 minutes')
-		ON CONFLICT (update_id) DO UPDATE
+		INSERT INTO telegram_update_receipts (bot_key, update_id, processing_token, lease_until)
+		VALUES ($1, $2, $3::uuid, now() + interval '5 minutes')
+		ON CONFLICT (bot_key, update_id) DO UPDATE
 		SET processing_token = EXCLUDED.processing_token,
 		    lease_until = EXCLUDED.lease_until
 		WHERE telegram_update_receipts.processed_at IS NULL
@@ -59,7 +72,7 @@ func (r *TelegramUpdateDeduplicator) ClaimUpdate(
 		      OR telegram_update_receipts.lease_until <= now()
 		  )
 		RETURNING processing_token::text
-	`, updateID, token).Scan(&storedToken)
+	`, r.botKey, updateID, token).Scan(&storedToken)
 	if err == nil {
 		return storedToken, true, false, nil
 	}
@@ -70,8 +83,8 @@ func (r *TelegramUpdateDeduplicator) ClaimUpdate(
 	err = r.pool.QueryRow(ctx, `
 		SELECT processed_at IS NOT NULL
 		FROM telegram_update_receipts
-		WHERE update_id = $1
-	`, updateID).Scan(&processed)
+		WHERE bot_key = $1 AND update_id = $2
+	`, r.botKey, updateID).Scan(&processed)
 	if err != nil {
 		return "", false, false, fmt.Errorf("read telegram update receipt %d: %w", updateID, err)
 	}
@@ -88,21 +101,19 @@ func (r *TelegramUpdateDeduplicator) MarkUpdateProcessed(ctx context.Context, up
 		SET processed_at = now(),
 		    processing_token = NULL,
 		    lease_until = NULL
-		WHERE update_id = $1
-		  AND processing_token = $2::uuid
+		WHERE bot_key = $1 AND update_id = $2
+		  AND processing_token = $3::uuid
 		  AND processed_at IS NULL
-	`, updateID, token)
+	`, r.botKey, updateID, token)
 	if err != nil {
 		return fmt.Errorf("mark telegram update %d processed: %w", updateID, err)
 	}
 	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("%w: update_id=%d", ErrTelegramUpdateClaimLost, updateID)
+		return fmt.Errorf("%w: bot_key=%s update_id=%d", ErrTelegramUpdateClaimLost, r.botKey, updateID)
 	}
 	return nil
 }
 
-// ReleaseUpdateClaim makes a failed update immediately retryable. The token
-// condition prevents an expired worker from releasing a newer worker's claim.
 func (r *TelegramUpdateDeduplicator) ReleaseUpdateClaim(ctx context.Context, updateID int64, token string) error {
 	if r == nil || r.pool == nil {
 		return errors.New("telegram update repository is not configured")
@@ -111,10 +122,10 @@ func (r *TelegramUpdateDeduplicator) ReleaseUpdateClaim(ctx context.Context, upd
 		UPDATE telegram_update_receipts
 		SET processing_token = NULL,
 		    lease_until = NULL
-		WHERE update_id = $1
-		  AND processing_token = $2::uuid
+		WHERE bot_key = $1 AND update_id = $2
+		  AND processing_token = $3::uuid
 		  AND processed_at IS NULL
-	`, updateID, token)
+	`, r.botKey, updateID, token)
 	if err != nil {
 		return fmt.Errorf("release telegram update claim %d: %w", updateID, err)
 	}

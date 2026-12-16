@@ -92,3 +92,51 @@ func TestTelegramUpdateReceiptsAreAtomicAndIdempotentForRuntimeRole(t *testing.T
 		t.Fatalf("processed receipt older than 48 hours was not pruned: update_id=%d", staleUpdateID)
 	}
 }
+
+
+func TestTelegramUpdateReceiptsAreIsolatedBetweenBots(t *testing.T) {
+	adminPool := roleRegressionPool(t, "TEST_DATABASE_URL")
+	runtimePool := roleRegressionPool(t, "RUNTIME_DATABASE_URL")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	updateID := time.Now().UnixNano()
+	if _, err := adminPool.Exec(ctx, "DELETE FROM telegram_update_receipts WHERE update_id = $1", updateID); err != nil {
+		t.Fatalf("clear test receipts: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		_, _ = adminPool.Exec(cleanupCtx, "DELETE FROM telegram_update_receipts WHERE update_id = $1", updateID)
+	})
+
+	learning := NewTelegramUpdateDeduplicator(runtimePool)
+	notifications := NewTelegramUpdateDeduplicatorForBot(runtimePool, "notifications")
+
+	learningToken, claimed, processed, err := learning.ClaimUpdate(ctx, updateID)
+	if err != nil || !claimed || processed {
+		t.Fatalf("learning bot claim = (%v, %v, %v)", claimed, processed, err)
+	}
+	notificationToken, claimed, processed, err := notifications.ClaimUpdate(ctx, updateID)
+	if err != nil || !claimed || processed {
+		t.Fatalf("notification bot must be able to claim the same update_id: (%v, %v, %v)", claimed, processed, err)
+	}
+	if err := learning.MarkUpdateProcessed(ctx, updateID, learningToken); err != nil {
+		t.Fatalf("mark learning update processed: %v", err)
+	}
+	_, claimed, processed, err = learning.ClaimUpdate(ctx, updateID)
+	if err != nil || claimed || !processed {
+		t.Fatalf("learning duplicate = (%v, %v, %v), want processed", claimed, processed, err)
+	}
+	_, claimed, processed, err = notifications.ClaimUpdate(ctx, updateID)
+	if err != nil || claimed || processed {
+		t.Fatalf("notification update must remain independent while in flight: (%v, %v, %v)", claimed, processed, err)
+	}
+	if err := notifications.MarkUpdateProcessed(ctx, updateID, notificationToken); err != nil {
+		t.Fatalf("mark notification update processed: %v", err)
+	}
+	_, claimed, processed, err = notifications.ClaimUpdate(ctx, updateID)
+	if err != nil || claimed || !processed {
+		t.Fatalf("notification duplicate = (%v, %v, %v), want processed", claimed, processed, err)
+	}
+}
