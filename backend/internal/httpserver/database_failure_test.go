@@ -29,7 +29,6 @@ func TestDatabaseFailureClassifierDoesNotTreatSQLConstraintAsOutage(t *testing.T
 	}
 }
 
-
 func TestDatabaseDeadlineReturnsServiceUnavailable(t *testing.T) {
 	h := handlers{logger: testLogger()}
 	recorder := httptest.NewRecorder()
