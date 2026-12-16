@@ -1011,7 +1011,7 @@ func (h *miniAppHandler) exportPersonalData(w http.ResponseWriter, r *http.Reque
 	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Disposition", \`attachment; filename="bible-lesson-personal-data.json"\`)
+	w.Header().Set("Content-Disposition", "attachment; filename=\"bible-lesson-personal-data.json\"")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(export)
 }
