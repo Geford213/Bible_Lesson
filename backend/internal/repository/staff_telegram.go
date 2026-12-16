@@ -204,7 +204,7 @@ func restoreStaffNotificationsTx(ctx context.Context, tx pgx.Tx, staffID int64) 
 		  AND EXISTS (
 		    SELECT 1 FROM staff_accounts staff
 		    JOIN staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
-		    JOIN staff_roles role ON role.id = assignment.role_id AND role.role_code = 'curator'
+		    JOIN staff_roles role ON role.id = assignment.role_id AND role.role_code IN ('curator', 'administrator')
 		    WHERE staff.id = $1 AND staff.account_status = 'active' AND staff.telegram_id IS NOT NULL
 		  )
 		  AND EXISTS (
