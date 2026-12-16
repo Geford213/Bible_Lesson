@@ -184,7 +184,50 @@ func TestRuntimeRoleCannotAccessMigrationLedgerAndKeepsApplicationCRUD(t *testin
 		t.Fatalf("inspect least-privilege application ACLs: %v", err)
 	}
 	if !narrowACL {
-		t.Fatal("bible_runtime has an unexpected UPDATE/DELETE privilege or is missing an operation required by the application")
+		var deleteTables, sequenceSelect []string
+		tableRows, err := runtimePool.Query(ctx, `
+			SELECT c.relname
+			FROM pg_class c
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = 'public'
+			  AND c.relkind IN ('r', 'p')
+			  AND has_table_privilege(current_user, c.oid, 'DELETE')
+			ORDER BY c.relname
+		`)
+		if err != nil {
+			t.Fatalf("inspect runtime DELETE table list: %v", err)
+		}
+		for tableRows.Next() {
+			var name string
+			if err := tableRows.Scan(&name); err != nil {
+				tableRows.Close()
+				t.Fatalf("read runtime DELETE table list: %v", err)
+			}
+			deleteTables = append(deleteTables, name)
+		}
+		tableRows.Close()
+		sequenceRows, err := runtimePool.Query(ctx, `
+			SELECT s.relname
+			FROM pg_class s
+			JOIN pg_namespace n ON n.oid = s.relnamespace
+			WHERE n.nspname = 'public'
+			  AND s.relkind = 'S'
+			  AND has_sequence_privilege(current_user, s.oid, 'SELECT')
+			ORDER BY s.relname
+		`)
+		if err != nil {
+			t.Fatalf("inspect runtime sequence SELECT list: %v", err)
+		}
+		for sequenceRows.Next() {
+			var name string
+			if err := sequenceRows.Scan(&name); err != nil {
+				sequenceRows.Close()
+				t.Fatalf("read runtime sequence SELECT list: %v", err)
+			}
+			sequenceSelect = append(sequenceSelect, name)
+		}
+		sequenceRows.Close()
+		t.Fatalf("bible_runtime has an unexpected UPDATE/DELETE privilege or is missing an operation required by the application (DELETE tables=%v, sequence SELECT=%v)", deleteTables, sequenceSelect)
 	}
 
 	// New migration-created tables are private by default. A migration must

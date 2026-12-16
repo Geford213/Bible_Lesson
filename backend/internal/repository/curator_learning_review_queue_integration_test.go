@@ -251,6 +251,19 @@ func TestCuratorReviewQueueAggregatesCurrentAttemptsAndScopesAssignments(t *test
 		t.Fatalf("начать курс ученика, приглашённого администратором: %v", err)
 	}
 	adminLesson := startCuratorTestLesson(t, ctx, pool, adminReferralStudent.ID, adminRun, lessonIDs[0], "Ответ ученика администратора")
+	for questionNumber := 2; questionNumber <= 3; questionNumber++ {
+		var questionID int64
+		if err := pool.QueryRow(ctx, `
+			SELECT id FROM lesson_questions
+			WHERE lesson_version_id = $1 AND question_number = $2
+		`, adminLesson.lesson.LessonVersionID, questionNumber).Scan(&questionID); err != nil {
+			t.Fatalf("получить вопрос %d урока ученика администратора: %v", questionNumber, err)
+		}
+		submitCuratorQueueAnswer(
+			t, ctx, pool, adminReferralStudent.ID, adminLesson.enrollment.ID,
+			questionID, fmt.Sprintf("Ответ администратора на вопрос %d", questionNumber),
+		)
+	}
 	if _, err := NewEnrollmentRepository(pool).Complete(ctx, adminReferralStudent.ID, adminLesson.enrollment.ID); err != nil {
 		t.Fatalf("отправить урок ученика администратора перед очередью: %v", err)
 	}
