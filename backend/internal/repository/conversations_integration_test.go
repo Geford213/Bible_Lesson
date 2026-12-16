@@ -1805,7 +1805,6 @@ func TestConversationMessagePaginationRejectsForeignConversationIDs(t *testing.T
 	}
 }
 
-
 func TestAdministratorCanManageOnlyStudentsAssignedByTheirReferralLink(t *testing.T) {
 	pool := integrationPool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
