@@ -57,10 +57,24 @@
   .dashboard-course-row .course-state { display: none; }
 }
 
-.auth-totp-secret { display: grid; gap: 8px; padding: 14px; border: 1px solid #dfe9e2; border-radius: 10px; background: #f7faf8; }
+.auth-totp-setup { display: grid; grid-template-columns: minmax(132px, .9fr) minmax(0, 1.1fr); align-items: center; gap: 14px; margin: 0 0 14px; }
+.auth-totp-qr { display: grid; justify-items: center; gap: 8px; min-width: 0; padding: 10px 6px; border: 1px solid #dfe9e2; border-radius: 10px; background: #fff; }
+.auth-totp-qr svg { display: block; width: 100%; max-width: 136px; height: auto; }
+.auth-totp-qr span { color: #78877e; font-size: 10px; line-height: 1.4; text-align: center; }
+.auth-totp-manual { display: grid; align-content: center; gap: 10px; min-width: 0; }
+.auth-totp-secret { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid #dfe9e2; border-radius: 10px; background: #f7faf8; }
 .auth-totp-secret span { color: #78877e; font-size: 11px; font-weight: 650; }
-.auth-totp-secret code { overflow-wrap: anywhere; color: #30463a; font-size: 15px; font-weight: 700; letter-spacing: 1px; }
+.auth-totp-secret code { overflow-wrap: anywhere; color: #30463a; font-size: 13px; font-weight: 700; letter-spacing: .7px; user-select: all; }
+.auth-totp-copy { width: 100%; min-height: 38px; justify-content: center; margin: 0; font-size: 12px; }
+.auth-copy-error { margin: 0; color: #9f504b; font-size: 11px; line-height: 1.5; }
 .auth-totp-link { color: #427957; font-size: 12px; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+.auth-totp-warning { margin: 8px 0 18px; }
+@media (max-width: 520px) {
+  .auth-totp-setup { grid-template-columns: 1fr; }
+  .auth-totp-qr { width: min(100%, 220px); justify-self: center; padding: 12px; }
+  .auth-totp-qr svg { max-width: 176px; }
+  .auth-totp-manual { width: 100%; }
+}
 .auth-recovery-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; padding: 14px 14px 14px 34px; border: 1px solid #dfe9e2; border-radius: 10px; background: #f7faf8; }
 .auth-recovery-codes li { padding: 4px 0; color: #829087; }
 .auth-recovery-codes code { color: #30463a; font-size: 12px; font-weight: 700; letter-spacing: .3px; }

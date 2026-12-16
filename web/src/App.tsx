@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { QRCodeSVG } from 'qrcode.react'
 import {
   getStaffSession, listAdminStudents, listCourseLessons, listStaffCourses, loginStaff, logoutStaff,
   type AdminStudent, type Course, type Lesson, type StaffIdentity, type StaffLoginChallenge,
@@ -70,6 +71,26 @@ function LoginPage({
   onCancelMFA: () => void
   onContinue: () => void
 }) {
+  const [totpCopied, setTotpCopied] = useState(false)
+  const [totpCopyError, setTotpCopyError] = useState('')
+
+  useEffect(() => {
+    setTotpCopied(false)
+    setTotpCopyError('')
+  }, [mfaChallenge?.totp_secret])
+
+  async function copyTOTPSecret() {
+    if (!mfaChallenge?.totp_secret) return
+    try {
+      await navigator.clipboard.writeText(mfaChallenge.totp_secret)
+      setTotpCopied(true)
+      setTotpCopyError('')
+    } catch {
+      setTotpCopied(false)
+      setTotpCopyError('Не удалось скопировать автоматически. Выделите ключ и скопируйте его вручную.')
+    }
+  }
+
   return <main className="auth-shell">
     <section className="auth-card" aria-labelledby="auth-heading">
       <div className="auth-brand">
@@ -86,11 +107,25 @@ function LoginPage({
       </> : mfaChallenge ? <>
         {mfaChallenge.mfa_enrollment ? <>
           <p className="auth-subtitle">Для всех сотрудников обязательна двухфакторная защита. Добавьте новую запись в Aegis, 2FAS или Google Authenticator. Можно открыть URI в совместимом приложении или ввести ключ вручную.</p>
-          <div className="auth-totp-secret">
-            <span>Ключ настройки</span>
-            <code>{mfaChallenge.totp_secret}</code>
+          <div className="auth-totp-setup">
+            {mfaChallenge.totp_uri && <div className="auth-totp-qr">
+              <QRCodeSVG value={mfaChallenge.totp_uri} size={136} level="M" includeMargin
+                title="QR-код для подключения Google Authenticator" />
+              <span>Отсканируйте камерой приложения</span>
+            </div>}
+            <div className="auth-totp-manual">
+              <div className="auth-totp-secret">
+                <span>Или введите ключ вручную</span>
+                <code>{mfaChallenge.totp_secret}</code>
+              </div>
+              <button className="secondary-button auth-totp-copy" type="button" onClick={() => void copyTOTPSecret()}>
+                {totpCopied ? 'Ключ скопирован' : 'Скопировать ключ'}
+              </button>
+              {totpCopyError && <p className="auth-copy-error" role="alert">{totpCopyError}</p>}
+              {mfaChallenge.totp_uri && <a className="auth-totp-link" href={mfaChallenge.totp_uri}>Открыть в приложении-аутентификаторе</a>}
+            </div>
           </div>
-          {mfaChallenge.totp_uri && <a className="auth-totp-link" href={mfaChallenge.totp_uri}>Открыть в приложении-аутентификаторе</a>}
+          <p className="auth-footnote auth-totp-warning">QR-код и ключ содержат один и тот же секрет. Не показывайте их посторонним и не отправляйте в чаты.</p>
         </> : <p className="auth-subtitle">Введите шестизначный код из приложения-аутентификатора. Также можно использовать один из неиспользованных резервных кодов.</p>}
         <form className="auth-form" onSubmit={onSubmit}>
           <label className="docx-field"><span>{mfaChallenge.mfa_enrollment ? 'Код из приложения для подтверждения настройки' : 'Код приложения или резервный код'}</span>
