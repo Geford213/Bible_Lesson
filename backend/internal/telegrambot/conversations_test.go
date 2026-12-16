@@ -156,7 +156,7 @@ func (f *fakeStaffTelegramAPIForBinding) RestoreNotifications(context.Context, i
 	return nil
 }
 
-func TestLinkedCuratorCanUseLinkCommandForConfirmedRebinding(t *testing.T) {
+func TestMainBotDoesNotAcceptCuratorLinkCodes(t *testing.T) {
 	api := &fakeAPI{}
 	students := &fakeStudents{}
 	catalog, learning := fixture()
@@ -172,14 +172,13 @@ func TestLinkedCuratorCanUseLinkCommandForConfirmedRebinding(t *testing.T) {
 		Text: "/link one-time-rebinding-token",
 	}}
 	if !bot.handleUpdate(context.Background(), update) {
-		t.Fatal("команда привязки не должна блокировать Telegram update")
+		t.Fatal("redirecting a link command must acknowledge the Telegram update")
 	}
-	if staffTelegram.bindCalls != 1 || staffTelegram.boundTelegram != user.ID ||
-		staffTelegram.boundToken != "one-time-rebinding-token" {
-		t.Fatalf("повторная привязка существующего куратора не дошла до проверки токена: %+v", staffTelegram)
+	if staffTelegram.bindCalls != 0 {
+		t.Fatalf("main learning bot must not consume staff link codes: %+v", staffTelegram)
 	}
-	if len(api.messages) == 0 || !strings.Contains(api.messages[len(api.messages)-1].text, "успешно привязан") {
-		t.Fatalf("бот не подтвердил результат привязки: %+v", api.messages)
+	if len(api.messages) == 0 || !strings.Contains(api.messages[len(api.messages)-1].text, "отдельный бот уведомлений") {
+		t.Fatalf("main bot did not direct the curator to the notification bot: %+v", api.messages)
 	}
 }
 
@@ -232,7 +231,7 @@ func TestLinkedCuratorStartKeepsCuratorMessage(t *testing.T) {
 	}
 }
 
-func TestLinkedAdministratorCanBindTelegramWithOneTimeCode(t *testing.T) {
+func TestMainBotDoesNotAcceptAdministratorLinkCodes(t *testing.T) {
 	api := &fakeAPI{}
 	students := &fakeStudents{}
 	catalog, learning := fixture()
@@ -247,16 +246,15 @@ func TestLinkedAdministratorCanBindTelegramWithOneTimeCode(t *testing.T) {
 		MessageID: 8, From: &user, Chat: Chat{ID: user.ID, Type: "private"},
 		Text: "/link administrator-one-time-code",
 	}}) {
-		t.Fatal("администраторский /link не обработан")
+		t.Fatal("redirecting an administrator link command must acknowledge the update")
 	}
-	if staffTelegram.bindCalls != 1 || staffTelegram.boundTelegram != user.ID ||
-		staffTelegram.boundToken != "administrator-one-time-code" ||
-		len(api.messages) == 0 || !strings.Contains(api.messages[len(api.messages)-1].text, "успешно привязан") {
-		t.Fatalf("администратор не смог безопасно пройти одноразовую привязку: bind=%+v messages=%+v", staffTelegram, api.messages)
+	if staffTelegram.bindCalls != 0 || len(api.messages) == 0 ||
+		!strings.Contains(api.messages[len(api.messages)-1].text, "отдельный бот уведомлений") {
+		t.Fatalf("main bot must redirect administrator linking without binding: bind=%+v messages=%+v", staffTelegram, api.messages)
 	}
 }
 
-func TestLinkedStaffWithoutActiveRoleCannotBindTelegram(t *testing.T) {
+func TestMainBotDoesNotAttemptBindingForStaffWithoutActiveRole(t *testing.T) {
 	api := &fakeAPI{}
 	students := &fakeStudents{}
 	catalog, learning := fixture()
@@ -269,11 +267,11 @@ func TestLinkedStaffWithoutActiveRoleCannotBindTelegram(t *testing.T) {
 		MessageID: 9, From: &user, Chat: Chat{ID: user.ID, Type: "private"},
 		Text: "/link invalid-role-code",
 	}}) {
-		t.Fatal("ошибка роли не должна блокировать Telegram update")
+		t.Fatal("redirecting an inactive staff link command must acknowledge the update")
 	}
-	if staffTelegram.bindCalls != 1 || len(api.messages) == 0 ||
-		!strings.Contains(api.messages[len(api.messages)-1].text, "активной роли") {
-		t.Fatalf("привязка без активной роли не была отклонена: %+v", api.messages)
+	if staffTelegram.bindCalls != 0 || len(api.messages) == 0 ||
+		!strings.Contains(api.messages[len(api.messages)-1].text, "отдельный бот уведомлений") {
+		t.Fatalf("main bot must never attempt staff binding: bind=%+v messages=%+v", staffTelegram, api.messages)
 	}
 }
 
@@ -548,7 +546,7 @@ func TestCuratorChatReturnsToCoursesAndLessonDeliveryFollowsCurrentScreen(t *tes
 	}
 }
 
-func TestReplayedStaffLinkAfterCommittedBindingIsReportedAsAlreadyLinked(t *testing.T) {
+func TestMainBotDoesNotRetryACommittedStaffLink(t *testing.T) {
 	api := &fakeAPI{}
 	students := &fakeStudents{}
 	catalog, learning := fixture()
@@ -557,7 +555,7 @@ func TestReplayedStaffLinkAfterCommittedBindingIsReportedAsAlreadyLinked(t *test
 			StaffID: 78, DisplayName: "Уже привязанный куратор",
 			AccountStatus: "active", IsCurator: true,
 		},
-		bindErr: domain.ErrNotFound, // the one-time token was consumed by the first delivery
+		bindErr: domain.ErrNotFound,
 	}
 	bot := NewBotWithChapterPublisherAndConversationsAndStaffTelegram(
 		api, students, catalog, learning, nil, nil, nil, staffTelegram,
@@ -567,14 +565,13 @@ func TestReplayedStaffLinkAfterCommittedBindingIsReportedAsAlreadyLinked(t *test
 		MessageID: 6, From: &user, Chat: Chat{ID: user.ID, Type: "private"},
 		Text: "/link consumed-one-time-token",
 	}}
-
 	if handled := bot.handleUpdate(context.Background(), update); !handled {
-		t.Fatal("a replay of an already committed staff binding must be terminal")
+		t.Fatal("link command must be acknowledged by the main bot")
 	}
-	if staffTelegram.bindCalls != 1 {
-		t.Fatalf("binding attempts = %d, want exactly one attempt for this delivery", staffTelegram.bindCalls)
+	if staffTelegram.bindCalls != 0 {
+		t.Fatalf("main bot must not replay staff binding: %+v", staffTelegram)
 	}
-	if len(api.messages) == 0 || !strings.Contains(api.messages[len(api.messages)-1].text, "уже привязан") {
-		t.Fatalf("bot should report the committed binding instead of an expired token: %+v", api.messages)
+	if len(api.messages) == 0 || !strings.Contains(api.messages[len(api.messages)-1].text, "отдельный бот уведомлений") {
+		t.Fatalf("main bot should redirect even an already-linked staff member: %+v", api.messages)
 	}
 }
