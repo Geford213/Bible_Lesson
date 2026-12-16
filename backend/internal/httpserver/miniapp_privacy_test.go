@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
 type miniAppPrivacyStudentRegistrar struct {
@@ -19,7 +21,8 @@ type miniAppPrivacyStudentRegistrar struct {
 	exportID   int64
 	deleteID   int64
 	exports    int
-	deletions  int
+	deletions    int
+	accountStatus string
 }
 
 func (s *miniAppPrivacyStudentRegistrar) ExportPersonalData(_ context.Context, studentID int64) (json.RawMessage, error) {
@@ -32,6 +35,16 @@ func (s *miniAppPrivacyStudentRegistrar) DeletePersonalData(_ context.Context, s
 	s.deletions++
 	s.deleteID = studentID
 	return s.deleteErr
+}
+
+func (s *miniAppPrivacyStudentRegistrar) GetByTelegramID(_ context.Context, telegramID int64) (domain.Student, error) {
+	status := s.accountStatus
+	if status == "" {
+		status = "active"
+	}
+	return domain.Student{
+		ID: 42, TelegramID: telegramID, DisplayName: "Privacy test", AccountStatus: status,
+	}, nil
 }
 
 func newMiniAppPrivacyTestSession(t *testing.T, botToken string) (*fakeMiniAppSessionStore, string, string) {
@@ -57,7 +70,8 @@ func TestMiniAppPersonalDataExportReturnsOwnedJSONAttachment(t *testing.T) {
 	const botToken = "privacy-export-test-token"
 	sessions, token, initData := newMiniAppPrivacyTestSession(t, botToken)
 	students := &miniAppPrivacyStudentRegistrar{
-		exportData: json.RawMessage(`{"profile":{"display_name":"Privacy test"},"answers":[]}`),
+		exportData:    json.RawMessage(`{"profile":{"display_name":"Privacy test"},"answers":[]}`),
+		accountStatus: "inactive",
 	}
 	handler := NewHandlerWithTelegramMiniApp(nil, MiniAppDependencies{
 		BotToken: botToken, Students: students, Sessions: sessions,
