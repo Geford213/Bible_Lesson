@@ -215,7 +215,6 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 		"lesson_enrollments", "answers", "answer_attempts", "ai_operations",
 		"conversations", "conversation_participants", "conversation_messages",
 		"conversation_message_deliveries", "conversation_response_waits",
-		"answers", "answer_attempts", "ai_operations",
 	} {
 		if _, exists := document[key]; !exists {
 			t.Errorf("export is missing %q", key)
@@ -254,6 +253,14 @@ func TestStudentPersonalDataExportAndDeleteAreOwnerScoped(t *testing.T) {
 			ON le.id = a.enrollment_id AND le.lesson_version_id = a.lesson_version_id WHERE le.student_id = $1`},
 		{"answer attempt", `SELECT count(*) FROM answer_attempts a JOIN lesson_enrollments le
 			ON le.id = a.enrollment_id AND le.lesson_version_id = a.lesson_version_id WHERE le.student_id = $1`},
+		{"selected answer option", `SELECT count(*) FROM student_answer_options selected
+			JOIN student_answers answer ON answer.id = selected.answer_id
+			JOIN lesson_enrollments le ON le.id = answer.enrollment_id
+			WHERE le.student_id = $1`},
+		{"selected attempt option", `SELECT count(*) FROM answer_attempt_options selected
+			JOIN answer_attempts attempt ON attempt.id = selected.attempt_id
+			JOIN lesson_enrollments le ON le.id = attempt.enrollment_id
+			WHERE le.student_id = $1`},
 		{"conversation", "SELECT count(*) FROM conversations WHERE student_id = $1"},
 		{"conversation participant", `SELECT count(*) FROM conversation_participants p
 			JOIN conversations c ON c.id = p.conversation_id WHERE c.student_id = $1`},
