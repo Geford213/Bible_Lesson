@@ -189,6 +189,17 @@ func (r *StudentRepository) ExportPersonalData(
 				WHERE conversation.student_id = student.id
 			), '[]'::jsonb),
 
+			'conversation_message_reads', COALESCE((
+				SELECT jsonb_agg(to_jsonb(message_read) ORDER BY message_read.read_at, message_read.message_id)
+				FROM conversation_message_reads AS message_read
+				JOIN conversation_messages AS message
+				  ON message.id = message_read.message_id
+				 AND message.conversation_id = message_read.conversation_id
+				JOIN conversations AS conversation
+				  ON conversation.id = message.conversation_id
+				WHERE conversation.student_id = student.id
+			), '[]'::jsonb),
+
 			'conversation_message_deliveries', COALESCE((
 				SELECT jsonb_agg(to_jsonb(delivery) ORDER BY delivery.created_at, delivery.id)
 				FROM conversation_message_deliveries AS delivery
