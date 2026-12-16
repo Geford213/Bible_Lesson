@@ -115,14 +115,19 @@ func TestReferralCodesAndAssignmentsRespectCuratorHistory(t *testing.T) {
 		secondCode.Code == fmt.Sprintf("c_%d", secondCuratorID) {
 		t.Fatalf("ожидались постоянные непредсказуемые referral tokens: first=%q again=%q second=%q", firstCode.Code, firstAgain.Code, secondCode.Code)
 	}
-	if _, err := referrals.GetOrCreateReferralCode(ctx, adminID); !errors.Is(err, domain.ErrInvalidState) {
-		t.Fatalf("администратор без роли куратора получил код: %v", err)
+	adminCode, err := referrals.GetOrCreateReferralCode(ctx, adminID)
+	if err != nil {
+		t.Fatalf("администратор не получил персональный referral code: %v", err)
+	}
+	adminCodeRead, err := referrals.GetReferralCode(ctx, adminID)
+	if err != nil || adminCodeRead.Code != adminCode.Code || !validStaffReferralCode(adminCode.Code) {
+		t.Fatalf("реферальный код администратора не сохранился: code=%+v read=%+v err=%v", adminCode, adminCodeRead, err)
 	}
 	if _, err := referrals.GetOrCreateReferralCode(ctx, inactiveCuratorID); !errors.Is(err, domain.ErrInvalidState) {
 		t.Fatalf("неактивный куратор получил код: %v", err)
 	}
 	unknownCode := "c_" + strings.Repeat("0", 62)
-	if unknownCode == firstCode.Code || unknownCode == secondCode.Code {
+	if unknownCode == firstCode.Code || unknownCode == secondCode.Code || unknownCode == adminCode.Code {
 		t.Fatal("неожиданное совпадение кода")
 	}
 	if _, err := referrals.AssignStudentByReferral(ctx, newStudentID, unknownCode); !errors.Is(err, domain.ErrNotFound) {
@@ -131,6 +136,19 @@ func TestReferralCodesAndAssignmentsRespectCuratorHistory(t *testing.T) {
 	predictableCode := fmt.Sprintf("c_%d", firstCuratorID)
 	if _, err := referrals.AssignStudentByReferral(ctx, newStudentID, predictableCode); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("предсказуемый код c_<staff_id> должен отклоняться до обращения к базе: %v", err)
+	}
+
+	adminReferralStudentID := createStudent("referral-admin-owned", "active")
+	adminResult, err := referrals.AssignStudentByReferral(ctx, adminReferralStudentID, adminCode.Code)
+	if err != nil || !adminResult.Assigned || adminResult.CuratorStaffID != adminID {
+		t.Fatalf("ученик по ссылке администратора не закреплён за ним: result=%+v err=%v", adminResult, err)
+	}
+	if err := NewStudentRepository(pool).EnsureCuratorAssigned(ctx, adminReferralStudentID); err != nil {
+		t.Fatalf("автоматическое назначение после /start не сохранило администратора: %v", err)
+	}
+	var actualAdminCuratorID int64
+	if err := pool.QueryRow(ctx, "SELECT curator_staff_id FROM student_curator_assignments WHERE student_id = $1 AND status = 'active'", adminReferralStudentID).Scan(&actualAdminCuratorID); err != nil || actualAdminCuratorID != adminID {
+		t.Fatalf("автоназначение заменило администратора: current=%d want=%d err=%v", actualAdminCuratorID, adminID, err)
 	}
 
 	firstResult, err := referrals.AssignStudentByReferral(ctx, newStudentID, firstCode.Code)
