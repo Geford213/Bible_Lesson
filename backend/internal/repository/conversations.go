@@ -106,7 +106,7 @@ func (r *ConversationRepository) GetOrCreateForCurator(ctx context.Context, cura
 			JOIN staff_role_assignments role_assignment
 			  ON role_assignment.staff_id = staff.id AND role_assignment.revoked_at IS NULL
 			JOIN staff_roles role
-			  ON role.id = role_assignment.role_id AND role.role_code = 'curator'
+			  ON role.id = role_assignment.role_id AND role.role_code IN ('curator', 'administrator')
 			WHERE student.id = $1 AND student.account_status = 'active'
 		)
 	`, studentID, curatorStaffID).Scan(&authorized); err != nil {
@@ -167,7 +167,7 @@ func currentCuratorTx(ctx context.Context, tx pgx.Tx, studentID int64) (int64, e
 		JOIN staff_role_assignments role_assignment
 		  ON role_assignment.staff_id = staff.id AND role_assignment.revoked_at IS NULL
 		JOIN staff_roles role
-		  ON role.id = role_assignment.role_id AND role.role_code = 'curator'
+		  ON role.id = role_assignment.role_id AND role.role_code IN ('curator', 'administrator')
 		WHERE assignment.student_id = $1 AND assignment.status = 'active'
 		  AND staff.account_status = 'active'
 		ORDER BY assignment.assigned_at DESC, assignment.id DESC
@@ -656,7 +656,7 @@ func (r *ConversationRepository) ListForCurator(ctx context.Context, curatorStaf
 		    SELECT 1 FROM student_curator_assignments assignment
 		    JOIN staff_accounts staff ON staff.id = assignment.curator_staff_id
 		    JOIN staff_role_assignments ra ON ra.staff_id = staff.id AND ra.revoked_at IS NULL
-		    JOIN staff_roles role ON role.id = ra.role_id AND role.role_code = 'curator'
+		    JOIN staff_roles role ON role.id = ra.role_id AND role.role_code IN ('curator', 'administrator')
 		    WHERE assignment.student_id = c.student_id AND assignment.curator_staff_id = $1
 		      AND assignment.status = 'active' AND staff.account_status = 'active'
 		  )
@@ -722,7 +722,7 @@ func (r *ConversationRepository) curatorParticipantTx(ctx context.Context, tx pg
 			JOIN staff_role_assignments ra
 			  ON ra.staff_id = staff.id AND ra.revoked_at IS NULL
 			JOIN staff_roles role
-			  ON role.id = ra.role_id AND role.role_code = 'curator'
+			  ON role.id = ra.role_id AND role.role_code IN ('curator', 'administrator')
 			JOIN conversation_participants participant
 			  ON participant.conversation_id = c.id
 			 AND participant.staff_id = $2
@@ -756,7 +756,7 @@ func (r *ConversationRepository) curatorParticipantTx(ctx context.Context, tx pg
 		  ON assignment.student_id = c.student_id AND assignment.curator_staff_id = $2 AND assignment.status = 'active'
 		JOIN staff_accounts staff ON staff.id = assignment.curator_staff_id AND staff.account_status = 'active'
 		JOIN staff_role_assignments ra ON ra.staff_id = staff.id AND ra.revoked_at IS NULL
-		JOIN staff_roles role ON role.id = ra.role_id AND role.role_code = 'curator'
+		JOIN staff_roles role ON role.id = ra.role_id AND role.role_code IN ('curator', 'administrator')
 		JOIN conversation_participants participant
 		  ON participant.conversation_id = c.id AND participant.staff_id = $2 AND participant.left_at IS NULL
 		WHERE c.id = $1 AND c.student_id = $3
@@ -1050,7 +1050,7 @@ func (r *ConversationRepository) UnreadCountForCurator(ctx context.Context, staf
 		    SELECT 1 FROM student_curator_assignments assignment
 		    JOIN staff_accounts staff ON staff.id = assignment.curator_staff_id
 		    JOIN staff_role_assignments ra ON ra.staff_id = staff.id AND ra.revoked_at IS NULL
-		    JOIN staff_roles role ON role.id = ra.role_id AND role.role_code = 'curator'
+		    JOIN staff_roles role ON role.id = ra.role_id AND role.role_code IN ('curator', 'administrator')
 		    WHERE assignment.student_id = c.student_id AND assignment.curator_staff_id = $1
 		      AND assignment.status = 'active' AND staff.account_status = 'active'
 		  )
