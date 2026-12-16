@@ -93,7 +93,6 @@ func TestTelegramUpdateReceiptsAreAtomicAndIdempotentForRuntimeRole(t *testing.T
 	}
 }
 
-
 func TestTelegramUpdateReceiptsAreIsolatedBetweenBots(t *testing.T) {
 	adminPool := roleRegressionPool(t, "TEST_DATABASE_URL")
 	runtimePool := roleRegressionPool(t, "RUNTIME_DATABASE_URL")

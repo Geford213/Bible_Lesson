@@ -5,9 +5,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -114,6 +114,8 @@ func (r *TelegramUpdateDeduplicator) MarkUpdateProcessed(ctx context.Context, up
 	return nil
 }
 
+// ReleaseUpdateClaim makes a failed update immediately retryable. The token
+// condition prevents an expired worker from releasing a newer worker's claim.
 func (r *TelegramUpdateDeduplicator) ReleaseUpdateClaim(ctx context.Context, updateID int64, token string) error {
 	if r == nil || r.pool == nil {
 		return errors.New("telegram update repository is not configured")

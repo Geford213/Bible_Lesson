@@ -212,7 +212,6 @@ func TestLoadParsesTrustedProxyCIDRs(t *testing.T) {
 	}
 }
 
-
 func TestLoadTrimsNotificationTelegramToken(t *testing.T) {
 	values := validEnvironment()
 	values["NOTIFICATION_TELEGRAM_BOT_TOKEN"] = "  notification-token  "

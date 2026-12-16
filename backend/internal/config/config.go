@@ -11,21 +11,21 @@ import (
 
 // Config содержит настройки HTTP-сервера, Telegram-бота и подключения к PostgreSQL.
 type Config struct {
-	HTTPAddr                    string
-	TrustedProxyCIDRs           []*net.IPNet
-	HTTPReadTimeout             time.Duration
-	HTTPReadHeaderTimeout       time.Duration
-	HTTPWriteTimeout            time.Duration
-	HTTPIdleTimeout             time.Duration
+	HTTPAddr                     string
+	TrustedProxyCIDRs            []*net.IPNet
+	HTTPReadTimeout              time.Duration
+	HTTPReadHeaderTimeout        time.Duration
+	HTTPWriteTimeout             time.Duration
+	HTTPIdleTimeout              time.Duration
 	TelegramBotToken             string
 	NotificationTelegramBotToken string
-	TelegramUpdateWorkers       int
-	TelegramUpdateQueueCapacity int
-	CuratorReminderFirstAfter   time.Duration
-	CuratorReminderSecondAfter  time.Duration
-	CuratorEscalationAfter      time.Duration
-	Database                    DatabaseConfig
-	Redis                       RedisConfig
+	TelegramUpdateWorkers        int
+	TelegramUpdateQueueCapacity  int
+	CuratorReminderFirstAfter    time.Duration
+	CuratorReminderSecondAfter   time.Duration
+	CuratorEscalationAfter       time.Duration
+	Database                     DatabaseConfig
+	Redis                        RedisConfig
 }
 
 type RedisConfig struct {
