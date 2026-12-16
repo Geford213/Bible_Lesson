@@ -229,11 +229,8 @@ func TestCuratorReviewQueueAggregatesCurrentAttemptsAndScopesAssignments(t *test
 	}
 
 	adminQueue, err := queueRepo.ListReviewQueue(ctx, adminID)
-	if err != nil || len(adminQueue) != 3 ||
-		adminQueue[0].StudentID != studentB.ID ||
-		adminQueue[1].StudentID != studentA.ID ||
-		adminQueue[2].StudentID != studentC.ID {
-		t.Fatalf("администратор должен видеть общую очередь по времени: queue=%+v err=%v", adminQueue, err)
+	if err != nil || len(adminQueue) != 0 {
+		t.Fatalf("администратор без собственных реферальных назначений не должен видеть чужую очередь: queue=%+v err=%v", adminQueue, err)
 	}
 
 	// Детали урока по-прежнему загружаются существующим endpoint; подмена
