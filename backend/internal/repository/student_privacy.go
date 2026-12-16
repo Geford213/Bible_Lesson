@@ -53,10 +53,22 @@ func (r *StudentRepository) ExportPersonalData(
 			), '[]'::jsonb),
 
 			'course_enrollment_lessons', COALESCE((
-				SELECT jsonb_agg(to_jsonb(curriculum) ORDER BY curriculum.position, curriculum.lesson_id)
+				SELECT jsonb_agg(
+					jsonb_build_object(
+						'curriculum', to_jsonb(curriculum),
+						'lesson_version', jsonb_build_object(
+							'title', lesson_version.title,
+							'description', lesson_version.description,
+							'version_number', lesson_version.version_number
+						)
+					)
+					ORDER BY curriculum.position, curriculum.lesson_id
+				)
 				FROM course_enrollment_lessons AS curriculum
 				JOIN course_enrollments AS course_enrollment
 				  ON course_enrollment.id = curriculum.course_enrollment_id
+				JOIN lesson_versions AS lesson_version
+				  ON lesson_version.id = curriculum.lesson_version_id
 				WHERE course_enrollment.student_id = student.id
 			), '[]'::jsonb),
 
@@ -174,6 +186,24 @@ func (r *StudentRepository) ExportPersonalData(
 				JOIN conversation_participants AS sender
 				  ON sender.id = message.sender_participant_id
 				 AND sender.conversation_id = message.conversation_id
+				WHERE conversation.student_id = student.id
+			), '[]'::jsonb),
+
+			'conversation_message_deliveries', COALESCE((
+				SELECT jsonb_agg(to_jsonb(delivery) ORDER BY delivery.created_at, delivery.id)
+				FROM conversation_message_deliveries AS delivery
+				JOIN conversation_messages AS message
+				  ON message.id = delivery.message_id
+				JOIN conversations AS conversation
+				  ON conversation.id = message.conversation_id
+				WHERE conversation.student_id = student.id
+			), '[]'::jsonb),
+
+			'conversation_response_waits', COALESCE((
+				SELECT jsonb_agg(to_jsonb(response_wait) ORDER BY response_wait.opened_at, response_wait.id)
+				FROM conversation_response_waits AS response_wait
+				JOIN conversations AS conversation
+				  ON conversation.id = response_wait.conversation_id
 				WHERE conversation.student_id = student.id
 			), '[]'::jsonb)
 		)
