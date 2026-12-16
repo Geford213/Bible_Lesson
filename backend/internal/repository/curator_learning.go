@@ -437,18 +437,33 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 			      SELECT 1 FROM course_enrollment_lessons cel
 			      WHERE cel.course_enrollment_id = ce.id AND cel.lesson_id = $4
 			  )
-			  AND ce.mode = 'curator'
-			  AND ce.curator_staff_id = actor.id
-			  AND EXISTS (
-			      SELECT 1
-			      FROM student_curator_assignments assignment
-			      JOIN staff_role_assignments role_assignment
-			        ON role_assignment.staff_id = actor.id AND role_assignment.revoked_at IS NULL
-			      JOIN staff_roles role
-			        ON role.id = role_assignment.role_id AND role.role_code IN ('curator', 'administrator')
-			      WHERE assignment.student_id = ce.student_id
-			        AND assignment.curator_staff_id = actor.id
-			        AND assignment.status = 'active'
+			  AND (
+			      (
+			          ce.mode = 'curator'
+			          AND ce.curator_staff_id = actor.id
+			          AND EXISTS (
+			              SELECT 1
+			              FROM student_curator_assignments assignment
+			              JOIN staff_role_assignments role_assignment
+			                ON role_assignment.staff_id = actor.id AND role_assignment.revoked_at IS NULL
+			              JOIN staff_roles role
+			                ON role.id = role_assignment.role_id AND role.role_code IN ('curator', 'administrator')
+			              WHERE assignment.student_id = ce.student_id
+			                AND assignment.curator_staff_id = actor.id
+			                AND assignment.status = 'active'
+			          )
+			      )
+			      OR (
+			          ce.mode = 'ai'
+			          AND EXISTS (
+			              SELECT 1
+			              FROM staff_role_assignments admin_assignment
+			              JOIN staff_roles admin_role ON admin_role.id = admin_assignment.role_id
+			              WHERE admin_assignment.staff_id = actor.id
+			                AND admin_assignment.revoked_at IS NULL
+			                AND admin_role.role_code = 'administrator'
+			          )
+			      )
 			  )
 		)
 	`, curatorStaffID, studentID, courseEnrollmentID, lessonID).Scan(&authorized); err != nil {
@@ -549,22 +564,40 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 		    ) history_attempt
 		) history ON TRUE
 		WHERE ce.id = $3 AND ce.student_id = $2
-		  AND ce.mode = 'curator'
-		  AND ce.curator_staff_id = $1
 		  AND EXISTS (
 		      SELECT 1
 		      FROM staff_accounts actor
-		      JOIN student_curator_assignments assignment
-		        ON assignment.student_id = ce.student_id
-		       AND assignment.curator_staff_id = actor.id
-		       AND assignment.status = 'active'
-		      JOIN staff_role_assignments curator_assignment
-		        ON curator_assignment.staff_id = actor.id
-		       AND curator_assignment.revoked_at IS NULL
-		      JOIN staff_roles curator_role
-		        ON curator_role.id = curator_assignment.role_id
-		       AND curator_role.role_code IN ('curator', 'administrator')
 		      WHERE actor.id = $1 AND actor.account_status = 'active'
+		        AND (
+		            (
+		                ce.mode = 'curator'
+		                AND ce.curator_staff_id = actor.id
+		                AND EXISTS (
+		                    SELECT 1
+		                    FROM student_curator_assignments assignment
+		                    JOIN staff_role_assignments curator_assignment
+		                      ON curator_assignment.staff_id = actor.id
+		                     AND curator_assignment.revoked_at IS NULL
+		                    JOIN staff_roles curator_role
+		                      ON curator_role.id = curator_assignment.role_id
+		                     AND curator_role.role_code IN ('curator', 'administrator')
+		                    WHERE assignment.student_id = ce.student_id
+		                      AND assignment.curator_staff_id = actor.id
+		                      AND assignment.status = 'active'
+		                )
+		            )
+		            OR (
+		                ce.mode = 'ai'
+		                AND EXISTS (
+		                    SELECT 1
+		                    FROM staff_role_assignments admin_assignment
+		                    JOIN staff_roles admin_role ON admin_role.id = admin_assignment.role_id
+		                    WHERE admin_assignment.staff_id = actor.id
+		                      AND admin_assignment.revoked_at IS NULL
+		                      AND admin_role.role_code = 'administrator'
+		                )
+		            )
+		        )
 		  )
 		ORDER BY q.question_number, q.id
 	`, curatorStaffID, studentID, courseEnrollmentID, lessonID)

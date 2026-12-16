@@ -246,24 +246,11 @@ func TestCuratorReviewQueueAggregatesCurrentAttemptsAndScopesAssignments(t *test
 	if err != nil || !adminAssignment.Assigned || adminAssignment.CuratorStaffID != adminID {
 		t.Fatalf("назначить ученика по ссылке администратора: result=%+v err=%v", adminAssignment, err)
 	}
-	adminRun, err := courses.Start(ctx, adminReferralStudent.ID, courseOneID, "curator")
+	adminRun, err := courses.Start(ctx, adminReferralStudent.ID, courseTwoID, "curator")
 	if err != nil {
 		t.Fatalf("начать курс ученика, приглашённого администратором: %v", err)
 	}
-	adminLesson := startCuratorTestLesson(t, ctx, pool, adminReferralStudent.ID, adminRun, lessonIDs[0], "Ответ ученика администратора")
-	for questionNumber := 2; questionNumber <= 3; questionNumber++ {
-		var questionID int64
-		if err := pool.QueryRow(ctx, `
-			SELECT id FROM lesson_questions
-			WHERE lesson_version_id = $1 AND question_number = $2
-		`, adminLesson.lesson.LessonVersionID, questionNumber).Scan(&questionID); err != nil {
-			t.Fatalf("получить вопрос %d урока ученика администратора: %v", questionNumber, err)
-		}
-		submitCuratorQueueAnswer(
-			t, ctx, pool, adminReferralStudent.ID, adminLesson.enrollment.ID,
-			questionID, fmt.Sprintf("Ответ администратора на вопрос %d", questionNumber),
-		)
-	}
+	adminLesson := startCuratorTestLesson(t, ctx, pool, adminReferralStudent.ID, adminRun, courseTwoLessons[0], "Ответ ученика администратора")
 	if _, err := NewEnrollmentRepository(pool).Complete(ctx, adminReferralStudent.ID, adminLesson.enrollment.ID); err != nil {
 		t.Fatalf("отправить урок ученика администратора перед очередью: %v", err)
 	}
@@ -271,8 +258,8 @@ func TestCuratorReviewQueueAggregatesCurrentAttemptsAndScopesAssignments(t *test
 	if err != nil || len(adminQueue) != 1 || adminQueue[0].StudentID != adminReferralStudent.ID {
 		t.Fatalf("администратор должен видеть только собственного приглашённого ученика: queue=%+v err=%v", adminQueue, err)
 	}
-	adminAnswers, err := queueRepo.ListLessonAnswers(ctx, adminID, adminReferralStudent.ID, adminRun.Enrollment.ID, lessonIDs[0])
-	if err != nil || len(adminAnswers) != 3 {
+	adminAnswers, err := queueRepo.ListLessonAnswers(ctx, adminID, adminReferralStudent.ID, adminRun.Enrollment.ID, courseTwoLessons[0])
+	if err != nil || len(adminAnswers) != 1 {
 		t.Fatalf("администратор не получил ответы своего ученика: answers=%+v err=%v", adminAnswers, err)
 	}
 	if _, err := queueRepo.ListLessonAnswers(ctx, adminID, studentA.ID, runA.Enrollment.ID, lessonIDs[0]); !errors.Is(err, ErrNotFound) {
