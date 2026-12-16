@@ -9,8 +9,10 @@ import (
 )
 
 type staffReferralLinkResponse struct {
-	Code string `json:"code"`
-	URL  string `json:"url,omitempty"`
+	Code            string `json:"code"`
+	URL             string `json:"url,omitempty"`
+	CuratorOnlyCode string `json:"curator_only_code"`
+	CuratorOnlyURL  string `json:"curator_only_url,omitempty"`
 }
 
 func (h handlers) staffReferralLink(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +43,7 @@ func (h handlers) writeStaffReferralLinkResponse(
 	staffID int64,
 	referral domain.StaffReferralCode,
 ) {
-	response := staffReferralLinkResponse{Code: referral.Code}
+	response := staffReferralLinkResponse{Code: referral.Code, CuratorOnlyCode: referral.CuratorOnlyCode}
 	if h.botUsernameProvider != nil {
 		username, usernameErr := h.botUsernameProvider.GetBotUsername(r.Context())
 		if usernameErr != nil {
@@ -50,10 +52,17 @@ func (h handlers) writeStaffReferralLinkResponse(
 			username = strings.TrimPrefix(strings.TrimSpace(username), "@")
 			if !validTelegramBotUsername(username) {
 				h.logger.Warn("Telegram Bot API вернул некорректный username", "staff_id", staffID)
-			} else if validTelegramStartParameter(referral.Code) {
-				response.URL = "https://t.me/" + username + "?start=" + url.QueryEscape(referral.Code)
 			} else {
-				h.logger.Warn("реферальный код не соответствует ограничениям Telegram deep link", "staff_id", staffID)
+				if validTelegramStartParameter(referral.Code) {
+					response.URL = "https://t.me/" + username + "?start=" + url.QueryEscape(referral.Code)
+				} else {
+					h.logger.Warn("реферальный код с выбором режима не соответствует ограничениям Telegram deep link", "staff_id", staffID)
+				}
+				if validTelegramStartParameter(referral.CuratorOnlyCode) {
+					response.CuratorOnlyURL = "https://t.me/" + username + "?start=" + url.QueryEscape(referral.CuratorOnlyCode)
+				} else {
+					h.logger.Warn("кураторский реферальный код не соответствует ограничениям Telegram deep link", "staff_id", staffID)
+				}
 			}
 		}
 	}

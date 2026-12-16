@@ -11,13 +11,14 @@ import (
 )
 
 const (
-	staffReferralCodePrefix = "c_"
-	staffReferralCodeBytes  = 31
+	staffReferralCodePrefix            = "c_"
+	staffReferralCuratorOnlyCodePrefix = "k_"
+	staffReferralCodeBytes             = 31
 )
 
 type StaffReferralStore interface {
 	GetReferralCode(context.Context, int64) (domain.StaffReferralCode, error)
-	GetOrCreateReferralCode(context.Context, int64, string) (domain.StaffReferralCode, error)
+	GetOrCreateReferralCode(context.Context, int64, string, string) (domain.StaffReferralCode, error)
 	AssignStudentByReferral(context.Context, int64, string) (domain.ReferralAssignmentResult, error)
 }
 
@@ -49,8 +50,13 @@ func (s *StaffReferralService) GetOrCreateReferralCode(ctx context.Context, staf
 	if _, err := rand.Read(randomBytes); err != nil {
 		return domain.StaffReferralCode{}, errors.New("не удалось создать реферальный код координатора")
 	}
+	curatorOnlyRandomBytes := make([]byte, staffReferralCodeBytes)
+	if _, err := rand.Read(curatorOnlyRandomBytes); err != nil {
+		return domain.StaffReferralCode{}, errors.New("не удалось создать реферальный код координатора")
+	}
 	candidate := staffReferralCodePrefix + hex.EncodeToString(randomBytes)
-	return s.store.GetOrCreateReferralCode(ctx, staffID, candidate)
+	curatorOnlyCandidate := staffReferralCuratorOnlyCodePrefix + hex.EncodeToString(curatorOnlyRandomBytes)
+	return s.store.GetOrCreateReferralCode(ctx, staffID, candidate, curatorOnlyCandidate)
 }
 
 func (s *StaffReferralService) AssignStudentByReferral(
@@ -73,10 +79,12 @@ func (s *StaffReferralService) AssignStudentByReferral(
 }
 
 func validStaffReferralCode(code string) bool {
-	if !strings.HasPrefix(code, staffReferralCodePrefix) {
+	if len(code) != 2+staffReferralCodeBytes*2 ||
+		(!strings.HasPrefix(code, staffReferralCodePrefix) &&
+			!strings.HasPrefix(code, staffReferralCuratorOnlyCodePrefix)) {
 		return false
 	}
-	encoded := strings.TrimPrefix(code, staffReferralCodePrefix)
+	encoded := code[2:]
 	if len(encoded) != staffReferralCodeBytes*2 {
 		return false
 	}

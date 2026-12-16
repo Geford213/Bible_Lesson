@@ -107,10 +107,13 @@ func TestReferralCodesAndAssignmentsRespectCuratorHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	if firstCode.Code != firstAgain.Code || firstCode.Code != firstRead.Code ||
-		len(firstCode.Code) != 64 ||
-		!validStaffReferralCode(firstCode.Code) ||
-		!validStaffReferralCode(secondCode.Code) ||
+		firstCode.CuratorOnlyCode != firstAgain.CuratorOnlyCode ||
+		firstCode.CuratorOnlyCode != firstRead.CuratorOnlyCode ||
+		len(firstCode.Code) != 64 || len(firstCode.CuratorOnlyCode) != 64 ||
+		!validStaffReferralCode(firstCode.Code) || !validStaffReferralCode(firstCode.CuratorOnlyCode) ||
+		!validStaffReferralCode(secondCode.Code) || !validStaffReferralCode(secondCode.CuratorOnlyCode) ||
 		firstCode.Code == secondCode.Code ||
+		firstCode.CuratorOnlyCode == secondCode.CuratorOnlyCode ||
 		firstCode.Code == fmt.Sprintf("c_%d", firstCuratorID) ||
 		secondCode.Code == fmt.Sprintf("c_%d", secondCuratorID) {
 		t.Fatalf("ожидались постоянные непредсказуемые referral tokens: first=%q again=%q second=%q", firstCode.Code, firstAgain.Code, secondCode.Code)
@@ -120,7 +123,9 @@ func TestReferralCodesAndAssignmentsRespectCuratorHistory(t *testing.T) {
 		t.Fatalf("администратор не получил персональный referral code: %v", err)
 	}
 	adminCodeRead, err := referrals.GetReferralCode(ctx, adminID)
-	if err != nil || adminCodeRead.Code != adminCode.Code || !validStaffReferralCode(adminCode.Code) {
+	if err != nil || adminCodeRead.Code != adminCode.Code ||
+		adminCodeRead.CuratorOnlyCode != adminCode.CuratorOnlyCode ||
+		!validStaffReferralCode(adminCode.Code) || !validStaffReferralCode(adminCode.CuratorOnlyCode) {
 		t.Fatalf("реферальный код администратора не сохранился: code=%+v read=%+v err=%v", adminCode, adminCodeRead, err)
 	}
 	if _, err := referrals.GetOrCreateReferralCode(ctx, inactiveCuratorID); !errors.Is(err, domain.ErrInvalidState) {
@@ -152,16 +157,33 @@ func TestReferralCodesAndAssignmentsRespectCuratorHistory(t *testing.T) {
 	}
 
 	firstResult, err := referrals.AssignStudentByReferral(ctx, newStudentID, firstCode.Code)
-	if err != nil || !firstResult.Assigned || firstResult.CuratorStaffID != firstCuratorID {
+	if err != nil || !firstResult.Assigned || firstResult.CuratorStaffID != firstCuratorID ||
+		firstResult.CourseModePolicy != "choice" {
 		t.Fatalf("новый ученик не назначен: result=%+v err=%v", firstResult, err)
 	}
 	repeatResult, err := referrals.AssignStudentByReferral(ctx, newStudentID, firstCode.Code)
-	if err != nil || !repeatResult.AlreadyAssigned || repeatResult.Assigned {
+	if err != nil || !repeatResult.AlreadyAssigned || repeatResult.Assigned ||
+		repeatResult.CourseModePolicy != "choice" {
 		t.Fatalf("повторная ссылка не идемпотентна: result=%+v err=%v", repeatResult, err)
 	}
 	var assignmentCount int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM student_curator_assignments WHERE student_id = $1", newStudentID).Scan(&assignmentCount); err != nil || assignmentCount != 1 {
 		t.Fatalf("число назначений = %d, err=%v", assignmentCount, err)
+	}
+
+	// Reopening the second link of the same curator updates the policy without
+	// creating another assignment; reopening the first link restores mode choice.
+	forcedResult, err := referrals.AssignStudentByReferral(ctx, newStudentID, firstCode.CuratorOnlyCode)
+	if err != nil || !forcedResult.AlreadyAssigned || forcedResult.CourseModePolicy != "curator_only" {
+		t.Fatalf("кураторская ссылка не включила принудительный режим: result=%+v err=%v", forcedResult, err)
+	}
+	var savedPolicy string
+	if err := pool.QueryRow(ctx, "SELECT course_mode_policy FROM students WHERE id = $1", newStudentID).Scan(&savedPolicy); err != nil || savedPolicy != "curator_only" {
+		t.Fatalf("принудительная политика не сохранена: policy=%q err=%v", savedPolicy, err)
+	}
+	choiceResult, err := referrals.AssignStudentByReferral(ctx, newStudentID, firstCode.Code)
+	if err != nil || !choiceResult.AlreadyAssigned || choiceResult.CourseModePolicy != "choice" {
+		t.Fatalf("ссылка с выбором не восстановила выбор режима: result=%+v err=%v", choiceResult, err)
 	}
 
 	if err := repo.AssignStudentCurator(ctx, adminID, otherAssignedStudentID, secondCuratorID); err != nil {

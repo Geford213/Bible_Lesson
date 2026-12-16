@@ -608,7 +608,7 @@ func TestStudentCabinetShowsRegistrationAndLearningSummary(t *testing.T) {
 	}
 }
 
-func TestStartWithReferralAssignsCuratorWithoutChangingCourseMode(t *testing.T) {
+func TestStartWithChoiceReferralAssignsCuratorAndOffersModeChoice(t *testing.T) {
 	api := &fakeAPI{}
 	students := &fakeStudents{}
 	catalog, learning := fixture()
@@ -627,11 +627,35 @@ func TestStartWithReferralAssignsCuratorWithoutChangingCourseMode(t *testing.T) 
 	if len(api.messages) != 1 || !strings.Contains(api.messages[0].text, "Координатор закреплён за вами") {
 		t.Fatalf("successful referral result missing: %+v", api.messages)
 	}
-	if !strings.Contains(api.messages[0].text, "не меняет способ прохождения курса") {
-		t.Fatalf("referral must not select or change the course mode: %q", api.messages[0].text)
+	if !strings.Contains(api.messages[0].text, "Для каждого курса вы сможете выбрать") ||
+		!strings.Contains(api.messages[0].text, "с этим координатором") {
+		t.Fatalf("choice referral must preserve the option to study with AI or its inviter: %q", api.messages[0].text)
 	}
 	if !hasButton(api.messages[0].markup, "home:lessons") || learning.startCalls != 0 {
 		t.Fatalf("referral must show the catalog without starting a course: message=%+v starts=%d", api.messages[0], learning.startCalls)
+	}
+}
+
+func TestStartWithCuratorOnlyReferralExplainsForcedMode(t *testing.T) {
+	api := &fakeAPI{}
+	students := &fakeStudents{}
+	catalog, learning := fixture()
+	bot := newTestBot(api, students, catalog, learning)
+	bot.studentReferrals = &fakeStudentReferralAssigner{
+		result: domain.ReferralAssignmentResult{
+			CuratorStaffID: 42, Assigned: true, CourseModePolicy: "curator_only",
+		},
+	}
+
+	bot.handleUpdate(context.Background(), testUpdate(1, "/start k_"+strings.Repeat("a", 62), testUser()))
+
+	if len(api.messages) != 1 ||
+		!strings.Contains(api.messages[0].text, "Все новые курсы будут проходиться только с ним") ||
+		!strings.Contains(api.messages[0].text, "без выбора") {
+		t.Fatalf("curator-only referral notice is missing: %+v", api.messages)
+	}
+	if !hasButton(api.messages[0].markup, "home:lessons") || learning.startCalls != 0 {
+		t.Fatalf("referral should assign the curator but must not start a course immediately: message=%+v starts=%d", api.messages[0], learning.startCalls)
 	}
 }
 

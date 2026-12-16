@@ -66,6 +66,15 @@ func TestMigrationsHaveMatchingDirections(t *testing.T) {
 				"created_at TIMESTAMPTZ NOT NULL DEFAULT now()",
 				"CHECK (code ~ '^c_[A-Za-z0-9_-]{43}$')",
 			}
+		case strings.HasPrefix(filepath.Base(upPath), "000032_"):
+			required = []string{
+				"ADD COLUMN curator_only_code TEXT",
+				"UPDATE staff_referral_codes",
+				"gen_random_uuid()",
+				"^k_[0-9a-f]{62}$",
+				"ADD COLUMN course_mode_policy TEXT NOT NULL DEFAULT 'choice'",
+				"course_mode_policy IN ('choice', 'curator_only')",
+			}
 		case strings.HasPrefix(filepath.Base(upPath), "000022_"):
 			required = []string{
 				"DROP CONSTRAINT staff_referral_codes_code_format_check",

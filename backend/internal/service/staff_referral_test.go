@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ func (s *staffReferralTestStore) GetReferralCode(_ context.Context, staffID int6
 	return domain.StaffReferralCode{}, domain.ErrNotFound
 }
 
-func (s *staffReferralTestStore) GetOrCreateReferralCode(_ context.Context, staffID int64, candidate string) (domain.StaffReferralCode, error) {
+func (s *staffReferralTestStore) GetOrCreateReferralCode(_ context.Context, staffID int64, candidate, curatorOnlyCandidate string) (domain.StaffReferralCode, error) {
 	s.getCalls++
 	if existing, ok := s.codes[staffID]; ok {
 		return existing, nil
@@ -36,7 +37,9 @@ func (s *staffReferralTestStore) GetOrCreateReferralCode(_ context.Context, staf
 	if s.codes == nil {
 		s.codes = make(map[int64]domain.StaffReferralCode)
 	}
-	value := domain.StaffReferralCode{StaffID: staffID, Code: candidate, CreatedAt: time.Now()}
+	value := domain.StaffReferralCode{
+		StaffID: staffID, Code: candidate, CuratorOnlyCode: curatorOnlyCandidate, CreatedAt: time.Now(),
+	}
 	s.codes[staffID] = value
 	return value, nil
 }
@@ -58,10 +61,13 @@ func TestGetOrCreateReferralCodeReturnsStableShortCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second GetOrCreateReferralCode() error = %v", err)
 	}
-	if first.Code != second.Code || first.StaffID != 42 || second.StaffID != 42 {
+	if first.Code != second.Code || first.CuratorOnlyCode != second.CuratorOnlyCode ||
+		first.StaffID != 42 || second.StaffID != 42 {
 		t.Fatalf("referral code must remain stable: first=%+v second=%+v", first, second)
 	}
-	if !validStaffReferralCode(first.Code) || first.Code == "c_42" || len(first.Code) != 64 {
+	if !validStaffReferralCode(first.Code) || !validStaffReferralCode(first.CuratorOnlyCode) ||
+		first.Code == first.CuratorOnlyCode || !strings.HasPrefix(first.CuratorOnlyCode, "k_") ||
+		first.Code == "c_42" || len(first.Code) != 64 || len(first.CuratorOnlyCode) != 64 {
 		t.Fatalf("referral code must be a high-entropy token, got %q", first.Code)
 	}
 	if store.getCalls != 2 {

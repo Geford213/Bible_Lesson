@@ -191,6 +191,22 @@ func (s *LearningService) StartCourse(
 	return s.courseEnrollments.Start(ctx, studentID, courseID, mode)
 }
 
+func (s *LearningService) CourseModePolicy(ctx context.Context, studentID int64) (string, error) {
+	if studentID <= 0 {
+		return "", domain.ErrInvalidInput
+	}
+	if s.courseEnrollments == nil {
+		return "choice", nil
+	}
+	reader, ok := s.courseEnrollments.(interface {
+		CourseModePolicy(context.Context, int64) (string, error)
+	})
+	if !ok {
+		return "choice", nil
+	}
+	return reader.CourseModePolicy(ctx, studentID)
+}
+
 func (s *LearningService) ActiveCourse(
 	ctx context.Context,
 	studentID int64,

@@ -36,10 +36,10 @@ func (r *CourseEnrollmentRepository) Start(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var studentStatus string
+	var studentStatus, courseModePolicy string
 	if err := tx.QueryRow(ctx, `
-		SELECT account_status FROM students WHERE id = $1 FOR UPDATE
-	`, studentID).Scan(&studentStatus); err != nil {
+		SELECT account_status, course_mode_policy FROM students WHERE id = $1 FOR UPDATE
+	`, studentID).Scan(&studentStatus, &courseModePolicy); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.CourseEnrollmentProgress{}, ErrNotFound
 		}
@@ -192,6 +192,12 @@ func (r *CourseEnrollmentRepository) Start(
 		return domain.CourseEnrollmentProgress{}, supersededErr
 	}
 
+	// A forced-curator invitation affects only a new course run. Existing active,
+	// paused, and legacy runs have already been restored above with their saved mode.
+	if courseModePolicy == "curator_only" {
+		mode = "curator"
+	}
+
 	var hasUnmappedLegacy bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -308,6 +314,27 @@ func (r *CourseEnrollmentRepository) GetActiveForStudent(
 		return domain.CourseEnrollmentProgress{}, ErrInvalidInput
 	}
 	return r.getProgress(ctx, r.pool, studentID, 0)
+}
+
+func (r *CourseEnrollmentRepository) CourseModePolicy(ctx context.Context, studentID int64) (string, error) {
+	ctx = withStudentRLS(ctx, studentID)
+	if studentID <= 0 {
+		return "", ErrInvalidInput
+	}
+	var policy string
+	err := r.pool.QueryRow(ctx, `
+		SELECT course_mode_policy FROM students WHERE id = $1
+	`, studentID).Scan(&policy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", mapDatabaseError("получить режим приглашения ученика", err)
+	}
+	if policy != "choice" && policy != "curator_only" {
+		return "", domain.ErrInvalidState
+	}
+	return policy, nil
 }
 
 func (r *CourseEnrollmentRepository) GetForStudent(

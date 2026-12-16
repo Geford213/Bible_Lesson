@@ -101,6 +101,7 @@ BEGIN
           AND code ~ '^c_[0-9a-f]{62}$'
           AND length(code) = 64
           AND code <> 'c_' || v_referral_staff_id::TEXT
+          AND curator_only_code ~ '^k_[0-9a-f]{62}$'
     ) THEN
         RAISE EXCEPTION 'legacy referral code was not transformed and preserved';
     END IF;

@@ -799,6 +799,8 @@ export type StaffTelegramLinkToken = {
 export type StaffReferralLink = {
   code: string
   url?: string
+  curator_only_code: string
+  curator_only_url?: string
 }
 
 export type CuratorNotification = {
@@ -895,7 +897,9 @@ export async function createStaffTelegramLinkToken(): Promise<StaffTelegramLinkT
 
 function validateStaffReferralLink(body: StaffReferralLink): StaffReferralLink {
   if (!body || typeof body.code !== 'string' || !/^c_[a-f0-9]{62}$/.test(body.code) ||
-      (body.url !== undefined && typeof body.url !== 'string')) {
+      typeof body.curator_only_code !== 'string' || !/^k_[a-f0-9]{62}$/.test(body.curator_only_code) ||
+      (body.url !== undefined && typeof body.url !== 'string') ||
+      (body.curator_only_url !== undefined && typeof body.curator_only_url !== 'string')) {
     throw new Error('Сервер вернул некорректную реферальную ссылку.')
   }
   return body

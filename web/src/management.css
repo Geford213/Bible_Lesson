@@ -378,3 +378,42 @@
   .student-label-editor-row { align-items: stretch; flex-direction: column; }
   .student-label-editor-row .secondary-button { width: 100%; }
 }
+
+
+/* Personal invitation links for coordinators and administrators. */
+.staff-referral-panel { display: grid; gap: 18px; }
+.staff-referral-heading {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 18px;
+}
+.staff-referral-heading h2 { margin: 3px 0 6px; }
+.staff-referral-heading > div > p:last-child { margin: 0; color: #78867d; font-size: 12px; }
+.staff-referral-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.staff-referral-card {
+  display: flex; justify-content: space-between; align-items: center; gap: 18px;
+  min-width: 0; padding: 18px; border: 1px solid #e6ece8; border-radius: 12px;
+  background: #fbfcfb;
+}
+.staff-referral-card-copy { display: grid; gap: 8px; min-width: 0; flex: 1; }
+.staff-referral-card h3 { margin: 0; color: #263b2e; font-size: 14px; }
+.staff-referral-card p { margin: 0; color: #738078; font-size: 11px; line-height: 1.55; }
+.staff-referral-card label { margin-top: 5px; color: #65756a; font-size: 10px; font-weight: 650; }
+.staff-referral-card input {
+  width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #dfe7e1;
+  border-radius: 8px; background: #fff; color: #4a5b50; font: inherit; font-size: 11px;
+}
+.staff-referral-missing-url { overflow-wrap: anywhere; }
+.staff-referral-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.staff-referral-actions .secondary-button { min-height: 34px; font-size: 11px; }
+.staff-referral-qr {
+  display: flex; align-items: center; justify-content: center; flex: 0 0 164px;
+  min-height: 164px; padding: 4px; border-radius: 10px; background: #fff;
+}
+.staff-referral-qr span { max-width: 130px; color: #87948b; font-size: 10px; text-align: center; line-height: 1.5; }
+@media (max-width: 900px) { .staff-referral-grid { grid-template-columns: 1fr; } }
+@media (max-width: 620px) {
+  .staff-referral-heading { flex-direction: column; }
+  .staff-referral-card { align-items: stretch; flex-direction: column; }
+  .staff-referral-qr { align-self: flex-start; }
+  .staff-referral-actions { flex-direction: column; }
+  .staff-referral-actions .secondary-button { width: 100%; }
+}

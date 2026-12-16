@@ -21,6 +21,8 @@ type fakeCourseLearning struct {
 	nextRunID        int64
 	startCourseCalls int
 	curatorAvailable bool
+	courseModePolicy string
+	courseModePolicyErr error
 }
 
 func newFakeCourseLearning(catalog *fakeCatalog) *fakeCourseLearning {
@@ -42,6 +44,9 @@ func (f *fakeCourseLearning) StartCourse(
 	defer f.courseMu.Unlock()
 	f.startCourseCalls++
 
+	if f.courseModePolicy == "curator_only" {
+		mode = "curator"
+	}
 	if mode != "ai" && mode != "curator" {
 		return domain.CourseEnrollmentProgress{}, domain.ErrInvalidInput
 	}
@@ -88,6 +93,16 @@ func (f *fakeCourseLearning) StartCourse(
 	f.runsByStudent[studentID] = run
 	f.lessonsByRun[runID] = runLessons
 	return run, nil
+}
+
+func (f *fakeCourseLearning) CourseModePolicy(_ context.Context, _ int64) (string, error) {
+	if f.courseModePolicyErr != nil {
+		return "", f.courseModePolicyErr
+	}
+	if f.courseModePolicy == "" {
+		return "choice", nil
+	}
+	return f.courseModePolicy, nil
 }
 
 func (f *fakeCourseLearning) ActiveCourse(
@@ -178,6 +193,50 @@ func findButton(markup *InlineKeyboardMarkup, callbackData string) (InlineKeyboa
 		}
 	}
 	return InlineKeyboardButton{}, false
+}
+
+func TestCuratorOnlyPolicySkipsModeChoiceAndStartsCourseWithCurator(t *testing.T) {
+	api := &fakeAPI{}
+	students := &fakeStudents{}
+	catalog, _ := fixture()
+	learning := newFakeCourseLearning(catalog)
+	learning.courseModePolicy = "curator_only"
+	bot := newCourseTestBot(api, students, catalog, learning)
+	user := testUser()
+
+	bot.handleUpdate(context.Background(), testUpdate(1, "/start", user))
+	messageID := api.messages[0].messageID
+	bot.handleCallback(context.Background(), testCallback("home:lessons", user, messageID))
+	bot.handleCallback(context.Background(), testCallback("course:10", user, messageID))
+
+	firstQuestion := lastEdit(t, api)
+	if strings.Contains(firstQuestion.text, "Как вы хотите проходить этот курс?") ||
+		!strings.Contains(firstQuestion.text, "с координатором") ||
+		!strings.Contains(firstQuestion.text, "Задание: 1 / 2") {
+		t.Fatalf("curator-only policy must skip the mode choice and start with a curator: %q", firstQuestion.text)
+	}
+	active, err := learning.ActiveCourse(context.Background(), students.byID[user.ID].ID)
+	if err != nil || active.Enrollment.Mode != "curator" {
+		t.Fatalf("forced-curator policy did not persist curator mode: run=%+v err=%v", active, err)
+	}
+}
+
+func TestCuratorOnlyPolicyCannotBeBypassedByAIStartCallback(t *testing.T) {
+	api := &fakeAPI{}
+	students := &fakeStudents{}
+	catalog, _ := fixture()
+	learning := newFakeCourseLearning(catalog)
+	learning.courseModePolicy = "curator_only"
+	bot := newCourseTestBot(api, students, catalog, learning)
+	user := testUser()
+
+	bot.handleUpdate(context.Background(), testUpdate(1, "/start", user))
+	bot.handleCallback(context.Background(), testCallback("course:start:ai:10", user, api.messages[0].messageID))
+
+	active, err := learning.ActiveCourse(context.Background(), students.byID[user.ID].ID)
+	if err != nil || active.Enrollment.Mode != "curator" {
+		t.Fatalf("AI callback bypassed curator-only policy: run=%+v err=%v", active, err)
+	}
 }
 
 func TestCourseModeChoiceStartsAICourseAndFirstLesson(t *testing.T) {

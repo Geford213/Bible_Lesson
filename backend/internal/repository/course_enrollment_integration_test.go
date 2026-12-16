@@ -122,7 +122,135 @@ func TestCourseEnrollmentAutoAssignsLeastLoadedCoordinator(t *testing.T) {
 		t, ctx, pool, fmt.Sprintf("%d", time.Now().UnixNano()),
 		"Курс с автоматическим назначением координатора", 1,
 	)
-	run, err := NewCourseEnrollmentRepository(pool).Start(ctx, student.ID, courseID, "curator")
+	run, err := package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func createCourseForEnrollmentTest(t *testing.T, ctx context.Context, pool *pgxpool.Pool, suffix string, title string, lessonCount int) (int64, []int64, []int64) {
+	t.Helper()
+	var courseID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO courses (slug, title, status, published_at)
+		VALUES ($1, $2, 'published', now()) RETURNING id
+	`, "course-enrollment-"+suffix, title).Scan(&courseID); err != nil {
+		t.Fatalf("создать тестовый курс: %v", err)
+	}
+	lessonIDs := make([]int64, 0, lessonCount)
+	versionIDs := make([]int64, 0, lessonCount)
+	for i := 0; i < lessonCount; i++ {
+		var lessonID, versionID int64
+		if err := pool.QueryRow(ctx, "INSERT INTO lessons DEFAULT VALUES RETURNING id").Scan(&lessonID); err != nil {
+			t.Fatalf("создать урок: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO course_lessons (course_id, lesson_id, position) VALUES ($1, $2, $3)
+		`, courseID, lessonID, i+1); err != nil {
+			t.Fatalf("добавить урок в курс: %v", err)
+		}
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO lesson_versions (lesson_id, version_number, title, status)
+			VALUES ($1, 1, $2, 'draft') RETURNING id
+		`, lessonID, fmt.Sprintf("%s · урок %d", title, i+1)).Scan(&versionID); err != nil {
+			t.Fatalf("создать версию урока: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO lesson_questions (lesson_version_id, question_number, prompt, expected_answer, answer_type)
+			VALUES ($1, 1, 'Напишите ответ', 'Ожидаемый ответ', 'text')
+		`, versionID); err != nil {
+			t.Fatalf("создать вопрос: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `
+			UPDATE lesson_versions SET status = 'published', published_at = now() WHERE id = $1
+		`, versionID); err != nil {
+			t.Fatalf("опубликовать версию урока: %v", err)
+		}
+		lessonIDs = append(lessonIDs, lessonID)
+		versionIDs = append(versionIDs, versionID)
+	}
+	return courseID, lessonIDs, versionIDs
+}
+
+func createStaffForCourseTest(t *testing.T, ctx context.Context, pool *pgxpool.Pool, roleCode string) int64 {
+	t.Helper()
+	var staffID int64
+	email := fmt.Sprintf("%s-%d@example.test", roleCode, time.Now().UnixNano())
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO staff_accounts (display_name, email, password_hash)
+		VALUES ($1, $2, 'integration-test-only') RETURNING id
+	`, "Тестовый "+roleCode, email).Scan(&staffID); err != nil {
+		t.Fatalf("создать сотрудника: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO staff_role_assignments (staff_id, role_id)
+		SELECT $1, id FROM staff_roles WHERE role_code = $2
+	`, staffID, roleCode); err != nil {
+		t.Fatalf("назначить роль сотруднику: %v", err)
+	}
+	return staffID
+}
+
+func TestCourseEnrollmentAutoAssignsLeastLoadedCoordinator(t *testing.T) {
+	pool := integrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	student, err := NewStudentRepository(pool).Create(ctx, CreateStudentParams{
+		TelegramID: time.Now().UnixNano(), DisplayName: "course-auto-curator-student",
+	})
+	if err != nil {
+		t.Fatalf("создать ученика курса: %v", err)
+	}
+	alreadyAssignedStudent, err := NewStudentRepository(pool).Create(ctx, CreateStudentParams{
+		TelegramID: time.Now().UnixNano() + 1, DisplayName: "course-auto-curator-loaded-student",
+	})
+	if err != nil {
+		t.Fatalf("создать уже закреплённого ученика: %v", err)
+	}
+
+	adminID := createStaffForCourseTest(t, ctx, pool, "administrator")
+	firstCuratorID := createStaffForCourseTest(t, ctx, pool, "curator")
+	secondCuratorID := createStaffForCourseTest(t, ctx, pool, "curator")
+	firstTelegramID := time.Now().UnixNano() + 10
+	if _, err := pool.Exec(ctx, "UPDATE staff_accounts SET telegram_id = $2 WHERE id = $1", firstCuratorID, firstTelegramID); err != nil {
+		t.Fatalf("привязать Telegram первого координатора: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE staff_accounts SET telegram_id = $2 WHERE id = $1", secondCuratorID, firstTelegramID+1); err != nil {
+		t.Fatalf("привязать Telegram второго координатора: %v", err)
+	}
+	// Не оставляем тестовых Telegram-координаторов активными для других интеграционных тестов.
+	defer func() {
+		_, _ = pool.Exec(context.Background(), `
+			UPDATE staff_accounts
+			SET account_status = 'inactive', telegram_id = NULL
+			WHERE id IN ($1, $2)
+		`, firstCuratorID, secondCuratorID)
+	}()
+
+	if err := NewStaffManagementRepository(pool).AssignStudentCurator(
+		ctx, adminID, alreadyAssignedStudent.ID, firstCuratorID,
+	); err != nil {
+		t.Fatalf("создать нагрузку на первого координатора: %v", err)
+	}
+
+	courseID, _, _ := createCourseForEnrollmentTest(
+		t, ctx, pool, fmt.Sprintf("%d", time.Now().UnixNano()),
+		"Курс с автоматическим назначением координатора", 1,
+	)
+	if _, err := pool.Exec(ctx, "UPDATE students SET course_mode_policy = 'curator_only' WHERE id = $1", student.ID); err != nil {
+		t.Fatalf("включить принудительный режим куратора: %v", err)
+	}
+	// Deliberately request AI: the repository must enforce the persisted policy.
+	run, err := NewCourseEnrollmentRepository(pool).Start(ctx, student.ID, courseID, "ai")
 	if err != nil {
 		t.Fatalf("начать курс с автоматическим координатором: %v", err)
 	}

@@ -14,6 +14,7 @@ import (
 )
 
 const testStaffReferralCode = "c_" + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const testStaffCuratorOnlyReferralCode = "k_" + "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 type fakeStaffReferralLinkAPI struct {
 	result      domain.StaffReferralCode
@@ -72,7 +73,7 @@ func referralLinkRequest(handler http.Handler, method string) *httptest.Response
 
 func TestCuratorCanGetPersonalTelegramReferralLink(t *testing.T) {
 	referrals := &fakeStaffReferralLinkAPI{
-		result: domain.StaffReferralCode{StaffID: 42, Code: testStaffReferralCode},
+		result: domain.StaffReferralCode{StaffID: 42, Code: testStaffReferralCode, CuratorOnlyCode: testStaffCuratorOnlyReferralCode},
 	}
 	username := &fakeTelegramBotUsernameProvider{username: "BibleStudyBot"}
 	handler := referralLinkTestHandler(domain.StaffSessionIdentity{
@@ -94,7 +95,11 @@ func TestCuratorCanGetPersonalTelegramReferralLink(t *testing.T) {
 		t.Fatalf("referral code = %q, want secure random test referral code", body.Code)
 	}
 	if body.URL != "https://t.me/BibleStudyBot?start="+testStaffReferralCode {
-		t.Fatalf("referral URL = %q, want Telegram deep link", body.URL)
+		t.Fatalf("choice referral URL = %q, want Telegram deep link", body.URL)
+	}
+	if body.CuratorOnlyCode != testStaffCuratorOnlyReferralCode ||
+		body.CuratorOnlyURL != "https://t.me/BibleStudyBot?start="+testStaffCuratorOnlyReferralCode {
+		t.Fatalf("curator-only referral link = %+v, want a separate Telegram deep link", body)
 	}
 	if len(body.Code) > 64 {
 		t.Fatalf("Telegram start parameter length = %d, want at most 64", len(body.Code))
@@ -114,7 +119,7 @@ func TestCuratorCanGetPersonalTelegramReferralLink(t *testing.T) {
 func TestReferralEndpointDoesNotEmitOverlongTelegramStartLink(t *testing.T) {
 	tooLongCode := testStaffReferralCode + "aa"
 	referrals := &fakeStaffReferralLinkAPI{
-		result: domain.StaffReferralCode{StaffID: 42, Code: tooLongCode},
+		result: domain.StaffReferralCode{StaffID: 42, Code: tooLongCode, CuratorOnlyCode: testStaffCuratorOnlyReferralCode},
 	}
 	username := &fakeTelegramBotUsernameProvider{username: "BibleStudyBot"}
 	handler := referralLinkTestHandler(domain.StaffSessionIdentity{
@@ -134,11 +139,14 @@ func TestReferralEndpointDoesNotEmitOverlongTelegramStartLink(t *testing.T) {
 	if body.URL != "" {
 		t.Fatalf("overlong Telegram start parameter produced a broken URL: %q", body.URL)
 	}
+	if body.CuratorOnlyURL != "https://t.me/BibleStudyBot?start="+testStaffCuratorOnlyReferralCode {
+		t.Fatalf("invalid choice link must not prevent the valid curator-only link: %+v", body)
+	}
 }
 
 func TestAdministratorCanGetPersonalTelegramReferralLink(t *testing.T) {
 	referrals := &fakeStaffReferralLinkAPI{
-		result: domain.StaffReferralCode{StaffID: 7, Code: testStaffReferralCode},
+		result: domain.StaffReferralCode{StaffID: 7, Code: testStaffReferralCode, CuratorOnlyCode: testStaffCuratorOnlyReferralCode},
 	}
 	username := &fakeTelegramBotUsernameProvider{username: "BibleStudyBot"}
 	handler := referralLinkTestHandler(domain.StaffSessionIdentity{
@@ -155,8 +163,11 @@ func TestAdministratorCanGetPersonalTelegramReferralLink(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode referral link response: %v", err)
 	}
-	if body.Code != testStaffReferralCode || body.URL != "https://t.me/BibleStudyBot?start="+testStaffReferralCode {
-		t.Fatalf("administrator referral response = %+v, want personal Telegram deep link", body)
+	if body.Code != testStaffReferralCode ||
+		body.URL != "https://t.me/BibleStudyBot?start="+testStaffReferralCode ||
+		body.CuratorOnlyCode != testStaffCuratorOnlyReferralCode ||
+		body.CuratorOnlyURL != "https://t.me/BibleStudyBot?start="+testStaffCuratorOnlyReferralCode {
+		t.Fatalf("administrator referral response = %+v, want both personal Telegram deep links", body)
 	}
 	if referrals.readCalls != 1 || referrals.createCalls != 0 || referrals.staffID != 7 || username.calls != 1 {
 		t.Fatalf("administrator referral lookup did not use the authenticated staff ID: read=%d create=%d staffID=%d username=%d",
@@ -166,7 +177,7 @@ func TestAdministratorCanGetPersonalTelegramReferralLink(t *testing.T) {
 
 func TestReferralCodeRemainsAvailableWhenTelegramUsernameLookupFails(t *testing.T) {
 	referrals := &fakeStaffReferralLinkAPI{
-		result: domain.StaffReferralCode{StaffID: 42, Code: testStaffReferralCode},
+		result: domain.StaffReferralCode{StaffID: 42, Code: testStaffReferralCode, CuratorOnlyCode: testStaffCuratorOnlyReferralCode},
 	}
 	username := &fakeTelegramBotUsernameProvider{err: errors.New("Telegram temporarily unavailable")}
 	handler := referralLinkTestHandler(domain.StaffSessionIdentity{
@@ -190,7 +201,7 @@ func TestReferralCodeRemainsAvailableWhenTelegramUsernameLookupFails(t *testing.
 
 func TestHeadReferralLinkIsReadOnly(t *testing.T) {
 	referrals := &fakeStaffReferralLinkAPI{
-		result: domain.StaffReferralCode{StaffID: 42, Code: testStaffReferralCode},
+		result: domain.StaffReferralCode{StaffID: 42, Code: testStaffReferralCode, CuratorOnlyCode: testStaffCuratorOnlyReferralCode},
 	}
 	username := &fakeTelegramBotUsernameProvider{username: "BibleStudyBot"}
 	handler := referralLinkTestHandler(domain.StaffSessionIdentity{
@@ -230,7 +241,7 @@ func TestGetReferralLinkDoesNotCreateMissingCode(t *testing.T) {
 
 func TestPostReferralLinkExplicitlyCreatesCode(t *testing.T) {
 	referrals := &fakeStaffReferralLinkAPI{
-		result: domain.StaffReferralCode{StaffID: 42, Code: testStaffReferralCode},
+		result: domain.StaffReferralCode{StaffID: 42, Code: testStaffReferralCode, CuratorOnlyCode: testStaffCuratorOnlyReferralCode},
 	}
 	username := &fakeTelegramBotUsernameProvider{username: "BibleStudyBot"}
 	handler := referralLinkTestHandler(domain.StaffSessionIdentity{

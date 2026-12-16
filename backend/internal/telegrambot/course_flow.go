@@ -142,6 +142,23 @@ func (b *Bot) selectCourse(ctx context.Context, chatID, studentID, courseID, mes
 		return true
 	}
 
+	if policyReader, ok := b.learning.(interface {
+		CourseModePolicy(context.Context, int64) (string, error)
+	}); ok {
+		policy, policyErr := policyReader.CourseModePolicy(ctx, studentID)
+		if policyErr != nil {
+			b.logger.Error("не удалось получить политику режима курса", "student_id", studentID, "error", policyErr)
+			b.render(ctx, chatID, messageID, "Не удалось проверить способ обучения по вашей ссылке. Попробуйте ещё раз.", keyboard(
+				button("Повторить", fmt.Sprintf("course:%d", courseID)),
+				button("К курсам", "courses"),
+			))
+			return !isRetryableUpdateError(policyErr)
+		}
+		if policy == "curator_only" {
+			return b.startCourseWithMode(ctx, chatID, studentID, courseID, messageID, "curator")
+		}
+	}
+
 	message := fmt.Sprintf(
 		"Курс: %s\n\nКак вы хотите проходить этот курс?\n\n⭐ С координатором — человек будет помогать вам и отвечать на вопросы.\n\nСамостоятельно — проходите уроки в своём темпе. Ответы сохраняются автоматически; при сложном вопросе можно связаться с координатором.",
 		truncate(course.Title, 180),
@@ -182,9 +199,9 @@ func (b *Bot) startCourseWithMode(
 				return !isRetryableUpdateError(currentErr)
 			}
 			b.render(ctx, chatID, messageID,
-				"Сейчас нет доступного координатора с подключённым Telegram. Курс не начат. Ваш выбор не изменён. Можно повторить попытку позже или выбрать самостоятельное прохождение.",
+				"Сейчас нет доступного координатора с подключённым Telegram. Курс не начат, сохранённый режим обучения не изменён. Повторите попытку позже или обратитесь к администратору.",
 				markup([][]InlineKeyboardButton{
-					{button("Повторить выбор способа", fmt.Sprintf("course:%d", courseID))},
+					{button("Повторить", fmt.Sprintf("course:%d", courseID))},
 					{button("К курсам", "courses")},
 				}))
 			return true

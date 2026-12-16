@@ -992,11 +992,11 @@ func (b *Bot) applyStudentReferral(ctx context.Context, studentID int64, code st
 		}
 	}
 
-	if result.Assigned {
-		return "Координатор закреплён за вами. Это не меняет способ прохождения курса.", true
-	}
-	if result.AlreadyAssigned {
-		return "Вы уже закреплены за этим координатором. Способ прохождения курса не изменён.", true
+	if result.Assigned || result.AlreadyAssigned {
+		if result.CourseModePolicy == "curator_only" {
+			return "Координатор закреплён за вами. Все новые курсы будут проходиться только с ним — без выбора самостоятельного режима с ИИ.", true
+		}
+		return "Координатор закреплён за вами. Для каждого курса вы сможете выбрать: самостоятельное прохождение с ИИ или обучение с этим координатором.", true
 	}
 
 	b.logger.Warn("реферальный сервис вернул пустой результат назначения", "student_id", studentID)
