@@ -319,6 +319,20 @@ func (h *miniAppHandler) ensureRegisteredStudent(w http.ResponseWriter, r *http.
 
 // getStudent читает существующего активного ученика по Telegram ID из проверенной Mini App-сессии.
 func (h *miniAppHandler) getStudent(w http.ResponseWriter, r *http.Request) (domain.Student, bool) {
+	return h.getStudentWithStatus(w, r, true)
+}
+
+// getStudentForPrivacy keeps the authenticated ownership check but allows an
+// inactive account to export or erase its own data.
+func (h *miniAppHandler) getStudentForPrivacy(w http.ResponseWriter, r *http.Request) (domain.Student, bool) {
+	return h.getStudentWithStatus(w, r, false)
+}
+
+func (h *miniAppHandler) getStudentWithStatus(
+	w http.ResponseWriter,
+	r *http.Request,
+	requireActive bool,
+) (domain.Student, bool) {
 	setNoStoreHeaders(w)
 	if h.deps.BotToken == "" || h.deps.Students == nil || h.deps.Sessions == nil {
 		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "mini_app_unavailable"})
@@ -339,7 +353,7 @@ func (h *miniAppHandler) getStudent(w http.ResponseWriter, r *http.Request) (dom
 		writeMiniAppDomainError(w, err)
 		return domain.Student{}, false
 	}
-	if student.ID <= 0 || student.TelegramID != user.ID || student.AccountStatus != "active" {
+	if student.ID <= 0 || student.TelegramID != user.ID || (requireActive && student.AccountStatus != "active") {
 		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "invalid_state"})
 		return domain.Student{}, false
 	}
@@ -989,7 +1003,7 @@ func parseAndVerifyTelegramWebAppInitData(raw, botToken string) (telegramWebAppU
 
 func (h *miniAppHandler) exportPersonalData(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	student, ok := h.getStudent(w, r)
+	student, ok := h.getStudentForPrivacy(w, r)
 	if !ok {
 		return
 	}
@@ -1017,7 +1031,7 @@ func (h *miniAppHandler) exportPersonalData(w http.ResponseWriter, r *http.Reque
 
 func (h *miniAppHandler) deletePersonalData(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	student, ok := h.getStudent(w, r)
+	student, ok := h.getStudentForPrivacy(w, r)
 	if !ok {
 		return
 	}
