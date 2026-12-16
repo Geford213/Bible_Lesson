@@ -445,7 +445,6 @@ func clearMiniAppSessionCookie(w http.ResponseWriter, secure bool) {
 	})
 }
 
-
 func miniAppUserSessionsRedisKey(telegramID int64) string {
 	return fmt.Sprintf("miniapp-user-sessions:{sessions}:%d", telegramID)
 }
