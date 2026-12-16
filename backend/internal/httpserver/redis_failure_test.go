@@ -87,10 +87,10 @@ func TestStaffSensitiveActionMiddlewareFailsClosedWhenRedisIsDown(t *testing.T) 
 func TestRedisLimitersReturnErrorsWhenRedisIsUnavailable(t *testing.T) {
 	client := redis.NewClient(&redis.Options{
 		Addr: "127.0.0.1:1", MaxRetries: -1, PoolSize: 1,
-		DialTimeout: 100 * time.Millisecond,
-		ReadTimeout: 100 * time.Millisecond,
+		DialTimeout:  100 * time.Millisecond,
+		ReadTimeout:  100 * time.Millisecond,
 		WriteTimeout: 100 * time.Millisecond,
-		PoolTimeout: 100 * time.Millisecond,
+		PoolTimeout:  100 * time.Millisecond,
 	})
 	defer client.Close()
 
