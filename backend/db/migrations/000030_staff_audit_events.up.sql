@@ -29,7 +29,7 @@ REVOKE ALL ON SEQUENCE public.staff_audit_events_id_seq FROM PUBLIC, bible_runti
 GRANT SELECT, INSERT ON TABLE public.staff_audit_events TO bible_runtime;
 GRANT USAGE, SELECT ON SEQUENCE public.staff_audit_events_id_seq TO bible_runtime;
 
-DO $
+DO $$
 BEGIN
     IF NOT has_table_privilege('bible_runtime', 'public.staff_audit_events', 'SELECT')
        OR NOT has_table_privilege('bible_runtime', 'public.staff_audit_events', 'INSERT')
@@ -42,4 +42,4 @@ BEGIN
         RAISE EXCEPTION 'bible_runtime must be limited to SELECT and INSERT on staff_audit_events';
     END IF;
 END
-$;
+$$;
