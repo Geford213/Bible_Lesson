@@ -245,8 +245,12 @@ jobs:
           test "$role_flags" = "t"
           dml_rights="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
             psql "$RUNTIME_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
-            "SELECT has_schema_privilege(current_user, 'public', 'USAGE') AND NOT has_schema_privilege(current_user, 'public', 'CREATE') AND has_table_privilege(current_user, 'public.students', 'SELECT') AND has_table_privilege(current_user, 'public.students', 'INSERT') AND has_table_privilege(current_user, 'public.students', 'UPDATE') AND NOT has_table_privilege(current_user, 'public.students', 'DELETE')")"
+            "SELECT has_schema_privilege(current_user, 'public', 'USAGE') AND NOT has_schema_privilege(current_user, 'public', 'CREATE') AND has_table_privilege(current_user, 'public.students', 'SELECT') AND has_table_privilege(current_user, 'public.students', 'INSERT') AND has_table_privilege(current_user, 'public.students', 'UPDATE') AND has_table_privilege(current_user, 'public.students', 'DELETE') AND NOT has_table_privilege(current_user, 'public.courses', 'DELETE') AND NOT has_table_privilege(current_user, 'public.staff_accounts', 'DELETE') AND NOT has_table_privilege(current_user, 'public.staff_audit_events', 'UPDATE') AND NOT has_table_privilege(current_user, 'public.staff_audit_events', 'DELETE')")"
           test "$dml_rights" = "t"
+          student_rls="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$RUNTIME_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE oid = ANY (ARRAY['public.students'::regclass, 'public.student_chat_modes'::regclass, 'public.student_curator_assignments'::regclass, 'public.course_enrollments'::regclass, 'public.course_enrollment_lessons'::regclass, 'public.lesson_enrollments'::regclass, 'public.student_answers'::regclass, 'public.student_answer_options'::regclass, 'public.answer_attempts'::regclass, 'public.answer_attempt_options'::regclass, 'public.answer_attempt_reviews'::regclass, 'public.conversations'::regclass, 'public.conversation_participants'::regclass, 'public.conversation_messages'::regclass, 'public.conversation_message_reads'::regclass, 'public.conversation_message_deliveries'::regclass, 'public.conversation_response_waits'::regclass])")"
+          test "$student_rls" = "t"
           if docker run --rm --network host "$CI_POSTGRES_IMAGE" \
             psql "$RUNTIME_DATABASE_URL" -v ON_ERROR_STOP=1 \
             -c "CREATE TABLE public.runtime_role_must_not_create(id INTEGER)"; then
