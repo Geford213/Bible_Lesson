@@ -48,7 +48,7 @@ func (h handlers) staffConversationEvents(w http.ResponseWriter, r *http.Request
 		return
 	}
 	identity := staffIdentityFromRequest(r)
-	if identity.StaffID <= 0 || !staffHasRole(identity, "curator") {
+	if identity.StaffID <= 0 || (!staffHasRole(identity, "curator") && !staffHasRole(identity, "administrator")) {
 		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
 		return
 	}
@@ -89,7 +89,7 @@ func (h handlers) staffConversationEvents(w http.ResponseWriter, r *http.Request
 		checkCancel()
 		if authErr == nil && current.StaffID == identity.StaffID &&
 			current.MFAAuthenticated && current.ExpiresAt.After(time.Now()) &&
-			staffHasRole(current, "curator") && !current.MustChangePassword {
+			(staffHasRole(current, "curator") || staffHasRole(current, "administrator")) && !current.MustChangePassword {
 			return true
 		}
 		_ = connection.Close(websocket.StatusPolicyViolation, "staff session is no longer valid")
@@ -190,7 +190,7 @@ func (h handlers) staffCuratorMiddleware(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 			return
 		}
-		if !staffHasRole(identity, "curator") {
+		if !staffHasRole(identity, "curator") && !staffHasRole(identity, "administrator") {
 			writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
 			return
 		}
@@ -206,7 +206,7 @@ type curatorConversationEnsurer interface {
 func (h handlers) staffEnsureStudentConversation(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
 	identity := staffIdentityFromRequest(r)
-	if !staffHasRole(identity, "curator") {
+	if !staffHasRole(identity, "curator") && !staffHasRole(identity, "administrator") {
 		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
 		return
 	}
