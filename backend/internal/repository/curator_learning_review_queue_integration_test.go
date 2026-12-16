@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -231,6 +232,52 @@ func TestCuratorReviewQueueAggregatesCurrentAttemptsAndScopesAssignments(t *test
 	adminQueue, err := queueRepo.ListReviewQueue(ctx, adminID)
 	if err != nil || len(adminQueue) != 0 {
 		t.Fatalf("администратор без собственных реферальных назначений не должен видеть чужую очередь: queue=%+v err=%v", adminQueue, err)
+	}
+
+	// An administrator's own referral assignment grants the same review workflow,
+	// but never exposes the other curators' students.
+	adminReferralStudent := createCuratorTestStudent(t, ctx, pool, "queue-admin-referral-student")
+	referralService := service.NewStaffReferralService(NewStaffManagementRepository(pool))
+	adminReferral, err := referralService.GetOrCreateReferralCode(ctx, adminID)
+	if err != nil {
+		t.Fatalf("создать реферальную ссылку администратора: %v", err)
+	}
+	adminAssignment, err := referralService.AssignStudentByReferral(ctx, adminReferralStudent.ID, adminReferral.Code)
+	if err != nil || !adminAssignment.Assigned || adminAssignment.CuratorStaffID != adminID {
+		t.Fatalf("назначить ученика по ссылке администратора: result=%+v err=%v", adminAssignment, err)
+	}
+	adminRun, err := courses.Start(ctx, adminReferralStudent.ID, courseOneID, "curator")
+	if err != nil {
+		t.Fatalf("начать курс ученика, приглашённого администратором: %v", err)
+	}
+	adminLesson := startCuratorTestLesson(t, ctx, pool, adminReferralStudent.ID, adminRun, lessonIDs[0], "Ответ ученика администратора")
+	adminQueue, err = queueRepo.ListReviewQueue(ctx, adminID)
+	if err != nil || len(adminQueue) != 1 || adminQueue[0].StudentID != adminReferralStudent.ID {
+		t.Fatalf("администратор должен видеть только собственного приглашённого ученика: queue=%+v err=%v", adminQueue, err)
+	}
+	adminAnswers, err := queueRepo.ListLessonAnswers(ctx, adminID, adminReferralStudent.ID, adminRun.Enrollment.ID, lessonIDs[0])
+	if err != nil || len(adminAnswers) != 3 {
+		t.Fatalf("администратор не получил ответы своего ученика: answers=%+v err=%v", adminAnswers, err)
+	}
+	if _, err := queueRepo.ListLessonAnswers(ctx, adminID, studentA.ID, runA.Enrollment.ID, lessonIDs[0]); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("администратор получил ответы ученика другого куратора: %v", err)
+	}
+	adminReview, err := queueRepo.ReviewAttempt(ctx, domain.ReviewAnswerAttemptParams{
+		CuratorStaffID: adminID, AttemptID: adminLesson.answer.AttemptID,
+		Decision: "approved", Feedback: "",
+	})
+	if err != nil || adminReview.CuratorStaffID != adminID || adminReview.Decision != "approved" {
+		t.Fatalf("администратор не смог проверить ответ своего ученика: review=%+v err=%v", adminReview, err)
+	}
+	if _, err := queueRepo.ReviewAttempt(ctx, domain.ReviewAnswerAttemptParams{
+		CuratorStaffID: adminID, AttemptID: lessonA.answer.AttemptID,
+		Decision: "approved", Feedback: "",
+	}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("администратор смог проверить ответ чужого ученика: %v", err)
+	}
+	adminQueue, err = queueRepo.ListReviewQueue(ctx, adminID)
+	if err != nil || len(adminQueue) != 0 {
+		t.Fatalf("проверенный ответ должен исчезнуть из очереди администратора: queue=%+v err=%v", adminQueue, err)
 	}
 
 	// Детали урока по-прежнему загружаются существующим endpoint; подмена
