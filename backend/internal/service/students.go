@@ -71,7 +71,6 @@ func (s *StudentService) UpdateProfile(ctx context.Context, params domain.Update
 	return s.students.UpdateProfile(ctx, params)
 }
 
-
 type studentPrivacyStore interface {
 	ExportPersonalData(context.Context, int64) (json.RawMessage, error)
 	DeletePersonalData(context.Context, int64) error
