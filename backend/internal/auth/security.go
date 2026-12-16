@@ -29,9 +29,9 @@ var (
 )
 
 // HashPassword creates a salted PBKDF2-HMAC-SHA256 hash suitable for storage.
-// Passwords must be 12–1024 bytes; callers must never log the password or hash.
+// Passwords must be 8–1024 bytes; callers must never log the password or hash.
 func HashPassword(password string) (string, error) {
-	if len(password) < 12 || len(password) > maxPasswordBytes {
+	if len(password) < 8 || len(password) > maxPasswordBytes {
 		return "", ErrInvalidPassword
 	}
 	salt := make([]byte, passwordSaltBytes)
