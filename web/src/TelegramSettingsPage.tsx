@@ -214,7 +214,7 @@ export default function TelegramSettingsPage({ staff, onSessionExpired }: { staf
 
     {(staff.roles.includes('curator') || staff.roles.includes('administrator')) && <form className="panel notification-preferences-panel" onSubmit={(event) => void savePreferences(event)}>
       <div><p className="eyebrow">ПЕРСОНАЛЬНЫЕ ПРАВИЛА</p><h2>Напоминания и тихие часы</h2>
-        <p className="page-subtitle">Параметры влияют только на уведомления, отправляемые этому куратору. Сообщения учеников сохраняются независимо от этих настроек.</p>
+        <p className="page-subtitle">Параметры влияют только на уведомления, отправляемые этому сотруднику. Сообщения учеников сохраняются независимо от этих настроек.</p>
       </div>
       <label className="notification-setting-row">
         <input type="checkbox" checked={preferences.reminders_enabled}
