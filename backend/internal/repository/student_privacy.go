@@ -27,6 +27,13 @@ func (r *StudentRepository) ExportPersonalData(
 			'exported_at', statement_timestamp(),
 			'profile', to_jsonb(student),
 
+			'audit_events', COALESCE((
+				SELECT jsonb_agg(to_jsonb(audit_event) ORDER BY audit_event.created_at, audit_event.id)
+				FROM audit_events AS audit_event
+				WHERE audit_event.entity_type = 'student'
+				  AND audit_event.entity_id = student.id
+			), '[]'::jsonb),
+
 			'chat_modes', COALESCE((
 				SELECT jsonb_agg(to_jsonb(chat_mode) ORDER BY chat_mode.updated_at)
 				FROM student_chat_modes AS chat_mode
