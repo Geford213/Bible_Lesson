@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"net"
 	"strings"
@@ -14,6 +15,9 @@ func isDatabaseUnavailable(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
 	var connectErr *pgconn.ConnectError
 	if errors.As(err, &connectErr) {
 		return true
@@ -25,9 +29,26 @@ func isDatabaseUnavailable(err error) bool {
 	var postgresErr *pgconn.PgError
 	if errors.As(err, &postgresErr) {
 		return strings.HasPrefix(postgresErr.Code, "08") ||
+			postgresErr.Code == "53300" ||
+			postgresErr.Code == "53400" ||
 			postgresErr.Code == "57P01" ||
 			postgresErr.Code == "57P02" ||
 			postgresErr.Code == "57P03"
 	}
 	return false
+}
+
+
+func (h handlers) writeInternalError(w http.ResponseWriter, err error, operation string) {
+	if isDatabaseUnavailable(err) {
+		if h.logger != nil {
+			h.logger.Warn("PostgreSQL временно недоступен", "operation", operation, "error", err)
+		}
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
+		return
+	}
+	if h.logger != nil {
+		h.logger.Error(operation, "error", err)
+	}
+	writeJSON(w, http.StatusInternalServerError, apiErrorResponse{Error: "internal_error"})
 }
