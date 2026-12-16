@@ -12,8 +12,8 @@ export default function PasswordChangePage({ staff, onComplete }: { staff: Staff
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
-    if (newPassword.length < 12) {
-      setError('Новый пароль должен содержать не менее 12 символов.')
+    if (newPassword.length < 8) {
+      setError('Новый пароль должен содержать не менее 8 символов.')
       return
     }
     if (newPassword.length > 1024) {
@@ -43,8 +43,8 @@ export default function PasswordChangePage({ staff, onComplete }: { staff: Staff
       {error && <p className="auth-error" role="alert">{error}</p>}
       <form className="auth-form" onSubmit={(event) => void submit(event)}>
         <label className="docx-field"><span>Текущий временный пароль</span><input className="docx-input" type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} maxLength={1024} required /></label>
-        <label className="docx-field"><span>Новый пароль (минимум 12 символов)</span><input className="docx-input" type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={12} maxLength={1024} required /></label>
-        <label className="docx-field"><span>Повторите новый пароль</span><input className="docx-input" type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={12} maxLength={1024} required /></label>
+        <label className="docx-field"><span>Новый пароль (минимум 8 символов)</span><input className="docx-input" type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={8} maxLength={1024} required /></label>
+        <label className="docx-field"><span>Повторите новый пароль</span><input className="docx-input" type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={8} maxLength={1024} required /></label>
         <button className="primary-button auth-submit" type="submit" disabled={busy}>{busy ? 'Сохраняем…' : 'Сменить пароль'}</button>
       </form>
       <p className="auth-footnote">После смены пароля все активные сессии этой учётной записи отзываются. Затем войдите с новым паролем.</p>
