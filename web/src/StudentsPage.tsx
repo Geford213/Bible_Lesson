@@ -101,6 +101,8 @@ export default function StudentsPage({
 }) {
   const isAdmin = staff.roles.includes('administrator')
   const isCurator = staff.roles.includes('curator')
+  const canWorkWithAssignedStudents = isCurator || isAdmin
+  const canManageStudent = (student: AdminStudent) => isCurator || (isAdmin && student.curator_staff_id === staff.id)
   const [students, setStudents] = useState<AdminStudent[]>([])
   const [curators, setCurators] = useState<StaffAccount[]>([])
   const [loading, setLoading] = useState(true)
@@ -113,7 +115,7 @@ export default function StudentsPage({
   const [notice, setNotice] = useState('')
   const [revision, setRevision] = useState(0)
   const [reviewQueue, setReviewQueue] = useState<CuratorReviewQueueItem[]>([])
-  const [reviewQueueLoading, setReviewQueueLoading] = useState(isCurator)
+  const [reviewQueueLoading, setReviewQueueLoading] = useState(canWorkWithAssignedStudents)
   const [reviewQueueError, setReviewQueueError] = useState('')
   const [reviewQueueRevision, setReviewQueueRevision] = useState(0)
   const [pendingLessonOpen, setPendingLessonOpen] = useState<{
@@ -163,7 +165,7 @@ export default function StudentsPage({
   }, [isAdmin, isCurator, revision, onSessionExpired])
 
   useEffect(() => {
-    if (!isCurator) return
+    if (!canWorkWithAssignedStudents) return
 
     let stopped = false
     let socket: WebSocket | null = null
@@ -219,10 +221,10 @@ export default function StudentsPage({
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer)
       socket?.close()
     }
-  }, [isCurator])
+  }, [canWorkWithAssignedStudents])
 
   useEffect(() => {
-    if (!isCurator) {
+    if (!canWorkWithAssignedStudents) {
       setReviewQueue([])
       setReviewQueueLoading(false)
       return
@@ -260,7 +262,7 @@ export default function StudentsPage({
       controller.abort()
       window.clearInterval(intervalID)
     }
-  }, [isCurator, reviewQueueRevision, onSessionExpired])
+  }, [canWorkWithAssignedStudents, reviewQueueRevision, onSessionExpired])
 
   function openReviewQueueItem(item: CuratorReviewQueueItem) {
     setError('')
@@ -496,7 +498,7 @@ export default function StudentsPage({
   }
 
   async function openChat(student: AdminStudent, lesson?: CourseEnrollmentLesson, answer?: CuratorAnswer, selectedOptionText = '') {
-    if (!isCurator || openingChatStudentID === student.id) return
+    if (!canManageStudent(student) || openingChatStudentID === student.id) return
     setOpeningChatStudentID(student.id)
     setError('')
     setNotice('')
@@ -588,7 +590,7 @@ export default function StudentsPage({
   }
 
   function chatButton(student: AdminStudent, lesson?: CourseEnrollmentLesson, answer?: CuratorAnswer, selectedOptionText = '') {
-    if (!isCurator) return null
+    if (!canManageStudent(student)) return null
     const opening = openingChatStudentID === student.id
     return <button className="text-button" type="button" disabled={opening}
       title="Открыть или восстановить внутренний диалог с назначенным учеником"
@@ -604,12 +606,12 @@ export default function StudentsPage({
       </div>
       <button className="secondary-button" type="button" onClick={() => {
         setRevision((value) => value + 1)
-        if (isCurator) setReviewQueueRevision((value) => value + 1)
+        if (canWorkWithAssignedStudents) setReviewQueueRevision((value) => value + 1)
       }} disabled={loading}>Обновить</button>
     </div>
     {error && <p className="auth-inline-error" role="alert">{error}</p>}
     {notice && <p className="management-notice" role="status">{notice}</p>}
-    {isCurator && <section className="panel review-queue-panel" aria-labelledby="review-queue-title">
+    {canWorkWithAssignedStudents && <section className="panel review-queue-panel" aria-labelledby="review-queue-title">
       <div className="review-queue-heading">
         <div>
           <p className="eyebrow">РАБОЧЕЕ МЕСТО КУРАТОРА</p>
@@ -688,9 +690,10 @@ export default function StudentsPage({
                 value={selectedCurator[student.id] ?? (student.curator_staff_id ? String(student.curator_staff_id) : '')}
                 onChange={(event) => setSelectedCurator((current) => ({ ...current, [student.id]: event.target.value }))}>
                 <option value="">Выберите куратора</option>
+                {student.curator_staff_id === staff.id && <option value={staff.id}>{staff.display_name} · вы</option>}
                 {curators.map((curator) => <option key={curator.id} value={curator.id}>{curator.display_name} · {curator.email}</option>)}
               </select>
-              <button className="secondary-button" type="button" disabled={busyStudentID === student.id || curators.length === 0}
+              <button className="secondary-button" type="button" disabled={busyStudentID === student.id || curators.length === 0 || (selectedCurator[student.id] ?? (student.curator_staff_id ? String(student.curator_staff_id) : '')) === String(staff.id)}
                 onClick={() => void assign(student)}>{busyStudentID === student.id ? 'Сохраняем…' : student.curator_staff_id ? 'Перевести' : 'Назначить'}</button>
               {student.curator_staff_id && <button className="text-button" type="button" disabled={busyStudentID === student.id} onClick={() => void unassign(student)}>Снять</button>}
             </div></td>}
@@ -754,7 +757,7 @@ export default function StudentsPage({
               )}>{lessonLabel(lesson, activeCourse.mode)}</span>
               <span className="student-lesson-chevron" aria-hidden="true">{expanded ? '−' : '+'}</span>
             </button>
-            {isCurator && activeCourse.mode === 'curator' && lesson.status === 'completed' && lesson.pending_reviews > 0 && <div className="student-lesson-review-action">
+            {selectedStudent && canManageStudent(selectedStudent) && activeCourse.mode === 'curator' && lesson.status === 'completed' && lesson.pending_reviews > 0 && <div className="student-lesson-review-action">
               <button className="primary-button" type="button"
                 onClick={() => {
                   setExpandedLessonIDs((current) => current.includes(lesson.lesson_id) ? current : [...current, lesson.lesson_id])
@@ -784,7 +787,7 @@ export default function StudentsPage({
                 const latest = latestAttempt(answer)
                 const options = questionOptions.find((question) => question.id === answer.question_id)?.options ?? []
                 const selectedOptions = options.filter((option) => answer.selected_option_ids.includes(option.id))
-                const canReview = isCurator && activeCourse.mode === 'curator' &&
+                const canReview = Boolean(selectedStudent && canManageStudent(selectedStudent)) && activeCourse.mode === 'curator' &&
                   answer.attempt_id !== undefined && answer.review_status === 'pending_review' &&
                   answer.processing_status === 'pending'
                 const isBusy = answer.attempt_id !== undefined && busyAttemptID === answer.attempt_id
