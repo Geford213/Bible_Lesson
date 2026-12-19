@@ -313,7 +313,6 @@ LEFT JOIN course_rollup ON TRUE
 ORDER BY course_rollup.course_title NULLS LAST, course_rollup.course_id NULLS LAST
 `
 
-
 const dashboardLessonCompletionSeriesQuery = `
 WITH actor_scope AS (
     SELECT actor.id,
@@ -445,7 +444,6 @@ ORDER BY COALESCE(assignments.active_students, 0) DESC,
          curator.id
 `
 
-
 type dashboardDistributionValue struct {
 	key   string
 	label string
@@ -533,7 +531,6 @@ func (r *StaffManagementRepository) loadDashboardRegistrationSeries(
 	}
 	return nil
 }
-
 
 func (r *StaffManagementRepository) loadDashboardLessonCompletionSeries(
 	ctx context.Context,
