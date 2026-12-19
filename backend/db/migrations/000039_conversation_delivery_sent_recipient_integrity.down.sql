@@ -1,0 +1,2 @@
+ALTER TABLE public.conversation_message_deliveries
+    DROP CONSTRAINT IF EXISTS conversation_message_deliveries_sent_recipient_staff_check;

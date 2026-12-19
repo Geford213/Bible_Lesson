@@ -192,6 +192,22 @@ func TestMigrationsHaveMatchingDirections(t *testing.T) {
 			if !strings.Contains(string(downContent), "DROP CONSTRAINT IF EXISTS courses_publication_timestamp_chk") {
 				t.Errorf("000038 down-миграция не удаляет courses_publication_timestamp_chk")
 			}
+		case strings.HasPrefix(filepath.Base(upPath), "000039_"):
+			required = []string{
+				"LOCK TABLE public.conversation_message_deliveries IN SHARE ROW EXCLUSIVE MODE",
+				"conversation_message_deliveries_sent_recipient_staff_check",
+				"channel <> 'telegram'",
+				"delivery_status = 'sent'",
+				"recipient_staff_id IS NOT NULL",
+				"RAISE EXCEPTION",
+			}
+			downContent, readErr := os.ReadFile(filepath.Join(directory, "000039_conversation_delivery_sent_recipient_integrity.down.sql"))
+			if readErr != nil {
+				t.Fatalf("прочитать down-миграцию целостности адресата доставки: %v", readErr)
+			}
+			if !strings.Contains(string(downContent), "DROP CONSTRAINT IF EXISTS conversation_message_deliveries_sent_recipient_staff_check") {
+				t.Errorf("000039 down-миграция не удаляет ограничение адресата доставленного уведомления")
+			}
 
 		}
 		for _, item := range required {
