@@ -14,8 +14,8 @@ import (
 
 // StaffManagementRepository выполняет операции управления сотрудниками и назначениями в PostgreSQL.
 type StaffManagementRepository struct {
-	pool             *pgxpool.Pool
-	referralHMACKey  []byte
+	pool            *pgxpool.Pool
+	referralHMACKey []byte
 }
 
 func NewStaffManagementRepository(pool *pgxpool.Pool) *StaffManagementRepository {
