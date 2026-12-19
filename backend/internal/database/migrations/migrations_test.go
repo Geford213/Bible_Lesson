@@ -152,6 +152,30 @@ func TestMigrationsHaveMatchingDirections(t *testing.T) {
 				"HAVING count(DISTINCT le.mode) > 1",
 				"HAVING count(*) > 1",
 			}
+		case strings.HasPrefix(filepath.Base(upPath), "000037_"):
+			required = []string{
+				"LOCK TABLE public.course_enrollments, public.course_enrollment_lessons, public.course_lessons",
+				"course_enrollments_id_course_uq",
+				"course_enrollment_lessons_course_enrollment_fk",
+				"course_enrollment_lessons_course_lesson_fk",
+				"UPDATE public.course_enrollment_lessons",
+				"CREATE FUNCTION public.set_course_enrollment_lesson_course_id",
+				"FOR KEY SHARE",
+			}
+			downContent, readErr := os.ReadFile(filepath.Join(directory, "000037_course_enrollment_lesson_course_integrity.down.sql"))
+			if readErr != nil {
+				t.Fatalf("прочитать down-миграцию целостности снимка курса: %v", readErr)
+			}
+			for _, item := range []string{
+				"DROP CONSTRAINT IF EXISTS course_enrollment_lessons_course_lesson_fk",
+				"DROP CONSTRAINT IF EXISTS course_enrollment_lessons_course_enrollment_fk",
+				"DROP COLUMN IF EXISTS course_id",
+				"DROP CONSTRAINT IF EXISTS course_enrollments_id_course_uq",
+			} {
+				if !strings.Contains(string(downContent), item) {
+					t.Errorf("000037 down-миграция не содержит %q", item)
+				}
+			}
 		}
 		for _, item := range required {
 			if !strings.Contains(string(content), item) {

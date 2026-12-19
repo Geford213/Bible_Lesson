@@ -14,6 +14,12 @@ DECLARE
     v_ambiguous_learner_id BIGINT;
     v_ambiguous_enrollment_count INTEGER;
     v_referral_staff_id BIGINT;
+    v_shared_course_id BIGINT;
+    v_shared_course_two_id BIGINT;
+    v_shared_lesson_id BIGINT;
+    v_shared_version_id BIGINT;
+    v_shared_course_enrollment_id BIGINT;
+    v_stored_course_id BIGINT;
 BEGIN
     SELECT id INTO v_learner_id
     FROM students WHERE telegram_id = 880000000000001;
@@ -111,6 +117,74 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'legacy lesson enrollment was not linked to its migrated course run';
     END IF;
+
+    SELECT id INTO v_shared_course_id
+    FROM courses WHERE slug = 'migration-shared-course-one';
+    SELECT id INTO v_shared_course_two_id
+    FROM courses WHERE slug = 'migration-shared-course-two';
+    SELECT lesson_id, id
+    INTO v_shared_lesson_id, v_shared_version_id
+    FROM lesson_versions WHERE title = 'Shared legacy lesson';
+
+    IF v_shared_course_id IS NULL
+       OR v_shared_course_two_id IS NULL
+       OR v_shared_lesson_id IS NULL
+       OR v_shared_version_id IS NULL THEN
+        RAISE EXCEPTION 'shared-course migration fixture is incomplete';
+    END IF;
+
+    -- A lesson shared by two courses remains valid for a run of either course.
+    -- Supplying the other course_id is deliberate: the trigger must derive it
+    -- from the parent run rather than trusting caller-provided data.
+    INSERT INTO course_enrollments (
+        student_id, course_id, run_number, mode, status
+    ) VALUES (
+        v_other_learner_id, v_shared_course_id, 1, 'ai', 'cancelled'
+    ) RETURNING id INTO v_shared_course_enrollment_id;
+
+    INSERT INTO course_enrollment_lessons (
+        course_enrollment_id, lesson_id, lesson_version_id, position, course_id
+    ) VALUES (
+        v_shared_course_enrollment_id, v_shared_lesson_id, v_shared_version_id,
+        1, v_shared_course_two_id
+    );
+
+    SELECT course_id INTO v_stored_course_id
+    FROM course_enrollment_lessons
+    WHERE course_enrollment_id = v_shared_course_enrollment_id
+      AND lesson_id = v_shared_lesson_id;
+
+    IF v_stored_course_id <> v_shared_course_id THEN
+        RAISE EXCEPTION 'snapshot course_id was not derived from its course enrollment';
+    END IF;
+
+    -- A lesson belonging only to another course must not enter this run.
+    BEGIN
+        INSERT INTO course_enrollment_lessons (
+            course_enrollment_id, lesson_id, lesson_version_id, position
+        ) VALUES (
+            v_enrollment_id, v_shared_lesson_id, v_shared_version_id, 2
+        );
+        RAISE EXCEPTION 'course snapshot accepted a lesson outside its course curriculum';
+    EXCEPTION WHEN foreign_key_violation THEN
+        GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
+        IF v_constraint_name <> 'course_enrollment_lessons_course_lesson_fk' THEN
+            RAISE;
+        END IF;
+    END;
+
+    -- Once a frozen run references a course lesson, that membership cannot be removed.
+    BEGIN
+        DELETE FROM course_lessons
+        WHERE course_id = v_shared_course_id
+          AND lesson_id = v_shared_lesson_id;
+        RAISE EXCEPTION 'course lesson membership was removed while a run snapshot references it';
+    EXCEPTION WHEN foreign_key_violation THEN
+        GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
+        IF v_constraint_name <> 'course_enrollment_lessons_course_lesson_fk' THEN
+            RAISE;
+        END IF;
+    END;
 
     SELECT id INTO v_ambiguous_learner_id
     FROM students WHERE telegram_id = 880000000000002;
