@@ -1922,3 +1922,413 @@ tbody tr:hover { background: #fcf7f4; }
   .dashboard-ring-visual { animation: none; }
   .dashboard-ring-progress { transition: none; }
 }
+
+
+/* --------------------------------------------------------------------------
+   Shared inner pages — phase 4
+   The existing React components, handlers, permissions and API calls remain
+   unchanged. This layer gives every workspace section the same visual language.
+   -------------------------------------------------------------------------- */
+
+/* Page headings, supporting text and shared feedback. */
+.section-page { color: var(--ink-soft); }
+.section-page .welcome-row {
+  align-items: flex-end;
+  gap: 18px;
+  margin-bottom: 20px;
+}
+.section-page .welcome-row h1 {
+  margin: 0;
+  color: #2d2521;
+  font-size: clamp(27px, 2.8vw, 35px);
+  font-weight: 760;
+  letter-spacing: -.055em;
+  line-height: 1.1;
+}
+.section-page .welcome-row .eyebrow { margin: 0 0 7px; color: #98796f; }
+.section-page .welcome-row .page-subtitle { margin: 8px 0 0; color: #81756f; }
+.section-page .welcome-row > .soft-pill { flex: 0 0 auto; }
+.catalog-message { color: #8a7d76; }
+.catalog-error { color: #a65345; }
+.auth-inline-error {
+  border-color: #f0d9d4;
+  border-radius: 10px;
+  background: #fff7f5;
+  color: #984b40;
+}
+.management-notice, .security-notice {
+  border: 1px solid #e8d7ce;
+  border-radius: 10px;
+  background: #fbf3ef;
+  color: #855044;
+}
+.health-notice--error, .security-error {
+  border-color: #f0d9d4;
+  background: #fff7f5;
+  color: #984b40;
+}
+.panel-heading { gap: 14px; }
+.panel-heading h2 { color: #312722; }
+.panel-heading p { color: #8a7d76; }
+.empty-state { color: #9a8b83; }
+
+/* Course and lesson catalogue. */
+.table-panel { overflow: hidden; }
+.table-course { min-width: 0; }
+.course-thumb--mint { background: #edf4ef; color: #46745e; }
+.course-state { border-radius: 7px; font-weight: 680; }
+.course-state--published { background: #edf4ef; color: #46745e; }
+.course-state--draft { background: #f8eee2; color: #a76b30; }
+.course-state--archived { background: #f1ece8; color: #82756e; }
+.lesson-row {
+  border-top-color: #eee7e2;
+  transition: background .2s ease;
+}
+.lesson-row:hover { background: #fcf7f4; }
+.lesson-icon { background: #f8eeeb; color: var(--brand); }
+.lesson-copy strong { color: #382d28; }
+.lesson-copy span, .lesson-duration { color: #8b7e76; }
+.status-pill { background: #edf4ef; color: #46745e; }
+.course-select-label { color: #796c65; }
+.course-select-label select { border-color: #e5dcd6; background: #fffefc; color: #392e29; }
+
+/* Participant workspace, review queue and student detail. */
+.section-page--students { display: grid; gap: 16px; }
+.staff-referral-panel, .review-queue-panel, .student-detail-panel { border-radius: 16px; }
+.staff-referral-heading h2, .review-queue-heading h2 { color: #342923; }
+.staff-referral-heading > div > p:last-child,
+.review-queue-heading p:not(.eyebrow) { color: #8a7d76; }
+.staff-referral-card {
+  border-color: #e9e1dc;
+  border-radius: 12px;
+  background: #fcfaf8;
+  transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease;
+}
+.staff-referral-card:hover {
+  border-color: #dfc3ba;
+  box-shadow: 0 8px 18px rgb(52 36 28 / 5%);
+  transform: translateY(-1px);
+}
+.staff-referral-card h3 { color: #3c302b; }
+.staff-referral-card p, .staff-referral-card label { color: #82756e; }
+.staff-referral-qr {
+  border: 1px solid #eee7e2;
+  border-radius: 12px;
+  background: #fff;
+}
+.review-queue-empty {
+  border-color: #e9ded7;
+  background: #fcfaf8;
+  color: #8b7e76;
+}
+.review-queue-heading h2 { font-size: 16px; }
+.review-queue-card {
+  border-color: #e9e1dc;
+  border-radius: 12px;
+  background: #fffefc;
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
+.review-queue-card:hover { border-color: #dfc3ba; box-shadow: 0 7px 18px rgb(52 36 28 / 5%); }
+.review-queue-avatar { background: #f8eeeb; color: var(--brand-dark); }
+.review-queue-person strong, .review-queue-card h3 { color: #443630; }
+.review-queue-person small, .review-queue-meta { color: #95867e; }
+.review-queue-progress { background: #f0e9e4; }
+.review-queue-progress span { background: #63866d; }
+.review-queue-empty { border-radius: 11px; }
+.students-table-row--selected { background: #fcf5f2; }
+.students-table-row--selected:hover { background: #fbf1ed; }
+.students-progress-cell strong { color: #5c514b; }
+.students-progress-track { background: #f0e9e4; }
+.students-progress-track span { background: #63866d; }
+.students-count { background: #f3efeb; color: #786c65; }
+.students-count--pending { background: #f8f0e2; color: #a27437; }
+.students-count--revision { background: #fbefec; color: #a65345; }
+.students-open-button { border-radius: 8px; }
+.student-detail-panel { gap: 16px; }
+.student-detail-heading { border-bottom-color: #eee7e2; }
+.student-detail-heading h2 { color: #342923; }
+.student-detail-heading p:not(.eyebrow) { color: #8a7d76; }
+.student-detail-actions .icon-button:hover { color: var(--brand); }
+.student-course-summary > div {
+  border-color: #e9e1dc;
+  border-radius: 10px;
+  background: #fcfaf8;
+}
+.student-course-summary span { color: #8c7d75; }
+.student-course-summary strong { color: #443630; }
+.student-lessons-heading h3 { color: #443630; }
+.student-lessons-heading span { color: #95867e; }
+.student-lesson-card { border-color: #e9e1dc; border-radius: 11px; }
+.student-lesson-toggle:hover { background: #fcf7f4; }
+.student-lesson-number { background: #f8eeeb; color: var(--brand-dark); }
+.student-lesson-title strong { color: #443630; }
+.student-lesson-title small { color: #95867e; }
+.student-lesson-chevron { color: #8c7d75; }
+.review-state { background: #f3efeb; color: #786c65; }
+.review-state--pending { background: #f8f0e2; color: #a27437; }
+.review-state--approved { background: #edf4ef; color: #46745e; }
+.review-state--revision { background: #fbefec; color: #a65345; }
+.student-lesson-content { border-top-color: #eee7e2; background: #fcfaf8; }
+.curator-answer-card { border-color: #e9e1dc; border-radius: 11px; }
+.curator-answer-heading > strong, .curator-question-text { color: #443630; }
+.curator-submitted-answer { background: #f8f5f2; }
+.curator-submitted-answer > span { color: #8c7d75; }
+.curator-submitted-answer p { color: #51443e; }
+.curator-submitted-answer time, .answer-history-item time { color: #9a8b83; }
+.curator-review-feedback {
+  border-left-color: #c9823a;
+  background: #faf4e9;
+  color: #806544;
+}
+.answer-history { border-top-color: #eee7e2; }
+.answer-history summary { color: #786a62; }
+.answer-history-item { border-color: #e9e1dc; background: #fcfaf8; }
+.answer-history-item > div > strong, .answer-history-item > p { color: #51443e; }
+.answer-history-feedback { background: #faf4e9; color: #806544 !important; }
+.review-feedback-form { border-color: #e9e1dc; background: #fcfaf8; }
+.review-feedback-form label { color: #655750; }
+.review-feedback-form textarea { border-color: #e5dcd6; border-radius: 9px; color: #392e29; }
+.review-feedback-footer > span { color: #9a8b83; }
+.answer-processing-note { color: #9a805c; }
+.review-lesson-summary { border-color: #e9e1dc; background: #fcfaf8; }
+.review-lesson-summary-heading strong { color: #443630; }
+.review-lesson-summary-stats { color: #8c7d75; }
+.review-lesson-summary-stats strong { color: #51443e; }
+.review-lesson-complete { background: #edf4ef; color: #46745e; }
+.curator-selected-options { border-color: #e9e1dc; background: #fcfaf8; }
+.curator-selected-options > span { color: #8c7d75; }
+.curator-selected-options p { color: #51443e; }
+
+/* Staff accounts and access management. */
+.section-page--staff { display: grid; gap: 15px; }
+.management-create-panel, .management-staff-list { border-radius: 16px; }
+.management-create-panel .panel-heading { padding: 20px 21px 0; }
+.management-form { gap: 13px; padding: 19px 21px 21px; }
+.management-form .docx-field { color: #655750; }
+.management-password {
+  border-color: #e9d8d0;
+  border-radius: 14px;
+  background: #fffaf7;
+}
+.management-password h2 { color: #3b2e28; }
+.management-password p { color: #82756e; }
+.management-password code {
+  border-color: #e9ded7;
+  border-radius: 9px;
+  background: #fcf6f2;
+  color: #74382f;
+}
+.management-person strong { color: #3c302b; }
+.management-person span { color: #8c7d75; }
+.management-actions select { border-color: #e5dcd6; color: #51443e; }
+.management-staff-list > .panel-heading { padding: 0 21px 16px; }
+.management-confirm-backdrop {
+  background: rgb(36 30 27 / 62%);
+  backdrop-filter: blur(7px);
+}
+.management-confirm-dialog { border-color: #e9e1dc; }
+.management-confirm-dialog h2 { color: #342923; }
+.management-confirm-dialog > p { color: #81756f; }
+.management-confirm-identity { border-color: #e9e1dc; background: #f8f5f2; }
+.management-confirm-identity span { color: #8c7d75; }
+.management-confirm-identity strong { color: #392e29; }
+.management-confirm-identity code { color: var(--brand-dark); }
+.management-danger-button, .management-danger-button:hover:not(:disabled) {
+  border-color: #9c4639;
+  background: #9c4639;
+  color: #fff;
+}
+.management-confirm-hint.is-mismatch { color: #a65345 !important; }
+
+/* Conversations: calm two-column inbox and familiar message bubbles. */
+.communications-page { gap: 15px; }
+.conversation-layout { gap: 14px; }
+.conversation-list, .conversation-thread { border-radius: 15px; }
+.conversation-list .panel-heading, .conversation-thread-heading {
+  border-bottom-color: #eee7e2;
+  background: #fffefc;
+}
+.conversation-thread-heading h2, .conversation-list .panel-heading h2,
+.telegram-binding-panel h2, .telegram-token-panel h2,
+.notification-preferences-panel h2 { color: #342923; }
+.conversation-thread-heading p, .conversation-list .panel-heading p { color: #95867e; }
+.conversation-list-item {
+  border-bottom-color: #f0e9e4;
+  background: #fffefc;
+  color: #786c65;
+  transition: background .18s ease, box-shadow .18s ease;
+}
+.conversation-list-item:hover { background: #fcf7f4; }
+.conversation-list-item--active {
+  background: #f8eeeb;
+  box-shadow: inset 3px 0 var(--brand);
+}
+.conversation-list-item--active:hover { background: #f8eeeb; }
+.conversation-list-top strong { color: #443630; }
+.conversation-list-top i { background: #f8eee2; color: #a76b30; }
+.conversation-preview, .conversation-list-item time { color: #95867e; }
+.conversation-message { border-radius: 12px 12px 12px 4px; background: #f5f1ed; }
+.conversation-message--curator {
+  border-radius: 12px 12px 4px 12px;
+  background: #f8eeeb;
+}
+.conversation-message > span, .conversation-message time, .conversation-message small { color: #93847c; }
+.conversation-message p { color: #443630; }
+.conversation-compose { border-top-color: #eee7e2; }
+.conversation-compose textarea {
+  border-color: #e5dcd6;
+  border-radius: 11px;
+  background: #fffefc;
+  color: #392e29;
+}
+.conversation-empty { color: #8c7d75; }
+.conversation-empty h2 { color: #342923; }
+.conversation-empty p { color: #8c7d75; }
+.conversation-realtime-status { color: #8c7d75; }
+.conversation-realtime-status--online span { background: #63866d; }
+.conversation-realtime-status--reconnecting span { background: #c28a4d; }
+
+/* Telegram linking, referral QR and notification preferences. */
+.telegram-binding-panel, .telegram-token-panel, .notification-preferences-panel,
+.telegram-notifications-panel { border-radius: 15px; }
+.telegram-binding-panel { align-items: flex-start; }
+.telegram-binding-panel p, .telegram-token-panel p, .telegram-help-note { color: #82756e; }
+.telegram-token-panel code, .telegram-referral-details code {
+  border-color: #e9ded7;
+  border-radius: 9px;
+  background: #f8f5f2;
+  color: #74382f;
+}
+.telegram-rebind-confirm { max-width: 390px; }
+.telegram-referral-qr canvas {
+  border-color: #fff;
+  border-radius: 13px;
+  box-shadow: 0 5px 18px rgb(52 36 28 / 9%);
+}
+.telegram-referral-qr span { color: #8c7d75; }
+.notification-preferences-panel { gap: 14px; }
+.notification-preferences-panel .page-subtitle { color: #81756f; }
+.notification-setting-row { color: #443630; }
+.notification-setting-row input { accent-color: var(--brand); }
+.notification-setting-row small, .notification-timezone-field small { color: #8c7d75; }
+.notification-timezone-field { max-width: 420px; }
+.notification-time-grid { gap: 12px; }
+.telegram-notifications-panel > .panel-heading { padding: 0 21px 16px; }
+
+/* Security and MFA. Do not make warnings or recovery codes look decorative. */
+.staff-security-page { gap: 15px; }
+.security-panel, .security-action-panel, .security-warning-panel, .security-recovery-panel {
+  border-radius: 15px;
+  border-color: #e9e1dc;
+  background: #fffefc;
+}
+.security-panel h2, .security-action-panel h2, .security-warning-panel h2, .security-recovery-panel h2 { color: #342923; }
+.security-panel p, .security-action-panel p, .security-warning-panel p, .security-recovery-panel p { color: #82756e; }
+.security-state { background: #f3efeb; color: #786c65; }
+.security-state--active { background: #edf4ef; color: #46745e; }
+.security-facts > div {
+  border-color: #e9e1dc;
+  border-radius: 10px;
+  background: #fcfaf8;
+}
+.security-facts span { color: #8c7d75; }
+.security-facts strong { color: #443630; }
+.security-warning, .security-warning-panel {
+  border-color: #eee0c8;
+  background: #fbf6ed;
+  color: #806544 !important;
+}
+.security-qr { border-color: #e9e1dc; border-radius: 12px; }
+.security-secret code {
+  border-color: #e9e1dc;
+  border-radius: 9px;
+  background: #f8f5f2;
+  color: #74382f;
+}
+.security-recovery-panel { border-color: #e9d8d0; background: #fffaf7; }
+.security-recovery-codes {
+  border-color: #e9ded7;
+  border-radius: 10px;
+  background: #fcf6f2;
+}
+.security-recovery-codes code { color: #74382f; }
+
+/* DOCX workflow: upload, preview and publication states. */
+.docx-import-page { display: grid; gap: 15px; }
+.docx-session-line {
+  border-color: #e9e1dc;
+  border-radius: 10px;
+  background: #fcfaf8;
+  color: #82756e;
+}
+.docx-session-dot { background: #63866d; }
+.docx-panel { border-radius: 15px; }
+.docx-panel-heading h2 { color: #342923; }
+.docx-panel-heading p { color: #82756e; }
+.docx-form { gap: 14px; }
+.docx-field { color: #655750; }
+.docx-file-meta {
+  border: 1px solid #e9e1dc;
+  border-radius: 10px;
+  background: #fcfaf8;
+}
+.docx-file-meta strong { color: #443630; }
+.docx-file-meta span { color: #8c7d75; }
+.docx-footnote { color: #8c7d75; }
+.docx-preview-block { border-top-color: #eee7e2; }
+.docx-preview-header h3 { color: #443630; }
+.docx-preview-header span { color: #8c7d75; }
+.docx-preview-text { background: #f8f5f2; color: #51443e; }
+.docx-message { border-radius: 10px; }
+.docx-message--error { border-color: #f0d9d4; background: #fff7f5; color: #984b40; }
+.docx-message--success { border-color: #dce8df; background: #f1f6f2; color: #46745e; }
+.docx-message--info { border-color: #e9ded7; background: #fcf6f2; color: #855044; }
+.publish-lesson-row {
+  border-color: #e9e1dc;
+  border-radius: 11px;
+  background: #fcfaf8;
+}
+.publish-lesson-copy strong { color: #443630; }
+.publish-lesson-copy span, .publish-hint { color: #8c7d75; }
+.publish-course-footer { border-top-color: #eee7e2; }
+
+/* Subtle and consistent entry motion across inner sections. */
+.section-page > .welcome-row { animation: page-enter .42s var(--ease-ui) both; }
+.section-page > .panel, .communications-page > .panel {
+  animation: card-enter .48s var(--ease-ui) both;
+}
+.section-page .table-scroll tr { transition: background .18s ease; }
+.section-page .table-scroll tbody tr:hover { background: #fcf7f4; }
+@media (max-width: 900px) {
+  .section-page .welcome-row { align-items: flex-start; }
+  .conversation-layout { min-height: 0; }
+  .conversation-thread { min-height: 480px; }
+  .security-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .section-page { gap: 12px; }
+  .section-page .welcome-row { gap: 12px; margin-bottom: 14px; }
+  .section-page .welcome-row h1 { font-size: 28px; }
+  .section-page .welcome-row .page-subtitle { font-size: 11px; }
+  .management-create-panel .panel-heading,
+  .management-staff-list > .panel-heading,
+  .telegram-notifications-panel > .panel-heading { padding-right: 15px; padding-left: 15px; }
+  .management-form { grid-template-columns: minmax(0, 1fr); padding: 15px; }
+  .management-staff-list .table-panel { padding-top: 15px; }
+  .staff-referral-panel, .review-queue-panel { padding: 15px; }
+  .conversation-list, .conversation-thread { border-radius: 13px; }
+  .conversation-list .panel-heading, .conversation-thread-heading { padding: 15px; }
+  .conversation-message-list { padding: 13px; }
+  .conversation-compose { padding: 13px; }
+  .telegram-binding-panel, .telegram-token-panel, .notification-preferences-panel { padding: 16px; }
+  .telegram-binding-state { width: 100%; min-width: 0; }
+  .telegram-rebind-confirm { width: 100%; max-width: none; justify-items: stretch; }
+  .notification-timezone-field { max-width: none; }
+  .docx-panel { padding: 16px; }
+  .security-panel, .security-action-panel, .security-warning-panel, .security-recovery-panel { padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .section-page > .welcome-row, .section-page > .panel, .communications-page > .panel {
+    animation: none;
+  }
+}
