@@ -361,7 +361,6 @@ func TestEnsureCuratorAssignedSelectsLeastLoadedCurator(t *testing.T) {
 	}
 }
 
-
 // Test the production pool split: the runtime transaction cannot see another
 // student's assignment, but the trusted system pool must use global load data
 // to select a curator rather than choosing the lowest staff ID.
