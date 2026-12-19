@@ -86,6 +86,74 @@ function formatDashboardNumber(value: number): string {
   return new Intl.NumberFormat('ru-RU').format(value)
 }
 
+type RegistrationBucket = { label: string; count: number; title: string }
+
+function buildRegistrationBuckets(
+  students: AdminStudent[],
+  period: RegistrationPeriod,
+  now = new Date(),
+): RegistrationBucket[] {
+  const definitions = period === 'day'
+    ? Array.from({ length: 6 }, (_, index) => ({
+      label: String(index * 4).padStart(2, '0'),
+      title: `${String(index * 4).padStart(2, '0')}:00–${String(index * 4 + 4).padStart(2, '0')}:00`,
+    }))
+    : period === 'week'
+      ? ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((label) => ({ label, title: label }))
+      : period === 'month'
+        ? ['1–7', '8–14', '15–21', '22–28', '29–31'].map((label) => ({ label, title: `${label} числа месяца` }))
+        : ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек']
+          .map((label) => ({ label, title: label }))
+
+  const buckets = definitions.map((definition) => ({ ...definition, count: 0 }))
+  const start = registrationPeriodStart(period, now).getTime()
+  const end = now.getTime()
+
+  for (const student of students) {
+    const registeredAt = new Date(student.registered_at)
+    const timestamp = registeredAt.getTime()
+    if (Number.isNaN(timestamp) || timestamp < start || timestamp > end) continue
+
+    let index = 0
+    if (period === 'day') index = Math.min(5, Math.floor(registeredAt.getHours() / 4))
+    else if (period === 'week') index = (registeredAt.getDay() + 6) % 7
+    else if (period === 'month') index = Math.min(4, Math.floor((registeredAt.getDate() - 1) / 7))
+    else index = registeredAt.getMonth()
+
+    buckets[index].count += 1
+  }
+
+  return buckets
+}
+
+function DashboardRing({
+  percentage, title, detail, accent,
+}: {
+  percentage: number
+  title: string
+  detail: string
+  accent: 'brand' | 'green' | 'amber'
+}) {
+  const value = Math.max(0, Math.min(100, Math.round(percentage)))
+  const circumference = 2 * Math.PI * 43
+  const offset = circumference * (1 - value / 100)
+
+  return <div className="dashboard-ring" role="img" aria-label={`${title}: ${value} процентов. ${detail}`}>
+    <div className="dashboard-ring-visual">
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle className="dashboard-ring-track" cx="50" cy="50" r="43" />
+        <circle className={`dashboard-ring-progress dashboard-ring-progress--${accent}`}
+          cx="50" cy="50" r="43" strokeDasharray={circumference} strokeDashoffset={offset} />
+      </svg>
+      <strong>{value}%</strong>
+    </div>
+    <div className="dashboard-ring-copy">
+      <strong>{title}</strong>
+      <span>{detail}</span>
+    </div>
+  </div>
+}
+
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={iconPaths[name]} /></svg>
 }
@@ -447,6 +515,28 @@ function App() {
     .slice()
     .sort((left, right) => Date.parse(right.registered_at) - Date.parse(left.registered_at))
     .slice(0, 5), [dashboardStudents])
+  const registrationBuckets = useMemo(
+    () => buildRegistrationBuckets(dashboardStudents, registrationPeriod),
+    [dashboardStudents, registrationPeriod],
+  )
+  const registrationBucketMax = Math.max(0, ...registrationBuckets.map((bucket) => bucket.count))
+  const activeLearningPercentage = registeredStudentCount > 0
+    ? Math.round(learningStudentCount / registeredStudentCount * 100) : 0
+  const studentsWithoutActiveLearning = Math.max(0, registeredStudentCount - learningStudentCount)
+  const curatorAssignedCount = dashboardStudents.filter((student) =>
+    typeof student.curator_staff_id === 'number' && student.curator_staff_id > 0).length
+  const curatorAssignmentPercentage = registeredStudentCount > 0
+    ? Math.round(curatorAssignedCount / registeredStudentCount * 100) : 0
+  const activeCourseLessonProgress = useMemo(() => dashboardStudents.reduce((totals, student) => {
+    const course = student.active_course
+    if (!course || course.total_lessons <= 0) return totals
+    totals.completed += Math.max(0, Math.min(course.completed_lessons, course.total_lessons))
+    totals.total += course.total_lessons
+    totals.students += 1
+    return totals
+  }, { completed: 0, total: 0, students: 0 }), [dashboardStudents])
+  const lessonProgressPercentage = activeCourseLessonProgress.total > 0
+    ? Math.round(activeCourseLessonProgress.completed / activeCourseLessonProgress.total * 100) : 0
   const navigate = (page: Page, conversationID?: number | null) => {
     const url = new URL(window.location.href)
     if (page === 'dialogs') {
@@ -611,6 +701,22 @@ function App() {
                   registrationPeriod === 'week' ? 'С понедельника текущей недели' :
                     registrationPeriod === 'month' ? 'С первого числа текущего месяца' : 'С 1 января текущего года'}
               </div>
+              {dashboardStudentsState === 'loaded' ? <div className="dashboard-registration-chart"
+                role="img" aria-label={`Новые регистрации: ${registrationBuckets.map((bucket) => `${bucket.title}: ${bucket.count}`).join(', ')}`}>
+                <div className="dashboard-registration-chart-grid" aria-hidden="true">
+                  {registrationBuckets.map((bucket, index) => {
+                    const height = registrationBucketMax > 0 && bucket.count > 0
+                      ? Math.max(7, bucket.count / registrationBucketMax * 100) : 0
+                    return <div className="dashboard-registration-bar-column" key={bucket.label} title={`${bucket.title}: ${bucket.count}`}>
+                      <span className="dashboard-registration-bar-value">{bucket.count > 0 ? bucket.count : ''}</span>
+                      <div className="dashboard-registration-bar-track">
+                        <span style={{ height: `${height}%`, animationDelay: `${index * 45}ms` }} />
+                      </div>
+                      <span className="dashboard-registration-bar-label">{bucket.label}</span>
+                    </div>
+                  })}
+                </div>
+              </div> : <p className="dashboard-chart-loading" role="status">График появится после загрузки данных.</p>}
             </article>
 
             <article className="panel dashboard-recent-panel">
@@ -637,6 +743,64 @@ function App() {
                 })}
               </div>}
             </article>
+          </section>
+
+          <section className="dashboard-insights-grid" aria-label="Показатели обучения">
+            <article className="panel dashboard-insight-card">
+              <div className="dashboard-panel-heading">
+                <div>
+                  <p className="eyebrow">УЧАСТИЕ В ОБУЧЕНИИ</p>
+                  <h2>Активность участников</h2>
+                  <p>Есть ли у участника курс в процессе прохождения</p>
+                </div>
+                <span className="dashboard-panel-icon"><Icon name="layers" size={18} /></span>
+              </div>
+              {dashboardStudentsState === 'loaded' && registeredStudentCount > 0 ? <>
+                <DashboardRing percentage={activeLearningPercentage} title="Сейчас обучаются"
+                  detail={`${formatDashboardNumber(learningStudentCount)} из ${formatDashboardNumber(registeredStudentCount)} участников`} accent="brand" />
+                <div className="dashboard-insight-legend">
+                  <span><i className="dashboard-legend-dot dashboard-legend-dot--brand" /> Есть активное обучение <strong>{formatDashboardNumber(learningStudentCount)}</strong></span>
+                  <span><i className="dashboard-legend-dot dashboard-legend-dot--muted" /> Нет активного обучения <strong>{formatDashboardNumber(studentsWithoutActiveLearning)}</strong></span>
+                </div>
+              </> : <p className="dashboard-chart-loading">{dashboardStudentsState === 'loaded' ? 'Пока нет участников для расчёта.' : 'Показатель появится после загрузки данных.'}</p>}
+            </article>
+
+            <article className="panel dashboard-insight-card">
+              <div className="dashboard-panel-heading">
+                <div>
+                  <p className="eyebrow">ПРОГРЕСС УРОКОВ</p>
+                  <h2>Выполнение текущих курсов</h2>
+                  <p>Доля завершённых уроков в доступных активных курсах</p>
+                </div>
+                <span className="dashboard-panel-icon dashboard-panel-icon--green"><Icon name="book" size={18} /></span>
+              </div>
+              {dashboardStudentsState === 'loaded' && activeCourseLessonProgress.total > 0 ? <>
+                <DashboardRing percentage={lessonProgressPercentage} title="Уроки завершены"
+                  detail={`${formatDashboardNumber(activeCourseLessonProgress.completed)} из ${formatDashboardNumber(activeCourseLessonProgress.total)} уроков`} accent="green" />
+                <div className="dashboard-insight-footnote">
+                  Учтены активные курсы у {formatDashboardNumber(activeCourseLessonProgress.students)} участников.
+                </div>
+              </> : <p className="dashboard-chart-loading">{dashboardStudentsState === 'loaded' ? 'Нет данных о прогрессе активных курсов.' : 'Показатель появится после загрузки данных.'}</p>}
+            </article>
+
+            {isAdministrator && <article className="panel dashboard-insight-card">
+              <div className="dashboard-panel-heading">
+                <div>
+                  <p className="eyebrow">РАСПРЕДЕЛЕНИЕ</p>
+                  <h2>Назначение кураторов</h2>
+                  <p>Участники с закреплённым куратором</p>
+                </div>
+                <span className="dashboard-panel-icon dashboard-panel-icon--amber"><Icon name="staff" size={18} /></span>
+              </div>
+              {dashboardStudentsState === 'loaded' && registeredStudentCount > 0 ? <>
+                <DashboardRing percentage={curatorAssignmentPercentage} title="Назначен куратор"
+                  detail={`${formatDashboardNumber(curatorAssignedCount)} из ${formatDashboardNumber(registeredStudentCount)} участников`} accent="amber" />
+                <div className="dashboard-insight-legend">
+                  <span><i className="dashboard-legend-dot dashboard-legend-dot--amber" /> Назначен <strong>{formatDashboardNumber(curatorAssignedCount)}</strong></span>
+                  <span><i className="dashboard-legend-dot dashboard-legend-dot--muted" /> Не назначен <strong>{formatDashboardNumber(Math.max(0, registeredStudentCount - curatorAssignedCount))}</strong></span>
+                </div>
+              </> : <p className="dashboard-chart-loading">{dashboardStudentsState === 'loaded' ? 'Пока нет участников для расчёта.' : 'Показатель появится после загрузки данных.'}</p>}
+            </article>}
           </section>
 
           <section className="dashboard-shortcuts" aria-label="Быстрые переходы">
