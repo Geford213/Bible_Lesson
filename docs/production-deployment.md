@@ -121,6 +121,12 @@ Compose публикует frontend, backend и PostgreSQL только на 127
          'pg_restore -U "$POSTGRES_USER" --role=bible_migrator --dbname=bible_platform_restore_check --no-owner --exit-on-error' \
          < "$backup"
 
+Затем явно назначь владельца схемы public. На новых версиях PostgreSQL она может изначально принадлежать pg_database_owner (владельцу базы), а приложение и миграции используют bible_migrator:
+
+       docker compose exec -T postgres sh -c \
+         'psql -U "$POSTGRES_USER" -d bible_platform_restore_check -v ON_ERROR_STOP=1 \
+           -c "ALTER SCHEMA public OWNER TO bible_migrator"'
+
 Флаг --no-owner означает, что восстановленные таблицы и последовательности будут созданы от имени bible_migrator; ACL при этом сохраняются. Убедись, что bible_migrator владеет схемой public, schema_migrations и прикладными таблицами. Проверь подключение как bible_runtime и bible_system, их атрибуты ролей и членство bible_system в bible_runtime. bible_runtime должен иметь прикладные DML-права, не иметь DDL и BYPASSRLS, а обе runtime/system роли не должны читать schema_migrations.
 
 Далее проверь реальное приложение на восстановленной БД: запускай backend с DATABASE_NAME=bible_platform_restore_check и тестовыми Redis/Telegram-настройками, проверь /health/ready, scoped-запрос ученика через bible_runtime и доверенный запрос через bible_system. Сверь число таблиц и контрольные строки с исходной БД. Проверь, что неизменённый STAFF_MFA_ENCRYPTION_KEY расшифровывает существующие TOTP-секреты и что сотрудник может войти с TOTP или recovery code.
