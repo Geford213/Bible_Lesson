@@ -86,7 +86,7 @@ Compose публикует frontend, backend и PostgreSQL только на 127
        backup="/srv/bible-platform-backups/bible-platform-$stamp.dump"
 
        docker compose exec -T postgres sh -c \
-         'pg_dump -U "$POSTGRES_USER" --format=custom --no-owner --no-privileges "$POSTGRES_DB"' \
+         'pg_dump -U "$POSTGRES_USER" --format=custom --no-owner "$POSTGRES_DB"' \
          > "$backup"
 
        test -s "$backup"
@@ -103,18 +103,29 @@ Compose публикует frontend, backend и PostgreSQL только на 127
 
 Репетируй восстановление на отдельной staging-копии или в новой пустой базе внутри отдельного тестового экземпляра PostgreSQL. Не восстанавливай поверх рабочей БД и не используй --clean, --if-exists, DROP DATABASE или удаление существующего volume.
 
-На staging сначала должны быть созданы роли bible_migrator, bible_runtime и bible_system с staging-паролями. Затем создай пустую временную БД и восстанови дамп:
+На staging сначала должны существовать роли bible_migrator, bible_runtime и bible_system с staging-паролями. Глобальные роли и их членство не входят в дамп pg_dump. На новом экземпляре PostgreSQL запусти одноразовую настройку db-roles с отдельными staging-паролями до восстановления; она создаёт роли на уровне кластера. Не запускай provisioning поверх уже восстановленной БД: он предназначен для начальной настройки и может изменить ACL.
+
+Создай отдельную пустую временную БД, запрети доступ PUBLIC и выдай CONNECT только трём прикладным ролям:
 
        docker compose exec -T postgres sh -c \
          'createdb -U "$POSTGRES_USER" --owner=bible_migrator bible_platform_restore_check'
 
        docker compose exec -T postgres sh -c \
-         'pg_restore -U "$POSTGRES_USER" --role=bible_migrator --dbname=bible_platform_restore_check --no-owner --no-privileges --exit-on-error' \
+         'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 \
+           -c "REVOKE ALL PRIVILEGES ON DATABASE bible_platform_restore_check FROM PUBLIC" \
+           -c "GRANT CONNECT ON DATABASE bible_platform_restore_check TO bible_runtime, bible_system, bible_migrator"'
+
+Восстанови архив как bible_migrator с --no-owner, но **не** используй --no-privileges/--no-acl: ACL, выданные миграциями ролям runtime/system, должны вернуться из архива:
+
+       docker compose exec -T postgres sh -c \
+         'pg_restore -U "$POSTGRES_USER" --role=bible_migrator --dbname=bible_platform_restore_check --no-owner --exit-on-error' \
          < "$backup"
 
-После восстановления проверь наличие таблиц, число строк в ключевых таблицах (students, staff_accounts, course_enrollments, conversation_messages, staff_mfa_recovery_codes), последнюю migration version, возможность открыть приложение в изолированном staging и прохождение smoke/integration tests. Проверь, что неизменённый STAFF_MFA_ENCRYPTION_KEY расшифровывает существующие TOTP-секреты и что сотрудник может войти с TOTP или recovery code. Сравни контрольные количества строк с исходной БД на момент снимка.
+Флаг --no-owner означает, что восстановленные таблицы и последовательности будут созданы от имени bible_migrator; ACL при этом сохраняются. Убедись, что bible_migrator владеет схемой public, schema_migrations и прикладными таблицами. Проверь подключение как bible_runtime и bible_system, их атрибуты ролей и членство bible_system в bible_runtime. bible_runtime должен иметь прикладные DML-права, не иметь DDL и BYPASSRLS, а обе runtime/system роли не должны читать schema_migrations.
 
-Восстановление считается проверенным только после успешного pg_restore, SQL-проверок и входа в staging. В рамках этой процедуры не удаляй временную БД/volume; дальнейшую утилизацию выполняй отдельно после согласования и проверки имени ресурса.
+Далее проверь реальное приложение на восстановленной БД: запускай backend с DATABASE_NAME=bible_platform_restore_check и тестовыми Redis/Telegram-настройками, проверь /health/ready, scoped-запрос ученика через bible_runtime и доверенный запрос через bible_system. Сверь число таблиц и контрольные строки с исходной БД. Проверь, что неизменённый STAFF_MFA_ENCRYPTION_KEY расшифровывает существующие TOTP-секреты и что сотрудник может войти с TOTP или recovery code.
+
+Восстановление считается проверенным только после успешного pg_restore с ACL, проверки владельцев и привилегий всех ролей, запуска backend на отдельной восстановленной БД и входа в staging. В рамках этой процедуры не удаляй временную БД/volume; дальнейшую утилизацию выполняй отдельно после согласования и проверки имени ресурса.
 
 ## 7. Что проверить перед открытием пользователям
 

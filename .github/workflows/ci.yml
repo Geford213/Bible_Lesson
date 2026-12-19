@@ -198,12 +198,13 @@ jobs:
             psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
             -c "SET ROLE bible_migrator" \
             -c "CREATE TABLE public.backup_restore_probe (id bigint PRIMARY KEY, marker text NOT NULL)" \
-            -c "INSERT INTO public.backup_restore_probe VALUES (1, 'data-survives-restore')"
+            -c "INSERT INTO public.backup_restore_probe VALUES (1, 'data-survives-restore')" \
+            -c "INSERT INTO public.students (telegram_id, display_name) VALUES (7999999999999999999, 'backup-restore-application-sentinel')"
 
           docker run --rm --network host \
             -e TEST_DATABASE_URL="$TEST_DATABASE_URL" \
             "$CI_POSTGRES_IMAGE" sh -ec \
-            'pg_dump "$TEST_DATABASE_URL" --format=custom --no-owner --no-privileges' \
+            'pg_dump "$TEST_DATABASE_URL" --format=custom --no-owner' \
             > "$archive"
 
           test -s "$archive"
@@ -213,14 +214,16 @@ jobs:
 
           docker run --rm --network host \
             "$CI_POSTGRES_IMAGE" psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
-            -c "CREATE DATABASE bible_platform_restore_test OWNER bible_migrator"
+            -c "CREATE DATABASE bible_platform_restore_test OWNER bible_migrator" \
+            -c "REVOKE ALL PRIVILEGES ON DATABASE bible_platform_restore_test FROM PUBLIC" \
+            -c "GRANT CONNECT ON DATABASE bible_platform_restore_test TO bible_runtime, bible_system, bible_migrator"
 
           restore_database_url="postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_restore_test?sslmode=disable"
           docker run --rm --network host \
             -e RESTORE_DATABASE_URL="$restore_database_url" \
             -v "$archive:/backup.dump:ro" \
             "$CI_POSTGRES_IMAGE" sh -ec \
-            'pg_restore --dbname="$RESTORE_DATABASE_URL" --role=bible_migrator --no-owner --no-privileges --exit-on-error /backup.dump'
+            'pg_restore --dbname="$RESTORE_DATABASE_URL" --role=bible_migrator --no-owner --exit-on-error /backup.dump'
 
           original_tables="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
             psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
@@ -237,7 +240,176 @@ jobs:
           test "$original_tables" = "$restored_tables"
           test "$original_marker" = "data-survives-restore"
           test "$original_marker" = "$restored_marker"
-          echo "PostgreSQL backup restored: table counts and sentinel data match."
+          original_app_marker="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT display_name FROM public.students WHERE telegram_id = 7999999999999999999")"
+          restored_app_marker="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_database_url" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT display_name FROM public.students WHERE telegram_id = 7999999999999999999")"
+          test "$original_app_marker" = "backup-restore-application-sentinel"
+          test "$original_app_marker" = "$restored_app_marker"
+          echo "PostgreSQL backup restored: table counts, probe data and application fixture match."
+
+      - name: Verify restored PostgreSQL ACLs and application role access
+        run: |
+          set -euo pipefail
+          restore_database_url="postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_restore_test?sslmode=disable"
+          restore_runtime_database_url="postgres://bible_runtime:ci-runtime-password@127.0.0.1:5432/bible_platform_restore_test?sslmode=disable"
+          restore_system_database_url="postgres://bible_system:ci-system-password@127.0.0.1:5432/bible_platform_restore_test?sslmode=disable"
+          restore_migrator_database_url="postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_restore_test?sslmode=disable"
+
+          owner_flags="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_migrator_database_url" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT pg_get_userbyid(n.nspowner) = 'bible_migrator'
+                AND pg_get_userbyid((SELECT relowner FROM pg_class WHERE oid = 'public.students'::regclass)) = 'bible_migrator'
+                AND pg_get_userbyid((SELECT relowner FROM pg_class WHERE oid = 'public.schema_migrations'::regclass)) = 'bible_migrator'
+             FROM pg_namespace n WHERE n.nspname = 'public'")"
+          test "$owner_flags" = "t"
+
+          runtime_flags="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_runtime_database_url" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT NOT role.rolsuper AND NOT role.rolcreatedb AND NOT role.rolcreaterole
+                AND NOT role.rolreplication AND NOT role.rolbypassrls
+                AND has_schema_privilege(current_user, 'public', 'USAGE')
+                AND NOT has_schema_privilege(current_user, 'public', 'CREATE')
+                AND has_table_privilege(current_user, 'public.students', 'SELECT')
+                AND has_table_privilege(current_user, 'public.students', 'INSERT')
+                AND has_table_privilege(current_user, 'public.students', 'UPDATE')
+                AND NOT has_table_privilege(current_user, 'public.schema_migrations', 'SELECT')
+                AND has_sequence_privilege(current_user, pg_get_serial_sequence('public.students', 'id'), 'USAGE')
+                AND NOT has_sequence_privilege(current_user, 'public.staff_audit_events_id_seq', 'SELECT')
+             FROM pg_roles role WHERE role.rolname = current_user")"
+          test "$runtime_flags" = "t"
+
+          system_flags="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_system_database_url" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT NOT role.rolsuper AND role.rolbypassrls
+                AND pg_has_role(current_user, 'bible_runtime', 'USAGE')
+                AND NOT pg_has_role('bible_runtime', current_user, 'USAGE')
+                AND has_table_privilege(current_user, 'public.students', 'SELECT')
+                AND NOT has_table_privilege(current_user, 'public.schema_migrations', 'SELECT')
+             FROM pg_roles role WHERE role.rolname = current_user")"
+          test "$system_flags" = "t"
+
+          migrator_flags="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_migrator_database_url" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT NOT role.rolsuper AND NOT role.rolbypassrls
+                AND has_schema_privilege(current_user, 'public', 'CREATE')
+                AND (SELECT max(version) FROM public.schema_migrations) = 41
+             FROM pg_roles role WHERE role.rolname = current_user")"
+          test "$migrator_flags" = "t"
+
+          bootstrap_flags="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_database_url" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT rolsuper FROM pg_roles WHERE rolname = current_user")"
+          test "$bootstrap_flags" = "t"
+
+          if docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_runtime_database_url" -v ON_ERROR_STOP=1 \
+            -c "SELECT version FROM public.schema_migrations" >/dev/null 2>&1; then
+            echo "ERROR: bible_runtime unexpectedly read schema_migrations after restore."
+            exit 1
+          fi
+          if docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_system_database_url" -v ON_ERROR_STOP=1 \
+            -c "SELECT version FROM public.schema_migrations" >/dev/null 2>&1; then
+            echo "ERROR: bible_system unexpectedly read schema_migrations after restore."
+            exit 1
+          fi
+
+          runtime_insert="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_runtime_database_url" -v ON_ERROR_STOP=1 -qAt \
+            -c "BEGIN" \
+            -c "SET LOCAL app.rls_telegram_id = '7999999999999999998'" \
+            -c "INSERT INTO public.students (telegram_id, display_name) VALUES (7999999999999999998, 'restore-runtime-smoke')" \
+            -c "SELECT count(*) FROM public.students WHERE telegram_id = 7999999999999999998" \
+            -c "COMMIT")"
+          test "$runtime_insert" = "1"
+
+          runtime_unscoped_count="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_runtime_database_url" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT count(*) FROM public.students WHERE telegram_id = 7999999999999999999")"
+          test "$runtime_unscoped_count" = "0"
+
+          runtime_scoped_name="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_runtime_database_url" -v ON_ERROR_STOP=1 -qAt \
+            -c "BEGIN" \
+            -c "SET LOCAL app.rls_telegram_id = '7999999999999999999'" \
+            -c "SELECT display_name FROM public.students WHERE telegram_id = 7999999999999999999" \
+            -c "COMMIT")"
+          test "$runtime_scoped_name" = "backup-restore-application-sentinel"
+
+          system_student_count="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_system_database_url" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT count(*) FROM public.students WHERE telegram_id IN (7999999999999999998, 7999999999999999999)")"
+          test "$system_student_count" = "2"
+
+          migrator_version="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$restore_migrator_database_url" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT version FROM public.schema_migrations")"
+          test "$migrator_version" = "41"
+
+          echo "Restored ACLs verified: bible_runtime, bible_system and bible_migrator retain their intended privileges and RLS behavior."
+
+      - name: Start backend against restored PostgreSQL database
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          restore_redis_password="ci-restore-redis-password"
+          restore_mfa_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          restore_referral_key="AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+
+          docker run --detach --name ci-restore-redis --network host \
+            redis:8.12.0-alpine@sha256:ff55e25203f915f2fe9cc1428e6da969fec257dd6e6feb71a34fd0cf3a86b289 \
+            redis-server --port 6380 --requirepass "$restore_redis_password"
+
+          go build -o "$RUNNER_TEMP/restore-api" ./cmd/api
+          env \
+            APP_ENV=test \
+            E2E_DISABLE_TELEGRAM_BOT=true \
+            HTTP_ADDR=127.0.0.1:18080 \
+            DATABASE_HOST=127.0.0.1 \
+            DATABASE_PORT=5432 \
+            DATABASE_NAME=bible_platform_restore_test \
+            DATABASE_USER=bible_runtime \
+            DATABASE_PASSWORD=ci-runtime-password \
+            DATABASE_SYSTEM_PASSWORD=ci-system-password \
+            DATABASE_CONNECT_TIMEOUT=5s \
+            DATABASE_MAX_CONNS=10 \
+            REDIS_ADDR=127.0.0.1:6380 \
+            REDIS_PASSWORD="$restore_redis_password" \
+            STAFF_MFA_ENCRYPTION_KEY="$restore_mfa_key" \
+            STAFF_REFERRAL_HMAC_KEY="$restore_referral_key" \
+            BOOTSTRAP_ADMIN_EMAIL=restore-smoke@example.test \
+            BOOTSTRAP_ADMIN_PASSWORD=CiRestoreSmoke-Password-2026! \
+            BOOTSTRAP_ADMIN_PASSWORD_OUTPUT_FILE= \
+            "$RUNNER_TEMP/restore-api" > "$RUNNER_TEMP/restore-api.log" 2>&1 &
+          api_pid=$!
+          cleanup_restore_smoke() {
+            kill "$api_pid" >/dev/null 2>&1 || true
+            wait "$api_pid" >/dev/null 2>&1 || true
+            docker rm -f ci-restore-redis >/dev/null 2>&1 || true
+          }
+          trap cleanup_restore_smoke EXIT
+
+          ready=false
+          for _ in $(seq 1 30); do
+            if curl --fail --silent --show-error http://127.0.0.1:18080/health/ready >/dev/null; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$api_pid" >/dev/null 2>&1; then
+              cat "$RUNNER_TEMP/restore-api.log"
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            cat "$RUNNER_TEMP/restore-api.log"
+            echo "ERROR: backend did not become ready against the restored PostgreSQL database."
+            exit 1
+          fi
+          echo "Backend started successfully against the restored database using bible_runtime and bible_system."
 
       - name: Verify backend runtime role cannot perform DDL
         run: |
