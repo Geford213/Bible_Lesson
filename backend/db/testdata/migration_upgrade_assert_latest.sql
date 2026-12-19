@@ -349,8 +349,7 @@ END $$;
 -- Unread-message repeat preferences default to hourly for legacy and new staff.
 DO $$
 DECLARE
-    v_staff_id BIGINT;
-    v_interval INTEGER;
+    v_default TEXT;
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.columns
@@ -375,22 +374,17 @@ BEGIN
         RAISE EXCEPTION 'durable unread-reminder timestamps are missing';
     END IF;
 
-    SELECT id INTO v_staff_id
-    FROM staff_accounts
-    WHERE email = 'migration-upgrade-staff@example.test';
+    SELECT pg_get_expr(defaults.adbin, defaults.adrelid)
+    INTO v_default
+    FROM pg_attribute attributes
+    JOIN pg_attrdef defaults
+      ON defaults.adrelid = attributes.attrelid
+     AND defaults.adnum = attributes.attnum
+    WHERE attributes.attrelid = 'public.staff_notification_preferences'::regclass
+      AND attributes.attname = 'unread_message_interval_minutes'
+      AND NOT attributes.attisdropped;
 
-    IF v_staff_id IS NOT NULL THEN
-        INSERT INTO staff_notification_preferences (staff_id)
-        VALUES (v_staff_id)
-        ON CONFLICT (staff_id) DO NOTHING;
-
-        SELECT unread_message_interval_minutes
-        INTO v_interval
-        FROM staff_notification_preferences
-        WHERE staff_id = v_staff_id;
-
-        IF v_interval <> 60 THEN
-            RAISE EXCEPTION 'legacy staff unread-message interval default is %, expected 60', v_interval;
-        END IF;
+    IF v_default IS DISTINCT FROM '60' THEN
+        RAISE EXCEPTION 'unread-message interval default is %, expected 60', v_default;
     END IF;
 END $$;
