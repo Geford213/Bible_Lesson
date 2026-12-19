@@ -2,11 +2,11 @@ CREATE TABLE public.staff_event_notification_deliveries (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     event_type TEXT NOT NULL
         CHECK (event_type IN ('student_lesson_completed', 'student_message_received')),
-    student_id BIGINT NOT NULL REFERENCES public.students(id) ON DELETE RESTRICT,
-    lesson_enrollment_id BIGINT REFERENCES public.lesson_enrollments(id) ON DELETE RESTRICT,
-    conversation_id BIGINT REFERENCES public.conversations(id) ON DELETE RESTRICT,
-    message_id BIGINT REFERENCES public.conversation_messages(id) ON DELETE RESTRICT,
-    recipient_staff_id BIGINT NOT NULL REFERENCES public.staff_accounts(id) ON DELETE RESTRICT,
+    student_id BIGINT NOT NULL REFERENCES public.students(id) ON DELETE CASCADE,
+    lesson_enrollment_id BIGINT REFERENCES public.lesson_enrollments(id) ON DELETE CASCADE,
+    conversation_id BIGINT REFERENCES public.conversations(id) ON DELETE CASCADE,
+    message_id BIGINT REFERENCES public.conversation_messages(id) ON DELETE CASCADE,
+    recipient_staff_id BIGINT NOT NULL REFERENCES public.staff_accounts(id) ON DELETE CASCADE,
     delivery_status TEXT NOT NULL DEFAULT 'pending'
         CHECK (delivery_status IN ('pending', 'processing', 'retry', 'sent', 'failed', 'cancelled')),
     attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
