@@ -55,8 +55,6 @@ func inspectDOCXArchive(zr *zip.Reader) (docxArchiveParts, error) {
 	var parts docxArchiveParts
 	var total uint64
 	seenNames := make(map[string]struct{}, len(zr.File))
-	var total uint64
-	seenNames := make(map[string]struct{}, len(zr.File))
 	for _, f := range zr.File {
 		name := f.Name
 		validationName := strings.TrimSuffix(name, "/")
@@ -105,7 +103,7 @@ func inspectDOCXArchive(zr *zip.Reader) (docxArchiveParts, error) {
 			parts.relationshipParts = append(parts.relationshipParts, f)
 		}
 	}
-	if doc == nil || contentTypes == nil || rootRelationships == nil {
+	if parts.document == nil || parts.contentTypes == nil || parts.rootRelationships == nil {
 		return docxArchiveParts{}, ErrInvalidDOCX
 	}
 	return parts, nil

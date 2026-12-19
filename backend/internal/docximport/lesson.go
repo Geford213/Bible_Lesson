@@ -68,7 +68,6 @@ type BiblePassageImport struct {
 
 // ParseLesson parses text extracted from DOCX using the labels used in biblical lessons.
 // It validates the complete lesson before returning an import representation.
-
 func ParseLesson(text string) (LessonImport, error) {
 	if strings.TrimSpace(text) == "" || len(text) > maxExtractedBytes {
 		if len(text) > maxExtractedBytes {
