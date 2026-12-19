@@ -372,7 +372,7 @@ func (b *NotificationBot) sendReminderSettings(ctx context.Context, chatID, mess
 
 func (b *NotificationBot) editReminderSettings(ctx context.Context, chatID, messageID, staffID int64, interval int) bool {
 	message := "Повторные уведомления о непрочитанных сообщениях\n\n" +
-		"Первое уведомление о новом сообщении приходит сразу. Затем бот напоминает, пока вы не откроете диалог и не прочитаете сообщение в веб-кабинете.\n\n" +
+		"Первое уведомление о новом сообщении приходит сразу. Затем бот напоминает, пока назначенный куратор не прочитает сообщение в веб-кабинете.\n\n" +
 		"Текущий режим: " + unreadReminderIntervalLabel(interval) + ".\n\n" +
 		"Настройка влияет только на повторы, а не на первые уведомления."
 	markup := unreadReminderSettingsKeyboard(interval)
