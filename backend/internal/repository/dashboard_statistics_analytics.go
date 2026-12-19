@@ -414,32 +414,32 @@ active_student_totals AS (
 ),
 review_totals AS (
     SELECT review.curator_staff_id,
-           count(*)::bigint AS reviews_last_30_days,
-           count(*) FILTER (WHERE review.decision = 'approved')::bigint AS approved_reviews_last_30_days,
-           count(*) FILTER (WHERE review.decision = 'needs_revision')::bigint AS revision_requests_last_30_days,
+           count(*)::bigint AS reviews_count,
+           count(*) FILTER (WHERE review.decision = 'approved')::bigint AS approved_reviews,
+           count(*) FILTER (WHERE review.decision = 'needs_revision')::bigint AS revision_requests,
            percentile_cont(0.5) WITHIN GROUP (
                ORDER BY EXTRACT(EPOCH FROM (review.reviewed_at - attempt.created_at))::double precision / 3600
-           ) FILTER (WHERE review.reviewed_at >= attempt.created_at) AS median_review_hours_last_30_days
+           ) FILTER (WHERE review.reviewed_at >= attempt.created_at) AS median_review_hours
     FROM answer_attempt_reviews review
     JOIN answer_attempts attempt ON attempt.id = review.answer_attempt_id
-    WHERE review.reviewed_at >= $2::timestamptz - interval '30 days'
+    WHERE review.reviewed_at >= $2::timestamptz - make_interval(days => $3::integer)
       AND review.reviewed_at <= $2::timestamptz
     GROUP BY review.curator_staff_id
 )
 SELECT curator.id,
        curator.display_name,
        COALESCE(assignments.active_students, 0)::bigint,
-       COALESCE(reviews.reviews_last_30_days, 0)::bigint,
-       COALESCE(reviews.approved_reviews_last_30_days, 0)::bigint,
-       COALESCE(reviews.revision_requests_last_30_days, 0)::bigint,
-       reviews.median_review_hours_last_30_days
+       COALESCE(reviews.reviews_count, 0)::bigint,
+       COALESCE(reviews.approved_reviews, 0)::bigint,
+       COALESCE(reviews.revision_requests, 0)::bigint,
+       reviews.median_review_hours
 FROM actor_scope
 CROSS JOIN active_curators curator
 LEFT JOIN active_student_totals assignments ON assignments.curator_staff_id = curator.id
 LEFT JOIN review_totals reviews ON reviews.curator_staff_id = curator.id
 WHERE actor_scope.is_admin
 ORDER BY COALESCE(assignments.active_students, 0) DESC,
-         COALESCE(reviews.reviews_last_30_days, 0) DESC,
+         COALESCE(reviews.reviews_count, 0) DESC,
          curator.display_name,
          curator.id
 `
@@ -568,9 +568,10 @@ func (r *StaffManagementRepository) loadDashboardCuratorPerformance(
 	tx pgx.Tx,
 	actorID int64,
 	now time.Time,
+	periodDays int,
 	statistics *domain.DashboardStatistics,
 ) error {
-	rows, err := tx.Query(ctx, dashboardCuratorPerformanceQuery, actorID, now)
+	rows, err := tx.Query(ctx, dashboardCuratorPerformanceQuery, actorID, now, periodDays)
 	if err != nil {
 		return mapDatabaseError("получить показатели работы кураторов", err)
 	}
@@ -584,16 +585,16 @@ func (r *StaffManagementRepository) loadDashboardCuratorPerformance(
 			&item.CuratorStaffID,
 			&item.DisplayName,
 			&item.ActiveStudents,
-			&item.ReviewsLast30Days,
-			&item.ApprovedReviewsLast30Days,
-			&item.RevisionRequestsLast30Days,
+			&item.ReviewsCount,
+			&item.ApprovedReviews,
+			&item.RevisionRequests,
 			&medianReviewHours,
 		); err != nil {
 			return mapDatabaseError("прочитать показатели куратора", err)
 		}
 		if medianReviewHours.Valid {
 			value := medianReviewHours.Float64
-			item.MedianReviewHoursLast30Days = &value
+			item.MedianReviewHours = &value
 		}
 		statistics.CuratorPerformance = append(statistics.CuratorPerformance, item)
 	}

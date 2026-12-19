@@ -137,7 +137,20 @@ func (r *StaffManagementRepository) GetDashboardStatistics(
 	now time.Time,
 	timezone string,
 ) (domain.DashboardStatistics, error) {
-	if r == nil || r.pool == nil || actorID <= 0 || now.IsZero() || timezone == "" {
+	return r.GetDashboardStatisticsForPeriod(
+		ctx, actorID, now, timezone, domain.DefaultDashboardCuratorPerformancePeriodDays,
+	)
+}
+
+func (r *StaffManagementRepository) GetDashboardStatisticsForPeriod(
+	ctx context.Context,
+	actorID int64,
+	now time.Time,
+	timezone string,
+	periodDays int,
+) (domain.DashboardStatistics, error) {
+	if r == nil || r.pool == nil || actorID <= 0 || now.IsZero() || timezone == "" ||
+		!domain.IsValidDashboardCuratorPerformancePeriodDays(periodDays) {
 		return domain.DashboardStatistics{}, ErrInvalidInput
 	}
 
@@ -152,6 +165,7 @@ func (r *StaffManagementRepository) GetDashboardStatistics(
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var statistics domain.DashboardStatistics
+	statistics.CuratorPerformancePeriodDays = periodDays
 	var curatorTotal, curatorActive, curatorInactive pgtype.Int8
 	err = tx.QueryRow(ctx, dashboardStatisticsQuery, actorID, now, timezone).Scan(
 		&statistics.Scope,
@@ -191,7 +205,7 @@ func (r *StaffManagementRepository) GetDashboardStatistics(
 		return domain.DashboardStatistics{}, err
 	}
 	if statistics.Scope == "global" {
-		if err := r.loadDashboardCuratorPerformance(ctx, tx, actorID, now, &statistics); err != nil {
+		if err := r.loadDashboardCuratorPerformance(ctx, tx, actorID, now, periodDays, &statistics); err != nil {
 			return domain.DashboardStatistics{}, err
 		}
 	}

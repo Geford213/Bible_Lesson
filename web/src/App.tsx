@@ -50,6 +50,8 @@ const pageTitles: Record<Page, string> = {
 }
 
 type RegistrationPeriod = 'day' | 'week' | 'month' | 'year'
+type CuratorPerformancePeriodDays = 7 | 30 | 90
+const curatorPerformancePeriodOptions: CuratorPerformancePeriodDays[] = [7, 30, 90]
 const registrationPeriodLabels: Record<RegistrationPeriod, string> = {
   day: 'Сегодня',
   week: 'Неделя',
@@ -232,6 +234,7 @@ function App() {
   const [dashboardStatsError, setDashboardStatsError] = useState('')
   const [dashboardStatsRevision, setDashboardStatsRevision] = useState(0)
   const [registrationPeriod, setRegistrationPeriod] = useState<RegistrationPeriod>('week')
+  const [curatorPerformancePeriodDays, setCuratorPerformancePeriodDays] = useState<CuratorPerformancePeriodDays>(30)
   const [selectedCourseID, setSelectedCourseID] = useState<number | null>(null)
   const [lessons, setLessons] = useState<Lesson[]>([])
   const [lessonsState, setLessonsState] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle')
@@ -306,7 +309,7 @@ function App() {
       // UTC is the API default if the browser does not expose a time zone.
     }
 
-    void getDashboardStatistics(timezone, controller.signal).then((statistics) => {
+    void getDashboardStatistics(timezone, curatorPerformancePeriodDays, controller.signal).then((statistics) => {
       if (controller.signal.aborted) return
       setDashboardStats(statistics)
       setDashboardStatsState('loaded')
@@ -318,7 +321,7 @@ function App() {
       if (message.includes('Сессия завершена')) onSessionExpired()
     })
     return () => controller.abort()
-  }, [authState, staff, activePage, dashboardStatsRevision, onSessionExpired])
+  }, [authState, staff, activePage, dashboardStatsRevision, curatorPerformancePeriodDays, onSessionExpired])
 
   useEffect(() => {
     if (authState !== 'signed-in' || activePage !== 'lessons' || selectedCourseID === null) return
@@ -871,9 +874,22 @@ function App() {
               <div>
                 <p className="eyebrow">РАБОТА КУРАТОРОВ</p>
                 <h2>Нагрузка и скорость проверок</h2>
-                <p>Количество решений и медианное время проверки за последние 30 дней</p>
+                <p>Количество решений и медианное время проверки за последние {curatorPerformancePeriodDays} дней</p>
               </div>
               <span className="dashboard-panel-icon dashboard-panel-icon--amber"><Icon name="staff" size={18} /></span>
+            </div>
+            <div className="dashboard-curator-period-switch" role="group" aria-label="Период статистики кураторов">
+              {curatorPerformancePeriodOptions.map((periodDays) => (
+                <button
+                  key={periodDays}
+                  className={'dashboard-curator-period-button' + (curatorPerformancePeriodDays === periodDays ? ' dashboard-curator-period-button--active' : '')}
+                  type="button"
+                  aria-pressed={curatorPerformancePeriodDays === periodDays}
+                  onClick={() => setCuratorPerformancePeriodDays(periodDays)}
+                >
+                  {periodDays} дней
+                </button>
+              ))}
             </div>
             {dashboardStatsState === 'loading' && <p className="dashboard-chart-loading" role="status">Загружаем показатели кураторов…</p>}
             {dashboardStatsState === 'loaded' && curatorPerformance.length === 0 && <p className="dashboard-empty-message">Нет действующих кураторов для отображения.</p>}
@@ -885,12 +901,12 @@ function App() {
                     <span>{formatDashboardNumber(curator.active_students)} активных учеников</span>
                   </div>
                   <div className="dashboard-curator-performance-metrics">
-                    <div><strong>{formatDashboardNumber(curator.reviews_last_30_days)}</strong><span>Проверено ответов</span></div>
-                    <div><strong>{formatDashboardNumber(curator.approved_reviews_last_30_days)}</strong><span>Одобрено</span></div>
-                    <div><strong>{formatDashboardNumber(curator.revision_requests_last_30_days)}</strong><span>На доработку</span></div>
-                    <div><strong>{curator.median_review_hours_last_30_days === undefined
+                    <div><strong>{formatDashboardNumber(curator.reviews_count)}</strong><span>Проверено ответов</span></div>
+                    <div><strong>{formatDashboardNumber(curator.approved_reviews)}</strong><span>Одобрено</span></div>
+                    <div><strong>{formatDashboardNumber(curator.revision_requests)}</strong><span>На доработку</span></div>
+                    <div><strong>{curator.median_review_hours === undefined
                       ? '—'
-                      : `${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(curator.median_review_hours_last_30_days)} ч`}</strong><span>Медиана до проверки</span></div>
+                      : `${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(curator.median_review_hours)} ч`}</strong><span>Медиана до проверки</span></div>
                   </div>
                 </article>
               ))}

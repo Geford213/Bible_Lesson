@@ -12,7 +12,7 @@ import (
 const defaultDashboardTimezone = "UTC"
 
 type dashboardStatisticsStore interface {
-	GetDashboardStatistics(context.Context, int64, time.Time, string) (domain.DashboardStatistics, error)
+	GetDashboardStatisticsForPeriod(context.Context, int64, time.Time, string, int) (domain.DashboardStatistics, error)
 }
 
 // GetDashboardStatistics расширяет StaffManagementService необязательной возможностью.
@@ -22,7 +22,18 @@ func (s *StaffManagementService) GetDashboardStatistics(
 	actorID int64,
 	timezone string,
 ) (domain.DashboardStatistics, error) {
-	if actorID <= 0 {
+	return s.GetDashboardStatisticsForPeriod(
+		ctx, actorID, timezone, domain.DefaultDashboardCuratorPerformancePeriodDays,
+	)
+}
+
+func (s *StaffManagementService) GetDashboardStatisticsForPeriod(
+	ctx context.Context,
+	actorID int64,
+	timezone string,
+	periodDays int,
+) (domain.DashboardStatistics, error) {
+	if actorID <= 0 || !domain.IsValidDashboardCuratorPerformancePeriodDays(periodDays) {
 		return domain.DashboardStatistics{}, domain.ErrInvalidInput
 	}
 	if s == nil || s.store == nil {
@@ -47,11 +58,12 @@ func (s *StaffManagementService) GetDashboardStatistics(
 	}
 
 	now := time.Now().In(location)
-	statistics, err := store.GetDashboardStatistics(ctx, actorID, now, timezone)
+	statistics, err := store.GetDashboardStatisticsForPeriod(ctx, actorID, now, timezone, periodDays)
 	if err != nil {
 		return domain.DashboardStatistics{}, err
 	}
 	statistics.GeneratedAt = now
 	statistics.Timezone = timezone
+	statistics.CuratorPerformancePeriodDays = periodDays
 	return statistics, nil
 }

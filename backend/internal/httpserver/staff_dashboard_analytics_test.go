@@ -54,11 +54,12 @@ func TestStaffDashboardStatisticsEndpointSerializesRegistrationChartsDonutsAndCo
 		LessonCompletionSeries: []domain.DashboardLessonCompletionBucket{
 			{Key: "2026-12-19", Label: "19.12", Title: "19.12.2026", Count: 3},
 		},
+		CuratorPerformancePeriodDays: 7,
 		CuratorPerformance: []domain.DashboardCuratorPerformanceItem{
 			{
 				CuratorStaffID: 202, DisplayName: "Curator One", ActiveStudents: 6,
-				ReviewsLast30Days: 12, ApprovedReviewsLast30Days: 9,
-				RevisionRequestsLast30Days: 3, MedianReviewHoursLast30Days: &medianReviewHours,
+				ReviewsCount: 12, ApprovedReviews: 9,
+				RevisionRequests: 3, MedianReviewHours: &medianReviewHours,
 			},
 		},
 		CourseProgress: domain.DashboardCourseProgress{
@@ -75,11 +76,14 @@ func TestStaffDashboardStatisticsEndpointSerializesRegistrationChartsDonutsAndCo
 	handler := newDashboardStatisticsHandler(identity, management)
 
 	request := httptest.NewRequest(http.MethodGet,
-		"https://staff.example.test/api/v1/staff/admin/dashboard/statistics?timezone=Europe%2FAmsterdam", nil)
+		"https://staff.example.test/api/v1/staff/admin/dashboard/statistics?timezone=Europe%2FAmsterdam&curator_period_days=7", nil)
 	request.AddCookie(&http.Cookie{Name: staffSessionCookieName, Value: strings.Repeat("S", 43)})
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 
+	if management.periodDays != 7 {
+		t.Fatalf("curator period = %d, want 7", management.periodDays)
+	}
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", response.Code, response.Body.String())
 	}
@@ -100,9 +104,10 @@ func TestStaffDashboardStatisticsEndpointSerializesRegistrationChartsDonutsAndCo
 		t.Fatalf("lesson completion time series missing: %+v", got.LessonCompletionSeries)
 	}
 	if len(got.CuratorPerformance) != 1 ||
-		got.CuratorPerformance[0].ReviewsLast30Days != 12 ||
-		got.CuratorPerformance[0].MedianReviewHoursLast30Days == nil ||
-		*got.CuratorPerformance[0].MedianReviewHoursLast30Days != 2.5 {
+		got.CuratorPerformancePeriodDays != 7 ||
+		got.CuratorPerformance[0].ReviewsCount != 12 ||
+		got.CuratorPerformance[0].MedianReviewHours == nil ||
+		*got.CuratorPerformance[0].MedianReviewHours != 2.5 {
 		t.Fatalf("curator performance data missing: %+v", got.CuratorPerformance)
 	}
 	if got.CourseProgress.Percentage != 50 ||
@@ -112,5 +117,51 @@ func TestStaffDashboardStatisticsEndpointSerializesRegistrationChartsDonutsAndCo
 	}
 	if len(got.RecentRegistrations) != 1 || got.RecentRegistrations[0].ID != 15 {
 		t.Fatalf("latest registrations missing from the dashboard contract: %+v", got.RecentRegistrations)
+	}
+}
+
+
+func TestStaffDashboardStatisticsRejectsNonNumericCuratorPeriod(t *testing.T) {
+	identity := domain.StaffSessionIdentity{
+		StaffID: 101, DisplayName: "Admin", Email: "admin@example.test",
+		Roles: []string{"administrator"}, ExpiresAt: time.Now().Add(time.Hour), MFAAuthenticated: true,
+	}
+	management := &dashboardStatisticsManagementStub{}
+	handler := newDashboardStatisticsHandler(identity, management)
+	request := httptest.NewRequest(http.MethodGet,
+		"https://staff.example.test/api/v1/staff/admin/dashboard/statistics?curator_period_days=thirty", nil)
+	request.AddCookie(&http.Cookie{Name: staffSessionCookieName, Value: strings.Repeat("S", 43)})
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body=%s", response.Code, response.Body.String())
+	}
+	if management.calls != 0 {
+		t.Fatalf("invalid period reached the dashboard service %d times", management.calls)
+	}
+}
+
+func TestStaffDashboardStatisticsDefaultsCuratorPeriodToThirtyDays(t *testing.T) {
+	identity := domain.StaffSessionIdentity{
+		StaffID: 101, DisplayName: "Admin", Email: "admin@example.test",
+		Roles: []string{"administrator"}, ExpiresAt: time.Now().Add(time.Hour), MFAAuthenticated: true,
+	}
+	management := &dashboardStatisticsManagementStub{}
+	handler := newDashboardStatisticsHandler(identity, management)
+	request := httptest.NewRequest(http.MethodGet,
+		"https://staff.example.test/api/v1/staff/admin/dashboard/statistics?timezone=UTC", nil)
+	request.AddCookie(&http.Cookie{Name: staffSessionCookieName, Value: strings.Repeat("S", 43)})
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", response.Code, response.Body.String())
+	}
+	if management.periodDays != domain.DefaultDashboardCuratorPerformancePeriodDays {
+		t.Fatalf("default curator period = %d, want %d", management.periodDays,
+			domain.DefaultDashboardCuratorPerformancePeriodDays)
 	}
 }

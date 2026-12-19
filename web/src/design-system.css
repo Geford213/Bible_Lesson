@@ -2662,3 +2662,48 @@ tbody tr:hover { background: #fcf7f4; }
 @media (prefers-reduced-motion: reduce) {
   .dashboard-completion-chart-grid .dashboard-registration-bar-track > span { animation: none; }
 }
+
+.dashboard-curator-period-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 15px 0 3px;
+  padding: 4px;
+  border: 1px solid #eee6df;
+  border-radius: 10px;
+  background: #faf7f4;
+}
+.dashboard-curator-period-button {
+  min-height: 31px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #8d7f77;
+  cursor: pointer;
+  font: inherit;
+  font-size: 9px;
+  font-weight: 680;
+  transition: background .18s ease, color .18s ease, border-color .18s ease;
+}
+.dashboard-curator-period-button:hover {
+  color: #4a3a32;
+  background: #f0e9e3;
+}
+.dashboard-curator-period-button--active {
+  border-color: #e7ddd5;
+  background: #fff;
+  color: #6e493d;
+  box-shadow: 0 1px 2px rgb(52 36 27 / 6%);
+}
+.dashboard-curator-period-button:focus-visible {
+  outline: 2px solid #9a6d5b;
+  outline-offset: 2px;
+}
+@media (max-width: 700px) {
+  .dashboard-curator-period-switch { margin-top: 12px; }
+  .dashboard-curator-period-button { padding: 0 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-curator-period-button { transition: none; }
+}

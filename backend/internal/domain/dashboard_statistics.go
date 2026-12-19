@@ -2,6 +2,18 @@ package domain
 
 import "time"
 
+const (
+	DefaultDashboardCuratorPerformancePeriodDays = 30
+	MinDashboardCuratorPerformancePeriodDays     = 7
+	MaxDashboardCuratorPerformancePeriodDays     = 90
+)
+
+func IsValidDashboardCuratorPerformancePeriodDays(days int) bool {
+	return days == MinDashboardCuratorPerformancePeriodDays ||
+		days == DefaultDashboardCuratorPerformancePeriodDays ||
+		days == MaxDashboardCuratorPerformancePeriodDays
+}
+
 // DashboardParticipantCounts содержит количество учеников в доступной области видимости.
 type DashboardParticipantCounts struct {
 	Total    int64 `json:"total"`
@@ -98,15 +110,15 @@ type DashboardLessonCompletionBucket struct {
 }
 
 // DashboardCuratorPerformanceItem содержит операционные показатели проверок
-// ответов за последние 30 дней. Медиана не является оценкой качества проверки.
+// за выбранный период. Медиана не является оценкой качества проверки.
 type DashboardCuratorPerformanceItem struct {
-	CuratorStaffID              int64    `json:"curator_staff_id"`
-	DisplayName                 string   `json:"display_name"`
-	ActiveStudents              int64    `json:"active_students"`
-	ReviewsLast30Days           int64    `json:"reviews_last_30_days"`
-	ApprovedReviewsLast30Days   int64    `json:"approved_reviews_last_30_days"`
-	RevisionRequestsLast30Days  int64    `json:"revision_requests_last_30_days"`
-	MedianReviewHoursLast30Days *float64 `json:"median_review_hours_last_30_days,omitempty"`
+	CuratorStaffID      int64    `json:"curator_staff_id"`
+	DisplayName         string   `json:"display_name"`
+	ActiveStudents      int64    `json:"active_students"`
+	ReviewsCount        int64    `json:"reviews_count"`
+	ApprovedReviews     int64    `json:"approved_reviews"`
+	RevisionRequests    int64    `json:"revision_requests"`
+	MedianReviewHours   *float64 `json:"median_review_hours,omitempty"`
 }
 
 // DashboardRecentRegistration — минимальные сведения о последней регистрации в доступной области.
@@ -134,6 +146,7 @@ type DashboardStatistics struct {
 	Distributions          DashboardDistributions            `json:"distributions"`
 	CourseProgress         DashboardCourseProgress           `json:"course_progress"`
 	LessonCompletionSeries []DashboardLessonCompletionBucket `json:"lesson_completion_series"`
-	CuratorPerformance     []DashboardCuratorPerformanceItem `json:"curator_performance,omitempty"`
+	CuratorPerformancePeriodDays int                              `json:"curator_performance_period_days"`
+	CuratorPerformance           []DashboardCuratorPerformanceItem `json:"curator_performance,omitempty"`
 	RecentRegistrations    []DashboardRecentRegistration     `json:"recent_registrations"`
 }

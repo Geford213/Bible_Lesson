@@ -17,18 +17,22 @@ type dashboardStatisticsManagementStub struct {
 	result   domain.DashboardStatistics
 	calls    int
 	actorID  int64
-	timezone string
-	err      error
+	timezone   string
+	periodDays int
+	err        error
 }
 
-func (s *dashboardStatisticsManagementStub) GetDashboardStatistics(
+func (s *dashboardStatisticsManagementStub) GetDashboardStatisticsForPeriod(
 	_ context.Context,
 	actorID int64,
 	timezone string,
+	periodDays int,
 ) (domain.DashboardStatistics, error) {
 	s.calls++
-	s.actorID, s.timezone = actorID, timezone
-	return s.result, s.err
+	s.actorID, s.timezone, s.periodDays = actorID, timezone, periodDays
+	result := s.result
+	result.CuratorPerformancePeriodDays = periodDays
+	return result, s.err
 }
 
 func newDashboardStatisticsHandler(identity domain.StaffSessionIdentity, management *dashboardStatisticsManagementStub) http.Handler {

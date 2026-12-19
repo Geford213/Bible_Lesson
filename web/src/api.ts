@@ -127,14 +127,16 @@ export type DashboardLessonCompletionBucket = {
   count: number
 }
 
+export type DashboardCuratorPerformancePeriodDays = 7 | 30 | 90
+
 export type DashboardCuratorPerformanceItem = {
   curator_staff_id: number
   display_name: string
   active_students: number
-  reviews_last_30_days: number
-  approved_reviews_last_30_days: number
-  revision_requests_last_30_days: number
-  median_review_hours_last_30_days?: number
+  reviews_count: number
+  approved_reviews: number
+  revision_requests: number
+  median_review_hours?: number
 }
 
 export type DashboardRecentRegistration = {
@@ -187,6 +189,7 @@ export type DashboardStatistics = {
     }[]
   }
   lesson_completion_series?: DashboardLessonCompletionBucket[]
+  curator_performance_period_days: DashboardCuratorPerformancePeriodDays
   curator_performance?: DashboardCuratorPerformanceItem[]
   recent_registrations?: DashboardRecentRegistration[]
 }
@@ -710,11 +713,19 @@ export async function listAdminStudents(signal?: AbortSignal): Promise<AdminStud
   return body.students
 }
 
-export async function getDashboardStatistics(timezone: string, signal?: AbortSignal): Promise<DashboardStatistics> {
-  const query = new URLSearchParams({ timezone })
+export async function getDashboardStatistics(
+  timezone: string,
+  curatorPeriodDays: DashboardCuratorPerformancePeriodDays = 30,
+  signal?: AbortSignal,
+): Promise<DashboardStatistics> {
+  const query = new URLSearchParams({
+    timezone,
+    curator_period_days: String(curatorPeriodDays),
+  })
   const body = await getJSON<DashboardStatistics>(`/api/v1/staff/admin/dashboard/statistics?${query.toString()}`, signal)
   if (!body || !body.participants || !body.registrations || !body.registration_series ||
       !body.learning || !body.distributions || !body.course_progress ||
+      body.curator_performance_period_days !== curatorPeriodDays ||
       (body.lesson_completion_series !== undefined && !Array.isArray(body.lesson_completion_series)) ||
       (body.curator_performance !== undefined && !Array.isArray(body.curator_performance)) ||
       (body.recent_registrations !== undefined && !Array.isArray(body.recent_registrations))) {
