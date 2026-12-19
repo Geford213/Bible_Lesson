@@ -176,6 +176,23 @@ func TestMigrationsHaveMatchingDirections(t *testing.T) {
 					t.Errorf("000037 down-миграция не содержит %q", item)
 				}
 			}
+		case strings.HasPrefix(filepath.Base(upPath), "000038_"):
+			required = []string{
+				"LOCK TABLE public.courses IN SHARE ROW EXCLUSIVE MODE",
+				"courses_publication_timestamp_chk",
+				"status = 'draft' AND published_at IS NULL",
+				"status IN ('published', 'archived') AND published_at IS NOT NULL",
+				"Cannot enforce course publication timestamp consistency",
+				"RAISE EXCEPTION",
+			}
+			downContent, readErr := os.ReadFile(filepath.Join(directory, "000038_course_publication_timestamp_consistency.down.sql"))
+			if readErr != nil {
+				t.Fatalf("прочитать down-миграцию согласованности публикации курса: %v", readErr)
+			}
+			if !strings.Contains(string(downContent), "DROP CONSTRAINT IF EXISTS courses_publication_timestamp_chk") {
+				t.Errorf("000038 down-миграция не удаляет courses_publication_timestamp_chk")
+			}
+
 		}
 		for _, item := range required {
 			if !strings.Contains(string(content), item) {

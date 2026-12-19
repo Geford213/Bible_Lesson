@@ -288,3 +288,60 @@ BEGIN
 
     DELETE FROM staff_accounts WHERE id = v_mfa_constraint_staff_id;
 END $$;
+
+-- Course lifecycle status and publication timestamp must stay consistent.
+DO $$
+DECLARE
+    v_constraint_name TEXT;
+BEGIN
+    INSERT INTO courses (slug, title, status, published_at)
+    VALUES ('migration-course-state-draft-valid', 'Draft course state check', 'draft', NULL);
+
+    INSERT INTO courses (slug, title, status, published_at)
+    VALUES ('migration-course-state-published-valid', 'Published course state check', 'published', now());
+
+    INSERT INTO courses (slug, title, status, published_at)
+    VALUES ('migration-course-state-archived-valid', 'Archived course state check', 'archived', now());
+
+    -- Publishing a draft records the timestamp, and archiving preserves it.
+    UPDATE courses
+    SET status = 'published', published_at = now(), updated_at = now()
+    WHERE slug = 'migration-course-state-draft-valid';
+
+    UPDATE courses
+    SET status = 'archived', updated_at = now()
+    WHERE slug = 'migration-course-state-draft-valid';
+
+    BEGIN
+        INSERT INTO courses (slug, title, status, published_at)
+        VALUES ('migration-course-state-published-invalid', 'Invalid published course', 'published', NULL);
+        RAISE EXCEPTION 'published course accepted a NULL publication timestamp';
+    EXCEPTION WHEN check_violation THEN
+        GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
+        IF v_constraint_name <> 'courses_publication_timestamp_chk' THEN
+            RAISE;
+        END IF;
+    END;
+
+    BEGIN
+        INSERT INTO courses (slug, title, status, published_at)
+        VALUES ('migration-course-state-draft-invalid', 'Invalid draft course', 'draft', now());
+        RAISE EXCEPTION 'draft course accepted a publication timestamp';
+    EXCEPTION WHEN check_violation THEN
+        GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
+        IF v_constraint_name <> 'courses_publication_timestamp_chk' THEN
+            RAISE;
+        END IF;
+    END;
+
+    BEGIN
+        INSERT INTO courses (slug, title, status, published_at)
+        VALUES ('migration-course-state-archived-invalid', 'Invalid archived course', 'archived', NULL);
+        RAISE EXCEPTION 'archived course accepted a NULL publication timestamp';
+    EXCEPTION WHEN check_violation THEN
+        GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
+        IF v_constraint_name <> 'courses_publication_timestamp_chk' THEN
+            RAISE;
+        END IF;
+    END;
+END $$;
