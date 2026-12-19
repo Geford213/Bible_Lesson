@@ -10,16 +10,22 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
-const notificationBotHelpText = "Этот бот используется только для уведомлений сотрудников.\n\n/start — проверить привязку\n/link КОД — привязать Telegram из личного кабинета\n/help — помощь"
+const notificationBotHelpText = "Этот бот используется только для уведомлений сотрудников.\n\n/start — проверить привязку\n/link КОД — привязать Telegram из личного кабинета\n/settings — настроить повторы непрочитанных сообщений\n/help — помощь"
+
+type NotificationBotStaffAPI interface {
+	StaffTelegramBotAPI
+	GetUnreadMessageReminderInterval(context.Context, int64) (int, error)
+	SetUnreadMessageReminderInterval(context.Context, int64, int) error
+}
 
 type NotificationBot struct {
 	api                TelegramAPI
-	staffTelegram      StaffTelegramBotAPI
+	staffTelegram      NotificationBotStaffAPI
 	logger             *slog.Logger
 	updateDeduplicator UpdateDeduplicator
 }
 
-func NewNotificationBot(api TelegramAPI, staffTelegram StaffTelegramBotAPI, logger *slog.Logger) *NotificationBot {
+func NewNotificationBot(api TelegramAPI, staffTelegram NotificationBotStaffAPI, logger *slog.Logger) *NotificationBot {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -143,6 +149,9 @@ func (b *NotificationBot) releaseUpdateClaim(updateID int64, token string) {
 }
 
 func (b *NotificationBot) processBusinessUpdate(ctx context.Context, update Update) bool {
+	if update.CallbackQuery != nil {
+		return b.processCallbackQuery(ctx, update.CallbackQuery)
+	}
 	message := update.Message
 	if message == nil || message.From == nil || message.From.ID <= 0 || message.Chat.ID <= 0 {
 		return true
@@ -160,6 +169,8 @@ func (b *NotificationBot) processBusinessUpdate(ctx context.Context, update Upda
 		return b.handleStart(ctx, message.Chat.ID, *message.From)
 	case "/link":
 		return b.handleLink(ctx, message.Chat.ID, *message.From, fields)
+	case "/settings":
+		return b.handleSettings(ctx, message.Chat.ID, *message.From)
 	case "/help":
 		return b.send(ctx, message.Chat.ID, notificationBotHelpText)
 	default:
@@ -170,7 +181,7 @@ func (b *NotificationBot) processBusinessUpdate(ctx context.Context, update Upda
 func (b *NotificationBot) handleStart(ctx context.Context, chatID int64, user User) bool {
 	account, err := b.staffTelegram.FindByTelegramID(ctx, user.ID)
 	if errors.Is(err, domain.ErrNotFound) {
-		return b.send(ctx, chatID, "Telegram ещё не привязан. Откройте настройки Telegram в личном кабинете, создайте ссылку для привязки и перейдите по ней в этот бот.\n\n"+notificationBotHelpText)
+		return b.send(ctx, chatID, "Telegram ещё не привязан. Откройте настройки Telegram в личном кабинете, создайте одноразовый код и отправьте боту команду /link КОД.\n\n"+notificationBotHelpText)
 	}
 	if err != nil {
 		b.logger.Error("не удалось найти сотрудника по Telegram ID в боте уведомлений", "telegram_user_id", user.ID, "error", err)
@@ -184,9 +195,9 @@ func (b *NotificationBot) handleStart(ctx context.Context, chatID int64, user Us
 		return b.send(ctx, chatID, "Привязка активна, но не удалось восстановить уведомления. Повторите /start позже.")
 	}
 	if account.IsAdministrator {
-		return b.send(ctx, chatID, "Telegram привязан к учётной записи администратора. Бот уведомлений готов к работе.")
+		return b.sendSettingsShortcut(ctx, chatID, "Telegram привязан к учётной записи администратора. Бот уведомлений готов к работе.")
 	}
-	return b.send(ctx, chatID, "Telegram привязан к учётной записи куратора. Бот уведомлений готов к работе.")
+	return b.sendSettingsShortcut(ctx, chatID, "Telegram привязан к учётной записи куратора. Бот уведомлений готов к работе.")
 }
 
 func (b *NotificationBot) handleLink(ctx context.Context, chatID int64, user User, fields []string) bool {
@@ -197,7 +208,7 @@ func (b *NotificationBot) handleLink(ctx context.Context, chatID int64, user Use
 	if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrInvalidInput) {
 		linked, lookupErr := b.staffTelegram.FindByTelegramID(ctx, user.ID)
 		if lookupErr == nil && linked.AccountStatus == "active" && (linked.IsCurator || linked.IsAdministrator) {
-			return b.send(ctx, chatID, "Telegram уже привязан к учётной записи «"+linked.DisplayName+"». Повторная команда не изменила привязку.")
+			return b.sendSettingsShortcut(ctx, chatID, "Telegram уже привязан к учётной записи «"+linked.DisplayName+"». Повторная команда не изменила привязку.")
 		}
 		if lookupErr != nil && !errors.Is(lookupErr, domain.ErrNotFound) {
 			b.logger.Error("не удалось проверить повторную привязку Telegram", "telegram_user_id", user.ID, "error", lookupErr)
@@ -219,9 +230,185 @@ func (b *NotificationBot) handleLink(ctx context.Context, chatID int64, user Use
 		b.logger.Warn("Telegram привязан, но отложенные уведомления не удалось восстановить", "staff_id", account.StaffID, "error", err)
 	}
 	if account.IsAdministrator {
-		return b.send(ctx, chatID, "Telegram успешно привязан к учётной записи администратора «"+account.DisplayName+"».")
+		return b.sendSettingsShortcut(ctx, chatID, "Telegram успешно привязан к учётной записи администратора «"+account.DisplayName+"».")
 	}
-	return b.send(ctx, chatID, "Telegram успешно привязан к учётной записи куратора «"+account.DisplayName+"».")
+	return b.sendSettingsShortcut(ctx, chatID, "Telegram успешно привязан к учётной записи куратора «"+account.DisplayName+"».")
+}
+
+func (b *NotificationBot) handleSettings(ctx context.Context, chatID int64, user User) bool {
+	account, err := b.staffTelegram.FindByTelegramID(ctx, user.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return b.send(ctx, chatID, "Сначала привяжите Telegram в личном кабинете и отправьте команду /link КОД этому боту.")
+	}
+	if err != nil {
+		b.logger.Error("не удалось проверить сотрудника перед открытием настроек уведомлений", "telegram_user_id", user.ID, "error", err)
+		return b.send(ctx, chatID, "Не удалось загрузить настройки. Повторите /settings позже.")
+	}
+	if account.AccountStatus != "active" || (!account.IsCurator && !account.IsAdministrator) {
+		return b.send(ctx, chatID, "Настройки доступны только активным кураторам и администраторам.")
+	}
+	return b.sendReminderSettings(ctx, chatID, 0, account.StaffID)
+}
+
+func (b *NotificationBot) processCallbackQuery(ctx context.Context, callback *CallbackQuery) bool {
+	if callback == nil || callback.ID == "" || callback.From == nil || callback.From.ID <= 0 ||
+		callback.Message == nil || callback.Message.Chat.ID <= 0 {
+		if callback != nil && callback.ID != "" {
+			return b.answerCallback(ctx, callback.ID, "Откройте настройки в личном чате с ботом.")
+		}
+		return true
+	}
+	chatID := callback.Message.Chat.ID
+	if chatID != callback.From.ID || (callback.Message.Chat.Type != "" && callback.Message.Chat.Type != "private") {
+		return b.answerCallback(ctx, callback.ID, "Настройки доступны только в личном чате.")
+	}
+
+	account, err := b.staffTelegram.FindByTelegramID(ctx, callback.From.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return b.answerCallback(ctx, callback.ID, "Сначала привяжите Telegram в личном кабинете.")
+	}
+	if err != nil {
+		b.logger.Error("не удалось проверить сотрудника при изменении настроек уведомлений", "telegram_user_id", callback.From.ID, "error", err)
+		return false
+	}
+	if account.AccountStatus != "active" || (!account.IsCurator && !account.IsAdministrator) {
+		return b.answerCallback(ctx, callback.ID, "Учётная запись неактивна или роль сотрудника отозвана.")
+	}
+
+	if callback.Data == "unread:settings" {
+		interval, err := b.staffTelegram.GetUnreadMessageReminderInterval(ctx, account.StaffID)
+		if err != nil {
+			b.logger.Error("не удалось получить интервал повторных уведомлений", "staff_id", account.StaffID, "error", err)
+			return false
+		}
+		if !b.editReminderSettings(ctx, chatID, callback.Message.MessageID, account.StaffID, interval) {
+			return false
+		}
+		return b.answerCallback(ctx, callback.ID, "Настройки уведомлений")
+	}
+
+	interval, ok := unreadReminderIntervalForCallback(callback.Data)
+	if !ok {
+		return b.answerCallback(ctx, callback.ID, "Неизвестный вариант настройки. Откройте /settings.")
+	}
+	if err := b.staffTelegram.SetUnreadMessageReminderInterval(ctx, account.StaffID, interval); err != nil {
+		if errors.Is(err, domain.ErrInvalidInput) || errors.Is(err, domain.ErrInvalidState) {
+			return b.answerCallback(ctx, callback.ID, "Изменение настройки недоступно.")
+		}
+		b.logger.Error("не удалось сохранить интервал повторных уведомлений", "staff_id", account.StaffID, "interval_minutes", interval, "error", err)
+		return false
+	}
+	if !b.editReminderSettings(ctx, chatID, callback.Message.MessageID, account.StaffID, interval) {
+		return false
+	}
+	return b.answerCallback(ctx, callback.ID, "Настройки сохранены")
+}
+
+func unreadReminderIntervalForCallback(data string) (int, bool) {
+	switch data {
+	case "unread:60":
+		return 60, true
+	case "unread:120":
+		return 120, true
+	case "unread:360":
+		return 360, true
+	case "unread:1440":
+		return 1440, true
+	case "unread:0":
+		return 0, true
+	default:
+		return 0, false
+	}
+}
+
+func unreadReminderIntervalLabel(minutes int) string {
+	switch minutes {
+	case 60:
+		return "раз в час"
+	case 120:
+		return "раз в 2 часа"
+	case 360:
+		return "раз в 6 часов"
+	case 1440:
+		return "раз в сутки"
+	case 0:
+		return "повторы отключены"
+	default:
+		return "неизвестно"
+	}
+}
+
+func unreadReminderSettingsKeyboard(selected int) *InlineKeyboardMarkup {
+	options := []struct {
+		interval int
+		label    string
+		data     string
+	}{
+		{60, "Раз в час", "unread:60"},
+		{120, "Раз в 2 часа", "unread:120"},
+		{360, "Раз в 6 часов", "unread:360"},
+		{1440, "Раз в сутки", "unread:1440"},
+		{0, "Отключить повторы", "unread:0"},
+	}
+	rows := make([][]InlineKeyboardButton, 0, len(options))
+	for _, option := range options {
+		label := option.label
+		if option.interval == selected {
+			label = "✓ " + label
+		}
+		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: option.data}})
+	}
+	return &InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+func (b *NotificationBot) sendReminderSettings(ctx context.Context, chatID, messageID, staffID int64) bool {
+	interval, err := b.staffTelegram.GetUnreadMessageReminderInterval(ctx, staffID)
+	if err != nil {
+		b.logger.Error("не удалось получить настройки повторных уведомлений", "staff_id", staffID, "error", err)
+		return b.send(ctx, chatID, "Не удалось загрузить настройки. Повторите /settings позже.")
+	}
+	return b.editReminderSettings(ctx, chatID, messageID, staffID, interval)
+}
+
+func (b *NotificationBot) editReminderSettings(ctx context.Context, chatID, messageID, staffID int64, interval int) bool {
+	message := "Повторные уведомления о непрочитанных сообщениях\n\n" +
+		"Первое уведомление о новом сообщении приходит сразу. Затем бот напоминает, пока вы не откроете диалог и не прочитаете сообщение в веб-кабинете.\n\n" +
+		"Текущий режим: " + unreadReminderIntervalLabel(interval) + ".\n\n" +
+		"Настройка влияет только на повторы, а не на первые уведомления."
+	markup := unreadReminderSettingsKeyboard(interval)
+	var err error
+	if messageID > 0 {
+		err = b.api.EditMessageText(ctx, chatID, messageID, message, markup)
+		if classifyTelegramAPIError(err) == TelegramErrorMessageUnchanged {
+			return true
+		}
+	} else {
+		_, err = b.api.SendMessageWithKeyboard(ctx, chatID, message, markup)
+	}
+	if err != nil {
+		b.logger.Warn("не удалось показать настройки повторных уведомлений", "staff_id", staffID, "error_kind", classifyTelegramAPIError(err), "error", err)
+		return isFatalAPIError(err)
+	}
+	return true
+}
+
+func (b *NotificationBot) sendSettingsShortcut(ctx context.Context, chatID int64, message string) bool {
+	markup := &InlineKeyboardMarkup{InlineKeyboard: [][]InlineKeyboardButton{{
+		{Text: "Настроить повторы уведомлений", CallbackData: "unread:settings"},
+	}}}
+	if _, err := b.api.SendMessageWithKeyboard(ctx, chatID, message+"\n\nИзменить частоту повторов можно здесь или командой /settings.", markup); err != nil {
+		b.logger.Warn("не удалось показать кнопку настроек уведомлений", "telegram_chat_id", chatID, "error_kind", classifyTelegramAPIError(err), "error", err)
+		return isFatalAPIError(err)
+	}
+	return true
+}
+
+func (b *NotificationBot) answerCallback(ctx context.Context, callbackID, message string) bool {
+	if err := b.api.AnswerCallbackQuery(ctx, callbackID, message); err != nil {
+		b.logger.Warn("не удалось подтвердить нажатие настройки уведомлений", "error_kind", classifyTelegramAPIError(err), "error", err)
+		return isFatalAPIError(err)
+	}
+	return true
 }
 
 func (b *NotificationBot) send(ctx context.Context, chatID int64, message string) bool {

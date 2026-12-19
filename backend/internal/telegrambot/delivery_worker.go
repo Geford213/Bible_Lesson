@@ -123,7 +123,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, delivery domain.Conversati
 	var bodyText string
 	var markup *InlineKeyboardMarkup
 	switch delivery.Channel {
-	case "curator_telegram", "curator_transfer", "curator_reminder_4h", "curator_reminder_24h":
+	case "curator_telegram", "curator_transfer", "curator_reminder_4h", "curator_reminder_24h", "curator_unread_reminder":
 		authorization, err := w.queue.CheckCuratorDelivery(ctx, delivery.ID, delivery.RecipientStaffID, delivery.RecipientChatID)
 		if err != nil {
 			if ctx.Err() == nil {
@@ -147,6 +147,13 @@ func (w *DeliveryWorker) deliver(ctx context.Context, delivery domain.Conversati
 		delivery.Timezone = authorization.Timezone
 		delivery.QuietStart = authorization.QuietStart
 		delivery.QuietEnd = authorization.QuietEnd
+		if delivery.Channel == "curator_unread_reminder" &&
+			(!authorization.UnreadMessage || authorization.UnreadReminderIntervalMinutes <= 0) {
+			if err := w.queue.MarkDeliveryCancelled(ctx, delivery.ID); err != nil {
+				w.logger.Error("не удалось отменить повтор уже прочитанного сообщения", "delivery_id", delivery.ID, "error", err)
+			}
+			return
+		}
 		if (delivery.Channel == "curator_reminder_4h" || delivery.Channel == "curator_reminder_24h") &&
 			(!authorization.RemindersEnabled || !delivery.ReminderEnabled) {
 			if err := w.queue.MarkDeliveryCancelled(ctx, delivery.ID); err != nil {
@@ -180,6 +187,8 @@ func (w *DeliveryWorker) deliver(ctx context.Context, delivery domain.Conversati
 			bodyText = formatCuratorNotification(delivery, w.conversationURL(delivery.ConversationID) != "")
 		case "curator_transfer":
 			bodyText = formatCuratorTransfer(delivery)
+		case "curator_unread_reminder":
+			bodyText = formatCuratorUnreadReminder(delivery)
 		default:
 			bodyText = formatCuratorReminder(delivery)
 		}
@@ -210,7 +219,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, delivery domain.Conversati
 	if conversationURL := w.conversationURL(delivery.ConversationID); conversationURL != "" &&
 		(delivery.Channel == "curator_telegram" || delivery.Channel == "curator_transfer" ||
 			delivery.Channel == "curator_reminder_4h" || delivery.Channel == "curator_reminder_24h" ||
-			delivery.Channel == "admin_escalation") {
+			delivery.Channel == "curator_unread_reminder" || delivery.Channel == "admin_escalation") {
 		markup = &InlineKeyboardMarkup{InlineKeyboard: [][]InlineKeyboardButton{{
 			{Text: "Открыть диалог", URL: conversationURL},
 		}}}
@@ -218,7 +227,7 @@ func (w *DeliveryWorker) deliver(ctx context.Context, delivery domain.Conversati
 
 	api := w.api
 	switch delivery.Channel {
-	case "curator_telegram", "curator_transfer", "curator_reminder_4h", "curator_reminder_24h", "admin_escalation":
+	case "curator_telegram", "curator_transfer", "curator_reminder_4h", "curator_reminder_24h", "curator_unread_reminder", "admin_escalation":
 		api = w.notificationAPI
 	}
 	if api == nil {
@@ -336,6 +345,17 @@ func formatCuratorReminder(delivery domain.ConversationDelivery) string {
 	return kind + ": ученик " + name + " ожидает ответа в диалоге №" +
 		strconv.FormatInt(delivery.ConversationID, 10) + ".\n\nПоследнее сообщение: «" + snippet +
 		"»\n\nОтветьте в веб-панели, раздел «Диалоги»."
+}
+
+func formatCuratorUnreadReminder(delivery domain.ConversationDelivery) string {
+	name := strings.TrimSpace(delivery.StudentDisplayName)
+	if name == "" {
+		name = "Ученик"
+	}
+	snippet := safeNotificationSnippet(delivery.BodyText)
+	return "⏰ Напоминание: сообщение ученика " + name + " всё ещё не прочитано.\n\nДиалог: №" +
+		strconv.FormatInt(delivery.ConversationID, 10) + "\nПоследнее сообщение: «" + snippet +
+		"»\n\nОткройте диалог в веб-панели и прочитайте сообщение."
 }
 
 func formatAdminEscalation(delivery domain.ConversationDelivery) string {

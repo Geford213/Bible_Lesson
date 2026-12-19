@@ -24,6 +24,8 @@ type StaffTelegramStore interface {
 	ListNotifications(context.Context, int64, int) ([]domain.CuratorNotification, error)
 	GetNotificationPreferences(context.Context, int64) (domain.StaffNotificationPreferences, error)
 	UpdateNotificationPreferences(context.Context, int64, domain.StaffNotificationPreferences) error
+	GetUnreadMessageReminderInterval(context.Context, int64) (int, error)
+	SetUnreadMessageReminderInterval(context.Context, int64, int) error
 }
 
 type StaffTelegramService struct {
@@ -84,6 +86,29 @@ func (s *StaffTelegramService) RestoreNotifications(ctx context.Context, staffID
 		return domain.ErrInvalidInput
 	}
 	return s.store.RestoreNotifications(ctx, staffID)
+}
+
+func validUnreadMessageReminderInterval(minutes int) bool {
+	switch minutes {
+	case 0, 60, 120, 360, 1440:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *StaffTelegramService) GetUnreadMessageReminderInterval(ctx context.Context, staffID int64) (int, error) {
+	if staffID <= 0 {
+		return 0, domain.ErrInvalidInput
+	}
+	return s.store.GetUnreadMessageReminderInterval(ctx, staffID)
+}
+
+func (s *StaffTelegramService) SetUnreadMessageReminderInterval(ctx context.Context, staffID int64, minutes int) error {
+	if staffID <= 0 || !validUnreadMessageReminderInterval(minutes) {
+		return domain.ErrInvalidInput
+	}
+	return s.store.SetUnreadMessageReminderInterval(ctx, staffID, minutes)
 }
 
 func (s *StaffTelegramService) GetNotificationPreferences(ctx context.Context, staffID int64) (domain.StaffNotificationPreferences, error) {

@@ -615,3 +615,47 @@ func TestDeliveryWorkerDefersCuratorReplyUntilStudentLeavesLessonScreen(t *testi
 		t.Fatalf("после выхода с экрана урока ответ должен быть доставлен: calls=%d queue=%+v", calls, queue)
 	}
 }
+func TestDeliveryWorkerCancelsUnreadReminderAfterMessageWasRead(t *testing.T) {
+	queue := &fakeConversationDeliveryQueue{
+		authorizationSet: true,
+		authorization: domain.DeliveryAuthorization{
+			Current: true, NotificationsEnabled: true,
+			UnreadMessage: false, UnreadReminderIntervalMinutes: 60,
+		},
+	}
+	api := &fakeAPI{}
+	worker := NewDeliveryWorker(queue, nil, nil)
+	worker.SetNotificationAPI(api)
+	worker.deliver(context.Background(), domain.ConversationDelivery{
+		ID: 100, Channel: "curator_unread_reminder",
+		RecipientChatID: 12345, RecipientStaffID: 42,
+		ConversationID: 77, StudentDisplayName: "Мария", BodyText: "Нужна помощь",
+	})
+	if !queue.cancelled || queue.sent || len(api.messages) != 0 {
+		t.Fatalf("read message should cancel its reminder: queue=%+v messages=%+v", queue, api.messages)
+	}
+}
+
+func TestDeliveryWorkerSendsUnreadReminderAndUsesNotificationBot(t *testing.T) {
+	queue := &fakeConversationDeliveryQueue{
+		authorizationSet: true,
+		authorization: domain.DeliveryAuthorization{
+			Current: true, NotificationsEnabled: true,
+			UnreadMessage: true, UnreadReminderIntervalMinutes: 120,
+		},
+	}
+	api := &fakeAPI{}
+	worker := NewDeliveryWorker(queue, nil, nil)
+	worker.SetNotificationAPI(api)
+	worker.deliver(context.Background(), domain.ConversationDelivery{
+		ID: 101, Channel: "curator_unread_reminder",
+		RecipientChatID: 12345, RecipientStaffID: 42,
+		ConversationID: 77, StudentDisplayName: "Мария", BodyText: "Нужна помощь",
+	})
+	if !queue.sent || queue.cancelled || len(api.messages) != 1 {
+		t.Fatalf("unread reminder was not delivered through the notification bot: queue=%+v messages=%+v", queue, api.messages)
+	}
+	if !strings.Contains(api.messages[0].text, "всё ещё не прочитано") {
+		t.Fatalf("unexpected reminder text: %q", api.messages[0].text)
+	}
+}

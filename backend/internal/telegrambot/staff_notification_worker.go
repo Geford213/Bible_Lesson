@@ -83,6 +83,13 @@ func (w *StaffNotificationWorker) deliver(ctx context.Context, delivery domain.S
 		}
 		return
 	}
+	if delivery.EventType == "student_message_received" &&
+		(!delivery.UnreadMessage || delivery.UnreadReminderIntervalMinutes <= 0) {
+		if err := w.queue.MarkStaffEventNotificationCancelled(ctx, delivery.ID); err != nil {
+			w.log.Error("не удалось отменить повтор прочитанного сообщения ученика", "delivery_id", delivery.ID, "error", err)
+		}
+		return
+	}
 	if delivery.RecipientChatID <= 0 {
 		if err := w.queue.MarkStaffEventNotificationFailed(ctx, delivery.ID, "staff_telegram_not_linked"); err != nil {
 			w.log.Error("не удалось сохранить отсутствие Telegram-привязки сотрудника", "delivery_id", delivery.ID, "error", err)
@@ -176,6 +183,10 @@ func formatStaffEventNotification(delivery domain.StaffEventNotification) string
 			}
 		}
 		body = truncateStaffNotificationText(body, 1800)
+		if delivery.IsUnreadReminder {
+			return "⏰ Напоминание: сообщение ученика " + name + " всё ещё не прочитано.\n\nДиалог: №" +
+				intString(delivery.ConversationID) + "\n\n" + body
+		}
 		return "✉️ Ученик написал сообщение\n\nУченик: " + name +
 			"\nДиалог: №" + intString(delivery.ConversationID) + "\n\n" + body
 	default:

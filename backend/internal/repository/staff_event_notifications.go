@@ -71,6 +71,24 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 		       COALESCE(preferences.timezone, 'UTC'),
 		       to_char(COALESCE(preferences.quiet_start, TIME '22:00'), 'HH24:MI'),
 		       to_char(COALESCE(preferences.quiet_end, TIME '08:00'), 'HH24:MI'),
+		       COALESCE(preferences.unread_message_interval_minutes, 60),
+		       delivery.last_notified_at IS NOT NULL,
+		       CASE WHEN delivery.event_type = 'student_message_received' THEN EXISTS (
+		           SELECT 1
+		           FROM public.conversations unread_conversation
+		           JOIN public.conversation_participants unread_participant
+		             ON unread_participant.conversation_id = unread_conversation.id
+		            AND unread_participant.staff_id = unread_conversation.assigned_curator_staff_id
+		            AND unread_participant.left_at IS NULL
+		           WHERE unread_conversation.id = delivery.conversation_id
+		             AND NOT EXISTS (
+		                 SELECT 1
+		                 FROM public.conversation_message_reads read_mark
+		                 WHERE read_mark.message_id = delivery.message_id
+		                   AND read_mark.conversation_id = delivery.conversation_id
+		                   AND read_mark.participant_id = unread_participant.id
+		             )
+		       ) ELSE FALSE END,
 		       CASE
 		         WHEN staff.account_status <> 'active' THEN FALSE
 		         WHEN delivery.event_type = 'student_message_received' THEN (
@@ -163,6 +181,9 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 		&delivery.Timezone,
 		&delivery.QuietStart,
 		&delivery.QuietEnd,
+		&delivery.UnreadReminderIntervalMinutes,
+		&delivery.IsUnreadReminder,
+		&delivery.UnreadMessage,
 		&delivery.Current,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -175,12 +196,95 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 }
 
 func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx context.Context, id int64) error {
-	return r.update(ctx, id, `
-		UPDATE public.staff_event_notification_deliveries
-		SET delivery_status = 'sent', sent_at = now(), locked_at = NULL,
-		    last_error_code = NULL, last_error_at = NULL, updated_at = now()
+	if r == nil || r.pool == nil || id <= 0 {
+		return ErrInvalidInput
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return mapDatabaseError("начать фиксацию уведомления о событии ученика", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var eventType string
+	err = tx.QueryRow(ctx, `
+		SELECT event_type
+		FROM public.staff_event_notification_deliveries
 		WHERE id = $1 AND delivery_status = 'processing'
-	`)
+		FOR UPDATE
+	`, id).Scan(&eventType)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound
+	}
+	if err != nil {
+		return mapDatabaseError("прочитать завершаемое уведомление о событии ученика", err)
+	}
+
+	if eventType == "student_message_received" {
+		_, err = tx.Exec(ctx, `
+			WITH reminder_state AS (
+			    SELECT COALESCE(preferences.unread_message_interval_minutes, 60) AS interval_minutes,
+			           EXISTS (
+			               SELECT 1
+			               FROM public.conversations conversation
+			               JOIN public.conversation_participants participant
+			                 ON participant.conversation_id = conversation.id
+			                AND participant.staff_id = conversation.assigned_curator_staff_id
+			                AND participant.left_at IS NULL
+			               WHERE conversation.id = delivery.conversation_id
+			                 AND NOT EXISTS (
+			                     SELECT 1
+			                     FROM public.conversation_message_reads read_mark
+			                     WHERE read_mark.message_id = delivery.message_id
+			                       AND read_mark.conversation_id = delivery.conversation_id
+			                       AND read_mark.participant_id = participant.id
+			                 )
+			           ) AS unread
+			    FROM public.staff_event_notification_deliveries delivery
+			    LEFT JOIN public.staff_notification_preferences preferences
+			      ON preferences.staff_id = delivery.recipient_staff_id
+			    WHERE delivery.id = $1
+			)
+			UPDATE public.staff_event_notification_deliveries delivery
+			SET delivery_status = CASE
+			        WHEN reminder_state.unread AND reminder_state.interval_minutes > 0 THEN 'pending'
+			        ELSE 'sent'
+			    END,
+			    sent_at = CASE
+			        WHEN reminder_state.unread AND reminder_state.interval_minutes > 0 THEN NULL
+			        ELSE now()
+			    END,
+			    next_attempt_at = CASE
+			        WHEN reminder_state.unread AND reminder_state.interval_minutes > 0
+			        THEN now() + make_interval(mins => reminder_state.interval_minutes)
+			        ELSE delivery.next_attempt_at
+			    END,
+			    attempt_count = 0,
+			    last_notified_at = CASE
+			        WHEN reminder_state.unread AND reminder_state.interval_minutes > 0 THEN now()
+			        ELSE delivery.last_notified_at
+			    END,
+			    locked_at = NULL,
+			    last_error_code = NULL,
+			    last_error_at = NULL,
+			    updated_at = now()
+			FROM reminder_state
+			WHERE delivery.id = $1 AND delivery.delivery_status = 'processing'
+		`, id)
+	} else {
+		_, err = tx.Exec(ctx, `
+			UPDATE public.staff_event_notification_deliveries
+			SET delivery_status = 'sent', sent_at = now(), locked_at = NULL,
+			    last_error_code = NULL, last_error_at = NULL, updated_at = now()
+			WHERE id = $1 AND delivery_status = 'processing'
+		`, id)
+	}
+	if err != nil {
+		return mapDatabaseError("запланировать следующий повтор уведомления о сообщении", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return mapDatabaseError("зафиксировать доставку уведомления о событии ученика", err)
+	}
+	return nil
 }
 
 func (r *StaffEventNotificationRepository) DeferStaffEventNotification(ctx context.Context, id int64, until time.Time) error {
@@ -215,7 +319,26 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationFailed(ctx 
 func (r *StaffEventNotificationRepository) MarkStaffEventNotificationCancelled(ctx context.Context, id int64) error {
 	return r.update(ctx, id, `
 		UPDATE public.staff_event_notification_deliveries
-		SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now()
+		SET delivery_status = 'cancelled', locked_at = NULL,
+		    last_error_code = CASE
+		        WHEN event_type = 'student_message_received'
+		         AND COALESCE((
+		             SELECT preferences.unread_message_interval_minutes
+		             FROM public.staff_notification_preferences preferences
+		             WHERE preferences.staff_id = staff_event_notification_deliveries.recipient_staff_id
+		         ), 60) = 0 THEN 'unread_reminder_disabled'
+		        ELSE NULL
+		    END,
+		    last_error_at = CASE
+		        WHEN event_type = 'student_message_received'
+		         AND COALESCE((
+		             SELECT preferences.unread_message_interval_minutes
+		             FROM public.staff_notification_preferences preferences
+		             WHERE preferences.staff_id = staff_event_notification_deliveries.recipient_staff_id
+		         ), 60) = 0 THEN now()
+		        ELSE NULL
+		    END,
+		    updated_at = now()
 		WHERE id = $1 AND delivery_status = 'processing'
 	`)
 }

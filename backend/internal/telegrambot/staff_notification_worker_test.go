@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,7 +55,7 @@ func TestStaffNotificationWorkerSendsStudentEventsThroughNotificationBot(t *test
 		{
 			ID: 2, EventType: "student_message_received", RecipientChatID: 123,
 			StudentDisplayName: "Мария", ConversationID: 77, MessageType: "text", MessageText: "Помогите с заданием",
-			Current: true, NotificationsEnabled: true,
+			Current: true, NotificationsEnabled: true, UnreadMessage: true, UnreadReminderIntervalMinutes: 60,
 		},
 	}
 	for _, delivery := range cases {
@@ -115,5 +116,34 @@ func TestStaffNotificationWorkerRetriesTemporaryTelegramFailure(t *testing.T) {
 	})
 	if !queue.retried || queue.failed {
 		t.Fatalf("temporary Telegram failure should be retried: %+v", queue)
+	}
+}
+func TestStaffNotificationWorkerStopsRepeatingAdminAlertAfterCuratorReadsMessage(t *testing.T) {
+	api := &fakeAPI{}
+	queue := &staffNotificationQueueStub{}
+	worker := NewStaffNotificationWorker(queue, api, nil)
+	worker.deliver(context.Background(), domain.StaffEventNotification{
+		ID: 7, EventType: "student_message_received", RecipientChatID: 123,
+		StudentDisplayName: "Мария", ConversationID: 77, MessageType: "text",
+		MessageText: "Помогите с заданием", Current: true, NotificationsEnabled: true,
+		UnreadMessage: false, UnreadReminderIntervalMinutes: 60, IsUnreadReminder: true,
+	})
+	if !queue.cancelled || queue.sent || len(api.messages) != 0 {
+		t.Fatalf("admin repeat should stop after the conversation message is read: queue=%+v messages=%+v", queue, api.messages)
+	}
+}
+
+func TestStaffNotificationWorkerLabelsRepeatedAdminAlert(t *testing.T) {
+	api := &fakeAPI{}
+	queue := &staffNotificationQueueStub{}
+	worker := NewStaffNotificationWorker(queue, api, nil)
+	worker.deliver(context.Background(), domain.StaffEventNotification{
+		ID: 8, EventType: "student_message_received", RecipientChatID: 123,
+		StudentDisplayName: "Мария", ConversationID: 77, MessageType: "text",
+		MessageText: "Помогите с заданием", Current: true, NotificationsEnabled: true,
+		UnreadMessage: true, UnreadReminderIntervalMinutes: 360, IsUnreadReminder: true,
+	})
+	if !queue.sent || len(api.messages) != 1 || !strings.Contains(api.messages[0].text, "всё ещё не прочитано") {
+		t.Fatalf("repeated admin alert was not delivered with a reminder label: queue=%+v messages=%+v", queue, api.messages)
 	}
 }

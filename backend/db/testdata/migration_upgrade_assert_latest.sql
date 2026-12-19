@@ -345,3 +345,52 @@ BEGIN
         END IF;
     END;
 END $$;
+
+-- Unread-message repeat preferences default to hourly for legacy and new staff.
+DO $$
+DECLARE
+    v_staff_id BIGINT;
+    v_interval INTEGER;
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'staff_notification_preferences'
+          AND column_name = 'unread_message_interval_minutes'
+    ) THEN
+        RAISE EXCEPTION 'unread-message notification interval column is missing';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'conversation_message_deliveries'
+          AND column_name = 'last_notified_at'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'staff_event_notification_deliveries'
+          AND column_name = 'last_notified_at'
+    ) THEN
+        RAISE EXCEPTION 'durable unread-reminder timestamps are missing';
+    END IF;
+
+    SELECT id INTO v_staff_id
+    FROM staff_accounts
+    WHERE email = 'migration-upgrade-staff@example.test';
+
+    IF v_staff_id IS NOT NULL THEN
+        INSERT INTO staff_notification_preferences (staff_id)
+        VALUES (v_staff_id)
+        ON CONFLICT (staff_id) DO NOTHING;
+
+        SELECT unread_message_interval_minutes
+        INTO v_interval
+        FROM staff_notification_preferences
+        WHERE staff_id = v_staff_id;
+
+        IF v_interval <> 60 THEN
+            RAISE EXCEPTION 'legacy staff unread-message interval default is %, expected 60', v_interval;
+        END IF;
+    END IF;
+END $$;

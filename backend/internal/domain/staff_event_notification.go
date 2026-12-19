@@ -14,6 +14,9 @@ type StaffEventNotification struct {
 	MessageType          string
 	MessageText          string
 	Current              bool
+	UnreadMessage        bool
+	UnreadReminderIntervalMinutes int
+	IsUnreadReminder     bool
 	NotificationsEnabled bool
 	QuietHoursEnabled    bool
 	Timezone             string

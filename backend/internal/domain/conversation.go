@@ -87,13 +87,15 @@ type ConversationDelivery struct {
 }
 
 type DeliveryAuthorization struct {
-	Current              bool
-	NotificationsEnabled bool
-	RemindersEnabled     bool
-	QuietHoursEnabled    bool
-	Timezone             string
-	QuietStart           string
-	QuietEnd             string
+	Current                        bool
+	NotificationsEnabled           bool
+	RemindersEnabled               bool
+	QuietHoursEnabled              bool
+	UnreadMessage                  bool
+	UnreadReminderIntervalMinutes  int
+	Timezone                       string
+	QuietStart                     string
+	QuietEnd                       string
 }
 
 type StaffNotificationPreferences struct {

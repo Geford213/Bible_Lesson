@@ -152,8 +152,8 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 	}
 
 	switch delivery.Channel {
-	case "curator_telegram", "curator_transfer", "curator_reminder_4h", "curator_reminder_24h":
-		if delivery.Channel != "curator_telegram" && !waitValid {
+	case "curator_telegram", "curator_transfer", "curator_reminder_4h", "curator_reminder_24h", "curator_unread_reminder":
+		if delivery.Channel != "curator_telegram" && delivery.Channel != "curator_unread_reminder" && !waitValid {
 			if _, err := tx.Exec(ctx, "UPDATE conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1", delivery.ID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("отменить устаревшее напоминание", err)
 			}
@@ -243,12 +243,12 @@ func (r *ConversationDeliveryRepository) CheckCuratorDelivery(ctx context.Contex
 			  ON role_assignment.staff_id = staff.id AND role_assignment.revoked_at IS NULL
 			JOIN staff_roles role ON role.id = role_assignment.role_id AND role.role_code IN ('curator', 'administrator')
 			WHERE delivery.id = $1
-			  AND delivery.channel IN ('curator_telegram', 'curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h')
+			  AND delivery.channel IN ('curator_telegram', 'curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'curator_unread_reminder')
 			  AND delivery.delivery_status = 'processing'
 			  AND delivery.recipient_staff_id = $2
 			  AND conversation.assigned_curator_staff_id = $2
 			  AND (
-			    delivery.channel = 'curator_telegram'
+			    delivery.channel IN ('curator_telegram', 'curator_unread_reminder')
 			    OR EXISTS (
 			      SELECT 1 FROM conversation_response_waits wait
 			      WHERE wait.id = delivery.response_wait_id
@@ -261,6 +261,20 @@ func (r *ConversationDeliveryRepository) CheckCuratorDelivery(ctx context.Contex
 		COALESCE(preferences.notifications_enabled, TRUE),
 		COALESCE(preferences.reminders_enabled, TRUE),
 		COALESCE(preferences.quiet_hours_enabled, FALSE),
+		COALESCE(preferences.unread_message_interval_minutes, 60),
+		EXISTS (
+		    SELECT 1
+		    FROM conversation_participants participant
+		    WHERE participant.conversation_id = conversation.id
+		      AND participant.staff_id = $2
+		      AND participant.left_at IS NULL
+		      AND NOT EXISTS (
+		          SELECT 1 FROM conversation_message_reads read_mark
+		          WHERE read_mark.message_id = message.id
+		            AND read_mark.conversation_id = conversation.id
+		            AND read_mark.participant_id = participant.id
+		      )
+		),
 		COALESCE(preferences.timezone, 'UTC'),
 		to_char(COALESCE(preferences.quiet_start, TIME '22:00'), 'HH24:MI'),
 		to_char(COALESCE(preferences.quiet_end, TIME '08:00'), 'HH24:MI')
@@ -275,7 +289,8 @@ func (r *ConversationDeliveryRepository) CheckCuratorDelivery(ctx context.Contex
 		LIMIT 1
 	`, deliveryID, staffID, telegramID).Scan(
 		&result.Current, &result.NotificationsEnabled, &result.RemindersEnabled,
-		&result.QuietHoursEnabled, &result.Timezone, &result.QuietStart, &result.QuietEnd,
+		&result.QuietHoursEnabled, &result.UnreadReminderIntervalMinutes, &result.UnreadMessage,
+		&result.Timezone, &result.QuietStart, &result.QuietEnd,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -358,7 +373,28 @@ func (r *ConversationDeliveryRepository) MarkDeliveryCancelled(ctx context.Conte
 	}
 	_, err := r.pool.Exec(ctx, `
 		UPDATE conversation_message_deliveries
-		SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now()
+		SET delivery_status = 'cancelled', locked_at = NULL,
+		    last_error_code = CASE
+		        WHEN channel = 'curator_unread_reminder'
+		         AND COALESCE((
+		             SELECT preferences.unread_message_interval_minutes
+		             FROM staff_notification_preferences preferences
+		             WHERE preferences.staff_id = conversation_message_deliveries.recipient_staff_id
+		         ), 60) = 0
+		        THEN 'unread_reminder_disabled'
+		        ELSE NULL
+		    END,
+		    last_error_at = CASE
+		        WHEN channel = 'curator_unread_reminder'
+		         AND COALESCE((
+		             SELECT preferences.unread_message_interval_minutes
+		             FROM staff_notification_preferences preferences
+		             WHERE preferences.staff_id = conversation_message_deliveries.recipient_staff_id
+		         ), 60) = 0
+		        THEN now()
+		        ELSE NULL
+		    END,
+		    updated_at = now()
 		WHERE id = $1 AND delivery_status IN ('pending', 'processing', 'retry')
 	`, deliveryID)
 	if err != nil {
@@ -371,17 +407,163 @@ func (r *ConversationDeliveryRepository) MarkDeliverySent(ctx context.Context, d
 	if deliveryID <= 0 {
 		return ErrInvalidInput
 	}
-	tag, err := r.pool.Exec(ctx, `
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return mapDatabaseError("начать фиксацию Telegram-доставки", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var messageID, recipientStaffID int64
+	var channel string
+	err = tx.QueryRow(ctx, `
 		UPDATE conversation_message_deliveries
 		SET delivery_status = 'sent', sent_at = now(), locked_at = NULL,
 		    last_error_code = NULL, last_error_at = NULL, updated_at = now()
 		WHERE id = $1 AND delivery_status = 'processing'
-	`, deliveryID)
+		RETURNING message_id, channel, COALESCE(recipient_staff_id, 0)
+	`, deliveryID).Scan(&messageID, &channel, &recipientStaffID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvalidState
+	}
 	if err != nil {
 		return mapDatabaseError("отметить Telegram-сообщение доставленным", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrInvalidState
+
+	if channel == "curator_telegram" || channel == "curator_transfer" {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO conversation_message_deliveries (
+			    message_id, channel, recipient_staff_id, delivery_status,
+			    next_attempt_at, last_notified_at
+			)
+			SELECT message.id, 'curator_unread_reminder', delivery.recipient_staff_id,
+			       'pending',
+			       now() + make_interval(mins => COALESCE(preferences.unread_message_interval_minutes, 60)),
+			       now()
+			FROM conversation_message_deliveries delivery
+			JOIN conversation_messages message ON message.id = delivery.message_id
+			JOIN conversations conversation ON conversation.id = message.conversation_id
+			JOIN conversation_participants participant
+			  ON participant.conversation_id = conversation.id
+			 AND participant.staff_id = delivery.recipient_staff_id
+			 AND participant.left_at IS NULL
+			LEFT JOIN staff_notification_preferences preferences
+			  ON preferences.staff_id = delivery.recipient_staff_id
+			WHERE delivery.id = $1
+			  AND delivery.channel IN ('curator_telegram', 'curator_transfer')
+			  AND delivery.recipient_staff_id IS NOT NULL
+			  AND conversation.assigned_curator_staff_id = delivery.recipient_staff_id
+			  AND COALESCE(preferences.unread_message_interval_minutes, 60) > 0
+			  AND NOT EXISTS (
+			      SELECT 1 FROM conversation_message_reads read_mark
+			      WHERE read_mark.message_id = message.id
+			        AND read_mark.conversation_id = conversation.id
+			        AND read_mark.participant_id = participant.id
+			  )
+			ON CONFLICT (message_id, channel) DO UPDATE SET
+			    recipient_staff_id = EXCLUDED.recipient_staff_id,
+			    delivery_status = 'pending',
+			    attempt_count = 0,
+			    next_attempt_at = EXCLUDED.next_attempt_at,
+			    locked_at = NULL,
+			    sent_at = NULL,
+			    last_notified_at = EXCLUDED.last_notified_at,
+			    last_error_code = NULL,
+			    last_error_at = NULL,
+			    updated_at = now()
+		`, deliveryID); err != nil {
+			return mapDatabaseError("запланировать повтор непрочитанного сообщения", err)
+		}
+	}
+
+	if channel == "curator_unread_reminder" {
+		if _, err := tx.Exec(ctx, `
+			UPDATE conversation_message_deliveries reminder
+			SET delivery_status = CASE
+			        WHEN COALESCE((
+			            SELECT preferences.unread_message_interval_minutes
+			            FROM staff_notification_preferences preferences
+			            WHERE preferences.staff_id = reminder.recipient_staff_id
+			        ), 60) > 0
+			         AND EXISTS (
+			             SELECT 1
+			             FROM conversation_messages message
+			             JOIN conversations conversation ON conversation.id = message.conversation_id
+			             JOIN conversation_participants participant
+			               ON participant.conversation_id = conversation.id
+			              AND participant.staff_id = reminder.recipient_staff_id
+			              AND participant.left_at IS NULL
+			             WHERE message.id = reminder.message_id
+			               AND conversation.assigned_curator_staff_id = reminder.recipient_staff_id
+			               AND NOT EXISTS (
+			                   SELECT 1 FROM conversation_message_reads read_mark
+			                   WHERE read_mark.message_id = message.id
+			                     AND read_mark.conversation_id = conversation.id
+			                     AND read_mark.participant_id = participant.id
+			               )
+			         )
+			        THEN 'pending'
+			        ELSE 'cancelled'
+			    END,
+			    next_attempt_at = CASE
+			        WHEN COALESCE((
+			            SELECT preferences.unread_message_interval_minutes
+			            FROM staff_notification_preferences preferences
+			            WHERE preferences.staff_id = reminder.recipient_staff_id
+			        ), 60) > 0
+			         AND EXISTS (
+			             SELECT 1
+			             FROM conversation_messages message
+			             JOIN conversations conversation ON conversation.id = message.conversation_id
+			             JOIN conversation_participants participant
+			               ON participant.conversation_id = conversation.id
+			              AND participant.staff_id = reminder.recipient_staff_id
+			              AND participant.left_at IS NULL
+			             WHERE message.id = reminder.message_id
+			               AND conversation.assigned_curator_staff_id = reminder.recipient_staff_id
+			               AND NOT EXISTS (
+			                   SELECT 1 FROM conversation_message_reads read_mark
+			                   WHERE read_mark.message_id = message.id
+			                     AND read_mark.conversation_id = conversation.id
+			                     AND read_mark.participant_id = participant.id
+			               )
+			         )
+			        THEN now() + make_interval(mins => COALESCE((
+			            SELECT preferences.unread_message_interval_minutes
+			            FROM staff_notification_preferences preferences
+			            WHERE preferences.staff_id = reminder.recipient_staff_id
+			        ), 60))
+			        ELSE reminder.next_attempt_at
+			    END,
+			    attempt_count = 0,
+			    locked_at = NULL,
+			    sent_at = NULL,
+			    last_notified_at = now(),
+			    last_error_code = CASE
+			        WHEN COALESCE((
+			            SELECT preferences.unread_message_interval_minutes
+			            FROM staff_notification_preferences preferences
+			            WHERE preferences.staff_id = reminder.recipient_staff_id
+			        ), 60) = 0 THEN 'unread_reminder_disabled'
+			        ELSE NULL
+			    END,
+			    last_error_at = CASE
+			        WHEN COALESCE((
+			            SELECT preferences.unread_message_interval_minutes
+			            FROM staff_notification_preferences preferences
+			            WHERE preferences.staff_id = reminder.recipient_staff_id
+			        ), 60) = 0 THEN now()
+			        ELSE NULL
+			    END,
+			    updated_at = now()
+			WHERE reminder.id = $1
+			  AND reminder.delivery_status = 'sent'
+		`, deliveryID); err != nil {
+			return mapDatabaseError("перепланировать повтор непрочитанного сообщения", err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return mapDatabaseError("зафиксировать Telegram-доставку", err)
 	}
 	return nil
 }
