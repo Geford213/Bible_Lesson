@@ -384,24 +384,75 @@ func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cleanupCancel()
+
+		// Automatic assignment provisions a conversation and active participants.
+		// Remove dependent rows first so the fixture leaves no FK-blocking records.
 		if len(studentIDs) > 0 {
-			if _, err := adminPool.Exec(cleanupCtx,
-				"DELETE FROM audit_events WHERE entity_type = 'student' AND entity_id = ANY($1::BIGINT[])",
-				studentIDs,
-			); err != nil {
-				t.Errorf("очистить аудит автоматического назначения: %v", err)
+			cleanupStatements := []struct {
+				name string
+				sql  string
+			}{
+				{
+					name: "прочитанные отметки тестовых диалогов",
+					sql: `DELETE FROM conversation_message_reads read_mark
+						USING conversation_messages message
+						JOIN conversations conversation ON conversation.id = message.conversation_id
+						WHERE read_mark.message_id = message.id
+						  AND conversation.student_id = ANY($1::BIGINT[])`,
+				},
+				{
+					name: "задания доставки тестовых диалогов",
+					sql: `DELETE FROM conversation_message_deliveries delivery
+						USING conversation_messages message
+						JOIN conversations conversation ON conversation.id = message.conversation_id
+						WHERE delivery.message_id = message.id
+						  AND conversation.student_id = ANY($1::BIGINT[])`,
+				},
+				{
+					name: "ожидания ответа тестовых диалогов",
+					sql: `DELETE FROM conversation_response_waits wait
+						USING conversations conversation
+						WHERE wait.conversation_id = conversation.id
+						  AND conversation.student_id = ANY($1::BIGINT[])`,
+				},
+				{
+					name: "сообщения тестовых диалогов",
+					sql: `DELETE FROM conversation_messages message
+						USING conversations conversation
+						WHERE message.conversation_id = conversation.id
+						  AND conversation.student_id = ANY($1::BIGINT[])`,
+				},
+				{
+					name: "участники тестовых диалогов",
+					sql: `DELETE FROM conversation_participants participant
+						USING conversations conversation
+						WHERE participant.conversation_id = conversation.id
+						  AND conversation.student_id = ANY($1::BIGINT[])`,
+				},
+				{
+					name: "тестовые диалоги",
+					sql: `DELETE FROM conversations WHERE student_id = ANY($1::BIGINT[])`,
+				},
+				{
+					name: "аудит автоматического назначения",
+					sql: `DELETE FROM audit_events
+						WHERE entity_type = 'student' AND entity_id = ANY($1::BIGINT[])`,
+				},
+				{
+					name: "назначения тестовых учеников",
+					sql: `DELETE FROM student_curator_assignments
+						WHERE student_id = ANY($1::BIGINT[])`,
+				},
+				{
+					name: "тестовые ученики",
+					sql: `DELETE FROM students WHERE id = ANY($1::BIGINT[])`,
+				},
 			}
-			if _, err := adminPool.Exec(cleanupCtx,
-				"DELETE FROM student_curator_assignments WHERE student_id = ANY($1::BIGINT[])",
-				studentIDs,
-			); err != nil {
-				t.Errorf("очистить назначения тестовых учеников: %v", err)
-			}
-			if _, err := adminPool.Exec(cleanupCtx,
-				"DELETE FROM students WHERE id = ANY($1::BIGINT[])",
-				studentIDs,
-			); err != nil {
-				t.Errorf("очистить тестовых учеников: %v", err)
+			for _, statement := range cleanupStatements {
+				if _, err := adminPool.Exec(cleanupCtx, statement.sql, studentIDs); err != nil {
+					t.Errorf("очистить %s: %v", statement.name, err)
+					return
+				}
 			}
 		}
 		if len(staffIDs) > 0 {
@@ -410,6 +461,7 @@ func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
 				staffIDs,
 			); err != nil {
 				t.Errorf("очистить роли тестовых кураторов: %v", err)
+				return
 			}
 			if _, err := adminPool.Exec(cleanupCtx,
 				"DELETE FROM staff_accounts WHERE id = ANY($1::BIGINT[])",
