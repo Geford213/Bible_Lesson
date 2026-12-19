@@ -26,13 +26,81 @@ type DashboardRegistrationCounts struct {
 	Year  int64 `json:"year"`
 }
 
+// DashboardRegistrationBucket — одна временная корзина графика регистраций.
+type DashboardRegistrationBucket struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Title string `json:"title"`
+	Count int64  `json:"count"`
+}
+
+// DashboardRegistrationSeries содержит готовые корзины для каждого периода,
+// используемого переключателем графика в админке.
+type DashboardRegistrationSeries struct {
+	Day   []DashboardRegistrationBucket `json:"day"`
+	Week  []DashboardRegistrationBucket `json:"week"`
+	Month []DashboardRegistrationBucket `json:"month"`
+	Year  []DashboardRegistrationBucket `json:"year"`
+}
+
+// DashboardDistributionItem — элемент круговой диаграммы с готовой долей.
+type DashboardDistributionItem struct {
+	Key        string  `json:"key"`
+	Label      string  `json:"label"`
+	Count      int64   `json:"count"`
+	Percentage float64 `json:"percentage"`
+}
+
+// DashboardDistributions содержит распределения для круговых диаграмм.
+// CuratorAssignments намеренно отсутствует в ответе куратора.
+type DashboardDistributions struct {
+	ParticipantStatus  []DashboardDistributionItem `json:"participant_status"`
+	LearningActivity   []DashboardDistributionItem `json:"learning_activity"`
+	CuratorAssignments []DashboardDistributionItem `json:"curator_assignments,omitempty"`
+	CourseModes        []DashboardDistributionItem `json:"course_modes"`
+}
+
+// DashboardLearningSummary — количество участников с текущей учебной активностью.
+type DashboardLearningSummary struct {
+	ActiveParticipants          int64 `json:"active_participants"`
+	NotLearningParticipants     int64 `json:"not_learning_participants"`
+	CompletedLessonParticipants int64 `json:"completed_lesson_participants"`
+	CompletedCourseParticipants int64 `json:"completed_course_participants"`
+}
+
+// DashboardCourseProgressItem содержит агрегированный прогресс курса
+// по выбранным текущим запускам участников.
+type DashboardCourseProgressItem struct {
+	CourseID         int64  `json:"course_id"`
+	CourseTitle      string `json:"course_title"`
+	Participants     int64  `json:"participants"`
+	TotalLessons     int64  `json:"total_lessons"`
+	CompletedLessons int64  `json:"completed_lessons"`
+	Percentage       int    `json:"percentage"`
+}
+
+// DashboardCourseProgress — общая сводка прогресса и разбивка по курсам.
+type DashboardCourseProgress struct {
+	Participants     int64                         `json:"participants"`
+	Courses          int64                         `json:"courses"`
+	TotalLessons     int64                         `json:"total_lessons"`
+	CompletedLessons int64                         `json:"completed_lessons"`
+	Percentage       int                           `json:"percentage"`
+	ByCourse         []DashboardCourseProgressItem `json:"by_course"`
+}
+
 // DashboardStatistics — агрегированная проекция главной страницы staff-кабинета.
 // Scope равен "global" для администратора и "assigned_students" для куратора.
+// Новые поля аналитики добавляются без изменения существующих ключей ответа.
 type DashboardStatistics struct {
-	GeneratedAt   time.Time                   `json:"generated_at"`
-	Timezone      string                      `json:"timezone"`
-	Scope         string                      `json:"scope"`
-	Participants  DashboardParticipantCounts  `json:"participants"`
-	Curators      *DashboardCuratorCounts     `json:"curators,omitempty"`
-	Registrations DashboardRegistrationCounts `json:"registrations"`
+	GeneratedAt        time.Time                   `json:"generated_at"`
+	Timezone           string                      `json:"timezone"`
+	Scope              string                      `json:"scope"`
+	Participants       DashboardParticipantCounts  `json:"participants"`
+	Curators           *DashboardCuratorCounts     `json:"curators,omitempty"`
+	Registrations      DashboardRegistrationCounts `json:"registrations"`
+	RegistrationSeries DashboardRegistrationSeries `json:"registration_series"`
+	Learning           DashboardLearningSummary     `json:"learning"`
+	Distributions      DashboardDistributions       `json:"distributions"`
+	CourseProgress     DashboardCourseProgress      `json:"course_progress"`
 }

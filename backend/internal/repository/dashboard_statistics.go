@@ -141,9 +141,19 @@ func (r *StaffManagementRepository) GetDashboardStatistics(
 		return domain.DashboardStatistics{}, ErrInvalidInput
 	}
 
+	// All cards, charts and progress rings use one repeatable-read snapshot.
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	})
+	if err != nil {
+		return domain.DashboardStatistics{}, mapDatabaseError("начать чтение статистики кабинета", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
 	var statistics domain.DashboardStatistics
 	var curatorTotal, curatorActive, curatorInactive pgtype.Int8
-	err := r.pool.QueryRow(ctx, dashboardStatisticsQuery, actorID, now, timezone).Scan(
+	err = tx.QueryRow(ctx, dashboardStatisticsQuery, actorID, now, timezone).Scan(
 		&statistics.Scope,
 		&statistics.Participants.Total,
 		&statistics.Participants.Active,
@@ -170,6 +180,15 @@ func (r *StaffManagementRepository) GetDashboardStatistics(
 			Active:   curatorActive.Int64,
 			Inactive: curatorInactive.Int64,
 		}
+	}
+	if err := r.loadDashboardRegistrationSeries(ctx, tx, actorID, now, timezone, &statistics.RegistrationSeries); err != nil {
+		return domain.DashboardStatistics{}, err
+	}
+	if err := r.loadDashboardLearningAnalytics(ctx, tx, actorID, &statistics); err != nil {
+		return domain.DashboardStatistics{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.DashboardStatistics{}, mapDatabaseError("завершить чтение статистики кабинета", err)
 	}
 	return statistics, nil
 }
