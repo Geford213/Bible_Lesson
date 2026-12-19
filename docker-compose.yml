@@ -32,6 +32,7 @@ services:
       POSTGRES_USER: "${POSTGRES_USER:-bible_app}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Укажите POSTGRES_PASSWORD в .env}"
       DATABASE_PASSWORD: "${DATABASE_PASSWORD:?Укажите DATABASE_PASSWORD в .env}"
+      DATABASE_SYSTEM_PASSWORD: "${DATABASE_SYSTEM_PASSWORD:?Укажите DATABASE_SYSTEM_PASSWORD в .env}"
       MIGRATIONS_PASSWORD: "${MIGRATIONS_PASSWORD:?Укажите MIGRATIONS_PASSWORD в .env}"
     user: postgres
     read_only: true
@@ -56,6 +57,7 @@ services:
           --username="$${POSTGRES_USER}" --dbname="$${POSTGRES_DB}" \
           --set=bootstrap_user="$${POSTGRES_USER}" \
           --set=runtime_password="$${DATABASE_PASSWORD}" \
+          --set=system_password="$${DATABASE_SYSTEM_PASSWORD}" \
           --set=migrations_password="$${MIGRATIONS_PASSWORD}" \
           --file=/bootstrap/001_roles.sql
         echo "PostgreSQL role and ownership provisioning completed successfully."
@@ -118,6 +120,7 @@ services:
       DATABASE_NAME: "${POSTGRES_DB:-bible_platform}"
       DATABASE_USER: "${DATABASE_USER:-bible_runtime}"
       DATABASE_PASSWORD: "${DATABASE_PASSWORD:?Укажите DATABASE_PASSWORD в .env}"
+      DATABASE_SYSTEM_PASSWORD: "${DATABASE_SYSTEM_PASSWORD:?Укажите DATABASE_SYSTEM_PASSWORD в .env}"
       DATABASE_SSLMODE: "${DATABASE_SSLMODE:-disable}"
       DATABASE_CONNECT_TIMEOUT: "${DATABASE_CONNECT_TIMEOUT:-5s}"
       DATABASE_MAX_CONNS: "${DATABASE_MAX_CONNS:-10}"

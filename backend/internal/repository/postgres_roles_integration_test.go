@@ -46,6 +46,7 @@ func roleRegressionPool(t *testing.T, envName string) *pgxpool.Pool {
 func TestRuntimeRoleCannotAccessMigrationLedgerAndKeepsApplicationCRUD(t *testing.T) {
 	adminPool := roleRegressionPool(t, "TEST_DATABASE_URL")
 	runtimePool := roleRegressionPool(t, "RUNTIME_DATABASE_URL")
+	systemPool := roleRegressionPool(t, "SYSTEM_DATABASE_URL")
 	migratorPool := roleRegressionPool(t, "MIGRATIONS_DATABASE_URL")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -60,6 +61,26 @@ func TestRuntimeRoleCannotAccessMigrationLedgerAndKeepsApplicationCRUD(t *testin
 	}
 	if ledgerOwner != "bible_migrator" {
 		t.Fatalf("schema_migrations owner = %q, want bible_migrator", ledgerOwner)
+	}
+
+	var systemRoleIsolated bool
+	if err := systemPool.QueryRow(ctx, `
+		SELECT
+		    current_user = 'bible_system'
+		AND NOT role.rolsuper
+		AND role.rolbypassrls
+		AND pg_has_role(current_user, 'bible_runtime', 'USAGE')
+		AND NOT pg_has_role('bible_runtime', 'bible_system', 'USAGE')
+		AND has_table_privilege(current_user, 'public.students', 'SELECT')
+		AND has_table_privilege(current_user, 'public.students', 'INSERT')
+		AND NOT has_table_privilege(current_user, 'public.schema_migrations', 'SELECT')
+		FROM pg_roles role
+		WHERE role.rolname = current_user
+	`).Scan(&systemRoleIsolated); err != nil {
+		t.Fatalf("inspect trusted system role: %v", err)
+	}
+	if !systemRoleIsolated {
+		t.Fatal("bible_system must be a non-superuser BYPASSRLS login inheriting runtime DML, without migration-ledger access")
 	}
 
 	var ledgerPrivilegesRevoked bool

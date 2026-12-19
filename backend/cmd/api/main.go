@@ -104,17 +104,20 @@ func run(logger *slog.Logger) error {
 	}
 
 	startupCtx, cancelStartup := context.WithTimeout(context.Background(), cfg.Database.ConnectTimeout)
-	pool, err := database.Open(startupCtx, cfg.Database)
+	pools, err := database.OpenPools(startupCtx, cfg.Database)
 	cancelStartup()
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	defer pools.Close()
+
+	runtimePool := pools.Runtime
+	systemPool := pools.System
 
 	bootstrapCtx, cancelBootstrap := context.WithTimeout(context.Background(), cfg.Database.ConnectTimeout)
 	bootstrapResult, err := bootstrapadmin.EnsureInitialAdministrator(
 		bootstrapCtx,
-		pool,
+		runtimePool,
 		os.Getenv("BOOTSTRAP_ADMIN_EMAIL"),
 		os.Getenv("BOOTSTRAP_ADMIN_PASSWORD"),
 		os.Getenv("BOOTSTRAP_ADMIN_PASSWORD_OUTPUT_FILE"),
@@ -143,32 +146,32 @@ func run(logger *slog.Logger) error {
 	staffActionLimiter := httpserver.NewRedisStaffSensitiveActionLimiter(redisClient)
 	miniAppRateLimiter := httpserver.NewRedisMiniAppRequestRateLimiter(redisClient)
 
-	studentRepository := repository.NewStudentRepository(pool)
+	studentRepository := repository.NewStudentRepositoryWithPools(runtimePool, systemPool)
 	studentService := service.NewStudentService(studentRepository)
-	catalogRepository := repository.NewCatalogRepository(pool)
-	contentRepository := repository.NewContentRepository(pool)
+	catalogRepository := repository.NewCatalogRepository(systemPool)
+	contentRepository := repository.NewContentRepository(systemPool)
 	catalogService := service.NewCatalogService(catalogRepository, contentRepository)
 	authoringService := service.NewAuthoringService(catalogRepository)
-	courseEnrollmentRepository := repository.NewCourseEnrollmentRepository(pool)
-	curatorLearningService := service.NewCuratorLearningService(repository.NewCuratorLearningRepository(pool))
+	courseEnrollmentRepository := repository.NewCourseEnrollmentRepositoryWithPools(runtimePool, systemPool)
+	curatorLearningService := service.NewCuratorLearningService(repository.NewCuratorLearningRepository(systemPool))
 	learningService := service.NewLearningService(
 		studentService,
 		catalogRepository,
 		contentRepository,
-		repository.NewEnrollmentRepository(pool),
-		repository.NewAnswerRepository(pool),
+		repository.NewEnrollmentRepositoryWithPools(runtimePool, systemPool),
+		repository.NewAnswerRepositoryWithPools(runtimePool, systemPool),
 		courseEnrollmentRepository,
 	)
 	conversationService := service.NewConversationServiceWithPolicy(
-		repository.NewConversationRepository(pool),
+		repository.NewConversationRepositoryWithPools(runtimePool, systemPool),
 		service.ResponseWaitPolicy{
 			FirstReminderAfter:  cfg.CuratorReminderFirstAfter,
 			SecondReminderAfter: cfg.CuratorReminderSecondAfter,
 			EscalationAfter:     cfg.CuratorEscalationAfter,
 		},
 	)
-	staffTelegramService := service.NewStaffTelegramService(repository.NewStaffTelegramRepository(pool))
-	staffManagementRepository := repository.NewStaffManagementRepository(pool)
+	staffTelegramService := service.NewStaffTelegramService(repository.NewStaffTelegramRepository(systemPool))
+	staffManagementRepository := repository.NewStaffManagementRepository(systemPool)
 	staffReferralService := service.NewStaffReferralService(staffManagementRepository, conversationService)
 
 	var telegramAPI *telegrambot.HTTPClient
@@ -183,7 +186,7 @@ func run(logger *slog.Logger) error {
 	}
 
 	staffAuthService, err := service.NewStaffAuthServiceWithMFA(
-		repository.NewStaffAuthRepository(pool), mfaEncryptionKey,
+		repository.NewStaffAuthRepository(systemPool), mfaEncryptionKey,
 	)
 	if err != nil {
 		return fmt.Errorf("настроить обязательную MFA сотрудников: %w", err)
@@ -197,7 +200,7 @@ func run(logger *slog.Logger) error {
 		Handler: httpserver.WithTrustedProxyCIDRs(
 			httpserver.NewHandlerWithTelegramMiniApp(
 				httpserver.NewHandlerWithStaffAuthAndAuthoringAndManagementAndLoginLimiterAndConversationsAndTelegramAndCourseLearningAndReferralLinks(
-					pool, logger, catalogService,
+					systemPool, logger, catalogService,
 					staffAuthService,
 					authoringService,
 					staffManagementService,
@@ -249,7 +252,7 @@ func run(logger *slog.Logger) error {
 		logger.Info("Telegram Bot API workers disabled by isolated E2E test configuration")
 	} else {
 		botDone = make(chan struct{})
-		bibleChapterRepository := repository.NewBibleChapterRepository(pool)
+		bibleChapterRepository := repository.NewBibleChapterRepository(systemPool)
 		bibleChapterService := service.NewBibleChapterService(
 			bibleChapterRepository,
 			bibletext.NewMidvashClient(nil),
@@ -279,7 +282,7 @@ func run(logger *slog.Logger) error {
 			telegramAPI, studentService, catalogService, learningService,
 			logger, chapterPublisher, conversationService, staffTelegramService, staffReferralService,
 		)
-		bot.SetUpdateDeduplicator(repository.NewTelegramUpdateDeduplicator(pool))
+		bot.SetUpdateDeduplicator(repository.NewTelegramUpdateDeduplicator(systemPool))
 		if err := bot.SetWebAppURL(os.Getenv("TELEGRAM_WEBAPP_URL")); err != nil {
 			return err
 		}
@@ -296,7 +299,7 @@ func run(logger *slog.Logger) error {
 		}
 		deliveryDone = make(chan struct{})
 		deliveryWorker := telegrambot.NewDeliveryWorker(
-			repository.NewConversationDeliveryRepository(pool), telegramAPI, logger,
+			repository.NewConversationDeliveryRepository(systemPool), telegramAPI, logger,
 		)
 		deliveryWorker.SetPanelURL(os.Getenv("STAFF_PANEL_URL"))
 		go func() {
@@ -316,7 +319,7 @@ func run(logger *slog.Logger) error {
 		notificationBotDone = make(chan struct{})
 		notificationAPI := telegrambot.NewHTTPClient(cfg.NotificationTelegramBotToken)
 		notificationBot := telegrambot.NewNotificationBot(notificationAPI, staffTelegramService, logger)
-		notificationBot.SetUpdateDeduplicator(repository.NewTelegramUpdateDeduplicatorForBot(pool, "notifications"))
+		notificationBot.SetUpdateDeduplicator(repository.NewTelegramUpdateDeduplicatorForBot(systemPool, "notifications"))
 		go func() {
 			defer close(notificationBotDone)
 			if err := notificationBot.Run(appCtx); err != nil {

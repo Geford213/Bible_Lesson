@@ -55,6 +55,7 @@ jobs:
       TEST_DATABASE_ALLOW_RESET: "1"
       MIGRATIONS_DATABASE_URL: postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
       RUNTIME_DATABASE_URL: postgres://bible_runtime:ci-runtime-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
+      SYSTEM_DATABASE_URL: postgres://bible_system:ci-system-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
       UPGRADE_DATABASE_URL: postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_upgrade_test?sslmode=disable
       TEST_REDIS_ADDR: 127.0.0.1:6379
     steps:
@@ -140,6 +141,7 @@ jobs:
             psql --host=127.0.0.1 --username=bible_app --dbname=bible_platform_test \
               --set=bootstrap_user=bible_app \
               --set=runtime_password=ci-runtime-password \
+              --set=system_password=ci-system-password \
               --set=migrations_password=ci-migrations-password \
               --file=/bootstrap/001_roles.sql
 
@@ -160,6 +162,7 @@ jobs:
             psql --host=127.0.0.1 --username=bible_app --dbname=bible_platform_test \
               --set=bootstrap_user=bible_app \
               --set=runtime_password=ci-runtime-password \
+              --set=system_password=ci-system-password \
               --set=migrations_password=ci-migrations-password \
               --file=/bootstrap/001_roles.sql
 
@@ -243,6 +246,10 @@ jobs:
             psql "$RUNTIME_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
             "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls FROM pg_roles WHERE rolname = current_user")"
           test "$role_flags" = "t"
+          system_role_flags="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$SYSTEM_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
+            "SELECT NOT rolsuper AND rolbypassrls AND pg_has_role(current_user, 'bible_runtime', 'USAGE') AND NOT pg_has_role('bible_runtime', 'bible_system', 'USAGE') FROM pg_roles WHERE rolname = current_user")"
+          test "$system_role_flags" = "t"
           dml_rights="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
             psql "$RUNTIME_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
             "SELECT has_schema_privilege(current_user, 'public', 'USAGE') AND NOT has_schema_privilege(current_user, 'public', 'CREATE') AND has_table_privilege(current_user, 'public.students', 'SELECT') AND has_table_privilege(current_user, 'public.students', 'INSERT') AND has_table_privilege(current_user, 'public.students', 'UPDATE') AND has_table_privilege(current_user, 'public.students', 'DELETE') AND NOT has_table_privilege(current_user, 'public.courses', 'DELETE') AND NOT has_table_privilege(current_user, 'public.staff_accounts', 'DELETE') AND NOT has_table_privilege(current_user, 'public.staff_audit_events', 'UPDATE') AND NOT has_table_privilege(current_user, 'public.staff_audit_events', 'DELETE')")"

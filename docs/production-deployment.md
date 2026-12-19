@@ -10,7 +10,7 @@
        cp .env.example .env
        chmod 600 .env
 
-2. Сгенерируй независимые значения для POSTGRES_PASSWORD, DATABASE_PASSWORD, MIGRATIONS_PASSWORD и REDIS_PASSWORD (каждое — отдельное значение):
+2. Сгенерируй независимые значения для POSTGRES_PASSWORD, DATABASE_PASSWORD, DATABASE_SYSTEM_PASSWORD, MIGRATIONS_PASSWORD и REDIS_PASSWORD (каждое — отдельное значение):
 
        openssl rand -hex 32
 
@@ -24,8 +24,8 @@
 
 4. Сохрани правильную конфигурацию PostgreSQL:
    - POSTGRES_USER и POSTGRES_PASSWORD должны соответствовать административной роли, созданной при первой инициализации текущего volume. Не меняй их наугад для уже существующей БД.
-   - Backend подключается как DATABASE_USER=bible_runtime; миграции — как bible_migrator.
-   - DATABASE_PASSWORD, MIGRATIONS_PASSWORD и POSTGRES_PASSWORD должны быть разными.
+   - Ученические операции backend подключаются как DATABASE_USER=bible_runtime; доверенные операции сотрудников и фоновые задачи — как bible_system через DATABASE_SYSTEM_PASSWORD; миграции — как bible_migrator.
+   - DATABASE_PASSWORD, DATABASE_SYSTEM_PASSWORD, MIGRATIONS_PASSWORD и POSTGRES_PASSWORD должны быть разными.
    - Если пароль мигратора содержит URI-символы, используй percent-encoded MIGRATIONS_DATABASE_URL; проще выбрать случайный hex-пароль.
    - Укажи действующий BOOTSTRAP_ADMIN_EMAIL. При пустом BOOTSTRAP_ADMIN_PASSWORD первый запуск создаёт случайный пароль и до фиксации учётной записи сохраняет его в отдельный persistent volume `bootstrap_admin_secret` с закрытыми правами. После старта backend один раз выполни в приватном терминале `docker compose run --rm --no-deps backend bootstrap-admin-password-once`: команда покажет пароль и удалит файл. Не перенаправляй её вывод в логи/CI artifacts; сразу сохрани пароль в менеджере паролей и войди. Если задаёшь BOOTSTRAP_ADMIN_PASSWORD через защищённый secret store, backend не пишет его в файл или логи. В обоих случаях первоначальный пароль обязательно сменяется, MFA остаётся обязательной. Если безопасный путь выдачи сгенерированного пароля не настроен или недоступен, bootstrap завершается ошибкой до создания аккаунта. Если активный администратор уже есть, bootstrap пропускает создание и пароль не меняет. Если администраторская роль назначалась ранее, но активных администраторов нет (учётная запись отключена или роль отозвана), backend завершает запуск с ошибкой и не создаёт замену автоматически; восстановление выполняется только уполномоченным оператором с аудитом.
    - Заполни TELEGRAM_BOT_TOKEN токеном из @BotFather и TELEGRAM_WEBAPP_URL абсолютным публичным HTTPS URL Mini App. Приложение отклоняет не-HTTPS URL.
@@ -99,7 +99,7 @@ Compose публикует frontend, backend и PostgreSQL только на 127
 
 Репетируй восстановление на отдельной staging-копии или в новой пустой базе внутри отдельного тестового экземпляра PostgreSQL. Не восстанавливай поверх рабочей БД и не используй --clean, --if-exists, DROP DATABASE или удаление существующего volume.
 
-На staging сначала должны быть созданы роли bible_migrator и bible_runtime с staging-паролями. Затем создай пустую временную БД и восстанови дамп:
+На staging сначала должны быть созданы роли bible_migrator, bible_runtime и bible_system с staging-паролями. Затем создай пустую временную БД и восстанови дамп:
 
        docker compose exec -T postgres sh -c \
          'createdb -U "$POSTGRES_USER" --owner=bible_migrator bible_platform_restore_check'
@@ -116,7 +116,7 @@ Compose публикует frontend, backend и PostgreSQL только на 127
 
 - [ ] .env защищён правами файловой системы; все пароли уникальны и не являются шаблонными.
 - [ ] STAFF_MFA_ENCRYPTION_KEY совпадает с защищённой копией и переживает перезапуск backend.
-- [ ] bible_runtime не суперпользователь, не владеет схемой и не может выполнять DDL; bible_migrator — штатная роль для миграций.
+- [ ] bible_runtime не суперпользователь, не владеет схемой, не имеет BYPASSRLS и не может выполнять DDL; bible_system — отдельный несуперпользовательский BYPASSRLS LOGIN с доступом только через отдельный пароль, runtime не наследует system; bible_migrator — штатная роль для миграций.
 - [ ] Все up-миграции 000001–000020 применены и проверены на чистой/upgrade staging БД; нет dirty migration state.
 - [ ] Все контейнеры healthy; frontend не подключён к data_net; порты PostgreSQL/Redis/backend не опубликованы наружу.
 - [ ] Публичный HTTPS, HSTS, firewall, upstream proxy CIDR и статический frontend IP проверены; backend trust CIDR равен точному frontend /32; spoofed X-Real-IP/X-Forwarded-For от недоверенного peer игнорируются; WebSocket и Mini App URL проверены снаружи.

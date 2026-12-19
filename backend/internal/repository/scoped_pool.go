@@ -33,42 +33,49 @@ func withTelegramRLS(ctx context.Context, telegramID int64) context.Context {
 	return context.WithValue(ctx, studentRLSContextKey{}, studentRLSIdentity{telegramID: telegramID})
 }
 
-// scopedPool starts a short transaction for each standalone operation so
-// transaction-local PostgreSQL settings cannot leak across pooled connections.
-// Explicit student scopes activate owner-only RLS; unscoped repository work
-// (curator/admin APIs and durable background workers) keeps the existing
-// trusted-service behavior.
+// scopedPool routes student-scoped work through the non-BYPASSRLS login and
+// unscoped staff/admin/background work through the separate trusted login.
 type scopedPool struct {
-	pool *pgxpool.Pool
+	studentPool *pgxpool.Pool
+	systemPool  *pgxpool.Pool
 }
 
+// newScopedPool keeps the existing one-pool constructor useful for focused tests.
 func newScopedPool(pool *pgxpool.Pool) *scopedPool {
-	return &scopedPool{pool: pool}
+	return newScopedPoolWithPools(pool, pool)
+}
+
+func newScopedPoolWithPools(studentPool, systemPool *pgxpool.Pool) *scopedPool {
+	return &scopedPool{studentPool: studentPool, systemPool: systemPool}
 }
 
 func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, error) {
-	if p == nil || p.pool == nil {
+	if p == nil {
 		return nil, errors.New("repository database pool is not configured")
 	}
-	tx, err := p.pool.BeginTx(ctx, options)
+	identity, scoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity)
+	selectedPool := p.systemPool
+	if scoped {
+		selectedPool = p.studentPool
+	}
+	if selectedPool == nil {
+		return nil, errors.New("repository database pool is not configured")
+	}
+	tx, err := selectedPool.BeginTx(ctx, options)
 	if err != nil {
 		return nil, err
 	}
 
-	identity, scoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity)
-	systemAccess := "on"
 	if scoped {
-		systemAccess = "off"
-	}
-	_, err = tx.Exec(ctx, `
-		SELECT
-			set_config('app.rls_system_access', $1, true),
-			set_config('app.rls_student_id', $2, true),
-			set_config('app.rls_telegram_id', $3, true)
-	`, systemAccess, scopeID(identity.studentID), scopeID(identity.telegramID))
-	if err != nil {
-		_ = tx.Rollback(ctx)
-		return nil, err
+		_, err = tx.Exec(ctx, `
+			SELECT
+				set_config('app.rls_student_id', $1, true),
+				set_config('app.rls_telegram_id', $2, true)
+		`, scopeID(identity.studentID), scopeID(identity.telegramID))
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return nil, err
+		}
 	}
 	return tx, nil
 }

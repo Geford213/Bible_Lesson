@@ -8,6 +8,7 @@ POSTGRES_IMAGE="${POSTGRES_IMAGE:-postgres:18-alpine}"
 CONTAINER_NAME="postgres-roles-regression-$$"
 ADMIN_PASSWORD="bootstrap-admin-test-password"
 RUNTIME_PASSWORD="runtime-test-password"
+SYSTEM_PASSWORD="system-test-password"
 MIGRATIONS_PASSWORD="migrator-test-password"
 
 command -v docker >/dev/null 2>&1 || {
@@ -62,6 +63,13 @@ psql_runtime() {
         psql --no-psqlrc --host=127.0.0.1 --username=bible_runtime \
         --dbname="$database" --set=ON_ERROR_STOP=1 "$@"
 }
+psql_system() {
+    local database="$1"
+    shift
+    docker exec -e "PGPASSWORD=$SYSTEM_PASSWORD" "$CONTAINER_NAME" \
+        psql --no-psqlrc --host=127.0.0.1 --username=bible_system \
+        --dbname="$database" --set=ON_ERROR_STOP=1 "$@"
+}
 
 run_bootstrap() {
     local database="$1"
@@ -70,6 +78,7 @@ run_bootstrap() {
         --dbname="$database" \
         --set=bootstrap_user=bible_app \
         --set=runtime_password="$RUNTIME_PASSWORD" \
+        --set=system_password="$SYSTEM_PASSWORD" \
         --set=migrations_password="$MIGRATIONS_PASSWORD" \
         --file=- < "$BOOTSTRAP_SQL"
 }
@@ -112,7 +121,12 @@ assert_ledger_private() {
         echo "ERROR: bible_runtime unexpectedly read schema_migrations." >&2
         exit 1
     fi
-    echo "PASS: a runtime SELECT against schema_migrations is denied"
+    if psql_system "$database" --tuples-only --no-align \
+        --command "SELECT version FROM public.schema_migrations" >/dev/null 2>&1; then
+        echo "ERROR: bible_system unexpectedly read schema_migrations." >&2
+        exit 1
+    fi
+    echo "PASS: runtime and system roles cannot read schema_migrations"
 }
 
 assert_table_owner() {
@@ -193,6 +207,13 @@ psql_admin bootstrap_legacy --command "
 "
 
 run_bootstrap bootstrap_legacy
+assert_sql_true bootstrap_legacy "bible_system is a non-superuser BYPASSRLS member of runtime only" "
+    SELECT NOT system_role.rolsuper
+       AND system_role.rolbypassrls
+       AND pg_has_role('bible_system', 'bible_runtime', 'USAGE')
+       AND NOT pg_has_role('bible_runtime', 'bible_system', 'USAGE')
+    FROM pg_roles system_role WHERE rolname = 'bible_system'
+"
 assert_ledger_private bootstrap_legacy
 assert_table_owner bootstrap_legacy bootstrap_existing_fixture
 assert_sql_true bootstrap_legacy "existing schema_migrations data is preserved" \

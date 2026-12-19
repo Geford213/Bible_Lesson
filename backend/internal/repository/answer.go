@@ -17,7 +17,13 @@ type AnswerRepository struct {
 }
 
 func NewAnswerRepository(pool *pgxpool.Pool) *AnswerRepository {
-	return &AnswerRepository{pool: newScopedPool(pool)}
+	return NewAnswerRepositoryWithPools(pool, pool)
+}
+
+// NewAnswerRepositoryWithPools routes student-scoped work through the runtime role and
+// unscoped staff/background work through the trusted system role.
+func NewAnswerRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *AnswerRepository {
+	return &AnswerRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
 }
 
 type SaveTextAnswerParams = domain.SaveTextAnswerParams

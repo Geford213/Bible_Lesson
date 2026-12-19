@@ -16,10 +16,11 @@ func lookupFrom(values map[string]string) func(string) (string, bool) {
 
 func validEnvironment() map[string]string {
 	return map[string]string{
-		"DATABASE_HOST":     "localhost",
-		"DATABASE_NAME":     "bible_platform",
-		"DATABASE_USER":     "bible_app",
-		"DATABASE_PASSWORD": "test-password",
+		"DATABASE_HOST":           "localhost",
+		"DATABASE_NAME":           "bible_platform",
+		"DATABASE_USER":           "bible_runtime",
+		"DATABASE_PASSWORD":       "test-password",
+		"DATABASE_SYSTEM_PASSWORD": "test-system-password",
 		"REDIS_ADDR":        "localhost:6379",
 		"REDIS_PASSWORD":    "test-redis-password",
 	}
@@ -77,7 +78,7 @@ func TestLoadTrimsOptionalTelegramToken(t *testing.T) {
 }
 
 func TestLoadRejectsMissingRequiredDatabaseValues(t *testing.T) {
-	tests := []string{"DATABASE_HOST", "DATABASE_NAME", "DATABASE_USER", "DATABASE_PASSWORD", "REDIS_PASSWORD"}
+	tests := []string{"DATABASE_HOST", "DATABASE_NAME", "DATABASE_USER", "DATABASE_PASSWORD", "DATABASE_SYSTEM_PASSWORD", "REDIS_PASSWORD"}
 	for _, key := range tests {
 		t.Run(key, func(t *testing.T) {
 			values := validEnvironment()
@@ -105,6 +106,9 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{name: "malformed timeout", key: "HTTP_IDLE_TIMEOUT", value: "soon"},
 		{name: "database port", key: "DATABASE_PORT", value: "70000"},
 		{name: "max connections", key: "DATABASE_MAX_CONNS", value: "0"},
+		{name: "one connection cannot serve two role pools", key: "DATABASE_MAX_CONNS", value: "1"},
+		{name: "runtime role must be least-privilege", key: "DATABASE_USER", value: "bible_app"},
+		{name: "system password must be separate", key: "DATABASE_SYSTEM_PASSWORD", value: "test-password"},
 		{name: "min connections", key: "DATABASE_MIN_CONNS", value: "11"},
 		{name: "ssl mode", key: "DATABASE_SSLMODE", value: "unsafe"},
 		{name: "Redis address", key: "REDIS_ADDR", value: "not-an-address"},
@@ -170,7 +174,7 @@ func TestLoadDerivesTelegramWorkerDefaultFromDatabasePool(t *testing.T) {
 		maxConns   string
 		wantWorker int
 	}{
-		{name: "single connection", maxConns: "1", wantWorker: 1},
+		{name: "minimum dual pool", maxConns: "2", wantWorker: 1},
 		{name: "small pool", maxConns: "4", wantWorker: 2},
 		{name: "standard pool", maxConns: "10", wantWorker: 4},
 		{name: "large pool remains capped", maxConns: "100", wantWorker: 4},

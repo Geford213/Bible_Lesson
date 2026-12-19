@@ -9,6 +9,7 @@ BOOTSTRAP_SQL="$ROOT_DIR/backend/db/bootstrap/001_roles.sql"
 : "${POSTGRES_USER:?set POSTGRES_USER to the bootstrap superuser}"
 ADMIN_PASSWORD="${POSTGRES_PASSWORD:-${PGPASSWORD:-}}"
 RUNTIME_PASSWORD="${DATABASE_PASSWORD:-runtime-regression-$$}"
+SYSTEM_PASSWORD="${DATABASE_SYSTEM_PASSWORD:-system-regression-$$}"
 MIGRATIONS_PASSWORD="${MIGRATIONS_PASSWORD:-migrator-regression-$$}"
 SUFFIX="$$"
 CLEAN_DB="roles_clean_${SUFFIX}"
@@ -20,9 +21,13 @@ admin_psql() {
 runtime_psql() {
     PGPASSWORD="$RUNTIME_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U bible_runtime -d "$1" "${@:2}"
 }
+system_psql() {
+    PGPASSWORD="$SYSTEM_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U bible_system -d "$1" "${@:2}"
+}
 run_bootstrap() {
     admin_psql -d "$1" \
         -v runtime_password="$RUNTIME_PASSWORD" \
+        -v system_password="$SYSTEM_PASSWORD" \
         -v migrations_password="$MIGRATIONS_PASSWORD" \
         -f "$BOOTSTRAP_SQL"
 }
@@ -82,6 +87,18 @@ SQL
 run_bootstrap "$LEGACY_DB"
 
 for db in "$CLEAN_DB" "$LEGACY_DB"; do
+    system_role_flags="$(admin_psql -d "$db" -Atqc "
+        SELECT NOT rolsuper
+           AND rolbypassrls
+           AND pg_has_role('bible_system', 'bible_runtime', 'USAGE')
+           AND NOT pg_has_role('bible_runtime', 'bible_system', 'USAGE')
+        FROM pg_roles WHERE rolname = 'bible_system'
+    ")"
+    [[ "$system_role_flags" == "t" ]] || {
+        echo "$db: bible_system must be a non-superuser BYPASSRLS member of bible_runtime" >&2
+        exit 1
+    }
+
     owner_and_acl="$(admin_psql -d "$db" -Atqc "
         SELECT pg_get_userbyid(c.relowner) = 'bible_migrator'
            AND NOT has_table_privilege('bible_runtime', c.oid, 'SELECT')
@@ -104,6 +121,13 @@ for db in "$CLEAN_DB" "$LEGACY_DB"; do
         echo "$db: wrong schema_migrations owner or bible_runtime has table/column privileges" >&2
         exit 1
     }
+
+    # BYPASSRLS must not bypass ordinary SQL privileges: the system login is
+    # trusted for row visibility but still cannot read the migration ledger.
+    if system_psql "$db" -c "SELECT * FROM public.schema_migrations" >/dev/null 2>&1; then
+        echo "$db: bible_system unexpectedly read schema_migrations" >&2
+        exit 1
+    fi
 
     # Also attempt a real read as bible_runtime; ACL catalog assertions alone
     # are not the only check.
@@ -140,6 +164,7 @@ SQL
         exit 1
     }
 
+
     default_acl="$(admin_psql -d "$db" -Atqc "
         SELECT has_table_privilege('bible_runtime', 'public.roles_acl_regression', 'SELECT')
            AND has_table_privilege('bible_runtime', 'public.roles_acl_regression', 'INSERT')
@@ -168,4 +193,4 @@ legacy_version="$(admin_psql -d "$LEGACY_DB" -Atqc "SELECT version FROM public.s
     exit 1
 }
 
-echo "PASS: clean install, legacy ledger, idempotency, ledger owner/ACL, runtime CRUD and default ACLs"
+echo "PASS: clean install, legacy ledger, idempotency, runtime/system roles, ledger isolation and runtime CRUD checks"

@@ -15,7 +15,13 @@ type EnrollmentRepository struct {
 }
 
 func NewEnrollmentRepository(pool *pgxpool.Pool) *EnrollmentRepository {
-	return &EnrollmentRepository{pool: newScopedPool(pool)}
+	return NewEnrollmentRepositoryWithPools(pool, pool)
+}
+
+// NewEnrollmentRepositoryWithPools routes student-scoped work through the runtime role and
+// unscoped staff/background work through the trusted system role.
+func NewEnrollmentRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *EnrollmentRepository {
+	return &EnrollmentRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
 }
 
 type Enrollment = domain.Enrollment

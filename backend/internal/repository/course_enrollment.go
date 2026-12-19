@@ -15,7 +15,13 @@ type CourseEnrollmentRepository struct {
 }
 
 func NewCourseEnrollmentRepository(pool *pgxpool.Pool) *CourseEnrollmentRepository {
-	return &CourseEnrollmentRepository{pool: newScopedPool(pool)}
+	return NewCourseEnrollmentRepositoryWithPools(pool, pool)
+}
+
+// NewCourseEnrollmentRepositoryWithPools routes student-scoped work through the runtime role and
+// unscoped staff/background work through the trusted system role.
+func NewCourseEnrollmentRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *CourseEnrollmentRepository {
+	return &CourseEnrollmentRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
 }
 
 // Start возвращает существующий запуск того же курса или создаёт новый.

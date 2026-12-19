@@ -16,6 +16,7 @@ import (
 func TestRuntimeRLSBlocksCrossStudentQueriesAndWrites(t *testing.T) {
 	adminPool := roleRegressionPool(t, "TEST_DATABASE_URL")
 	runtimePool := roleRegressionPool(t, "RUNTIME_DATABASE_URL")
+	systemPool := roleRegressionPool(t, "SYSTEM_DATABASE_URL")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -55,10 +56,53 @@ func TestRuntimeRLSBlocksCrossStudentQueriesAndWrites(t *testing.T) {
 		_, _ = adminPool.Exec(cleanupCtx, "DELETE FROM students WHERE id = ANY($1)", []int64{studentA, studentB})
 	})
 
-	scoped := newScopedPool(runtimePool)
+	// Runtime sessions are deny-by-default, and the old system-access GUC
+	// can no longer turn off RLS for bible_runtime.
+	var visibleRuns int
+	if err := runtimePool.QueryRow(ctx,
+		"SELECT count(*) FROM course_enrollments WHERE student_id = ANY($1)",
+		[]int64{studentA, studentB},
+	).Scan(&visibleRuns); err != nil {
+		t.Fatalf("read with unscoped runtime role: %v", err)
+	}
+	if visibleRuns != 0 {
+		t.Fatalf("unscoped bible_runtime saw %d course runs, want 0", visibleRuns)
+	}
+
+	runtimeConn, err := runtimePool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire runtime connection for GUC bypass test: %v", err)
+	}
+	if _, err := runtimeConn.Exec(ctx, "SELECT set_config('app.rls_system_access', 'on', false)"); err != nil {
+		runtimeConn.Release()
+		t.Fatalf("set legacy system-access GUC as runtime: %v", err)
+	}
+	if err := runtimeConn.QueryRow(ctx,
+		"SELECT count(*) FROM course_enrollments WHERE student_id = ANY($1)",
+		[]int64{studentA, studentB},
+	).Scan(&visibleRuns); err != nil {
+		runtimeConn.Release()
+		t.Fatalf("recheck runtime visibility after setting legacy GUC: %v", err)
+	}
+	runtimeConn.Release()
+	if visibleRuns != 0 {
+		t.Fatalf("setting app.rls_system_access exposed %d course runs to bible_runtime, want 0", visibleRuns)
+	}
+
+	if err := systemPool.QueryRow(ctx,
+		"SELECT count(*) FROM course_enrollments WHERE student_id = ANY($1)",
+		[]int64{studentA, studentB},
+	).Scan(&visibleRuns); err != nil {
+		t.Fatalf("read test learner runs with trusted system role: %v", err)
+	}
+	if visibleRuns != 2 {
+		t.Fatalf("bible_system saw %d seeded course runs, want 2", visibleRuns)
+	}
+
+	scoped := newScopedPoolWithPools(runtimePool, systemPool)
 	studentCtx := withStudentRLS(ctx, studentA)
 
-	var visibleStudents, visibleRuns int
+	var visibleStudents int
 	if err := scoped.QueryRow(studentCtx, "SELECT count(*) FROM students").Scan(&visibleStudents); err != nil {
 		t.Fatalf("read student rows under RLS: %v", err)
 	}

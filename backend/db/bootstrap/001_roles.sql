@@ -31,6 +31,21 @@ ALTER ROLE bible_runtime
     PASSWORD :'runtime_password';
 
 SELECT format(
+    'CREATE ROLE bible_system LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION BYPASSRLS PASSWORD %L',
+    :'system_password'
+)
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bible_system');
+\gexec
+
+ALTER ROLE bible_system
+    WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION BYPASSRLS
+    PASSWORD :'system_password';
+
+-- Trusted service inherits app DML grants but uses a separate BYPASSRLS login.
+GRANT bible_runtime TO bible_system;
+REVOKE bible_system FROM bible_runtime;
+
+SELECT format(
     'CREATE ROLE bible_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L',
     :'migrations_password'
 )
@@ -48,7 +63,7 @@ SELECT format(
 \gexec
 
 SELECT format(
-    'GRANT CONNECT ON DATABASE %I TO bible_runtime, bible_migrator',
+    'GRANT CONNECT ON DATABASE %I TO bible_runtime, bible_system, bible_migrator',
     current_database()
 )
 \gexec

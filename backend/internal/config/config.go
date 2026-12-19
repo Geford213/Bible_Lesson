@@ -42,6 +42,7 @@ type DatabaseConfig struct {
 	Name           string
 	User           string
 	Password       string
+	SystemPassword string
 	SSLMode        string
 	ConnectTimeout time.Duration
 	MaxConns       int32
@@ -126,6 +127,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	cfg.Database.Name = strings.TrimSpace(stringValue(lookup, "DATABASE_NAME", ""))
 	cfg.Database.User = strings.TrimSpace(stringValue(lookup, "DATABASE_USER", ""))
 	cfg.Database.Password = stringValue(lookup, "DATABASE_PASSWORD", "")
+	cfg.Database.SystemPassword = stringValue(lookup, "DATABASE_SYSTEM_PASSWORD", "")
 	if cfg.Database.Host == "" {
 		return Config{}, fmt.Errorf("DATABASE_HOST is required")
 	}
@@ -135,8 +137,17 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	if cfg.Database.User == "" {
 		return Config{}, fmt.Errorf("DATABASE_USER is required")
 	}
+	if cfg.Database.User != "bible_runtime" {
+		return Config{}, fmt.Errorf("DATABASE_USER must be bible_runtime; trusted operations use the separate bible_system account")
+	}
 	if strings.TrimSpace(cfg.Database.Password) == "" {
 		return Config{}, fmt.Errorf("DATABASE_PASSWORD is required")
+	}
+	if strings.TrimSpace(cfg.Database.SystemPassword) == "" {
+		return Config{}, fmt.Errorf("DATABASE_SYSTEM_PASSWORD is required")
+	}
+	if cfg.Database.SystemPassword == cfg.Database.Password {
+		return Config{}, fmt.Errorf("DATABASE_SYSTEM_PASSWORD must differ from DATABASE_PASSWORD")
 	}
 
 	port, err := intValue(lookup, "DATABASE_PORT", 5432)
@@ -167,8 +178,8 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	if maxConns < 1 || maxConns > 1000 {
-		return Config{}, fmt.Errorf("DATABASE_MAX_CONNS must be between 1 and 1000")
+	if maxConns < 2 || maxConns > 1000 {
+		return Config{}, fmt.Errorf("DATABASE_MAX_CONNS must be between 2 and 1000")
 	}
 	if minConns < 0 || minConns > maxConns {
 		return Config{}, fmt.Errorf("DATABASE_MIN_CONNS must be between 0 and DATABASE_MAX_CONNS")

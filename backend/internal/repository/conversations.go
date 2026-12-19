@@ -17,7 +17,13 @@ type ConversationRepository struct {
 }
 
 func NewConversationRepository(pool *pgxpool.Pool) *ConversationRepository {
-	return &ConversationRepository{pool: newScopedPool(pool)}
+	return NewConversationRepositoryWithPools(pool, pool)
+}
+
+// NewConversationRepositoryWithPools routes student-scoped work through the runtime role and
+// unscoped staff/background work through the trusted system role.
+func NewConversationRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *ConversationRepository {
+	return &ConversationRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
 }
 
 // GetOrCreateForStudent сериализует создание через блокировку строки ученика.
