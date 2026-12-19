@@ -14,9 +14,9 @@ import (
 
 type dashboardStatisticsManagementStub struct {
 	StaffManagementAPI
-	result   domain.DashboardStatistics
-	calls    int
-	actorID  int64
+	result     domain.DashboardStatistics
+	calls      int
+	actorID    int64
 	timezone   string
 	periodDays int
 	err        error

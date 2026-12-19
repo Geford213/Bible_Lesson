@@ -112,13 +112,13 @@ type DashboardLessonCompletionBucket struct {
 // DashboardCuratorPerformanceItem содержит операционные показатели проверок
 // за выбранный период. Медиана не является оценкой качества проверки.
 type DashboardCuratorPerformanceItem struct {
-	CuratorStaffID      int64    `json:"curator_staff_id"`
-	DisplayName         string   `json:"display_name"`
-	ActiveStudents      int64    `json:"active_students"`
-	ReviewsCount        int64    `json:"reviews_count"`
-	ApprovedReviews     int64    `json:"approved_reviews"`
-	RevisionRequests    int64    `json:"revision_requests"`
-	MedianReviewHours   *float64 `json:"median_review_hours,omitempty"`
+	CuratorStaffID    int64    `json:"curator_staff_id"`
+	DisplayName       string   `json:"display_name"`
+	ActiveStudents    int64    `json:"active_students"`
+	ReviewsCount      int64    `json:"reviews_count"`
+	ApprovedReviews   int64    `json:"approved_reviews"`
+	RevisionRequests  int64    `json:"revision_requests"`
+	MedianReviewHours *float64 `json:"median_review_hours,omitempty"`
 }
 
 // DashboardRecentRegistration — минимальные сведения о последней регистрации в доступной области.
@@ -135,18 +135,18 @@ type DashboardRecentRegistration struct {
 // Scope равен "global" для администратора и "assigned_students" для куратора.
 // Новые поля аналитики добавляются без изменения существующих ключей ответа.
 type DashboardStatistics struct {
-	GeneratedAt            time.Time                         `json:"generated_at"`
-	Timezone               string                            `json:"timezone"`
-	Scope                  string                            `json:"scope"`
-	Participants           DashboardParticipantCounts        `json:"participants"`
-	Curators               *DashboardCuratorCounts           `json:"curators,omitempty"`
-	Registrations          DashboardRegistrationCounts       `json:"registrations"`
-	RegistrationSeries     DashboardRegistrationSeries       `json:"registration_series"`
-	Learning               DashboardLearningSummary          `json:"learning"`
-	Distributions          DashboardDistributions            `json:"distributions"`
-	CourseProgress         DashboardCourseProgress           `json:"course_progress"`
-	LessonCompletionSeries []DashboardLessonCompletionBucket `json:"lesson_completion_series"`
-	CuratorPerformancePeriodDays int                              `json:"curator_performance_period_days"`
+	GeneratedAt                  time.Time                         `json:"generated_at"`
+	Timezone                     string                            `json:"timezone"`
+	Scope                        string                            `json:"scope"`
+	Participants                 DashboardParticipantCounts        `json:"participants"`
+	Curators                     *DashboardCuratorCounts           `json:"curators,omitempty"`
+	Registrations                DashboardRegistrationCounts       `json:"registrations"`
+	RegistrationSeries           DashboardRegistrationSeries       `json:"registration_series"`
+	Learning                     DashboardLearningSummary          `json:"learning"`
+	Distributions                DashboardDistributions            `json:"distributions"`
+	CourseProgress               DashboardCourseProgress           `json:"course_progress"`
+	LessonCompletionSeries       []DashboardLessonCompletionBucket `json:"lesson_completion_series"`
+	CuratorPerformancePeriodDays int                               `json:"curator_performance_period_days"`
 	CuratorPerformance           []DashboardCuratorPerformanceItem `json:"curator_performance,omitempty"`
-	RecentRegistrations    []DashboardRecentRegistration     `json:"recent_registrations"`
+	RecentRegistrations          []DashboardRecentRegistration     `json:"recent_registrations"`
 }

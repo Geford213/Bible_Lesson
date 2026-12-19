@@ -120,7 +120,6 @@ func TestStaffDashboardStatisticsEndpointSerializesRegistrationChartsDonutsAndCo
 	}
 }
 
-
 func TestStaffDashboardStatisticsRejectsNonNumericCuratorPeriod(t *testing.T) {
 	identity := domain.StaffSessionIdentity{
 		StaffID: 101, DisplayName: "Admin", Email: "admin@example.test",

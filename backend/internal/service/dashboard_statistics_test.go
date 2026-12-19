@@ -11,11 +11,11 @@ import (
 
 type dashboardStatisticsStoreStub struct {
 	StaffManagementStore
-	result   domain.DashboardStatistics
-	err      error
-	calls    int
-	actorID  int64
-	now      time.Time
+	result     domain.DashboardStatistics
+	err        error
+	calls      int
+	actorID    int64
+	now        time.Time
 	timezone   string
 	periodDays int
 }
@@ -73,8 +73,8 @@ func TestGetDashboardStatisticsRejectsInvalidInputAndTimezone(t *testing.T) {
 	management := NewStaffManagementService(store)
 
 	tests := []struct {
-		name     string
-		actorID  int64
+		name       string
+		actorID    int64
 		timezone   string
 		periodDays int
 	}{
