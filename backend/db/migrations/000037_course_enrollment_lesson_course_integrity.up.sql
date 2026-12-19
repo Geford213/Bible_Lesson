@@ -79,8 +79,7 @@ ALTER TABLE public.course_enrollment_lessons
         FOREIGN KEY (course_enrollment_id, course_id)
         REFERENCES public.course_enrollments (id, course_id)
         ON DELETE RESTRICT
-        ON UPDATE RESTRICT,
-;
+        ON UPDATE RESTRICT;
 
 
 -- Keep the denormalized course_id derived from the selected course run.
