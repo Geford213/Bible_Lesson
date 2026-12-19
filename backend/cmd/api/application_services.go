@@ -11,17 +11,17 @@ import (
 )
 
 type applicationServices struct {
-	student                *service.StudentService
-	catalog                *service.CatalogService
-	authoring              *service.AuthoringService
-	learning               *service.LearningService
-	curatorLearning        *service.CuratorLearningService
-	conversations          *service.ConversationService
-	staffTelegram          *service.StaffTelegramService
-	staffReferral          *service.StaffReferralService
-	staffManagementStore   service.StaffManagementStore
-	staffAuth              *service.StaffAuthService
-	staffManagement        *service.StaffManagementService
+	student              *service.StudentService
+	catalog              *service.CatalogService
+	authoring            *service.AuthoringService
+	learning             *service.LearningService
+	curatorLearning      *service.CuratorLearningService
+	conversations        *service.ConversationService
+	staffTelegram        *service.StaffTelegramService
+	staffReferral        *service.StaffReferralService
+	staffManagementStore service.StaffManagementStore
+	staffAuth            *service.StaffAuthService
+	staffManagement      *service.StaffManagementService
 }
 
 func newApplicationServices(cfg config.Config, pools *database.Pools, staffReferralHMACKey []byte) (*applicationServices, error) {
