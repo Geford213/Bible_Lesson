@@ -1,10 +1,13 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/httpserver"
 	"github.com/redis/go-redis/v9"
 )
@@ -12,8 +15,9 @@ import (
 func newHTTPServer(
 	cfg config.Config,
 	logger *slog.Logger,
-	services *applicationServices,
+	pools *database.Pools,
 	redisClient *redis.Client,
+	services *applicationServices,
 	botUsernameProvider httpserver.TelegramBotUsernameProvider,
 	limiters applicationLimiters,
 ) *http.Server {
@@ -22,7 +26,7 @@ func newHTTPServer(
 		Handler: httpserver.WithTrustedProxyCIDRs(
 			httpserver.NewHandlerWithTelegramMiniApp(
 				httpserver.NewHandlerWithStaffAuthAndAuthoringAndManagementAndLoginLimiterAndConversationsAndTelegramAndCourseLearningAndReferralLinks(
-					redisClient.Pool(), logger, services.catalog,
+					pools.System, logger, services.catalog,
 					services.staffAuth,
 					services.authoring,
 					services.staffManagement,
@@ -55,7 +59,7 @@ func startHTTPServer(server *http.Server, address string, logger *slog.Logger, c
 	go func() {
 		defer close(serverDone)
 		logger.Info("HTTP-сервер запускается", "address", address)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			componentErrors <- fmt.Errorf("HTTP-сервер: %w", err)
 		}
 	}()

@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -79,6 +79,3 @@ func waitForComponent(ctx context.Context, done <-chan struct{}, shutdownErr *er
 		}
 	}
 }
-
-// A signal or component failure ends the serving phase; shutdown is always coordinated above.
-var _ = errors.Is

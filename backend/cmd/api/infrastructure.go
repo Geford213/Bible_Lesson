@@ -8,7 +8,6 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/httpserver"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -52,6 +51,3 @@ func newApplicationLimiters(client *redis.Client) applicationLimiters {
 		miniApp:     httpserver.NewRedisMiniAppRequestRateLimiter(client),
 	}
 }
-
-// Keep the pool type explicit at the API boundary to make the two trust domains clear.
-var _ *pgxpool.Pool

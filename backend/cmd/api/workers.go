@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 
@@ -9,15 +10,17 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/telegrambot"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type applicationWorkers struct {
-	botDone              chan struct{}
-	notificationBotDone  chan struct{}
-	deliveryDone         chan struct{}
+	botDone               chan struct{}
+	notificationBotDone   chan struct{}
+	deliveryDone          chan struct{}
 	staffNotificationDone chan struct{}
-	chapterWorkerDone    chan struct{}
+	chapterWorkerDone     chan struct{}
 }
 
 func startBackgroundWorkers(
@@ -36,9 +39,13 @@ func startBackgroundWorkers(
 	} else if telegram.workersDisabled {
 		logger.Info("Telegram Bot API workers disabled by isolated E2E test configuration")
 	} else {
-		workers.botDone, workers.chapterWorkerDone, _ = startPrimaryTelegramWorkers(
+		var err error
+		workers.botDone, workers.chapterWorkerDone, err = startPrimaryTelegramWorkers(
 			ctx, cfg, pools.System, services, telegram.primaryAPI, logger, componentErrors,
 		)
+		if err != nil {
+			return workers, err
+		}
 	}
 
 	var notificationAPI *telegrambot.HTTPClient

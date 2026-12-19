@@ -4,8 +4,6 @@ import (
 	"log/slog"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/httpserver"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
 )
 
@@ -52,6 +50,6 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
-	server := newHTTPServer(cfg, logger, services, redisClient, telegram.botUsernameProvider, limiters)
+	server := newHTTPServer(cfg, logger, pools, redisClient, services, telegram.botUsernameProvider, limiters)
 	return runApplication(server, cfg, logger, pools, services, telegram)
 }
