@@ -100,7 +100,7 @@ type DashboardStatistics struct {
 	Curators           *DashboardCuratorCounts     `json:"curators,omitempty"`
 	Registrations      DashboardRegistrationCounts `json:"registrations"`
 	RegistrationSeries DashboardRegistrationSeries `json:"registration_series"`
-	Learning           DashboardLearningSummary     `json:"learning"`
-	Distributions      DashboardDistributions       `json:"distributions"`
-	CourseProgress     DashboardCourseProgress      `json:"course_progress"`
+	Learning           DashboardLearningSummary    `json:"learning"`
+	Distributions      DashboardDistributions      `json:"distributions"`
+	CourseProgress     DashboardCourseProgress     `json:"course_progress"`
 }
