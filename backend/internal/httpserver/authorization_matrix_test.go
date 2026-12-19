@@ -74,6 +74,7 @@ func TestAllProtectedStaffRoutesRequireMFAAuthenticatedSession(t *testing.T) {
 		{http.MethodPost, "/api/v1/staff/admin/staff/52/reset-password"},
 		{http.MethodPost, "/api/v1/staff/admin/staff/52/reset-mfa"},
 		{http.MethodGet, "/api/v1/staff/admin/students"},
+		{http.MethodGet, "/api/v1/staff/admin/dashboard/statistics"},
 		{http.MethodPut, "/api/v1/staff/admin/students/88/curator"},
 		{http.MethodDelete, "/api/v1/staff/admin/students/88/curator"},
 
@@ -102,8 +103,8 @@ func TestAllProtectedStaffRoutesRequireMFAAuthenticatedSession(t *testing.T) {
 		{http.MethodPut, "/api/v1/staff/telegram/preferences"},
 		{http.MethodPost, "/api/v1/staff/telegram/link-token"},
 	}
-	if len(routes) != 53 {
-		t.Fatalf("protected staff route inventory contains %d entries, want 53", len(routes))
+	if len(routes) != 54 {
+		t.Fatalf("protected staff route inventory contains %d entries, want 54", len(routes))
 	}
 
 	handler := authorizationMatrixStaffHandler(domain.StaffSessionIdentity{})
@@ -285,6 +286,7 @@ func TestUnrecognizedStaffRoleCannotEnterRoleProtectedAPIAreas(t *testing.T) {
 		path   string
 	}{
 		{http.MethodGet, "/api/v1/staff/admin/courses"},
+		{http.MethodGet, "/api/v1/staff/admin/dashboard/statistics"},
 		{http.MethodGet, "/api/v1/staff/conversations"},
 		{http.MethodGet, "/api/v1/staff/course-learning/review-queue"},
 		{http.MethodGet, "/api/v1/staff/referral-link"},
@@ -438,6 +440,7 @@ func TestUnsupportedStaffRolesAreDeniedForEveryRoleProtectedStaffRoute(t *testin
 		{http.MethodPost, "/api/v1/staff/admin/staff/52/reset-password"},
 		{http.MethodPost, "/api/v1/staff/admin/staff/52/reset-mfa"},
 		{http.MethodGet, "/api/v1/staff/admin/students"},
+		{http.MethodGet, "/api/v1/staff/admin/dashboard/statistics"},
 		{http.MethodPut, "/api/v1/staff/admin/students/88/curator"},
 		{http.MethodDelete, "/api/v1/staff/admin/students/88/curator"},
 
@@ -466,8 +469,8 @@ func TestUnsupportedStaffRolesAreDeniedForEveryRoleProtectedStaffRoute(t *testin
 		{http.MethodPut, "/api/v1/staff/telegram/preferences"},
 		{http.MethodPost, "/api/v1/staff/telegram/link-token"},
 	}
-	if len(routes) != 43 {
-		t.Fatalf("role-protected staff route inventory contains %d entries, want 43", len(routes))
+	if len(routes) != 44 {
+		t.Fatalf("role-protected staff route inventory contains %d entries, want 44", len(routes))
 	}
 
 	for _, roles := range [][]string{nil, {"student"}, {"content_editor"}} {

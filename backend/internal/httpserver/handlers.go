@@ -438,6 +438,7 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 		// All future staff data routes must be registered on this subrouter.
 		// The whole namespace is protected, so route handlers cannot accidentally bypass auth/CSRF.
 		staffAdminMux := http.NewServeMux()
+		staffAdminMux.HandleFunc("GET /api/v1/staff/admin/dashboard/statistics", h.staffDashboardStatistics)
 		staffAdminMux.HandleFunc("GET /api/v1/staff/admin/audit-events", h.staffListAuditEvents)
 		if h.authoring != nil {
 			staffAdminMux.Handle("POST /api/v1/staff/admin/import/docx/preview", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffPreviewDOCX)))
