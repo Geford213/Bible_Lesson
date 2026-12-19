@@ -7,6 +7,10 @@ DECLARE
     v_version_id BIGINT;
     v_question_id BIGINT;
     v_enrollment_id BIGINT;
+    v_answer_id BIGINT;
+    v_other_learner_id BIGINT;
+    v_other_enrollment_id BIGINT;
+    v_constraint_name TEXT;
     v_ambiguous_learner_id BIGINT;
     v_ambiguous_enrollment_count INTEGER;
     v_referral_staff_id BIGINT;
@@ -42,6 +46,42 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'saved learner answer was lost during migration';
     END IF;
+
+    SELECT id INTO v_answer_id
+    FROM student_answers
+    WHERE enrollment_id = v_enrollment_id
+      AND lesson_version_id = v_version_id
+      AND question_id = v_question_id;
+
+    INSERT INTO students (telegram_id, display_name)
+    VALUES (880000000000003, 'Attempt ownership regression learner')
+    RETURNING id INTO v_other_learner_id;
+
+    INSERT INTO lesson_enrollments (student_id, lesson_id, lesson_version_id, mode)
+    VALUES (v_other_learner_id, v_lesson_id, v_version_id, 'ai')
+    RETURNING id INTO v_other_enrollment_id;
+
+    -- The old independent foreign keys accepted this cross-enrollment link.
+    -- The composite FK must reject it while allowing a matching attempt.
+    BEGIN
+        INSERT INTO answer_attempts (
+            answer_id, enrollment_id, lesson_version_id, question_id
+        ) VALUES (
+            v_answer_id, v_other_enrollment_id, v_version_id, v_question_id
+        );
+        RAISE EXCEPTION 'answer attempt accepted an answer belonging to another enrollment';
+    EXCEPTION WHEN foreign_key_violation THEN
+        GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
+        IF v_constraint_name <> 'answer_attempts_answer_enrollment_fk' THEN
+            RAISE;
+        END IF;
+    END;
+
+    INSERT INTO answer_attempts (
+        answer_id, enrollment_id, lesson_version_id, question_id
+    ) VALUES (
+        v_answer_id, v_enrollment_id, v_version_id, v_question_id
+    );
 
     IF NOT EXISTS (
         SELECT 1
