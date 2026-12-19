@@ -360,3 +360,212 @@ func TestEnsureCuratorAssignedSelectsLeastLoadedCurator(t *testing.T) {
 		t.Fatalf("повторная проверка изменила назначение: было %d, стало %d", assignedCuratorID, stillAssignedCuratorID)
 	}
 }
+
+
+// Test the production pool split: the runtime transaction cannot see another
+// student's assignment, but the trusted system pool must use global load data
+// to select a curator rather than choosing the lowest staff ID.
+func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
+	adminPool := roleRegressionPool(t, "TEST_DATABASE_URL")
+	runtimePool := roleRegressionPool(t, "RUNTIME_DATABASE_URL")
+	systemPool := roleRegressionPool(t, "SYSTEM_DATABASE_URL")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	var curatorRoleID int64
+	if err := adminPool.QueryRow(ctx,
+		"SELECT id FROM staff_roles WHERE role_code = 'curator'",
+	).Scan(&curatorRoleID); err != nil {
+		t.Fatalf("получить роль куратора: %v", err)
+	}
+
+	staffIDs := make([]int64, 0, 2)
+	studentIDs := make([]int64, 0, 2)
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanupCancel()
+		if len(studentIDs) > 0 {
+			if _, err := adminPool.Exec(cleanupCtx,
+				"DELETE FROM audit_events WHERE entity_type = 'student' AND entity_id = ANY($1::BIGINT[])",
+				studentIDs,
+			); err != nil {
+				t.Errorf("очистить аудит автоматического назначения: %v", err)
+			}
+			if _, err := adminPool.Exec(cleanupCtx,
+				"DELETE FROM student_curator_assignments WHERE student_id = ANY($1::BIGINT[])",
+				studentIDs,
+			); err != nil {
+				t.Errorf("очистить назначения тестовых учеников: %v", err)
+			}
+			if _, err := adminPool.Exec(cleanupCtx,
+				"DELETE FROM students WHERE id = ANY($1::BIGINT[])",
+				studentIDs,
+			); err != nil {
+				t.Errorf("очистить тестовых учеников: %v", err)
+			}
+		}
+		if len(staffIDs) > 0 {
+			if _, err := adminPool.Exec(cleanupCtx,
+				"DELETE FROM staff_role_assignments WHERE staff_id = ANY($1::BIGINT[])",
+				staffIDs,
+			); err != nil {
+				t.Errorf("очистить роли тестовых кураторов: %v", err)
+			}
+			if _, err := adminPool.Exec(cleanupCtx,
+				"DELETE FROM staff_accounts WHERE id = ANY($1::BIGINT[])",
+				staffIDs,
+			); err != nil {
+				t.Errorf("очистить тестовых кураторов: %v", err)
+			}
+		}
+	})
+
+	telegramBase := time.Now().UnixNano()
+	createCurator := func(curatorSuffix string, telegramID int64) int64 {
+		t.Helper()
+		var staffID int64
+		if err := adminPool.QueryRow(ctx, `
+			INSERT INTO staff_accounts (
+				display_name, email, password_hash, account_status, telegram_id
+			)
+			VALUES ($1, $2, 'test-hash', 'active', $3)
+			RETURNING id
+		`, "system-load-curator-"+curatorSuffix, "system-load-"+curatorSuffix+"@example.test", telegramID).Scan(&staffID); err != nil {
+			t.Fatalf("создать тестового куратора: %v", err)
+		}
+		staffIDs = append(staffIDs, staffID)
+		if _, err := adminPool.Exec(ctx, `
+			INSERT INTO staff_role_assignments (staff_id, role_id)
+			VALUES ($1, $2)
+		`, staffID, curatorRoleID); err != nil {
+			t.Fatalf("назначить роль тестовому куратору: %v", err)
+		}
+		return staffID
+	}
+	createCurator("a-"+suffix, telegramBase+1)
+	createCurator("b-"+suffix, telegramBase+2)
+
+	var lowestCuratorID int64
+	if err := systemPool.QueryRow(ctx, `
+		SELECT staff.id
+		FROM staff_accounts staff
+		WHERE staff.account_status = 'active'
+		  AND staff.telegram_id IS NOT NULL
+		  AND staff.telegram_id > 0
+		  AND EXISTS (
+		      SELECT 1
+		      FROM staff_role_assignments role_assignment
+		      JOIN staff_roles role ON role.id = role_assignment.role_id
+		      WHERE role_assignment.staff_id = staff.id
+		        AND role_assignment.revoked_at IS NULL
+		        AND role.role_code = 'curator'
+		  )
+		ORDER BY staff.id
+		LIMIT 1
+	`).Scan(&lowestCuratorID); err != nil {
+		t.Fatalf("определить минимальный ID доступного куратора: %v", err)
+	}
+
+	telegramBase += 10
+	var loadStudentID, targetStudentID int64
+	if err := adminPool.QueryRow(ctx, `
+		INSERT INTO students (telegram_id, display_name)
+		VALUES ($1, $2) RETURNING id
+	`, telegramBase, "Ученик с назначением для проверки глобальной нагрузки").Scan(&loadStudentID); err != nil {
+		t.Fatalf("создать ученика с существующим назначением: %v", err)
+	}
+	studentIDs = append(studentIDs, loadStudentID)
+	if _, err := adminPool.Exec(ctx, `
+		INSERT INTO student_curator_assignments (student_id, curator_staff_id)
+		VALUES ($1, $2)
+	`, loadStudentID, lowestCuratorID); err != nil {
+		t.Fatalf("создать контрольную нагрузку для минимального ID куратора: %v", err)
+	}
+
+	if err := adminPool.QueryRow(ctx, `
+		INSERT INTO students (telegram_id, display_name)
+		VALUES ($1, $2) RETURNING id
+	`, telegramBase+1, "Ученик для автоматического назначения через system pool").Scan(&targetStudentID); err != nil {
+		t.Fatalf("создать ученика для автоматического назначения: %v", err)
+	}
+	studentIDs = append(studentIDs, targetStudentID)
+
+	// A runtime-scoped transaction for the target student must not see the
+	// load row belonging to another student.
+	scoped := newScopedPoolWithPools(runtimePool, systemPool)
+	var runtimeVisible int
+	if err := scoped.QueryRow(
+		withStudentRLS(ctx, targetStudentID),
+		"SELECT count(*) FROM student_curator_assignments WHERE student_id = $1",
+		loadStudentID,
+	).Scan(&runtimeVisible); err != nil {
+		t.Fatalf("проверить изоляцию runtime от назначения другого ученика: %v", err)
+	}
+	if runtimeVisible != 0 {
+		t.Fatalf("runtime увидел %d чужих назначений вместо 0", runtimeVisible)
+	}
+
+	var expectedCuratorID int64
+	if err := systemPool.QueryRow(ctx, `
+		SELECT staff.id
+		FROM public.staff_accounts staff
+		WHERE staff.account_status = 'active'
+		  AND staff.telegram_id IS NOT NULL
+		  AND staff.telegram_id > 0
+		  AND EXISTS (
+		      SELECT 1
+		      FROM public.staff_role_assignments role_assignment
+		      JOIN public.staff_roles role ON role.id = role_assignment.role_id
+		      WHERE role_assignment.staff_id = staff.id
+		        AND role_assignment.revoked_at IS NULL
+		        AND role.role_code = 'curator'
+		  )
+		ORDER BY (
+		    SELECT count(*)
+		    FROM public.student_curator_assignments assignment
+		    JOIN public.students student ON student.id = assignment.student_id
+		    WHERE assignment.curator_staff_id = staff.id
+		      AND assignment.status = 'active'
+		      AND student.account_status = 'active'
+		), staff.id
+		LIMIT 1
+	`).Scan(&expectedCuratorID); err != nil {
+		t.Fatalf("определить наименее загруженного куратора через system pool: %v", err)
+	}
+	if expectedCuratorID == lowestCuratorID {
+		t.Fatalf("тестовые данные не различают глобальную нагрузку и сортировку по ID: curator_id=%d", lowestCuratorID)
+	}
+
+	repo := NewStudentRepositoryWithPools(runtimePool, systemPool)
+	if err := repo.EnsureCuratorAssigned(ctx, targetStudentID); err != nil {
+		t.Fatalf("автоматически назначить куратора через разделённые пулы: %v", err)
+	}
+
+	var assignedCuratorID int64
+	if err := adminPool.QueryRow(ctx, `
+		SELECT curator_staff_id
+		FROM student_curator_assignments
+		WHERE student_id = $1 AND status = 'active'
+	`, targetStudentID).Scan(&assignedCuratorID); err != nil {
+		t.Fatalf("получить назначенного куратора: %v", err)
+	}
+	if assignedCuratorID != expectedCuratorID {
+		t.Fatalf("назначен куратор %d вместо глобально наименее загруженного %d", assignedCuratorID, expectedCuratorID)
+	}
+
+	if err := repo.EnsureCuratorAssigned(ctx, targetStudentID); err != nil {
+		t.Fatalf("повторно проверить назначение: %v", err)
+	}
+	var stillAssignedCuratorID int64
+	if err := adminPool.QueryRow(ctx, `
+		SELECT curator_staff_id
+		FROM student_curator_assignments
+		WHERE student_id = $1 AND status = 'active'
+	`, targetStudentID).Scan(&stillAssignedCuratorID); err != nil {
+		t.Fatalf("повторно прочитать назначение: %v", err)
+	}
+	if stillAssignedCuratorID != assignedCuratorID {
+		t.Fatalf("повторный вызов изменил куратора: было %d, стало %d", assignedCuratorID, stillAssignedCuratorID)
+	}
+}

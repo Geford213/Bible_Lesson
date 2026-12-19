@@ -75,7 +75,7 @@ func (r *CourseEnrollmentRepository) Start(
 		}
 
 		if active.Mode == "curator" {
-			if err := assignCourseCoordinatorTx(ctx, tx, studentID); err != nil {
+			if err := assignCourseCoordinatorTx(ctx, tx, r.pool.systemPool, studentID); err != nil {
 				if !errors.Is(err, domain.ErrNoCurator) {
 					return domain.CourseEnrollmentProgress{}, err
 				}
@@ -122,7 +122,7 @@ func (r *CourseEnrollmentRepository) Start(
 		}
 		curatorID := int64(0)
 		if paused.Mode == "curator" {
-			if err := assignCourseCoordinatorTx(ctx, tx, studentID); err != nil {
+			if err := assignCourseCoordinatorTx(ctx, tx, r.pool.systemPool, studentID); err != nil {
 				return domain.CourseEnrollmentProgress{}, err
 			}
 			curatorID, err = currentActiveCuratorTx(ctx, tx, studentID)
@@ -167,7 +167,7 @@ func (r *CourseEnrollmentRepository) Start(
 	if supersededErr == nil {
 		curatorID := int64(0)
 		if superseded.Mode == "curator" {
-			if err := assignCourseCoordinatorTx(ctx, tx, studentID); err != nil {
+			if err := assignCourseCoordinatorTx(ctx, tx, r.pool.systemPool, studentID); err != nil {
 				return domain.CourseEnrollmentProgress{}, err
 			}
 			curatorID, err = currentActiveCuratorTx(ctx, tx, studentID)
@@ -250,7 +250,7 @@ func (r *CourseEnrollmentRepository) Start(
 
 	curatorID := int64(0)
 	if mode == "curator" {
-		if err := assignCourseCoordinatorTx(ctx, tx, studentID); err != nil {
+		if err := assignCourseCoordinatorTx(ctx, tx, r.pool.systemPool, studentID); err != nil {
 			return domain.CourseEnrollmentProgress{}, err
 		}
 		curatorID, err = currentActiveCuratorTx(ctx, tx, studentID)

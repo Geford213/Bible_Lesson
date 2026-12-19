@@ -226,7 +226,7 @@ func (r *StudentRepository) EnsureCuratorAssigned(ctx context.Context, studentID
 	if _, err := lockActiveStudent(ctx, tx, studentID); err != nil {
 		return err
 	}
-	if err := ensureCoordinatorAssignedTx(ctx, tx, studentID, "student.curator.auto_assign"); err != nil {
+	if err := ensureCoordinatorAssignedTx(ctx, tx, r.pool.systemPool, studentID, "student.curator.auto_assign"); err != nil {
 		if errors.Is(err, errNoAvailableLinkedCoordinator) {
 			return domain.ErrNoCurator
 		}

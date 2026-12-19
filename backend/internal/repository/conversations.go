@@ -192,15 +192,28 @@ var errNoAvailableLinkedCoordinator = errors.New("no active Telegram-linked coor
 
 // ensureCoordinatorAssignedTx reuses an active assignment or assigns the least-loaded
 // active coordinator who has linked Telegram. The student row must already be locked.
-func ensureCoordinatorAssignedTx(ctx context.Context, tx pgx.Tx, studentID int64, auditAction string) error {
+// Global load data is read only through the dedicated bible_system pool. The runtime
+// transaction retains the advisory lock until the assignment commits, so concurrent
+// automatic allocations see the committed load from the previous allocation.
+func ensureCoordinatorAssignedTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	systemPool *pgxpool.Pool,
+	studentID int64,
+	auditAction string,
+) error {
 	if _, err := currentCuratorTx(ctx, tx, studentID); err == nil {
 		return nil
 	} else if !errors.Is(err, ErrInvalidState) {
 		return err
 	}
+	if systemPool == nil {
+		return errors.New("trusted bible_system PostgreSQL pool is not configured")
+	}
 
-	// Serialize automatic allocations so concurrent registrations see the
-	// assignment committed by the previous allocation before counting loads.
+	// Serialize automatic allocations in the student transaction. The lock is
+	// held until the caller commits, while the separate system pool performs
+	// only the global read needed to rank eligible coordinators.
 	const automaticAssignmentLock = "student_curator_assignments:automatic_least_loaded"
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", automaticAssignmentLock); err != nil {
 		return mapDatabaseError("сериализовать автоматическое распределение учеников", err)
@@ -218,57 +231,76 @@ func ensureCoordinatorAssignedTx(ctx context.Context, tx pgx.Tx, studentID int64
 		return mapDatabaseError("получить прежнее назначение перед выбором координатора", err)
 	}
 
-	// Selecting the least-loaded curator needs the global assignment count.
-	// Temporarily lift only the transaction-local student RLS scope for this
-	// fixed, server-owned query, then restore student isolation before any
-	// subsequent operation in the transaction.
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.rls_system_access', 'on', true)"); err != nil {
-		return mapDatabaseError("разрешить системный подсчёт нагрузки координаторов", err)
-	}
+	excludedCuratorIDs := make([]int64, 0, 2)
+	for {
+		var curatorStaffID int64
+		err := systemPool.QueryRow(ctx, `
+			SELECT staff.id
+			FROM public.staff_accounts staff
+			WHERE staff.account_status = 'active'
+			  AND staff.telegram_id IS NOT NULL
+			  AND staff.telegram_id > 0
+			  AND EXISTS (
+			      SELECT 1
+			      FROM public.staff_role_assignments role_assignment
+			      JOIN public.staff_roles role ON role.id = role_assignment.role_id
+			      WHERE role_assignment.staff_id = staff.id
+			        AND role_assignment.revoked_at IS NULL
+			        AND role.role_code = 'curator'
+			  )
+			  AND NOT (staff.id = ANY($1::BIGINT[]))
+			ORDER BY (
+			    SELECT count(*)
+			    FROM public.student_curator_assignments assignment
+			    JOIN public.students student ON student.id = assignment.student_id
+			    WHERE assignment.curator_staff_id = staff.id
+			      AND assignment.status = 'active'
+			      AND student.account_status = 'active'
+			), staff.id
+			LIMIT 1
+		`, excludedCuratorIDs).Scan(&curatorStaffID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNoAvailableLinkedCoordinator
+		}
+		if err != nil {
+			return mapDatabaseError("получить глобальную нагрузку координаторов через bible_system", err)
+		}
 
-	var curatorStaffID int64
-	err = tx.QueryRow(ctx, `
-		SELECT staff.id
-		FROM staff_accounts staff
-		WHERE staff.account_status = 'active'
-		  AND staff.telegram_id IS NOT NULL
-		  AND staff.telegram_id > 0
-		  AND EXISTS (
-		      SELECT 1
-		      FROM staff_role_assignments role_assignment
-		      JOIN staff_roles role ON role.id = role_assignment.role_id
-		      WHERE role_assignment.staff_id = staff.id
-		        AND role_assignment.revoked_at IS NULL
-		        AND role.role_code = 'curator'
-		  )
-		ORDER BY (
-		    SELECT count(*)
-		    FROM student_curator_assignments assignment
-		    JOIN students student ON student.id = assignment.student_id
-		    WHERE assignment.curator_staff_id = staff.id
-		      AND assignment.status = 'active'
-		      AND student.account_status = 'active'
-		), staff.id
-		FOR UPDATE OF staff
-		LIMIT 1
-	`).Scan(&curatorStaffID)
-	if _, scopeErr := tx.Exec(ctx, "SELECT set_config('app.rls_system_access', 'off', true)"); scopeErr != nil {
-		return mapDatabaseError("восстановить изоляцию ученика после подсчёта нагрузки координаторов", scopeErr)
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errNoAvailableLinkedCoordinator
-	}
-	if err != nil {
-		return mapDatabaseError("выбрать доступного координатора", err)
-	}
+		// Recheck and lock the candidate in the original runtime transaction.
+		// If the account or curator role changed after the system-pool read,
+		// exclude that candidate and ask bible_system for the next eligible one.
+		var lockedCuratorID int64
+		err = tx.QueryRow(ctx, `
+			SELECT staff.id
+			FROM public.staff_accounts staff
+			JOIN public.staff_role_assignments role_assignment
+			  ON role_assignment.staff_id = staff.id
+			 AND role_assignment.revoked_at IS NULL
+			JOIN public.staff_roles role
+			  ON role.id = role_assignment.role_id
+			 AND role.role_code = 'curator'
+			WHERE staff.id = $1
+			  AND staff.account_status = 'active'
+			  AND staff.telegram_id IS NOT NULL
+			  AND staff.telegram_id > 0
+			FOR UPDATE OF staff, role_assignment
+		`, curatorStaffID).Scan(&lockedCuratorID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			excludedCuratorIDs = append(excludedCuratorIDs, curatorStaffID)
+			continue
+		}
+		if err != nil {
+			return mapDatabaseError("повторно проверить и заблокировать выбранного координатора", err)
+		}
 
-	return assignStudentCuratorTx(
-		ctx, tx, studentID, curatorStaffID, nil, previousCuratorID, auditAction,
-	)
+		return assignStudentCuratorTx(
+			ctx, tx, studentID, lockedCuratorID, nil, previousCuratorID, auditAction,
+		)
+	}
 }
 
-func assignSupportCoordinatorTx(ctx context.Context, tx pgx.Tx, studentID int64) error {
-	err := ensureCoordinatorAssignedTx(ctx, tx, studentID, "student.curator.support_assign")
+func assignSupportCoordinatorTx(ctx context.Context, tx pgx.Tx, systemPool *pgxpool.Pool, studentID int64) error {
+	err := ensureCoordinatorAssignedTx(ctx, tx, systemPool, studentID, "student.curator.support_assign")
 	if errors.Is(err, errNoAvailableLinkedCoordinator) {
 		return ErrInvalidState
 	}
@@ -277,8 +309,8 @@ func assignSupportCoordinatorTx(ctx context.Context, tx pgx.Tx, studentID int64)
 
 // assignCourseCoordinatorTx is used only for curator-mode course runs. It does not
 // change the student's saved learning mode; it only ensures a current coordinator.
-func assignCourseCoordinatorTx(ctx context.Context, tx pgx.Tx, studentID int64) error {
-	err := ensureCoordinatorAssignedTx(ctx, tx, studentID, "student.curator.course_assign")
+func assignCourseCoordinatorTx(ctx context.Context, tx pgx.Tx, systemPool *pgxpool.Pool, studentID int64) error {
+	err := ensureCoordinatorAssignedTx(ctx, tx, systemPool, studentID, "student.curator.course_assign")
 	if errors.Is(err, errNoAvailableLinkedCoordinator) {
 		return domain.ErrNoCurator
 	}
@@ -381,7 +413,7 @@ func (r *ConversationRepository) CreateStudentMessage(ctx context.Context, param
 	if telegramID != params.TelegramChatID {
 		return domain.ConversationMessage{}, ErrInvalidState
 	}
-	if err := assignSupportCoordinatorTx(ctx, tx, params.StudentID); err != nil {
+	if err := assignSupportCoordinatorTx(ctx, tx, r.pool.systemPool, params.StudentID); err != nil {
 		return domain.ConversationMessage{}, err
 	}
 	conversation, studentParticipantID, _, err := getOrCreateConversationTx(ctx, tx, params.StudentID)
@@ -461,7 +493,7 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 	if _, err := lockActiveStudent(ctx, tx, params.StudentID); err != nil {
 		return domain.ConversationMessage{}, err
 	}
-	if err := assignSupportCoordinatorTx(ctx, tx, params.StudentID); err != nil {
+	if err := assignSupportCoordinatorTx(ctx, tx, r.pool.systemPool, params.StudentID); err != nil {
 		return domain.ConversationMessage{}, err
 	}
 	conversation, studentParticipantID, _, err := getOrCreateConversationTx(ctx, tx, params.StudentID)
