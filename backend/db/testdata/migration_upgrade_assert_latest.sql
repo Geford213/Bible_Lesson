@@ -173,18 +173,30 @@ BEGIN
         END IF;
     END;
 
-    -- Once a frozen run references a course lesson, that membership cannot be removed.
-    BEGIN
-        DELETE FROM course_lessons
+    -- Later curriculum edits are allowed, while the historical run snapshot remains frozen.
+    DELETE FROM course_lessons
+    WHERE course_id = v_shared_course_id
+      AND lesson_id = v_shared_lesson_id;
+
+    IF EXISTS (
+        SELECT 1
+        FROM course_lessons
         WHERE course_id = v_shared_course_id
-          AND lesson_id = v_shared_lesson_id;
-        RAISE EXCEPTION 'course lesson membership was removed while a run snapshot references it';
-    EXCEPTION WHEN foreign_key_violation THEN
-        GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
-        IF v_constraint_name <> 'course_enrollment_lessons_course_lesson_fk' THEN
-            RAISE;
-        END IF;
-    END;
+          AND lesson_id = v_shared_lesson_id
+    ) THEN
+        RAISE EXCEPTION 'course curriculum edit did not remove the lesson';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM course_enrollment_lessons
+        WHERE course_enrollment_id = v_shared_course_enrollment_id
+          AND course_id = v_shared_course_id
+          AND lesson_id = v_shared_lesson_id
+          AND lesson_version_id = v_shared_version_id
+    ) THEN
+        RAISE EXCEPTION 'historical course run snapshot changed after curriculum edit';
+    END IF;
 
     SELECT id INTO v_ambiguous_learner_id
     FROM students WHERE telegram_id = 880000000000002;

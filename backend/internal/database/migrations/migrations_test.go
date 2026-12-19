@@ -167,7 +167,7 @@ func TestMigrationsHaveMatchingDirections(t *testing.T) {
 				t.Fatalf("прочитать down-миграцию целостности снимка курса: %v", readErr)
 			}
 			for _, item := range []string{
-				"DROP CONSTRAINT IF EXISTS course_enrollment_lessons_course_lesson_fk",
+				"DROP FUNCTION IF EXISTS public.set_course_enrollment_lesson_course_id()",
 				"DROP CONSTRAINT IF EXISTS course_enrollment_lessons_course_enrollment_fk",
 				"DROP COLUMN IF EXISTS course_id",
 				"DROP CONSTRAINT IF EXISTS course_enrollments_id_course_uq",

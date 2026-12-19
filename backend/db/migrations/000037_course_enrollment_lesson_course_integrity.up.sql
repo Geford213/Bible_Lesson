@@ -80,14 +80,8 @@ ALTER TABLE public.course_enrollment_lessons
         REFERENCES public.course_enrollments (id, course_id)
         ON DELETE RESTRICT
         ON UPDATE RESTRICT,
-    ADD CONSTRAINT course_enrollment_lessons_course_lesson_fk
-        FOREIGN KEY (course_id, lesson_id)
-        REFERENCES public.course_lessons (course_id, lesson_id)
-        ON DELETE RESTRICT
-        ON UPDATE RESTRICT;
+;
 
-CREATE INDEX course_enrollment_lessons_course_lesson_idx
-    ON public.course_enrollment_lessons (course_id, lesson_id);
 
 -- Keep the denormalized course_id derived from the selected course run.
 -- FOR KEY SHARE prevents the parent row from changing while the snapshot row
@@ -108,6 +102,25 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'course enrollment % does not exist', NEW.course_enrollment_id
             USING ERRCODE = '23503';
+    END IF;
+
+    -- Validate membership at snapshot creation/reassignment time. The key-share
+    -- lock prevents a concurrent removal until this transaction commits; later
+    -- curriculum edits remain allowed and do not rewrite historical snapshots.
+    PERFORM 1
+    FROM public.course_lessons AS curriculum
+    WHERE curriculum.course_id = parent_course_id
+      AND curriculum.lesson_id = NEW.lesson_id
+    FOR KEY SHARE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION
+            'lesson % is not included in course %',
+            NEW.lesson_id,
+            parent_course_id
+            USING
+                ERRCODE = '23503',
+                CONSTRAINT = 'course_enrollment_lessons_course_lesson_fk';
     END IF;
 
     NEW.course_id := parent_course_id;
