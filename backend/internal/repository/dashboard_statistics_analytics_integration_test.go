@@ -80,7 +80,7 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 	createCourse := func(slug, title string, lessonCount int) (int64, []int64, []int64) {
 		t.Helper()
 		var courseID int64
-		if err := pool.QueryRow(ctx, "INSERT INTO courses (slug, title, status, created_by_staff_id, published_at) VALUES ($1, $2, 'published', $3, $4) RETURNING id", slug+"-"+suffix, title, adminID, now).Scan(&courseID); err != nil {
+		if err := pool.QueryRow(ctx, "INSERT INTO courses (slug, title, status, created_by_staff_id, published_at) VALUES ($1, $2, 'published', NULL, $3) RETURNING id", slug+"-"+suffix, title, now).Scan(&courseID); err != nil {
 			t.Fatalf("create course %s: %v", title, err)
 		}
 		lessonIDs := make([]int64, 0, lessonCount)
@@ -90,7 +90,7 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 			if err := pool.QueryRow(ctx, "INSERT INTO lessons DEFAULT VALUES RETURNING id").Scan(&lessonID); err != nil {
 				t.Fatalf("create lesson for %s: %v", title, err)
 			}
-			if err := pool.QueryRow(ctx, "INSERT INTO lesson_versions (lesson_id, version_number, title, status, created_by_staff_id, published_at) VALUES ($1, 1, $2, 'published', $3, $4) RETURNING id", lessonID, fmt.Sprintf("%s — урок %d", title, index), adminID, now).Scan(&versionID); err != nil {
+			if err := pool.QueryRow(ctx, "INSERT INTO lesson_versions (lesson_id, version_number, title, status, created_by_staff_id, published_at) VALUES ($1, 1, $2, 'published', NULL, $3) RETURNING id", lessonID, fmt.Sprintf("%s — урок %d", title, index), now).Scan(&versionID); err != nil {
 				t.Fatalf("create published lesson version for %s: %v", title, err)
 			}
 			if _, err := pool.Exec(ctx, "INSERT INTO course_lessons (course_id, lesson_id, position) VALUES ($1, $2, $3)", courseID, lessonID, index); err != nil {

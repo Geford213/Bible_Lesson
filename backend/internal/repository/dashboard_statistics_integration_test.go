@@ -22,6 +22,20 @@ func TestDashboardStatisticsAreRoleScopedAndTimezoneAware(t *testing.T) {
 	now := time.Date(2026, time.December, 19, 15, 0, 0, 0, location)
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 
+	var existingCuratorTotal, existingCuratorActive, existingCuratorInactive int64
+	if err := pool.QueryRow(ctx, `
+		SELECT count(DISTINCT staff.id),
+		       count(DISTINCT staff.id) FILTER (WHERE staff.account_status = 'active'),
+		       count(DISTINCT staff.id) FILTER (WHERE staff.account_status <> 'active')
+		FROM staff_accounts staff
+		JOIN staff_role_assignments assignment
+		  ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
+		JOIN staff_roles role
+		  ON role.id = assignment.role_id AND role.role_code = 'curator'
+	`).Scan(&existingCuratorTotal, &existingCuratorActive, &existingCuratorInactive); err != nil {
+		t.Fatalf("capture existing curator counts: %v", err)
+	}
+
 	createStaff := func(name, email, status string) int64 {
 		t.Helper()
 		var id int64
@@ -99,9 +113,12 @@ func TestDashboardStatisticsAreRoleScopedAndTimezoneAware(t *testing.T) {
 		adminStats.Registrations.Month != 3 || adminStats.Registrations.Year != 4 {
 		t.Fatalf("calendar-period registration counts are incorrect: %+v", adminStats.Registrations)
 	}
-	if adminStats.Curators == nil || adminStats.Curators.Total != 2 ||
-		adminStats.Curators.Active != 1 || adminStats.Curators.Inactive != 1 {
-		t.Fatalf("unexpected curator counts: %+v", adminStats.Curators)
+	if adminStats.Curators == nil ||
+		adminStats.Curators.Total != existingCuratorTotal+2 ||
+		adminStats.Curators.Active != existingCuratorActive+1 ||
+		adminStats.Curators.Inactive != existingCuratorInactive+1 {
+		t.Fatalf("unexpected curator counts: got=%+v existing=(%d,%d,%d)",
+			adminStats.Curators, existingCuratorTotal, existingCuratorActive, existingCuratorInactive)
 	}
 
 	curatorStats, err := repository.GetDashboardStatistics(ctx, curatorID, now, "Europe/Amsterdam")
