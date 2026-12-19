@@ -23,8 +23,8 @@ func NewStudentRepository(pool *pgxpool.Pool) *StudentRepository {
 	return NewStudentRepositoryWithPools(pool, pool)
 }
 
-// NewStudentRepositoryWithPools routes student-scoped work through the runtime role and
-// unscoped staff/background work through the trusted system role.
+// NewStudentRepositoryWithPools uses the runtime role and binds each lookup to
+// the student or Telegram identity supplied by the authenticated caller.
 func NewStudentRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *StudentRepository {
 	return &StudentRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
 }

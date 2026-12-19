@@ -18,8 +18,8 @@ func NewEnrollmentRepository(pool *pgxpool.Pool) *EnrollmentRepository {
 	return NewEnrollmentRepositoryWithPools(pool, pool)
 }
 
-// NewEnrollmentRepositoryWithPools routes student-scoped work through the runtime role and
-// unscoped staff/background work through the trusted system role.
+// NewEnrollmentRepositoryWithPools uses the runtime role for student-owned work;
+// unmarked operations remain on the deny-by-default runtime pool.
 func NewEnrollmentRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *EnrollmentRepository {
 	return &EnrollmentRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
 }
@@ -122,6 +122,7 @@ func (r *EnrollmentRepository) Start(ctx context.Context, params StartEnrollment
 }
 
 func (r *EnrollmentRepository) GetByStudentAndVersion(ctx context.Context, studentID, lessonVersionID int64, mode string) (Enrollment, error) {
+	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 || lessonVersionID <= 0 || (mode != "ai" && mode != "curator") {
 		return Enrollment{}, ErrInvalidInput
 	}

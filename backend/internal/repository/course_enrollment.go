@@ -18,8 +18,8 @@ func NewCourseEnrollmentRepository(pool *pgxpool.Pool) *CourseEnrollmentReposito
 	return NewCourseEnrollmentRepositoryWithPools(pool, pool)
 }
 
-// NewCourseEnrollmentRepositoryWithPools routes student-scoped work through the runtime role and
-// unscoped staff/background work through the trusted system role.
+// NewCourseEnrollmentRepositoryWithPools uses the runtime role for student-owned work;
+// unmarked operations remain on the deny-by-default runtime pool.
 func NewCourseEnrollmentRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *CourseEnrollmentRepository {
 	return &CourseEnrollmentRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
 }

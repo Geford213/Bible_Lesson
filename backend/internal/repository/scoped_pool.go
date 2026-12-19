@@ -19,6 +19,14 @@ type studentRLSIdentity struct {
 
 type studentRLSContextKey struct{}
 
+type systemRLSContextKey struct{}
+
+// withSystemAccess is reserved for repository operations that have their own
+// staff/service authorization checks. Missing a student scope never grants it.
+func withSystemAccess(ctx context.Context) context.Context {
+	return context.WithValue(ctx, systemRLSContextKey{}, true)
+}
+
 func withStudentRLS(ctx context.Context, studentID int64) context.Context {
 	if studentID <= 0 {
 		return ctx
@@ -33,8 +41,8 @@ func withTelegramRLS(ctx context.Context, telegramID int64) context.Context {
 	return context.WithValue(ctx, studentRLSContextKey{}, studentRLSIdentity{telegramID: telegramID})
 }
 
-// scopedPool routes student-scoped work through the non-BYPASSRLS login and
-// unscoped staff/admin/background work through the separate trusted login.
+// scopedPool is deny-by-default: calls without a student or explicit trusted
+// context use bible_runtime. Only withSystemAccess selects the BYPASSRLS pool.
 type scopedPool struct {
 	studentPool *pgxpool.Pool
 	systemPool  *pgxpool.Pool
@@ -53,10 +61,17 @@ func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, 
 	if p == nil {
 		return nil, errors.New("repository database pool is not configured")
 	}
-	identity, scoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity)
-	selectedPool := p.systemPool
-	if scoped {
-		selectedPool = p.studentPool
+	identity, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity)
+	systemScoped, _ := ctx.Value(systemRLSContextKey{}).(bool)
+	if studentScoped && systemScoped {
+		return nil, errors.New("conflicting PostgreSQL student and system access contexts")
+	}
+
+	// Unmarked calls deliberately remain on bible_runtime. Only repository
+	// methods that explicitly opt into withSystemAccess can use bible_system.
+	selectedPool := p.studentPool
+	if systemScoped {
+		selectedPool = p.systemPool
 	}
 	if selectedPool == nil {
 		return nil, errors.New("repository database pool is not configured")
@@ -66,7 +81,7 @@ func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, 
 		return nil, err
 	}
 
-	if scoped {
+	if studentScoped {
 		_, err = tx.Exec(ctx, `
 			SELECT
 				set_config('app.rls_student_id', $1, true),

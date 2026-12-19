@@ -20,8 +20,8 @@ func NewConversationRepository(pool *pgxpool.Pool) *ConversationRepository {
 	return NewConversationRepositoryWithPools(pool, pool)
 }
 
-// NewConversationRepositoryWithPools routes student-scoped work through the runtime role and
-// unscoped staff/background work through the trusted system role.
+// NewConversationRepositoryWithPools uses runtime by default. Curator methods
+// opt into the trusted pool explicitly after receiving the staff actor identity.
 func NewConversationRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *ConversationRepository {
 	return &ConversationRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
 }
@@ -624,6 +624,7 @@ func scheduleResponseWaitTasksTx(
 }
 
 func (r *ConversationRepository) ListForCurator(ctx context.Context, curatorStaffID int64) ([]domain.ConversationSummary, error) {
+	ctx = withSystemAccess(ctx)
 	if curatorStaffID <= 0 {
 		return nil, ErrInvalidInput
 	}
@@ -779,6 +780,7 @@ func (r *ConversationRepository) curatorParticipantTx(ctx context.Context, tx pg
 }
 
 func (r *ConversationRepository) ListMessagesForCurator(ctx context.Context, staffID, conversationID, beforeID int64, limit int) ([]domain.ConversationMessage, error) {
+	ctx = withSystemAccess(ctx)
 	if staffID <= 0 || conversationID <= 0 || beforeID < 0 {
 		return nil, ErrInvalidInput
 	}
@@ -937,6 +939,7 @@ func (r *ConversationRepository) createCuratorMessageTx(
 }
 
 func (r *ConversationRepository) SendCuratorMessage(ctx context.Context, staffID, conversationID int64, bodyText string) (domain.ConversationMessage, error) {
+	ctx = withSystemAccess(ctx)
 	body := strings.TrimSpace(bodyText)
 	if staffID <= 0 || conversationID <= 0 || body == "" {
 		return domain.ConversationMessage{}, ErrInvalidInput
@@ -976,6 +979,7 @@ func (r *ConversationRepository) SendCuratorMessage(ctx context.Context, staffID
 }
 
 func (r *ConversationRepository) MarkReadForCurator(ctx context.Context, staffID, conversationID int64) (int64, error) {
+	ctx = withSystemAccess(ctx)
 	if staffID <= 0 || conversationID <= 0 {
 		return 0, ErrInvalidInput
 	}
@@ -1036,6 +1040,7 @@ func (r *ConversationRepository) markRead(ctx context.Context, conversationID in
 }
 
 func (r *ConversationRepository) UnreadCountForCurator(ctx context.Context, staffID int64) (int64, error) {
+	ctx = withSystemAccess(ctx)
 	if staffID <= 0 {
 		return 0, ErrInvalidInput
 	}

@@ -134,12 +134,19 @@ func TestRuntimeRLSBlocksCrossStudentQueriesAndWrites(t *testing.T) {
 		t.Fatalf("cross-student INSERT error = %v, want PostgreSQL insufficient_privilege (42501)", err)
 	}
 
-	// A later unscoped service operation must not inherit the previous
-	// transaction's student identity from a reused pool connection.
+	// A missing scope must fail closed even when a trusted pool is available.
 	if err := scoped.QueryRow(ctx, "SELECT count(*) FROM course_enrollments").Scan(&visibleRuns); err != nil {
-		t.Fatalf("read with service scope after student transaction: %v", err)
+		t.Fatalf("read with no repository scope after student transaction: %v", err)
+	}
+	if visibleRuns != 0 {
+		t.Fatalf("unmarked scoped-pool query saw %d course runs, want 0", visibleRuns)
+	}
+
+	// Only the explicit internal service marker selects bible_system.
+	if err := scoped.QueryRow(withSystemAccess(ctx), "SELECT count(*) FROM course_enrollments").Scan(&visibleRuns); err != nil {
+		t.Fatalf("read with explicit trusted service scope: %v", err)
 	}
 	if visibleRuns != 2 {
-		t.Fatalf("unscoped service query saw %d course runs after scoped request, want 2", visibleRuns)
+		t.Fatalf("explicit system-scoped query saw %d course runs, want 2", visibleRuns)
 	}
 }

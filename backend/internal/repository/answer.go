@@ -20,8 +20,8 @@ func NewAnswerRepository(pool *pgxpool.Pool) *AnswerRepository {
 	return NewAnswerRepositoryWithPools(pool, pool)
 }
 
-// NewAnswerRepositoryWithPools routes student-scoped work through the runtime role and
-// unscoped staff/background work through the trusted system role.
+// NewAnswerRepositoryWithPools uses runtime by default; AI worker updates opt
+// into the trusted system role explicitly after entering the internal worker path.
 func NewAnswerRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *AnswerRepository {
 	return &AnswerRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
 }
@@ -48,6 +48,7 @@ func (r *AnswerRepository) GetSavedTextAnswer(ctx context.Context, studentID, en
 }
 
 func (r *AnswerRepository) MarkAttemptRunning(ctx context.Context, attemptID int64) error {
+	ctx = withSystemAccess(ctx)
 	if attemptID <= 0 {
 		return ErrInvalidInput
 	}
@@ -66,6 +67,7 @@ func (r *AnswerRepository) MarkAttemptRunning(ctx context.Context, attemptID int
 }
 
 func (r *AnswerRepository) CompleteEvaluation(ctx context.Context, params EvaluationParams) error {
+	ctx = withSystemAccess(ctx)
 	if params.AttemptID <= 0 || !validEvaluationResult(params.Result) ||
 		strings.TrimSpace(params.Provider) == "" || strings.TrimSpace(params.Model) == "" ||
 		params.Duration < 0 {
@@ -107,6 +109,7 @@ func (r *AnswerRepository) CompleteEvaluation(ctx context.Context, params Evalua
 
 // FailAttempt фиксирует техническую ошибку отдельным статусом, не превращая её в неправильный ответ.
 func (r *AnswerRepository) FailAttempt(ctx context.Context, params AttemptFailureParams) error {
+	ctx = withSystemAccess(ctx)
 	if params.AttemptID <= 0 || strings.TrimSpace(params.Provider) == "" ||
 		strings.TrimSpace(params.Model) == "" || strings.TrimSpace(params.ErrorCode) == "" ||
 		params.Duration < 0 {
@@ -229,6 +232,7 @@ func (r *AnswerRepository) ListAttemptHistory(ctx context.Context, studentID, en
 }
 
 func (r *AnswerRepository) checkAttemptState(ctx context.Context, attemptID int64) error {
+	ctx = withSystemAccess(ctx)
 	var state string
 	err := r.pool.QueryRow(ctx, `SELECT processing_status FROM answer_attempts WHERE id = $1`, attemptID).Scan(&state)
 	if err == pgx.ErrNoRows {
