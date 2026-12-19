@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const dashboardRegistrationSeriesQuery = \`
+const dashboardRegistrationSeriesQuery = `
 WITH actor_scope AS (
     SELECT actor.id,
            BOOL_OR(role.role_code = 'administrator') AS is_admin,
@@ -148,9 +148,9 @@ ORDER BY CASE bucket.period_key
              WHEN 'year' THEN 4
          END,
          bucket.bucket_index
-\`
+`
 
-const dashboardLearningAnalyticsQuery = \`
+const dashboardLearningAnalyticsQuery = `
 WITH actor_scope AS (
     SELECT actor.id,
            BOOL_OR(role.role_code = 'administrator') AS is_admin,
@@ -311,7 +311,7 @@ CROSS JOIN course_modes
 CROSS JOIN course_summary
 LEFT JOIN course_rollup ON TRUE
 ORDER BY course_rollup.course_title NULLS LAST, course_rollup.course_id NULLS LAST
-\`
+`
 
 type dashboardDistributionValue struct {
 	key   string
