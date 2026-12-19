@@ -1682,3 +1682,243 @@ tbody tr:hover { background: #fcf7f4; }
   .dashboard-welcome, .dashboard-recent-item { animation: none; }
   .dashboard-welcome-button, .dashboard-shortcut { transition: none; }
 }
+
+
+/* --------------------------------------------------------------------------
+   Dashboard charts and progress rings — phase 3
+   -------------------------------------------------------------------------- */
+.dashboard-registration-chart { margin-top: 15px; }
+.dashboard-registration-chart-grid {
+  display: flex;
+  height: 142px;
+  align-items: stretch;
+  gap: 7px;
+  padding: 2px 1px 0;
+  border-bottom: 1px solid #eee6e0;
+  background: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 34px,
+    #f2ece7 35px,
+    transparent 36px
+  );
+}
+.dashboard-registration-bar-column {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.dashboard-registration-bar-value {
+  height: 12px;
+  color: #8c756a;
+  font-size: 8px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 12px;
+}
+.dashboard-registration-bar-track {
+  display: flex;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: center;
+}
+.dashboard-registration-bar-track > span {
+  display: block;
+  width: min(27px, 72%);
+  min-height: 0;
+  border-radius: 6px 6px 2px 2px;
+  background: linear-gradient(180deg, #cb8374 0%, #a94939 100%);
+  box-shadow: 0 3px 8px rgb(176 71 55 / 12%);
+  transform-origin: center bottom;
+  animation: dashboard-bar-rise .72s var(--ease-ui) both;
+}
+.dashboard-registration-bar-column:nth-child(3n) .dashboard-registration-bar-track > span {
+  background: linear-gradient(180deg, #d2a16b 0%, #b77c3f 100%);
+}
+.dashboard-registration-bar-label {
+  min-height: 12px;
+  color: #9a8b83;
+  font-size: 8px;
+  line-height: 12px;
+  white-space: nowrap;
+}
+.dashboard-chart-loading {
+  margin: 18px 0 2px;
+  color: #9a8b83;
+  font-size: 10px;
+  line-height: 1.6;
+}
+@keyframes dashboard-bar-rise {
+  from { opacity: .35; transform: scaleY(.02); }
+  to { opacity: 1; transform: scaleY(1); }
+}
+
+/* The rings are genuine percentages, not decorative progress values. */
+.dashboard-insights-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(255px, 1fr));
+  align-items: stretch;
+  gap: 14px;
+  margin: 0 0 14px;
+}
+.dashboard-insight-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 18px 19px;
+  border-radius: 15px;
+}
+.dashboard-insight-card .dashboard-panel-heading { min-height: 70px; }
+.dashboard-insight-card .dashboard-panel-heading h2 { font-size: 14px; }
+.dashboard-panel-icon--green { background: #edf4ef; color: #46745e; }
+.dashboard-panel-icon--amber { background: #f8eee2; color: #a76b30; }
+.dashboard-ring {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 15px;
+  margin: 9px 0 10px;
+}
+.dashboard-ring-visual {
+  position: relative;
+  display: grid;
+  width: 112px;
+  height: 112px;
+  flex: 0 0 112px;
+  place-items: center;
+  animation: dashboard-ring-appear .62s var(--ease-ui) both;
+}
+.dashboard-ring-visual svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  transform: rotate(-90deg);
+}
+.dashboard-ring-track,
+.dashboard-ring-progress {
+  fill: none;
+  stroke-width: 9;
+}
+.dashboard-ring-track { stroke: #f0e9e4; }
+.dashboard-ring-progress {
+  stroke-linecap: round;
+  transition: stroke-dashoffset .9s var(--ease-ui);
+}
+.dashboard-ring-progress--brand { stroke: #b04737; }
+.dashboard-ring-progress--green { stroke: #63866d; }
+.dashboard-ring-progress--amber { stroke: #c28a4d; }
+.dashboard-ring-visual > strong {
+  position: absolute;
+  color: #342923;
+  font-size: 23px;
+  font-weight: 780;
+  letter-spacing: -.055em;
+  font-variant-numeric: tabular-nums;
+}
+@keyframes dashboard-ring-appear {
+  from { opacity: 0; transform: scale(.88); }
+  to { opacity: 1; transform: scale(1); }
+}
+.dashboard-ring-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+.dashboard-ring-copy strong {
+  color: #45352e;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.45;
+}
+.dashboard-ring-copy span {
+  color: #95867e;
+  font-size: 9px;
+  line-height: 1.6;
+}
+.dashboard-insight-legend {
+  display: grid;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 11px;
+  border-top: 1px solid #f0e9e4;
+}
+.dashboard-insight-legend > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #83756d;
+  font-size: 9px;
+  line-height: 1.4;
+}
+.dashboard-insight-legend strong {
+  margin-left: auto;
+  color: #4a3b34;
+  font-size: 10px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.dashboard-legend-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+}
+.dashboard-legend-dot--brand { background: #b04737; }
+.dashboard-legend-dot--green { background: #63866d; }
+.dashboard-legend-dot--amber { background: #c28a4d; }
+.dashboard-legend-dot--muted { background: #ddd4cd; }
+.dashboard-insight-footnote {
+  margin-top: auto;
+  padding-top: 11px;
+  border-top: 1px solid #f0e9e4;
+  color: #95867e;
+  font-size: 9px;
+  line-height: 1.55;
+}
+.dashboard-insight-card .dashboard-chart-loading {
+  display: flex;
+  min-height: 112px;
+  align-items: center;
+  margin: 9px 0 0;
+  padding: 12px;
+  border: 1px dashed #e9ded7;
+  border-radius: 10px;
+}
+
+/* Subtle chart transitions when the selected period changes. */
+.dashboard-registration-chart-grid { animation: dashboard-chart-enter .4s var(--ease-ui) both; }
+@keyframes dashboard-chart-enter {
+  from { opacity: .35; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (max-width: 700px) {
+  .dashboard-registration-chart-grid { height: 128px; gap: 4px; }
+  .dashboard-registration-bar-track > span { width: min(23px, 78%); }
+  .dashboard-registration-bar-label { font-size: 7px; }
+  .dashboard-registration-bar-value { font-size: 7px; }
+  .dashboard-insights-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .dashboard-insight-card { padding: 15px; border-radius: 13px; }
+  .dashboard-insight-card .dashboard-panel-heading { min-height: auto; }
+  .dashboard-ring { gap: 13px; margin-top: 12px; }
+  .dashboard-ring-visual { width: 100px; height: 100px; flex-basis: 100px; }
+  .dashboard-ring-visual > strong { font-size: 21px; }
+  .dashboard-ring-copy strong { font-size: 11px; }
+}
+@media (max-width: 380px) {
+  .dashboard-registration-chart-grid { height: 116px; gap: 2px; }
+  .dashboard-ring-visual { width: 88px; height: 88px; flex-basis: 88px; }
+  .dashboard-ring-visual > strong { font-size: 19px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-registration-bar-track > span,
+  .dashboard-registration-chart-grid,
+  .dashboard-ring-visual { animation: none; }
+  .dashboard-ring-progress { transition: none; }
+}
