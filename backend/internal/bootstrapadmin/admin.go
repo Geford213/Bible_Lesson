@@ -21,6 +21,10 @@ import (
 const (
 	defaultAdminEmail = "admin@localhost.test"
 	adminDisplayName  = "Администратор"
+
+	// A transaction-scoped lock serializes the first-admin bootstrap across
+	// backend instances without requiring UPDATE on the read-only staff_roles table.
+	initialAdministratorBootstrapLockID int64 = 0x4249424c450001
 )
 
 var errBootstrapAlreadyCompleted = errors.New("initial administrator bootstrap has already been completed; use the audited operator recovery procedure")
@@ -38,9 +42,10 @@ type Result struct {
 // EnsureInitialAdministrator creates the first administrator only on an
 // uninitialized installation. If an active administrator exists it is a no-op;
 // if an administrator role was assigned in the past but none is active, it fails
-// closed and requires the audited operator recovery procedure. The role row lock
-// makes concurrent backend starts safe. When password is empty, the generated
-// password is written to a restricted, persistent file before account commit.
+// closed and requires the audited operator recovery procedure. A transaction-level
+// advisory lock serializes concurrent backend starts without widening staff_roles
+// privileges. When password is empty, the generated password is written to a
+// restricted, persistent file before account commit.
 func EnsureInitialAdministrator(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -58,9 +63,18 @@ func EnsureInitialAdministrator(
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
+	// staff_roles is intentionally read-only for bible_runtime. Use a
+	// transaction-scoped advisory lock instead of SELECT ... FOR UPDATE, which
+	// would require UPDATE privilege on the role catalog table.
+	if _, err := tx.Exec(ctx, `
+		SELECT pg_catalog.pg_advisory_xact_lock($1)
+	`, initialAdministratorBootstrapLockID); err != nil {
+		return Result{}, fmt.Errorf("lock administrator bootstrap: %w", err)
+	}
+
 	var administratorRoleID int64
 	if err := tx.QueryRow(ctx, `
-		SELECT id FROM staff_roles WHERE role_code = 'administrator' FOR UPDATE
+		SELECT id FROM staff_roles WHERE role_code = 'administrator'
 	`).Scan(&administratorRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Result{}, errors.New("administrator role is missing; apply database migrations first")

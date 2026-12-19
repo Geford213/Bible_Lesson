@@ -18,7 +18,7 @@ Backend не получает пароль `POSTGRES_PASSWORD`. Ученичес
 Миграция `000026_runtime_dml_least_privilege` убирает `DELETE` у runtime-роли по умолчанию. Он оставлен только для таблиц, которые приложение действительно очищает или заменяет: `question_options`, `question_criteria`, `question_common_mistakes`, `question_bible_passages`, `bible_passages`, `student_answer_options`, `staff_mfa_challenges`, `staff_mfa_recovery_codes` и `staff_telegram_link_tokens`.
 
 Дополнительные ограничения:
-- `staff_roles`: только чтение; роли создаются и меняются миграциями.
+- `staff_roles`: только чтение; роли создаются и меняются миграциями. Первоначальная регистрация администратора сериализуется транзакционной advisory-блокировкой PostgreSQL, поэтому runtime не нужен `UPDATE` на эту таблицу.
 - `audit_events`: чтение и добавление; изменение и удаление истории запрещены.
 - `staff_accounts`, `staff_role_assignments`, `staff_sessions`: удаление запрещено.
 - `staff_mfa_recovery_codes` и `student_answer_options`: обновление запрещено; приложение заменяет эти записи через удаление и вставку.
