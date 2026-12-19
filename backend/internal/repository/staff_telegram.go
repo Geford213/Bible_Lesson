@@ -259,7 +259,7 @@ func restoreStaffNotificationsTx(ctx context.Context, tx pgx.Tx, staffID int64) 
 		    last_error_at = NULL, updated_at = now()
 		WHERE delivery.recipient_staff_id = $1
 		  AND delivery.delivery_status = 'failed'
-		  AND delivery.last_error_code = 'staff_telegram_not_linked'
+		  AND delivery.last_error_code IN ('staff_telegram_not_linked', 'telegram_recipient_unavailable')
 		  AND EXISTS (
 		      SELECT 1 FROM staff_accounts staff
 		      WHERE staff.id = $1 AND staff.account_status = 'active' AND staff.telegram_id IS NOT NULL
