@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
-  getStaffSession, listAdminStudents, listCourseLessons, listStaffCourses, loginStaff, logoutStaff,
-  type AdminStudent, type Course, type Lesson, type StaffIdentity, type StaffLoginChallenge,
+  getStaffSession, listAdminStudents, listCourseLessons, listStaffAccounts, listStaffCourses, loginStaff, logoutStaff,
+  type AdminStudent, type Course, type Lesson, type StaffAccount, type StaffIdentity, type StaffLoginChallenge,
   verifyStaffMFA,
 } from './api'
 import DocxImportPage from './DocxImportPage'
@@ -47,6 +47,43 @@ const navigation: { id: Page; label: string; icon: IconName }[] = [
 const pageTitles: Record<Page, string> = {
   overview: 'Обзор', courses: 'Курсы', lessons: 'Уроки', 'docx-import': 'Импорт DOCX',
   students: 'Ученики', staff: 'Сотрудники', dialogs: 'Диалоги', telegram: 'Уведомления', security: 'Безопасность',
+}
+
+type RegistrationPeriod = 'day' | 'week' | 'month' | 'year'
+const registrationPeriodLabels: Record<RegistrationPeriod, string> = {
+  day: 'Сегодня',
+  week: 'Неделя',
+  month: 'Месяц',
+  year: 'Год',
+}
+const registrationPeriodDescriptions: Record<RegistrationPeriod, string> = {
+  day: 'Новые участники за сегодня',
+  week: 'Новые участники с начала недели',
+  month: 'Новые участники с начала месяца',
+  year: 'Новые участники с начала года',
+}
+
+function registrationPeriodStart(period: RegistrationPeriod, now = new Date()): Date {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  if (period === 'week') {
+    const daysSinceMonday = (start.getDay() + 6) % 7
+    start.setDate(start.getDate() - daysSinceMonday)
+  } else if (period === 'month') {
+    start.setDate(1)
+  } else if (period === 'year') {
+    start.setMonth(0, 1)
+  }
+  return start
+}
+
+function formatRegistrationDate(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'Дата неизвестна'
+  return new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' }).format(date)
+}
+
+function formatDashboardNumber(value: number): string {
+  return new Intl.NumberFormat('ru-RU').format(value)
 }
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
@@ -179,6 +216,10 @@ function App() {
   const [dashboardStudentsState, setDashboardStudentsState] = useState<'loading' | 'loaded' | 'error'>('loading')
   const [dashboardStudentsError, setDashboardStudentsError] = useState('')
   const [dashboardStatsRevision, setDashboardStatsRevision] = useState(0)
+  const [dashboardStaffAccounts, setDashboardStaffAccounts] = useState<StaffAccount[]>([])
+  const [dashboardStaffState, setDashboardStaffState] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle')
+  const [dashboardStaffError, setDashboardStaffError] = useState('')
+  const [registrationPeriod, setRegistrationPeriod] = useState<RegistrationPeriod>('week')
   const [selectedCourseID, setSelectedCourseID] = useState<number | null>(null)
   const [lessons, setLessons] = useState<Lesson[]>([])
   const [lessonsState, setLessonsState] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle')
@@ -253,6 +294,31 @@ function App() {
       const message = error instanceof Error ? error.message : 'Не удалось загрузить статистику учеников.'
       setDashboardStudentsError(message)
       setDashboardStudentsState('error')
+      if (message.includes('Сессия завершена')) onSessionExpired()
+    })
+    return () => controller.abort()
+  }, [authState, staff, activePage, dashboardStatsRevision, onSessionExpired])
+
+  useEffect(() => {
+    if (authState !== 'signed-in' || !staff || staff.must_change_password || activePage !== 'overview' ||
+      !staff.roles.includes('administrator')) {
+      setDashboardStaffAccounts([])
+      setDashboardStaffState('idle')
+      setDashboardStaffError('')
+      return
+    }
+    const controller = new AbortController()
+    setDashboardStaffState('loading')
+    setDashboardStaffError('')
+    void listStaffAccounts(controller.signal).then((accounts) => {
+      if (controller.signal.aborted) return
+      setDashboardStaffAccounts(accounts)
+      setDashboardStaffState('loaded')
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return
+      const message = error instanceof Error ? error.message : 'Не удалось загрузить список сотрудников.'
+      setDashboardStaffError(message)
+      setDashboardStaffState('error')
       if (message.includes('Сессия завершена')) onSessionExpired()
     })
     return () => controller.abort()
@@ -369,6 +435,18 @@ function App() {
   const learningStudentCount = dashboardStudents.filter((student) => student.in_progress_enrollments > 0).length
   const completedStudentCount = dashboardStudents.filter((student) => student.completed_enrollments > 0).length
   const isAdministrator = staff?.roles.includes('administrator') ?? false
+  const activeCuratorCount = dashboardStaffAccounts.filter((account) =>
+    account.roles.includes('curator') && account.account_status === 'active').length
+  const registrationStart = useMemo(() => registrationPeriodStart(registrationPeriod), [registrationPeriod])
+  const newRegistrationsCount = useMemo(() => dashboardStudents.filter((student) => {
+    const registeredAt = new Date(student.registered_at)
+    return !Number.isNaN(registeredAt.getTime()) && registeredAt >= registrationStart
+  }).length, [dashboardStudents, registrationStart])
+  const recentRegistrations = useMemo(() => dashboardStudents
+    .filter((student) => !Number.isNaN(new Date(student.registered_at).getTime()))
+    .slice()
+    .sort((left, right) => Date.parse(right.registered_at) - Date.parse(left.registered_at))
+    .slice(0, 5), [dashboardStudents])
   const navigate = (page: Page, conversationID?: number | null) => {
     const url = new URL(window.location.href)
     if (page === 'dialogs') {
@@ -441,54 +519,144 @@ function App() {
         {coursesState === 'error' && <div className="health-notice health-notice--error" role="alert"><span className="health-dot" />{coursesError}<button onClick={() => setCoursesRevision((revision) => revision + 1)}><Icon name="refresh" size={14} /> Повторить</button></div>}
 
         {activePage === 'overview' && <>
-          <section className="dashboard-hero" aria-labelledby="dashboard-hero-title">
-            <div className="dashboard-hero-copy">
-              <p className="dashboard-hero-kicker"><span aria-hidden="true" /> СЛОВО · РАБОЧЕЕ ПРОСТРАНСТВО</p>
-              <h1 id="dashboard-hero-title">Пусть Слово станет светом <span>на пути.</span></h1>
-              <div className="dashboard-primary-verse">
-                <span>ПСАЛОМ 118:105</span>
-                <blockquote>«Слово Твое — светильник ноге моей и свет стезе моей.»</blockquote>
-              </div>
-              <div className="dashboard-hero-actions">
-                <button className="dashboard-hero-button" onClick={() => navigate('docx-import')}><Icon name="file-up" size={16} /> Импортировать урок <Icon name="chevron" size={15} /></button>
-              </div>
+          <section className="dashboard-heading" aria-labelledby="dashboard-title">
+            <div>
+              <p className="eyebrow">ПАНЕЛЬ УПРАВЛЕНИЯ</p>
+              <h1 id="dashboard-title">Обзор платформы</h1>
+              <p className="page-subtitle">Основные показатели обучения и активности участников в одном месте.</p>
             </div>
-            <div className="dashboard-hero-art" aria-hidden="true">
-              <div className="hero-art-orbit hero-art-orbit--one" />
-              <div className="hero-art-orbit hero-art-orbit--two" />
-              <div className="hero-art-glow" />
-              <div className="hero-art-book"><Icon name="book" size={54} /><span className="hero-art-book-line" /><span className="hero-art-book-dot" /></div>
-              <span className="hero-art-spark hero-art-spark--one" />
-              <span className="hero-art-spark hero-art-spark--two" />
+            <div className="dashboard-heading-actions">
+              <span className="dashboard-data-status"><i /> Данные платформы</span>
+              <button className="secondary-button dashboard-refresh-button" type="button"
+                onClick={() => setDashboardStatsRevision((revision) => revision + 1)}
+                disabled={dashboardStudentsState === 'loading' || dashboardStaffState === 'loading'}>
+                <Icon name="refresh" size={15} /> Обновить
+              </button>
             </div>
           </section>
-          <section className="stats-grid dashboard-student-stats" aria-label="Статистика учеников">
-            <article className="stat-card"><div className="stat-top"><span>{isAdministrator ? 'Зарегистрировано учеников' : 'Ученики у вас'}</span><span className="stat-icon stat-icon--mint"><Icon name="users" size={19} /></span></div><div className="stat-value">{dashboardStudentsState === 'loaded' ? registeredStudentCount : '—'}</div><div className="stat-foot"><span>{isAdministrator ? 'Все ученические профили' : 'Закреплённые профили'}</span></div></article>
-            <article className="stat-card"><div className="stat-top"><span>Сейчас проходят уроки</span><span className="stat-icon stat-icon--lavender"><Icon name="layers" size={19} /></span></div><div className="stat-value">{dashboardStudentsState === 'loaded' ? learningStudentCount : '—'}</div><div className="stat-foot"><span>Есть урок со статусом «В процессе»</span></div></article>
-            <article className="stat-card"><div className="stat-top"><span>Завершили хотя бы один урок</span><span className="stat-icon stat-icon--blue"><Icon name="book" size={19} /></span></div><div className="stat-value">{dashboardStudentsState === 'loaded' ? completedStudentCount : '—'}</div><div className="stat-foot"><span>Уникальные ученики с завершённым уроком</span></div></article>
+
+          <section className="dashboard-welcome" aria-label="Приветствие">
+            <div className="dashboard-welcome-copy">
+              <span className="dashboard-welcome-label"><Icon name="book" size={14} /> СЛОВО · ОБУЧАЮЩАЯ ПЛАТФОРМА</span>
+              <h2>Пусть изучение Писания меняет жизнь.</h2>
+              <p>Следите за участниками, поддерживайте кураторов и помогайте каждому двигаться вперёд в обучении.</p>
+              <button className="dashboard-welcome-button" type="button" onClick={() => navigate('students')}>
+                Перейти к участникам <Icon name="chevron" size={15} />
+              </button>
+            </div>
+            <div className="dashboard-welcome-verse">
+              <span>ПСАЛОМ 118:105</span>
+              <blockquote>«Слово Твое — светильник ноге моей и свет стезе моей».</blockquote>
+              <i aria-hidden="true" />
+            </div>
+            <div className="dashboard-welcome-orb dashboard-welcome-orb--one" aria-hidden="true" />
+            <div className="dashboard-welcome-orb dashboard-welcome-orb--two" aria-hidden="true" />
           </section>
-          {dashboardStudentsState === 'error' && <div className="health-notice health-notice--error" role="alert"><span className="health-dot" />Не удалось загрузить статистику учеников: {dashboardStudentsError}<button onClick={() => setDashboardStatsRevision((revision) => revision + 1)}><Icon name="refresh" size={14} /> Повторить</button></div>}
-          <section className="scripture-section" aria-labelledby="scripture-section-title">
-            <div className="scripture-heading">
-              <p className="eyebrow">ДЕЛИТЬСЯ СЛОВОМ</p>
-              <h2 id="scripture-section-title">Истина, которую стоит передавать дальше</h2>
-              <p>Изучая Писание вместе, мы помогаем мудрости и вере переходить от человека к человеку.</p>
-            </div>
-            <div className="scripture-cards">
-              <article className="scripture-card scripture-card--violet">
-                <div className="scripture-card-icon"><Icon name="book" size={19} /></div>
-                <blockquote>«Все Писание богодухновенно и полезно для научения…»</blockquote>
-                <span>2 ТИМОФЕЮ 3:16</span>
-              </article>
-              <article className="scripture-card scripture-card--orange">
-                <div className="scripture-card-icon"><Icon name="users" size={19} /></div>
-                <blockquote>«Наставь юношу при начале пути его: он не уклонится от него, когда и состарится.»</blockquote>
-                <span>ПРИТЧИ 22:6</span>
-              </article>
-            </div>
+
+          <section className={'stats-grid dashboard-kpi-grid' + (isAdministrator ? ' dashboard-kpi-grid--admin' : '')}
+            aria-label="Ключевые показатели">
+            <article className="stat-card dashboard-kpi-card">
+              <div className="stat-top"><span>{isAdministrator ? 'Всего участников' : 'Участники у вас'}</span><span className="stat-icon stat-icon--mint"><Icon name="users" size={19} /></span></div>
+              <div className="stat-value">{dashboardStudentsState === 'loaded' ? formatDashboardNumber(registeredStudentCount) : '—'}</div>
+              <div className="stat-foot"><span>{isAdministrator ? 'Все зарегистрированные профили' : 'Закреплённые за вами профили'}</span></div>
+            </article>
+            <article className="stat-card dashboard-kpi-card">
+              <div className="stat-top"><span>Сейчас обучаются</span><span className="stat-icon stat-icon--lavender"><Icon name="layers" size={19} /></span></div>
+              <div className="stat-value">{dashboardStudentsState === 'loaded' ? formatDashboardNumber(learningStudentCount) : '—'}</div>
+              <div className="stat-foot"><span>Есть активный курс со статусом «В процессе»</span></div>
+            </article>
+            <article className="stat-card dashboard-kpi-card">
+              <div className="stat-top"><span>Завершили курс</span><span className="stat-icon stat-icon--blue"><Icon name="book" size={19} /></span></div>
+              <div className="stat-value">{dashboardStudentsState === 'loaded' ? formatDashboardNumber(completedStudentCount) : '—'}</div>
+              <div className="stat-foot"><span>Участники с завершённым обучением</span></div>
+            </article>
+            {isAdministrator && <article className="stat-card dashboard-kpi-card">
+              <div className="stat-top"><span>Активные кураторы</span><span className="stat-icon stat-icon--peach"><Icon name="staff" size={19} /></span></div>
+              <div className="stat-value">{dashboardStaffState === 'loaded' ? formatDashboardNumber(activeCuratorCount) : '—'}</div>
+              <div className="stat-foot"><span>Сотрудники с ролью куратора</span></div>
+            </article>}
+          </section>
+
+          {dashboardStudentsState === 'error' && <div className="health-notice health-notice--error" role="alert">
+            <span className="health-dot" />Не удалось загрузить статистику участников: {dashboardStudentsError}
+            <button type="button" onClick={() => setDashboardStatsRevision((revision) => revision + 1)}><Icon name="refresh" size={14} /> Повторить</button>
+          </div>}
+          {isAdministrator && dashboardStaffState === 'error' && <div className="health-notice health-notice--error" role="alert">
+            <span className="health-dot" />Не удалось загрузить список кураторов: {dashboardStaffError}
+            <button type="button" onClick={() => setDashboardStatsRevision((revision) => revision + 1)}><Icon name="refresh" size={14} /> Повторить</button>
+          </div>}
+
+          <section className="dashboard-overview-grid" aria-label="Регистрации и новые участники">
+            <article className="panel dashboard-registration-panel">
+              <div className="dashboard-panel-heading">
+                <div>
+                  <p className="eyebrow">РОСТ СООБЩЕСТВА</p>
+                  <h2>Новые участники</h2>
+                  <p>Регистрации за выбранный период</p>
+                </div>
+                <span className="dashboard-panel-icon"><Icon name="users" size={18} /></span>
+              </div>
+              <div className="dashboard-period-switch" role="group" aria-label="Период подсчёта регистраций">
+                {(Object.keys(registrationPeriodLabels) as RegistrationPeriod[]).map((period) =>
+                  <button key={period} className={'dashboard-period-button' + (registrationPeriod === period ? ' dashboard-period-button--active' : '')}
+                    type="button" aria-pressed={registrationPeriod === period}
+                    onClick={() => setRegistrationPeriod(period)}>{registrationPeriodLabels[period]}</button>)}
+              </div>
+              <div className="dashboard-registration-total">
+                <strong>{dashboardStudentsState === 'loaded' ? formatDashboardNumber(newRegistrationsCount) : '—'}</strong>
+                <span>{registrationPeriodDescriptions[registrationPeriod]}</span>
+              </div>
+              <div className="dashboard-period-footnote">
+                {registrationPeriod === 'day' ? 'С 00:00 сегодняшнего дня' :
+                  registrationPeriod === 'week' ? 'С понедельника текущей недели' :
+                    registrationPeriod === 'month' ? 'С первого числа текущего месяца' : 'С 1 января текущего года'}
+              </div>
+            </article>
+
+            <article className="panel dashboard-recent-panel">
+              <div className="dashboard-panel-heading">
+                <div>
+                  <p className="eyebrow">ПОСЛЕДНИЕ РЕГИСТРАЦИИ</p>
+                  <h2>Новые участники платформы</h2>
+                  <p>{dashboardStudentsState === 'loaded' ? `${dashboardStudents.length} профилей в доступной области` : 'Загружаем данные…'}</p>
+                </div>
+                <button className="text-button dashboard-view-all" type="button" onClick={() => navigate('students')}>
+                  Все участники <Icon name="chevron" size={14} />
+                </button>
+              </div>
+              {dashboardStudentsState === 'loading' && <p className="dashboard-empty-message" role="status">Загружаем регистрации…</p>}
+              {dashboardStudentsState === 'loaded' && recentRegistrations.length === 0 && <p className="dashboard-empty-message">Пока нет зарегистрированных участников.</p>}
+              {dashboardStudentsState === 'loaded' && recentRegistrations.length > 0 && <div className="dashboard-recent-list">
+                {recentRegistrations.map((student) => {
+                  const name = student.staff_label || student.preferred_name || student.display_name || 'Участник без имени'
+                  return <div className="dashboard-recent-item" key={student.id}>
+                    <span className="dashboard-recent-avatar">{name.trim().slice(0, 1).toLocaleUpperCase('ru-RU')}</span>
+                    <span className="dashboard-recent-copy"><strong>{name}</strong><small>{student.telegram_username ? '@' + student.telegram_username : 'Участник Telegram'}</small></span>
+                    <time dateTime={student.registered_at}>{formatRegistrationDate(student.registered_at)}</time>
+                  </div>
+                })}
+              </div>}
+            </article>
+          </section>
+
+          <section className="dashboard-shortcuts" aria-label="Быстрые переходы">
+            <button className="dashboard-shortcut" type="button" onClick={() => navigate('students')}>
+              <span className="dashboard-shortcut-icon dashboard-shortcut-icon--brand"><Icon name="users" size={18} /></span>
+              <span><strong>Участники</strong><small>Профили и прогресс обучения</small></span>
+              <Icon name="chevron" size={16} />
+            </button>
+            {isAdministrator && <button className="dashboard-shortcut" type="button" onClick={() => navigate('staff')}>
+              <span className="dashboard-shortcut-icon dashboard-shortcut-icon--green"><Icon name="staff" size={18} /></span>
+              <span><strong>Сотрудники</strong><small>Кураторы и администраторы</small></span>
+              <Icon name="chevron" size={16} />
+            </button>}
+            <button className="dashboard-shortcut" type="button" onClick={() => navigate('courses')}>
+              <span className="dashboard-shortcut-icon dashboard-shortcut-icon--amber"><Icon name="book" size={18} /></span>
+              <span><strong>Курсы</strong><small>Учебные материалы платформы</small></span>
+              <Icon name="chevron" size={16} />
+            </button>
           </section>
         </>}
-
         {activePage === 'courses' && <section className="section-page section-page--courses"><div className="welcome-row"><div><p className="eyebrow">УПРАВЛЕНИЕ КОНТЕНТОМ</p><h1>Курсы</h1><p className="page-subtitle">Все курсы, сохранённые в базе данных.</p></div><button className="primary-button" onClick={() => navigate('docx-import')}><Icon name="file-up" size={16} /> Новый черновой курс</button></div><div className="panel table-panel"><div className="panel-heading"><div><h2>Все курсы</h2><p>{courses.length} записей в базе</p></div><button className="icon-button" aria-label="Обновить список" onClick={() => setCoursesRevision((revision) => revision + 1)}><Icon name="refresh" /></button></div>{coursesState === 'loading' && <p className="catalog-message" role="status">Загружаем курсы…</p>}{coursesState === 'loaded' && <div className="table-scroll"><table><thead><tr><th>Название</th><th>Статус</th><th>Количество уроков</th><th /></tr></thead><tbody>{filteredCourses.map((course) => <tr key={course.id}><td><div className="table-course"><div className="course-thumb course-thumb--mint">{course.title.trim().slice(0, 2).toLocaleUpperCase('ru-RU')}</div><div><strong>{course.title}</strong><span>{course.description || course.slug}</span></div></div></td><td><span className={'course-state course-state--' + course.status}>{course.status === 'published' ? 'Опубликован' : course.status === 'draft' ? 'Черновик' : 'Архив'}</span></td><td>{course.lesson_count}</td><td><button className="row-action" aria-label={'Посмотреть уроки курса ' + course.title} disabled={course.status !== 'published'} onClick={() => { setSelectedCourseID(course.id); navigate('lessons') }}><Icon name="chevron" size={17} /></button></td></tr>)}{filteredCourses.length === 0 && <tr><td colSpan={4} className="empty-state">{searchTerm.trim() ? 'По запросу ничего не найдено.' : 'В базе пока нет курсов.'}</td></tr>}</tbody></table></div>}</div></section>}
 
         {activePage === 'lessons' && <section className="section-page section-page--lessons"><div className="welcome-row"><div><p className="eyebrow">УЧЕБНЫЕ МАТЕРИАЛЫ</p><h1>Уроки</h1><p className="page-subtitle">Опубликованные уроки выбранного курса.</p></div><span className="soft-pill">{lessonsState === 'loaded' ? lessons.length : '—'} уроков</span></div><div className="panel table-panel"><div className="panel-heading"><div><h2>Библиотека уроков</h2><p>Выберите опубликованный курс из базы данных.</p></div><label className="course-select-label"><span>Курс</span><select value={selectedCourseID ?? ''} onChange={(event) => setSelectedCourseID(event.target.value ? Number(event.target.value) : null)} disabled={publishedCourses.length === 0}><option value="">Выберите курс</option>{publishedCourses.map((course) => <option key={course.id} value={course.id}>{course.title}</option>)}</select></label></div>{publishedCourses.length === 0 && coursesState === 'loaded' && <p className="catalog-message">Пока нет опубликованных курсов. Черновые уроки можно импортировать в разделе «Импорт DOCX».</p>}{lessonsState === 'loading' && <p className="catalog-message" role="status">Загружаем уроки…</p>}{lessonsState === 'error' && <div className="catalog-error" role="alert"><span>{lessonsError}</span><button className="secondary-button" onClick={() => setCoursesRevision((revision) => revision + 1)}>Обновить данные</button></div>}{lessonsState === 'loaded' && selectedCourseID !== null && <div className="lesson-list">{filteredLessons.map((lesson) => <div className="lesson-row" key={lesson.id}><div className="lesson-icon"><Icon name="book" /></div><div className="lesson-copy"><strong>{lesson.title}</strong><span>{lesson.description || 'Опубликованный урок'}</span></div><span className="lesson-duration"><Icon name="layers" size={14} />{lesson.question_count} вопр.</span><span className="status-pill"><i />Опубликован</span></div>)}{filteredLessons.length === 0 && <p className="catalog-message">{searchTerm.trim() ? 'По запросу ничего не найдено.' : 'В выбранном курсе пока нет опубликованных уроков.'}</p>}</div>}</div></section>}
