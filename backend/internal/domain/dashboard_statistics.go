@@ -29,10 +29,10 @@ type DashboardRegistrationCounts struct {
 // DashboardStatistics — агрегированная проекция главной страницы staff-кабинета.
 // Scope равен "global" для администратора и "assigned_students" для куратора.
 type DashboardStatistics struct {
-	GeneratedAt  time.Time                    `json:"generated_at"`
-	Timezone     string                       `json:"timezone"`
-	Scope        string                       `json:"scope"`
-	Participants DashboardParticipantCounts  `json:"participants"`
-	Curators     *DashboardCuratorCounts      `json:"curators,omitempty"`
+	GeneratedAt   time.Time                   `json:"generated_at"`
+	Timezone      string                      `json:"timezone"`
+	Scope         string                      `json:"scope"`
+	Participants  DashboardParticipantCounts  `json:"participants"`
+	Curators      *DashboardCuratorCounts     `json:"curators,omitempty"`
 	Registrations DashboardRegistrationCounts `json:"registrations"`
 }

@@ -45,11 +45,11 @@ func TestStaffDashboardStatisticsEndpointReturnsAggregatedResponse(t *testing.T)
 		Roles: []string{"administrator"}, ExpiresAt: time.Now().Add(time.Hour), MFAAuthenticated: true,
 	}
 	want := domain.DashboardStatistics{
-		GeneratedAt: time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC),
-		Timezone: "Europe/Amsterdam",
-		Scope: "global",
-		Participants: domain.DashboardParticipantCounts{Total: 12, Active: 10, Inactive: 1, Blocked: 1},
-		Curators: &domain.DashboardCuratorCounts{Total: 3, Active: 2, Inactive: 1},
+		GeneratedAt:   time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC),
+		Timezone:      "Europe/Amsterdam",
+		Scope:         "global",
+		Participants:  domain.DashboardParticipantCounts{Total: 12, Active: 10, Inactive: 1, Blocked: 1},
+		Curators:      &domain.DashboardCuratorCounts{Total: 3, Active: 2, Inactive: 1},
 		Registrations: domain.DashboardRegistrationCounts{Today: 2, Week: 4, Month: 6, Year: 8},
 	}
 	management := &dashboardStatisticsManagementStub{result: want}
@@ -89,9 +89,9 @@ func TestCuratorCanReadOnlyScopedDashboardStatisticsEndpoint(t *testing.T) {
 		Roles: []string{"curator"}, ExpiresAt: time.Now().Add(time.Hour), MFAAuthenticated: true,
 	}
 	want := domain.DashboardStatistics{
-		Timezone: "UTC",
-		Scope: "assigned_students",
-		Participants: domain.DashboardParticipantCounts{Total: 2, Active: 1, Inactive: 1},
+		Timezone:      "UTC",
+		Scope:         "assigned_students",
+		Participants:  domain.DashboardParticipantCounts{Total: 2, Active: 1, Inactive: 1},
 		Registrations: domain.DashboardRegistrationCounts{Today: 1, Week: 2, Month: 2, Year: 2},
 	}
 	management := &dashboardStatisticsManagementStub{result: want}

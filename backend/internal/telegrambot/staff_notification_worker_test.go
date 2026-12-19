@@ -12,12 +12,12 @@ import (
 )
 
 type staffNotificationQueueStub struct {
-	sent       bool
-	failed     bool
-	cancelled  bool
-	deferred   time.Time
-	retried    bool
-	errorCode  string
+	sent      bool
+	failed    bool
+	cancelled bool
+	deferred  time.Time
+	retried   bool
+	errorCode string
 }
 
 func (s *staffNotificationQueueStub) ClaimDueStaffEventNotification(context.Context, time.Duration) (domain.StaffEventNotification, error) {
