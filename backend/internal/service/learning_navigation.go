@@ -14,6 +14,21 @@ type NavigationState struct {
 	StaleCallback bool
 }
 
+type LessonQuestionsState struct {
+	Progress          domain.Progress
+	LessonDescription *string
+	Questions         []NavigationState
+}
+
+type questionPositionStore interface {
+	NavigateQuestion(context.Context, int64, int64, int64, int) (domain.Progress, bool, error)
+	OpenQuestionPosition(context.Context, int64, int64, int64) (domain.Progress, error)
+}
+
+type navigationAnswerStateStore interface {
+	GetNavigationAnswerState(context.Context, int64, int64, int64) (*domain.SavedAnswer, *domain.AnswerAttempt, error)
+}
+
 // CurrentQuestion восстанавливает активный вопрос ученика из PostgreSQL, не полагаясь на память процесса.
 func (s *LearningService) CurrentQuestion(ctx context.Context, studentID int64) (NavigationState, error) {
 	if err := s.requireActiveStudent(ctx, studentID); err != nil {

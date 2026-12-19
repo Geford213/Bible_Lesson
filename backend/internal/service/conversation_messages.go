@@ -40,6 +40,10 @@ func (s *ConversationService) CreateStudentMessage(ctx context.Context, params d
 	return message, nil
 }
 
+type miniAppConversationMessageStore interface {
+	CreateStudentMiniAppMessage(context.Context, domain.CreateStudentMiniAppConversationMessageParams) (domain.ConversationMessage, error)
+}
+
 // CreateStudentMiniAppMessage stores a Mini App message in the same conversation
 // and notification outbox used by Telegram and the curator panel.
 func (s *ConversationService) CreateStudentMiniAppMessage(
