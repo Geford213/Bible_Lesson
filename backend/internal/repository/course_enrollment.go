@@ -8,6 +8,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const courseEnrollmentSelect = `
+	SELECT ce.id, ce.student_id, ce.course_id, c.title, ce.run_number,
+	       ce.mode, ce.curator_staff_id, ce.status, ce.started_at,
+	       ce.completed_at, ce.created_at, ce.updated_at
+	FROM course_enrollments ce
+	JOIN courses c ON c.id = ce.course_id
+`
+
 type CourseEnrollmentRepository struct {
 	pool *scopedPool
 }

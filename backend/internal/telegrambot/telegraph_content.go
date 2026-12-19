@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/bibletext"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )

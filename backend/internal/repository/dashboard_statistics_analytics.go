@@ -2,6 +2,7 @@ package repository
 
 import (
 	"math"
+
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 

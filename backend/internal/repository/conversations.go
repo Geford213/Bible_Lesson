@@ -185,6 +185,8 @@ func currentCuratorTx(ctx context.Context, tx pgx.Tx, studentID int64) (int64, e
 	return curatorID, nil
 }
 
+var errNoAvailableLinkedCoordinator = errors.New("no active Telegram-linked coordinator")
+
 // ensureCoordinatorAssignedTx reuses an active assignment or assigns the least-loaded
 // active coordinator who has linked Telegram. The student row must already be locked.
 // Global load data is read only through the dedicated bible_system pool. The runtime

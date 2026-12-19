@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"strings"
+
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 

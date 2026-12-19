@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"time"
+
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
@@ -41,6 +42,12 @@ func DefaultResponseWaitPolicy() ResponseWaitPolicy {
 		SecondReminderAfter: 24 * time.Hour,
 		EscalationAfter:     48 * time.Hour,
 	}
+}
+
+type ConversationService struct {
+	store  ConversationStore
+	policy ResponseWaitPolicy
+	events *conversationEventHub
 }
 
 func NewConversationService(store ConversationStore) *ConversationService {
