@@ -148,6 +148,47 @@ WHERE channel <> 'telegram'
 
 Выполняй команды из каталога проекта на VPS. Перед началом зафиксируй release commit/tag, версии образов и текущую версию миграции. Убедись, что на сервере именно тот код, который прошёл CI и staging.
 
+### Получение и фиксация версии релиза на VPS
+
+Каждое обновление начинается с получения именно того коммита, который прошёл CI и staging. Не собирай production-образы из случайного локального состояния и не обновляйся автоматически до произвольного последнего коммита.
+
+Из каталога Git-репозитория на VPS:
+
+~~~bash
+# Рабочее дерево должно быть чистым; при выводе команды остановить
+git status --short
+test -z "$(git status --porcelain)" || {
+  echo "Рабочее дерево не чистое; останови релиз и сохрани локальные изменения отдельно."
+  exit 1
+}
+
+# Используй main; не создавай release/feature-ветку для обычного обновления.
+git switch main
+git fetch --prune origin main
+git pull --ff-only origin main
+
+# Вставь полный SHA одобренного commit, который прошёл CI и staging.
+EXPECTED_RELEASE_COMMIT="ВСТАВЬ_ПОЛНЫЙ_SHA_РЕЛИЗНОГО_КОММИТА"
+ACTUAL_RELEASE_COMMIT="$(git rev-parse HEAD)"
+test "$ACTUAL_RELEASE_COMMIT" = "$EXPECTED_RELEASE_COMMIT" || {
+  echo "HEAD не совпадает с одобренным release commit; сборку и обновление не продолжать."
+  exit 1
+}
+
+git log -1 --oneline
+docker compose config --quiet
+~~~
+
+Если git switch, git pull --ff-only или проверка SHA завершилась ошибкой, не используй git reset --hard, не удаляй локальные файлы и не пытайся подогнать checkout. Сначала выясни причину. Если удалённый main уже ушёл дальше одобренного SHA, не разворачивай новый коммит автоматически: дождись одобрения новой версии и повторной staging-проверки.
+
+После проверки SHA сохрани его в change record. Только затем выполняй сборку:
+
+~~~bash
+docker compose build backend frontend migrate
+~~~
+
+Команда docker compose build использует исходники из текущего checkout. Поэтому если пропустить git fetch / git pull и проверку SHA, можно случайно пересобрать прежнюю версию. Не используй docker compose pull вместо Git update, если не работаете с заранее опубликованными и зафиксированными image tags/digests: он не обновляет исходный checkout и не выбирает миграции.
+
 ### До окна обслуживания
 
 1. Собери новые backend/frontend/migrate images до остановки пользователей, чтобы сборка не удлиняла окно:
