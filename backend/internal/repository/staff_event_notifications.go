@@ -53,7 +53,7 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 			    updated_at = now()
 			FROM candidate
 			WHERE delivery.id = candidate.id
-			RETURNING delivery.id
+			RETURNING delivery.*
 		)
 		SELECT delivery.id,
 		       delivery.attempt_count,
@@ -73,13 +73,20 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 		       to_char(COALESCE(preferences.quiet_end, TIME '08:00'), 'HH24:MI'),
 		       CASE
 		         WHEN staff.account_status <> 'active' THEN FALSE
-		         WHEN delivery.event_type = 'student_message_received' THEN EXISTS (
-		           SELECT 1
-		           FROM staff_role_assignments assignment
-		           JOIN staff_roles role ON role.id = assignment.role_id
-		           WHERE assignment.staff_id = staff.id
-		             AND assignment.revoked_at IS NULL
-		             AND role.role_code = 'administrator'
+		         WHEN delivery.event_type = 'student_message_received' THEN (
+		           EXISTS (
+		             SELECT 1
+		             FROM staff_role_assignments assignment
+		             JOIN staff_roles role ON role.id = assignment.role_id
+		             WHERE assignment.staff_id = staff.id
+		               AND assignment.revoked_at IS NULL
+		               AND role.role_code = 'administrator'
+		           )
+		           AND NOT EXISTS (
+		             SELECT 1 FROM conversations conversation
+		             WHERE conversation.id = delivery.conversation_id
+		               AND conversation.assigned_curator_staff_id = staff.id
+		           )
 		         )
 		         ELSE (
 		           EXISTS (
@@ -130,8 +137,7 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 		           )
 		         )
 		       END AS current_recipient
-		FROM claimed
-		JOIN public.staff_event_notification_deliveries delivery ON delivery.id = claimed.id
+		FROM claimed delivery
 		JOIN public.staff_accounts staff ON staff.id = delivery.recipient_staff_id
 		JOIN public.students student ON student.id = delivery.student_id
 		LEFT JOIN public.lesson_enrollments lesson ON lesson.id = delivery.lesson_enrollment_id

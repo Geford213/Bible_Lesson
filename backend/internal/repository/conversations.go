@@ -581,12 +581,11 @@ func enqueueAdminStudentMessageNotificationDeliveriesTx(
 		JOIN staff_roles role
 		  ON role.id = role_assignment.role_id AND role.role_code = 'administrator'
 		WHERE staff.account_status = 'active'
-		  AND NOT EXISTS (
-		      SELECT 1 FROM student_curator_assignments assignment
-		      WHERE assignment.student_id = $1
-		        AND assignment.curator_staff_id = staff.id
-		        AND assignment.status = 'active'
-		  )
+		  AND staff.id <> COALESCE((
+		      SELECT conversation.assigned_curator_staff_id
+		      FROM conversations conversation
+		      WHERE conversation.id = $2
+		  ), 0)
 		ON CONFLICT DO NOTHING
 	`, studentID, conversationID, messageID)
 	if err != nil {

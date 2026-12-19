@@ -270,6 +270,10 @@ func restoreStaffNotificationsTx(ctx context.Context, tx pgx.Tx, staffID int64) 
 		          JOIN staff_roles role ON role.id = assignment.role_id
 		          WHERE assignment.staff_id = $1 AND assignment.revoked_at IS NULL
 		            AND role.role_code = 'administrator'
+		      ) AND NOT EXISTS (
+		          SELECT 1 FROM conversations conversation
+		          WHERE conversation.id = delivery.conversation_id
+		            AND conversation.assigned_curator_staff_id = $1
 		      ))
 		      OR
 		      (delivery.event_type = 'student_lesson_completed' AND (
