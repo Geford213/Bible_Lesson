@@ -37,9 +37,9 @@ COPY --from=gosu-build --chmod=0755 /out/gosu /usr/local/bin/gosu
 COPY --from=gosu-build --chmod=0644 /src/LICENSE /usr/share/licenses/gosu/LICENSE
 
 RUN apk add --no-cache --upgrade \
-      'busybox=1.37.0-r34' \
-      'busybox-binsh=1.37.0-r34' \
-      'ssl_client=1.37.0-r34' \
+      'busybox=1.37.0-r35' \
+      'busybox-binsh=1.37.0-r35' \
+      'ssl_client=1.37.0-r35' \
       'libxml2=2.13.9-r5' \
       'libcrypto3=3.5.10-r0' \
       'libssl3=3.5.10-r0' \
