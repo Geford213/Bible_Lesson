@@ -2332,3 +2332,88 @@ tbody tr:hover { background: #fcf7f4; }
     animation: none;
   }
 }
+
+
+/* --------------------------------------------------------------------------
+   Final consistency and interaction polish.
+   -------------------------------------------------------------------------- */
+
+/* Replace the last inherited violet details in the dashboard illustration. */
+.dashboard-hero-kicker { color: #e7afa3; }
+.dashboard-hero-kicker span {
+  background: #df9b8b;
+  box-shadow: 0 0 0 4px rgb(223 155 139 / 15%);
+  animation-name: terracotta-pulse;
+}
+@keyframes terracotta-pulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 4px rgb(223 155 139 / 15%); }
+  50% { opacity: .7; box-shadow: 0 0 0 7px rgb(223 155 139 / 5%); }
+}
+.hero-art-glow {
+  background: radial-gradient(circle, rgb(176 71 55 / 26%), rgb(176 71 55 / 6%) 54%, transparent 72%);
+}
+.hero-art-orbit { border-color: rgb(223 155 139 / 32%); }
+.hero-art-orbit--two { border-color: rgb(201 130 58 / 34%); }
+.hero-art-book {
+  border-color: rgb(255 255 255 / 20%);
+  background: linear-gradient(145deg, rgb(190 91 73 / 96%), rgb(119 51 41 / 91%));
+  color: #fff5f1;
+  box-shadow: 0 20px 48px rgb(119 51 41 / 40%), inset 0 1px rgb(255 255 255 / 24%);
+}
+.hero-art-verse span { color: #e7afa3; }
+.hero-art-verse i { background: #c9823a; }
+
+/* Bring conversation panes into the same short entrance rhythm as other pages. */
+.conversation-list, .conversation-thread { animation: card-enter .48s var(--ease-ui) both; }
+.conversation-list-item:focus-visible,
+.student-lesson-toggle:focus-visible,
+.row-action:focus-visible,
+.text-button:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: -3px;
+  border-radius: 8px;
+}
+
+/* Comfortable touch targets and smooth horizontal data-table navigation. */
+.notification-setting-row { min-height: 34px; align-items: center; }
+.notification-setting-row input {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+}
+.table-scroll {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-color: #d7c7bf transparent;
+  scrollbar-width: thin;
+}
+.table-scroll::-webkit-scrollbar { height: 7px; }
+.table-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: #d7c7bf;
+}
+.table-scroll::-webkit-scrollbar-track { background: transparent; }
+
+/* Keep smaller screens free of accidental horizontal overflow in complex cards. */
+@media (max-width: 560px) {
+  .student-course-summary { gap: 8px; }
+  .student-detail-heading { gap: 10px; }
+  .review-queue-card { gap: 12px; }
+  .staff-referral-card input,
+  .telegram-referral-details code,
+  .telegram-token-panel code,
+  .security-secret code,
+  .management-password code { max-width: 100%; }
+  .security-panel-heading { gap: 10px; }
+  .security-state { white-space: normal; }
+}
+@media (max-width: 380px) {
+  .student-course-summary { grid-template-columns: minmax(0, 1fr); }
+  .student-detail-actions { gap: 6px; }
+  .review-feedback-footer > span { font-size: 9px; }
+  .conversation-message { max-width: 100%; }
+}
+
+/* Respect the operating system motion preference for the added pulse too. */
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-hero-kicker span { animation: none; }
+}
