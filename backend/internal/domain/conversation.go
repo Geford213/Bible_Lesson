@@ -97,12 +97,3 @@ type DeliveryAuthorization struct {
 	QuietStart                    string
 	QuietEnd                      string
 }
-
-type StaffNotificationPreferences struct {
-	RemindersEnabled     bool   `json:"reminders_enabled"`
-	NotificationsEnabled bool   `json:"notifications_enabled"`
-	Timezone             string `json:"timezone"`
-	QuietHoursEnabled    bool   `json:"quiet_hours_enabled"`
-	QuietStart           string `json:"quiet_start"`
-	QuietEnd             string `json:"quiet_end"`
-}
