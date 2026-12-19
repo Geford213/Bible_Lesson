@@ -2417,3 +2417,128 @@ tbody tr:hover { background: #fcf7f4; }
 @media (prefers-reduced-motion: reduce) {
   .dashboard-hero-kicker span { animation: none; }
 }
+
+
+/* Additional dashboard analytics: course format split and per-course progress. */
+.dashboard-mode-chart {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  min-height: 132px;
+  margin-top: 9px;
+}
+.dashboard-mode-donut {
+  display: grid;
+  width: 116px;
+  height: 116px;
+  flex: 0 0 116px;
+  place-items: center;
+  border-radius: 50%;
+  animation: dashboard-ring-appear .62s var(--ease-ui) both;
+}
+.dashboard-mode-donut-center {
+  display: flex;
+  width: 78px;
+  height: 78px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  border-radius: 50%;
+  background: #fff;
+}
+.dashboard-mode-donut-center strong {
+  color: #342923;
+  font-size: 22px;
+  font-weight: 780;
+  letter-spacing: -.055em;
+  font-variant-numeric: tabular-nums;
+}
+.dashboard-mode-donut-center span {
+  color: #95867e;
+  font-size: 8px;
+}
+.dashboard-mode-legend {
+  width: min(100%, 190px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.dashboard-legend-dot--green { background: #63866d; }
+
+.dashboard-course-progress-panel {
+  min-width: 0;
+  margin: 0 0 14px;
+  padding: 19px;
+  border-radius: 15px;
+}
+.dashboard-course-progress-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 17px 24px;
+  margin-top: 18px;
+}
+.dashboard-course-progress-item { min-width: 0; }
+.dashboard-course-progress-heading {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dashboard-course-progress-heading strong {
+  overflow: hidden;
+  color: #45352e;
+  font-size: 11px;
+  font-weight: 740;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+}
+.dashboard-course-progress-heading > span {
+  flex: 0 0 auto;
+  color: #46745e;
+  font-size: 11px;
+  font-weight: 760;
+  font-variant-numeric: tabular-nums;
+}
+.dashboard-course-progress-track {
+  height: 8px;
+  overflow: hidden;
+  margin-top: 9px;
+  border-radius: 99px;
+  background: #f0e9e4;
+}
+.dashboard-course-progress-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #63866d, #8ca991);
+  transition: width .65s var(--ease-ui);
+}
+.dashboard-course-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 7px;
+  color: #95867e;
+  font-size: 9px;
+  line-height: 1.5;
+}
+.dashboard-course-progress-meta span:last-child {
+  flex: 0 0 auto;
+  text-align: right;
+}
+@media (max-width: 700px) {
+  .dashboard-mode-chart { justify-content: flex-start; gap: 18px; min-height: 112px; }
+  .dashboard-mode-donut { width: 100px; height: 100px; flex-basis: 100px; }
+  .dashboard-mode-donut-center { width: 68px; height: 68px; }
+  .dashboard-mode-donut-center strong { font-size: 20px; }
+  .dashboard-mode-legend { width: auto; flex: 1 1 132px; }
+  .dashboard-course-progress-panel { padding: 15px; border-radius: 13px; }
+  .dashboard-course-progress-list { grid-template-columns: minmax(0, 1fr); gap: 15px; margin-top: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-mode-donut,
+  .dashboard-course-progress-track > span { animation: none; transition: none; }
+}

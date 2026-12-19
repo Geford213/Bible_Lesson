@@ -450,6 +450,16 @@ function App() {
     students: dashboardStats?.course_progress.participants ?? 0,
   }
   const lessonProgressPercentage = dashboardStats?.course_progress.percentage ?? 0
+  const courseModes = dashboardStats?.distributions.course_modes ?? []
+  const selfStudyMode = courseModes.find((item) => item.key === 'ai')
+  const curatorStudyMode = courseModes.find((item) => item.key === 'curator')
+  const selfStudyRuns = selfStudyMode?.count ?? 0
+  const curatorStudyRuns = curatorStudyMode?.count ?? 0
+  const selfStudyPercentage = selfStudyMode?.percentage ?? 0
+  const curatorStudyPercentage = curatorStudyMode?.percentage ?? 0
+  const courseModeTotal = selfStudyRuns + curatorStudyRuns
+  const selfStudyShare = courseModeTotal > 0 ? selfStudyRuns / courseModeTotal * 100 : 0
+  const courseProgressItems = dashboardStats?.course_progress.by_course ?? []
   const navigate = (page: Page, conversationID?: number | null) => {
     const url = new URL(window.location.href)
     if (page === 'dialogs') {
@@ -709,6 +719,71 @@ function App() {
                 </div>
               </> : <p className="dashboard-chart-loading">{dashboardStatsState === 'loaded' ? 'Пока нет участников для расчёта.' : 'Показатель появится после загрузки данных.'}</p>}
             </article>}
+
+            <article className="panel dashboard-insight-card">
+              <div className="dashboard-panel-heading">
+                <div>
+                  <p className="eyebrow">ФОРМАТ ОБУЧЕНИЯ</p>
+                  <h2>Как проходят курсы</h2>
+                  <p>Распределение текущих запусков по формату</p>
+                </div>
+                <span className="dashboard-panel-icon dashboard-panel-icon--green"><Icon name="layers" size={18} /></span>
+              </div>
+              {dashboardStatsState === 'loaded' && courseModeTotal > 0 ? <>
+                <div className="dashboard-mode-chart">
+                  <div className="dashboard-mode-donut"
+                    role="img"
+                    aria-label={`Самостоятельно: ${selfStudyRuns}, с куратором: ${curatorStudyRuns}`}
+                    style={{
+                      background: `conic-gradient(#b04737 0% ${selfStudyShare}%, #63866d ${selfStudyShare}% 100%)`,
+                    }}>
+                    <div className="dashboard-mode-donut-center">
+                      <strong>{formatDashboardNumber(courseModeTotal)}</strong>
+                      <span>запусков</span>
+                    </div>
+                  </div>
+                  <div className="dashboard-insight-legend dashboard-mode-legend">
+                    <span><i className="dashboard-legend-dot dashboard-legend-dot--brand" /> Самостоятельно <strong>{formatDashboardNumber(selfStudyRuns)} · {formatDashboardNumber(selfStudyPercentage)}%</strong></span>
+                    <span><i className="dashboard-legend-dot dashboard-legend-dot--green" /> С куратором <strong>{formatDashboardNumber(curatorStudyRuns)} · {formatDashboardNumber(curatorStudyPercentage)}%</strong></span>
+                  </div>
+                </div>
+              </> : <p className="dashboard-chart-loading">{dashboardStatsState === 'loaded' ? 'Пока нет текущих запусков курсов.' : 'Распределение появится после загрузки данных.'}</p>}
+            </article>
+          </section>
+
+          <section className="panel dashboard-course-progress-panel" aria-label="Прогресс по каждому курсу">
+            <div className="dashboard-panel-heading">
+              <div>
+                <p className="eyebrow">УСПЕВАЕМОСТЬ</p>
+                <h2>Прогресс по курсам</h2>
+                <p>Завершённые уроки в текущих запусках участников</p>
+              </div>
+              <span className="dashboard-panel-icon dashboard-panel-icon--green"><Icon name="book" size={18} /></span>
+            </div>
+            {dashboardStatsState === 'loading' && <p className="dashboard-chart-loading" role="status">Загружаем прогресс курсов…</p>}
+            {dashboardStatsState === 'loaded' && courseProgressItems.length === 0 && <p className="dashboard-empty-message">Пока нет текущих курсов с зафиксированными уроками.</p>}
+            {dashboardStatsState === 'loaded' && courseProgressItems.length > 0 && <div className="dashboard-course-progress-list">
+              {courseProgressItems.map((course) => (
+                <div className="dashboard-course-progress-item" key={course.course_id}>
+                  <div className="dashboard-course-progress-heading">
+                    <strong>{course.course_title}</strong>
+                    <span>{formatDashboardNumber(course.percentage)}%</span>
+                  </div>
+                  <div className="dashboard-course-progress-track"
+                    role="progressbar"
+                    aria-label={`Прогресс курса ${course.course_title}`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={course.percentage}>
+                    <span style={{ width: `${Math.max(0, Math.min(100, course.percentage))}%` }} />
+                  </div>
+                  <div className="dashboard-course-progress-meta">
+                    <span>{formatDashboardNumber(course.completed_lessons)} из {formatDashboardNumber(course.total_lessons)} уроков завершено</span>
+                    <span>{formatDashboardNumber(course.participants)} участников</span>
+                  </div>
+                </div>
+              ))}
+            </div>}
           </section>
 
           <section className="dashboard-shortcuts" aria-label="Быстрые переходы">
