@@ -16,6 +16,7 @@ func TestStaffDashboardStatisticsEndpointSerializesRegistrationChartsDonutsAndCo
 		StaffID: 101, DisplayName: "Admin", Email: "admin@example.test",
 		Roles: []string{"administrator"}, ExpiresAt: time.Now().Add(time.Hour), MFAAuthenticated: true,
 	}
+	medianReviewHours := 2.5
 	want := domain.DashboardStatistics{
 		GeneratedAt:   time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC),
 		Timezone:      "Europe/Amsterdam",
@@ -48,6 +49,16 @@ func TestStaffDashboardStatisticsEndpointSerializesRegistrationChartsDonutsAndCo
 			CourseModes: []domain.DashboardDistributionItem{
 				{Key: "ai", Label: "Самостоятельно", Count: 2, Percentage: 50},
 				{Key: "curator", Label: "С куратором", Count: 2, Percentage: 50},
+			},
+		},
+		LessonCompletionSeries: []domain.DashboardLessonCompletionBucket{
+			{Key: "2026-12-19", Label: "19.12", Title: "19.12.2026", Count: 3},
+		},
+		CuratorPerformance: []domain.DashboardCuratorPerformanceItem{
+			{
+				CuratorStaffID: 202, DisplayName: "Curator One", ActiveStudents: 6,
+				ReviewsLast30Days: 12, ApprovedReviewsLast30Days: 9,
+				RevisionRequestsLast30Days: 3, MedianReviewHoursLast30Days: &medianReviewHours,
 			},
 		},
 		CourseProgress: domain.DashboardCourseProgress{
@@ -84,6 +95,15 @@ func TestStaffDashboardStatisticsEndpointSerializesRegistrationChartsDonutsAndCo
 		len(got.Distributions.LearningActivity) != 2 ||
 		len(got.Distributions.CuratorAssignments) != 2 {
 		t.Fatalf("learning/distribution data missing: %+v", got)
+	}
+	if len(got.LessonCompletionSeries) != 1 || got.LessonCompletionSeries[0].Count != 3 {
+		t.Fatalf("lesson completion time series missing: %+v", got.LessonCompletionSeries)
+	}
+	if len(got.CuratorPerformance) != 1 ||
+		got.CuratorPerformance[0].ReviewsLast30Days != 12 ||
+		got.CuratorPerformance[0].MedianReviewHoursLast30Days == nil ||
+		*got.CuratorPerformance[0].MedianReviewHoursLast30Days != 2.5 {
+		t.Fatalf("curator performance data missing: %+v", got.CuratorPerformance)
 	}
 	if got.CourseProgress.Percentage != 50 ||
 		len(got.CourseProgress.ByCourse) != 1 ||

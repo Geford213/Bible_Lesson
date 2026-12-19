@@ -120,6 +120,23 @@ export type DashboardDistributionItem = {
   percentage: number
 }
 
+export type DashboardLessonCompletionBucket = {
+  key: string
+  label: string
+  title: string
+  count: number
+}
+
+export type DashboardCuratorPerformanceItem = {
+  curator_staff_id: number
+  display_name: string
+  active_students: number
+  reviews_last_30_days: number
+  approved_reviews_last_30_days: number
+  revision_requests_last_30_days: number
+  median_review_hours_last_30_days?: number
+}
+
 export type DashboardRecentRegistration = {
   id: number
   display_name: string
@@ -169,6 +186,8 @@ export type DashboardStatistics = {
       percentage: number
     }[]
   }
+  lesson_completion_series?: DashboardLessonCompletionBucket[]
+  curator_performance?: DashboardCuratorPerformanceItem[]
   recent_registrations?: DashboardRecentRegistration[]
 }
 
@@ -696,6 +715,8 @@ export async function getDashboardStatistics(timezone: string, signal?: AbortSig
   const body = await getJSON<DashboardStatistics>(`/api/v1/staff/admin/dashboard/statistics?${query.toString()}`, signal)
   if (!body || !body.participants || !body.registrations || !body.registration_series ||
       !body.learning || !body.distributions || !body.course_progress ||
+      (body.lesson_completion_series !== undefined && !Array.isArray(body.lesson_completion_series)) ||
+      (body.curator_performance !== undefined && !Array.isArray(body.curator_performance)) ||
       (body.recent_registrations !== undefined && !Array.isArray(body.recent_registrations))) {
     throw new Error('Сервер вернул неполные данные статистики главной страницы.')
   }
@@ -704,7 +725,11 @@ export async function getDashboardStatistics(timezone: string, signal?: AbortSig
       throw new Error('Сервер вернул некорректные данные графика регистраций.')
     }
   }
-  return { ...body, recent_registrations: body.recent_registrations ?? [] }
+  return {
+    ...body,
+    lesson_completion_series: body.lesson_completion_series ?? [],
+    recent_registrations: body.recent_registrations ?? [],
+  }
 }
 
 type CuratorCourseAccessResponse = CuratorCourseAccess

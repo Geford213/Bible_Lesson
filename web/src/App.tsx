@@ -460,6 +460,21 @@ function App() {
   const courseModeTotal = selfStudyRuns + curatorStudyRuns
   const selfStudyShare = courseModeTotal > 0 ? selfStudyRuns / courseModeTotal * 100 : 0
   const courseProgressItems = dashboardStats?.course_progress.by_course ?? []
+  const participantStatuses = dashboardStats?.distributions.participant_status ?? []
+  const activeStatusCount = participantStatuses.find((item) => item.key === 'active')?.count ?? 0
+  const inactiveStatusCount = participantStatuses.find((item) => item.key === 'inactive')?.count ?? 0
+  const blockedStatusCount = participantStatuses.find((item) => item.key === 'blocked')?.count ?? 0
+  const activeStatusPercentage = participantStatuses.find((item) => item.key === 'active')?.percentage ?? 0
+  const inactiveStatusPercentage = participantStatuses.find((item) => item.key === 'inactive')?.percentage ?? 0
+  const blockedStatusPercentage = participantStatuses.find((item) => item.key === 'blocked')?.percentage ?? 0
+  const participantStatusTotal = activeStatusCount + inactiveStatusCount + blockedStatusCount
+  const activeStatusShare = participantStatusTotal > 0 ? activeStatusCount / participantStatusTotal * 100 : 0
+  const inactiveStatusShare = participantStatusTotal > 0 ? inactiveStatusCount / participantStatusTotal * 100 : 0
+  const participantStatusDonut = `conic-gradient(#63866d 0% ${activeStatusShare}%, #c28a4d ${activeStatusShare}% ${activeStatusShare + inactiveStatusShare}%, #b04737 ${activeStatusShare + inactiveStatusShare}% 100%)`
+  const lessonCompletionBuckets = dashboardStats?.lesson_completion_series ?? []
+  const lessonCompletionTotal = lessonCompletionBuckets.reduce((total, bucket) => total + bucket.count, 0)
+  const lessonCompletionMax = Math.max(0, ...lessonCompletionBuckets.map((bucket) => bucket.count))
+  const curatorPerformance = dashboardStats?.curator_performance ?? []
   const navigate = (page: Page, conversationID?: number | null) => {
     const url = new URL(window.location.href)
     if (page === 'dialogs') {
@@ -663,6 +678,71 @@ function App() {
             </article>
           </section>
 
+          <section className="dashboard-insights-grid dashboard-activity-analytics-grid" aria-label="Статусы участников и динамика завершения уроков">
+            <article className="panel dashboard-insight-card">
+              <div className="dashboard-panel-heading">
+                <div>
+                  <p className="eyebrow">СОСТОЯНИЕ АККАУНТОВ</p>
+                  <h2>Статусы участников</h2>
+                  <p>Активные, неактивные и заблокированные профили</p>
+                </div>
+                <span className="dashboard-panel-icon dashboard-panel-icon--amber"><Icon name="users" size={18} /></span>
+              </div>
+              {dashboardStatsState === 'loaded' && participantStatusTotal > 0 ? <>
+                <div className="dashboard-mode-chart dashboard-status-chart">
+                  <div className="dashboard-mode-donut dashboard-status-donut"
+                    role="img"
+                    aria-label={`Активные: ${activeStatusCount}, неактивные: ${inactiveStatusCount}, заблокированные: ${blockedStatusCount}`}
+                    style={{ background: participantStatusDonut }}>
+                    <div className="dashboard-mode-donut-center">
+                      <strong>{formatDashboardNumber(participantStatusTotal)}</strong>
+                      <span>профилей</span>
+                    </div>
+                  </div>
+                  <div className="dashboard-insight-legend dashboard-mode-legend">
+                    <span><i className="dashboard-legend-dot dashboard-legend-dot--green" /> Активные <strong>{formatDashboardNumber(activeStatusCount)} · {formatDashboardNumber(activeStatusPercentage)}%</strong></span>
+                    <span><i className="dashboard-legend-dot dashboard-legend-dot--amber" /> Неактивные <strong>{formatDashboardNumber(inactiveStatusCount)} · {formatDashboardNumber(inactiveStatusPercentage)}%</strong></span>
+                    <span><i className="dashboard-legend-dot dashboard-legend-dot--brand" /> Заблокированные <strong>{formatDashboardNumber(blockedStatusCount)} · {formatDashboardNumber(blockedStatusPercentage)}%</strong></span>
+                  </div>
+                </div>
+              </> : <p className="dashboard-chart-loading">{dashboardStatsState === 'loaded' ? 'Пока нет участников.' : 'Статусы появятся после загрузки данных.'}</p>}
+            </article>
+
+            <article className="panel dashboard-insight-card dashboard-completion-insight-card">
+              <div className="dashboard-panel-heading">
+                <div>
+                  <p className="eyebrow">УЧЕБНАЯ АКТИВНОСТЬ</p>
+                  <h2>Завершение уроков</h2>
+                  <p>Количество завершённых уроков за последние 14 дней</p>
+                </div>
+                <span className="dashboard-panel-icon dashboard-panel-icon--green"><Icon name="book" size={18} /></span>
+              </div>
+              {dashboardStatsState === 'loaded' ? <>
+                <div className="dashboard-completion-total">
+                  <strong>{formatDashboardNumber(lessonCompletionTotal)}</strong>
+                  <span>уроков за 14 дней</span>
+                </div>
+                <div className="dashboard-registration-chart dashboard-completion-chart">
+                  <div className="dashboard-registration-chart-grid dashboard-completion-chart-grid"
+                    role="img"
+                    aria-label={`Завершённые уроки: ${lessonCompletionBuckets.map((bucket) => `${bucket.title}: ${bucket.count}`).join(', ')}`}>
+                    {lessonCompletionBuckets.map((bucket, index) => {
+                      const height = lessonCompletionMax > 0 && bucket.count > 0
+                        ? Math.max(7, bucket.count / lessonCompletionMax * 100) : 0
+                      return <div className="dashboard-registration-bar-column" key={bucket.key} title={`${bucket.title}: ${bucket.count}`}>
+                        <span className="dashboard-registration-bar-value">{bucket.count > 0 ? bucket.count : ''}</span>
+                        <div className="dashboard-registration-bar-track">
+                          <span style={{ height: `${height}%`, animationDelay: `${index * 30}ms` }} />
+                        </div>
+                        <span className="dashboard-registration-bar-label">{index % 2 === 0 ? bucket.label : ''}</span>
+                      </div>
+                    })}
+                  </div>
+                </div>
+              </> : <p className="dashboard-chart-loading" role="status">Динамика появится после загрузки данных.</p>}
+            </article>
+          </section>
+
           <section className="dashboard-insights-grid" aria-label="Показатели обучения">
             <article className="panel dashboard-insight-card">
               <div className="dashboard-panel-heading">
@@ -785,6 +865,37 @@ function App() {
               ))}
             </div>}
           </section>
+
+          {isAdministrator && <section className="panel dashboard-curator-performance-panel" aria-label="Операционные показатели кураторов">
+            <div className="dashboard-panel-heading">
+              <div>
+                <p className="eyebrow">РАБОТА КУРАТОРОВ</p>
+                <h2>Нагрузка и скорость проверок</h2>
+                <p>Количество решений и медианное время проверки за последние 30 дней</p>
+              </div>
+              <span className="dashboard-panel-icon dashboard-panel-icon--amber"><Icon name="staff" size={18} /></span>
+            </div>
+            {dashboardStatsState === 'loading' && <p className="dashboard-chart-loading" role="status">Загружаем показатели кураторов…</p>}
+            {dashboardStatsState === 'loaded' && curatorPerformance.length === 0 && <p className="dashboard-empty-message">Нет действующих кураторов для отображения.</p>}
+            {dashboardStatsState === 'loaded' && curatorPerformance.length > 0 && <div className="dashboard-curator-performance-list">
+              {curatorPerformance.map((curator) => (
+                <article className="dashboard-curator-performance-item" key={curator.curator_staff_id}>
+                  <div className="dashboard-curator-performance-heading">
+                    <strong>{curator.display_name}</strong>
+                    <span>{formatDashboardNumber(curator.active_students)} активных учеников</span>
+                  </div>
+                  <div className="dashboard-curator-performance-metrics">
+                    <div><strong>{formatDashboardNumber(curator.reviews_last_30_days)}</strong><span>Проверено ответов</span></div>
+                    <div><strong>{formatDashboardNumber(curator.approved_reviews_last_30_days)}</strong><span>Одобрено</span></div>
+                    <div><strong>{formatDashboardNumber(curator.revision_requests_last_30_days)}</strong><span>На доработку</span></div>
+                    <div><strong>{curator.median_review_hours_last_30_days === undefined
+                      ? '—'
+                      : `${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(curator.median_review_hours_last_30_days)} ч`}</strong><span>Медиана до проверки</span></div>
+                  </div>
+                </article>
+              ))}
+            </div>}
+          </section>}
 
           <section className="dashboard-shortcuts" aria-label="Быстрые переходы">
             <button className="dashboard-shortcut" type="button" onClick={() => navigate('students')}>

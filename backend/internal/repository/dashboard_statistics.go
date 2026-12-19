@@ -187,6 +187,14 @@ func (r *StaffManagementRepository) GetDashboardStatistics(
 	if err := r.loadDashboardLearningAnalytics(ctx, tx, actorID, &statistics); err != nil {
 		return domain.DashboardStatistics{}, err
 	}
+	if err := r.loadDashboardLessonCompletionSeries(ctx, tx, actorID, now, timezone, &statistics); err != nil {
+		return domain.DashboardStatistics{}, err
+	}
+	if statistics.Scope == "global" {
+		if err := r.loadDashboardCuratorPerformance(ctx, tx, actorID, now, &statistics); err != nil {
+			return domain.DashboardStatistics{}, err
+		}
+	}
 	statistics.RecentRegistrations, err = r.loadDashboardRecentRegistrations(ctx, tx, actorID)
 	if err != nil {
 		return domain.DashboardStatistics{}, err

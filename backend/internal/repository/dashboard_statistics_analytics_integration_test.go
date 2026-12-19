@@ -62,6 +62,9 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 	lessonIDs := make([]int64, 0, 3)
 	versionIDs := make([]int64, 0, 3)
 	runIDs := make([]int64, 0, 4)
+	questionIDs := make([]int64, 0, 2)
+	answerIDs := make([]int64, 0, 2)
+	attemptIDs := make([]int64, 0, 2)
 
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -71,6 +74,10 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 			query string
 			args  []any
 		}{
+			{"answer attempt reviews", "DELETE FROM answer_attempt_reviews WHERE answer_attempt_id = ANY($1::bigint[])", []any{attemptIDs}},
+			{"answer attempts", "DELETE FROM answer_attempts WHERE id = ANY($1::bigint[])", []any{attemptIDs}},
+			{"student answers", "DELETE FROM student_answers WHERE id = ANY($1::bigint[])", []any{answerIDs}},
+			{"lesson questions", "DELETE FROM lesson_questions WHERE id = ANY($1::bigint[])", []any{questionIDs}},
 			{"lesson enrollments", "DELETE FROM lesson_enrollments WHERE course_enrollment_id = ANY($1::bigint[])", []any{runIDs}},
 			{"course lesson snapshots", "DELETE FROM course_enrollment_lessons WHERE course_enrollment_id = ANY($1::bigint[])", []any{runIDs}},
 			{"course enrollments", "DELETE FROM course_enrollments WHERE student_id = ANY($1::bigint[])", []any{studentIDs}},
@@ -166,6 +173,34 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 	runYear := createRun(studentYear.id, courseTwoID, "ai", "completed", nil)
 	addRunLessons(runYear.id, studentYear.id, "ai", courseTwoLessons, courseTwoVersions, []string{"completed"})
 
+	createReviewedAnswer := func(runID, lessonID, versionID int64, reviewerID int64, decision string, createdAt, reviewedAt time.Time) {
+		t.Helper()
+		var lessonEnrollmentID int64
+		if err := pool.QueryRow(ctx, "SELECT id FROM lesson_enrollments WHERE course_enrollment_id = $1 AND lesson_id = $2", runID, lessonID).Scan(&lessonEnrollmentID); err != nil {
+			t.Fatalf("load lesson enrollment for curator review: %v", err)
+		}
+		var questionID int64
+		if err := pool.QueryRow(ctx, "INSERT INTO lesson_questions (lesson_version_id, question_number, prompt, expected_answer) VALUES ($1, 1, 'Тестовый вопрос', 'Тестовый ответ') RETURNING id", versionID).Scan(&questionID); err != nil {
+			t.Fatalf("create lesson question for curator review: %v", err)
+		}
+		questionIDs = append(questionIDs, questionID)
+		var answerID int64
+		if err := pool.QueryRow(ctx, "INSERT INTO student_answers (enrollment_id, lesson_version_id, question_id, answer_text) VALUES ($1, $2, $3, 'Ответ участника') RETURNING id", lessonEnrollmentID, versionID, questionID).Scan(&answerID); err != nil {
+			t.Fatalf("create student answer for curator review: %v", err)
+		}
+		answerIDs = append(answerIDs, answerID)
+		var attemptID int64
+		if err := pool.QueryRow(ctx, "INSERT INTO answer_attempts (answer_id, enrollment_id, lesson_version_id, question_id, submitted_answer_text, processing_status, evaluation_result, created_at, completed_at) VALUES ($1, $2, $3, $4, 'Ответ участника', 'completed', 'correct', $5, $6) RETURNING id", answerID, lessonEnrollmentID, versionID, questionID, createdAt, createdAt.Add(30*time.Minute)).Scan(&attemptID); err != nil {
+			t.Fatalf("create answer attempt for curator review: %v", err)
+		}
+		attemptIDs = append(attemptIDs, attemptID)
+		if _, err := pool.Exec(ctx, "INSERT INTO answer_attempt_reviews (answer_attempt_id, curator_staff_id, decision, reviewed_at) VALUES ($1, $2, $3, $4)", attemptID, reviewerID, decision, reviewedAt); err != nil {
+			t.Fatalf("create curator review: %v", err)
+		}
+	}
+	createReviewedAnswer(runToday.id, courseOneLessons[0], courseOneVersions[0], curatorID, "approved", now.Add(-5*time.Hour), now.Add(-3*time.Hour))
+	createReviewedAnswer(runMonth.id, courseTwoLessons[0], courseTwoVersions[0], otherCuratorID, "needs_revision", now.Add(-8*time.Hour), now.Add(-4*time.Hour))
+
 	repository := NewStaffManagementRepository(pool)
 	adminStatistics, err := repository.GetDashboardStatistics(ctx, adminID, now, "Europe/Amsterdam")
 	if err != nil {
@@ -173,6 +208,32 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 	}
 	if adminStatistics.Scope != "global" || adminStatistics.Participants.Total != 4 {
 		t.Fatalf("unexpected global scope/participant count: %+v", adminStatistics)
+	}
+	if len(adminStatistics.LessonCompletionSeries) != 14 ||
+		adminStatistics.LessonCompletionSeries[12].Key != "2026-12-18" ||
+		adminStatistics.LessonCompletionSeries[12].Count != 2 {
+		t.Fatalf("unexpected daily lesson completion series: %+v", adminStatistics.LessonCompletionSeries)
+	}
+	if len(adminStatistics.CuratorPerformance) != 2 {
+		t.Fatalf("unexpected active curator performance rows: %+v", adminStatistics.CuratorPerformance)
+	}
+	for _, item := range adminStatistics.CuratorPerformance {
+		switch item.CuratorStaffID {
+		case curatorID:
+			if item.ActiveStudents != 1 || item.ReviewsLast30Days != 1 ||
+				item.ApprovedReviewsLast30Days != 1 || item.RevisionRequestsLast30Days != 0 ||
+				item.MedianReviewHoursLast30Days == nil || *item.MedianReviewHoursLast30Days != 2 {
+				t.Fatalf("unexpected primary curator performance: %+v", item)
+			}
+		case otherCuratorID:
+			if item.ActiveStudents != 1 || item.ReviewsLast30Days != 1 ||
+				item.ApprovedReviewsLast30Days != 0 || item.RevisionRequestsLast30Days != 1 ||
+				item.MedianReviewHoursLast30Days == nil || *item.MedianReviewHoursLast30Days != 4 {
+				t.Fatalf("unexpected secondary curator performance: %+v", item)
+			}
+		default:
+			t.Fatalf("unexpected curator in performance report: %+v", item)
+		}
 	}
 	if len(adminStatistics.RecentRegistrations) != 4 ||
 		adminStatistics.RecentRegistrations[0].ID != studentToday.id ||
@@ -204,6 +265,12 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 		adminStatistics.Learning.CompletedCourseParticipants != 1 {
 		t.Fatalf("unexpected learning summary: %+v", adminStatistics.Learning)
 	}
+	if len(adminStatistics.Distributions.ParticipantStatus) != 3 ||
+		adminStatistics.Distributions.ParticipantStatus[0].Count != 2 ||
+		adminStatistics.Distributions.ParticipantStatus[1].Count != 1 ||
+		adminStatistics.Distributions.ParticipantStatus[2].Count != 1 {
+		t.Fatalf("unexpected participant status distribution: %+v", adminStatistics.Distributions.ParticipantStatus)
+	}
 	if len(adminStatistics.Distributions.CuratorAssignments) != 2 ||
 		adminStatistics.Distributions.CuratorAssignments[0].Count != 3 ||
 		adminStatistics.Distributions.CuratorAssignments[1].Count != 1 {
@@ -229,6 +296,13 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 	}
 	if curatorStatistics.Scope != "assigned_students" || curatorStatistics.Participants.Total != 2 {
 		t.Fatalf("curator statistics escaped the assigned student scope: %+v", curatorStatistics)
+	}
+	if len(curatorStatistics.LessonCompletionSeries) != 14 ||
+		curatorStatistics.LessonCompletionSeries[12].Count != 1 {
+		t.Fatalf("curator lesson completion series escaped the assigned student scope: %+v", curatorStatistics.LessonCompletionSeries)
+	}
+	if curatorStatistics.CuratorPerformance != nil {
+		t.Fatalf("curator received the global curator performance report: %+v", curatorStatistics.CuratorPerformance)
 	}
 	if len(curatorStatistics.RecentRegistrations) != 2 ||
 		curatorStatistics.RecentRegistrations[0].ID != studentToday.id ||

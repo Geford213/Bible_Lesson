@@ -313,6 +313,139 @@ LEFT JOIN course_rollup ON TRUE
 ORDER BY course_rollup.course_title NULLS LAST, course_rollup.course_id NULLS LAST
 `
 
+
+const dashboardLessonCompletionSeriesQuery = `
+WITH actor_scope AS (
+    SELECT actor.id,
+           BOOL_OR(role.role_code = 'administrator') AS is_admin,
+           BOOL_OR(role.role_code = 'curator') AS is_curator
+    FROM staff_accounts actor
+    JOIN staff_role_assignments assignment
+      ON assignment.staff_id = actor.id
+     AND assignment.revoked_at IS NULL
+    JOIN staff_roles role ON role.id = assignment.role_id
+    WHERE actor.id = $1
+      AND actor.account_status = 'active'
+    GROUP BY actor.id
+),
+local_clock AS (
+    SELECT $2::timestamptz AT TIME ZONE $3::text AS local_now
+),
+calendar AS (
+    SELECT date_trunc('day', local_now) AS today_start
+    FROM local_clock
+),
+bucket_definitions AS (
+    SELECT
+        bucket.days_ago,
+        calendar.today_start - make_interval(days => bucket.days_ago) AS local_start
+    FROM calendar
+    CROSS JOIN generate_series(13, 0, -1) AS bucket(days_ago)
+),
+visible_students AS MATERIALIZED (
+    SELECT student.id
+    FROM students student
+    CROSS JOIN actor_scope
+    WHERE actor_scope.is_admin
+       OR (
+           actor_scope.is_curator
+           AND EXISTS (
+               SELECT 1
+               FROM student_curator_assignments assignment
+               WHERE assignment.student_id = student.id
+                 AND assignment.curator_staff_id = actor_scope.id
+                 AND assignment.status = 'active'
+           )
+       )
+),
+completed_lesson_counts AS (
+    SELECT (enrollment.completed_at AT TIME ZONE $3::text)::date AS local_day,
+           count(*)::bigint AS completed_lessons
+    FROM lesson_enrollments enrollment
+    JOIN visible_students student ON student.id = enrollment.student_id
+    CROSS JOIN calendar
+    WHERE enrollment.status = 'completed'
+      AND enrollment.completed_at >= (calendar.today_start - interval '13 days') AT TIME ZONE $3::text
+      AND enrollment.completed_at < (calendar.today_start + interval '1 day') AT TIME ZONE $3::text
+      AND enrollment.completed_at <= $2::timestamptz
+    GROUP BY (enrollment.completed_at AT TIME ZONE $3::text)::date
+)
+SELECT to_char(bucket.local_start, 'YYYY-MM-DD'),
+       to_char(bucket.local_start, 'DD.MM'),
+       to_char(bucket.local_start, 'DD.MM.YYYY'),
+       COALESCE(completed.completed_lessons, 0)::bigint
+FROM bucket_definitions bucket
+LEFT JOIN completed_lesson_counts completed
+  ON completed.local_day = bucket.local_start::date
+ORDER BY bucket.days_ago DESC
+`
+
+const dashboardCuratorPerformanceQuery = `
+WITH actor_scope AS (
+    SELECT actor.id,
+           BOOL_OR(role.role_code = 'administrator') AS is_admin
+    FROM staff_accounts actor
+    JOIN staff_role_assignments assignment
+      ON assignment.staff_id = actor.id
+     AND assignment.revoked_at IS NULL
+    JOIN staff_roles role ON role.id = assignment.role_id
+    WHERE actor.id = $1
+      AND actor.account_status = 'active'
+    GROUP BY actor.id
+),
+active_curators AS (
+    SELECT DISTINCT staff.id, staff.display_name
+    FROM staff_accounts staff
+    JOIN staff_role_assignments assignment
+      ON assignment.staff_id = staff.id
+     AND assignment.revoked_at IS NULL
+    JOIN staff_roles role
+      ON role.id = assignment.role_id
+     AND role.role_code = 'curator'
+    WHERE staff.account_status = 'active'
+),
+active_student_totals AS (
+    SELECT assignment.curator_staff_id,
+           count(DISTINCT assignment.student_id)::bigint AS active_students
+    FROM student_curator_assignments assignment
+    JOIN students student ON student.id = assignment.student_id
+    WHERE assignment.status = 'active'
+      AND student.account_status = 'active'
+    GROUP BY assignment.curator_staff_id
+),
+review_totals AS (
+    SELECT review.curator_staff_id,
+           count(*)::bigint AS reviews_last_30_days,
+           count(*) FILTER (WHERE review.decision = 'approved')::bigint AS approved_reviews_last_30_days,
+           count(*) FILTER (WHERE review.decision = 'needs_revision')::bigint AS revision_requests_last_30_days,
+           percentile_cont(0.5) WITHIN GROUP (
+               ORDER BY EXTRACT(EPOCH FROM (review.reviewed_at - attempt.created_at))::double precision / 3600
+           ) FILTER (WHERE review.reviewed_at >= attempt.created_at) AS median_review_hours_last_30_days
+    FROM answer_attempt_reviews review
+    JOIN answer_attempts attempt ON attempt.id = review.answer_attempt_id
+    WHERE review.reviewed_at >= $2::timestamptz - interval '30 days'
+      AND review.reviewed_at <= $2::timestamptz
+    GROUP BY review.curator_staff_id
+)
+SELECT curator.id,
+       curator.display_name,
+       COALESCE(assignments.active_students, 0)::bigint,
+       COALESCE(reviews.reviews_last_30_days, 0)::bigint,
+       COALESCE(reviews.approved_reviews_last_30_days, 0)::bigint,
+       COALESCE(reviews.revision_requests_last_30_days, 0)::bigint,
+       reviews.median_review_hours_last_30_days
+FROM actor_scope
+CROSS JOIN active_curators curator
+LEFT JOIN active_student_totals assignments ON assignments.curator_staff_id = curator.id
+LEFT JOIN review_totals reviews ON reviews.curator_staff_id = curator.id
+WHERE actor_scope.is_admin
+ORDER BY COALESCE(assignments.active_students, 0) DESC,
+         COALESCE(reviews.reviews_last_30_days, 0) DESC,
+         curator.display_name,
+         curator.id
+`
+
+
 type dashboardDistributionValue struct {
 	key   string
 	label string
@@ -397,6 +530,78 @@ func (r *StaffManagementRepository) loadDashboardRegistrationSeries(
 	}
 	if len(series.Day) != 6 || len(series.Week) != 7 || len(series.Month) != 5 || len(series.Year) != 12 {
 		return ErrInvalidState
+	}
+	return nil
+}
+
+
+func (r *StaffManagementRepository) loadDashboardLessonCompletionSeries(
+	ctx context.Context,
+	tx pgx.Tx,
+	actorID int64,
+	now time.Time,
+	timezone string,
+	statistics *domain.DashboardStatistics,
+) error {
+	rows, err := tx.Query(ctx, dashboardLessonCompletionSeriesQuery, actorID, now, timezone)
+	if err != nil {
+		return mapDatabaseError("получить динамику завершения уроков", err)
+	}
+	defer rows.Close()
+
+	statistics.LessonCompletionSeries = make([]domain.DashboardLessonCompletionBucket, 0, 14)
+	for rows.Next() {
+		var bucket domain.DashboardLessonCompletionBucket
+		if err := rows.Scan(&bucket.Key, &bucket.Label, &bucket.Title, &bucket.Count); err != nil {
+			return mapDatabaseError("прочитать динамику завершения уроков", err)
+		}
+		statistics.LessonCompletionSeries = append(statistics.LessonCompletionSeries, bucket)
+	}
+	if err := rows.Err(); err != nil {
+		return mapDatabaseError("обойти динамику завершения уроков", err)
+	}
+	if len(statistics.LessonCompletionSeries) != 14 {
+		return domain.ErrInvalidState
+	}
+	return nil
+}
+
+func (r *StaffManagementRepository) loadDashboardCuratorPerformance(
+	ctx context.Context,
+	tx pgx.Tx,
+	actorID int64,
+	now time.Time,
+	statistics *domain.DashboardStatistics,
+) error {
+	rows, err := tx.Query(ctx, dashboardCuratorPerformanceQuery, actorID, now)
+	if err != nil {
+		return mapDatabaseError("получить показатели работы кураторов", err)
+	}
+	defer rows.Close()
+
+	statistics.CuratorPerformance = make([]domain.DashboardCuratorPerformanceItem, 0)
+	for rows.Next() {
+		var item domain.DashboardCuratorPerformanceItem
+		var medianReviewHours pgtype.Float8
+		if err := rows.Scan(
+			&item.CuratorStaffID,
+			&item.DisplayName,
+			&item.ActiveStudents,
+			&item.ReviewsLast30Days,
+			&item.ApprovedReviewsLast30Days,
+			&item.RevisionRequestsLast30Days,
+			&medianReviewHours,
+		); err != nil {
+			return mapDatabaseError("прочитать показатели куратора", err)
+		}
+		if medianReviewHours.Valid {
+			value := medianReviewHours.Float64
+			item.MedianReviewHoursLast30Days = &value
+		}
+		statistics.CuratorPerformance = append(statistics.CuratorPerformance, item)
+	}
+	if err := rows.Err(); err != nil {
+		return mapDatabaseError("обойти показатели кураторов", err)
 	}
 	return nil
 }
