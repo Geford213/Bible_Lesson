@@ -1,6 +1,8 @@
 package service
 
-import "sync"
+import (
+	"sync"
+)
 
 // conversationEventHub рассылает сигнал об изменении диалогов всем открытым панелям.
 // Само сообщение по WebSocket не передаётся: клиент перечитывает его через защищённый API.
@@ -47,4 +49,15 @@ func (h *conversationEventHub) publish() {
 		default:
 		}
 	}
+}
+
+func (s *ConversationService) PublishConversationChanged() {
+	if s == nil || s.events == nil {
+		return
+	}
+	s.events.publish()
+}
+
+func (s *ConversationService) SubscribeConversationEvents() (<-chan struct{}, func()) {
+	return s.events.subscribe()
 }
