@@ -215,6 +215,9 @@ func (b *NotificationBot) handleLink(ctx context.Context, chatID int64, user Use
 		b.logger.Error("не удалось привязать Telegram к учётной записи из бота уведомлений", "telegram_user_id", user.ID, "error", err)
 		return false
 	}
+	if err := b.staffTelegram.RestoreNotifications(ctx, account.StaffID); err != nil {
+		b.logger.Warn("Telegram привязан, но отложенные уведомления не удалось восстановить", "staff_id", account.StaffID, "error", err)
+	}
 	if account.IsAdministrator {
 		return b.send(ctx, chatID, "Telegram успешно привязан к учётной записи администратора «"+account.DisplayName+"».")
 	}

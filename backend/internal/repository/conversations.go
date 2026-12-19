@@ -460,6 +460,9 @@ func (r *ConversationRepository) CreateStudentMessage(ctx context.Context, param
 		`, message.ID, conversation.AssignedCuratorStaffID); err != nil {
 			return domain.ConversationMessage{}, mapDatabaseError("создать задачу уведомления куратора", err)
 		}
+		if err := enqueueAdminStudentMessageNotificationDeliveriesTx(ctx, tx, params.StudentID, conversation.ID, message.ID); err != nil {
+			return domain.ConversationMessage{}, err
+		}
 		if err := scheduleResponseWaitTasksTx(
 			ctx, tx, conversation.ID, message.ID, conversation.AssignedCuratorStaffID,
 			params.FirstReminderAfter, params.SecondReminderAfter, params.EscalationAfter,
@@ -546,6 +549,9 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 		`, message.ID, conversation.AssignedCuratorStaffID); err != nil {
 			return domain.ConversationMessage{}, mapDatabaseError("создать задачу уведомления куратора", err)
 		}
+		if err := enqueueAdminStudentMessageNotificationDeliveriesTx(ctx, tx, params.StudentID, conversation.ID, message.ID); err != nil {
+			return domain.ConversationMessage{}, err
+		}
 		if err := scheduleResponseWaitTasksTx(
 			ctx, tx, conversation.ID, message.ID, conversation.AssignedCuratorStaffID,
 			params.FirstReminderAfter, params.SecondReminderAfter, params.EscalationAfter,
@@ -558,6 +564,35 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 		return domain.ConversationMessage{}, mapDatabaseError("зафиксировать сообщение Mini App", err)
 	}
 	return message, nil
+}
+
+func enqueueAdminStudentMessageNotificationDeliveriesTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	studentID, conversationID, messageID int64,
+) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO staff_event_notification_deliveries
+			(event_type, student_id, conversation_id, message_id, recipient_staff_id)
+		SELECT 'student_message_received', $1, $2, $3, staff.id
+		FROM staff_accounts staff
+		JOIN staff_role_assignments role_assignment
+		  ON role_assignment.staff_id = staff.id AND role_assignment.revoked_at IS NULL
+		JOIN staff_roles role
+		  ON role.id = role_assignment.role_id AND role.role_code = 'administrator'
+		WHERE staff.account_status = 'active'
+		  AND NOT EXISTS (
+		      SELECT 1 FROM student_curator_assignments assignment
+		      WHERE assignment.student_id = $1
+		        AND assignment.curator_staff_id = staff.id
+		        AND assignment.status = 'active'
+		  )
+		ON CONFLICT DO NOTHING
+	`, studentID, conversationID, messageID)
+	if err != nil {
+		return mapDatabaseError("создать уведомления администраторам о сообщении ученика", err)
+	}
+	return nil
 }
 
 func scheduleResponseWaitTasksTx(

@@ -192,6 +192,7 @@ func run(logger *slog.Logger) error {
 	staffReferralService := service.NewStaffReferralService(staffManagementRepository, conversationService)
 
 	var telegramAPI *telegrambot.HTTPClient
+	var notificationAPI *telegrambot.HTTPClient
 	var botUsernameProvider httpserver.TelegramBotUsernameProvider
 	// E2E mode disables outbound Telegram polling/delivery only. The same configured
 	// token is still passed to MiniAppDependencies and used to verify signed initData.
@@ -262,6 +263,7 @@ func run(logger *slog.Logger) error {
 	var botDone chan struct{}
 	var notificationBotDone chan struct{}
 	var deliveryDone chan struct{}
+	var staffNotificationDone chan struct{}
 	var chapterWorkerDone chan struct{}
 	if cfg.TelegramBotToken == "" {
 		logger.Info("Telegram-бот отключён: переменная TELEGRAM_BOT_TOKEN не задана")
@@ -314,18 +316,7 @@ func run(logger *slog.Logger) error {
 				}
 			}()
 		}
-		deliveryDone = make(chan struct{})
-		deliveryWorker := telegrambot.NewDeliveryWorker(
-			repository.NewConversationDeliveryRepository(systemPool), telegramAPI, logger,
-		)
-		deliveryWorker.SetPanelURL(os.Getenv("STAFF_PANEL_URL"))
-		go func() {
-			defer close(deliveryDone)
-			if err := deliveryWorker.Run(appCtx); err != nil {
-				componentErrors <- fmt.Errorf("Telegram delivery worker: %w", err)
-			}
-		}()
-		logger.Info("Telegram-бот, приём обновлений и worker доставки запущены")
+		logger.Info("Telegram-бот и приём обновлений запущены")
 	}
 
 	if cfg.NotificationTelegramBotToken == "" {
@@ -334,7 +325,7 @@ func run(logger *slog.Logger) error {
 		logger.Info("Notification Telegram bot disabled by isolated E2E test configuration")
 	} else {
 		notificationBotDone = make(chan struct{})
-		notificationAPI := telegrambot.NewHTTPClient(cfg.NotificationTelegramBotToken)
+		notificationAPI = telegrambot.NewHTTPClient(cfg.NotificationTelegramBotToken)
 		notificationBot := telegrambot.NewNotificationBot(notificationAPI, staffTelegramService, logger)
 		notificationBot.SetUpdateDeduplicator(repository.NewTelegramUpdateDeduplicatorForBot(systemPool, "notifications"))
 		go func() {
@@ -344,6 +335,36 @@ func run(logger *slog.Logger) error {
 			}
 		}()
 		logger.Info("Telegram-бот уведомлений и обработчик привязки запущены")
+	}
+
+	if telegramAPI != nil || notificationAPI != nil {
+		deliveryDone = make(chan struct{})
+		deliveryWorker := telegrambot.NewDeliveryWorker(
+			repository.NewConversationDeliveryRepository(systemPool), telegramAPI, logger,
+		)
+		deliveryWorker.SetNotificationAPI(notificationAPI)
+		deliveryWorker.SetPanelURL(os.Getenv("STAFF_PANEL_URL"))
+		go func() {
+			defer close(deliveryDone)
+			if err := deliveryWorker.Run(appCtx); err != nil {
+				componentErrors <- fmt.Errorf("Telegram delivery worker: %w", err)
+			}
+		}()
+		logger.Info("Worker доставки Telegram запущен", "primary_bot_enabled", telegramAPI != nil, "notification_bot_enabled", notificationAPI != nil)
+	}
+
+	if notificationAPI != nil {
+		staffNotificationDone = make(chan struct{})
+		staffNotificationWorker := telegrambot.NewStaffNotificationWorker(
+			repository.NewStaffEventNotificationRepository(systemPool), notificationAPI, logger,
+		)
+		go func() {
+			defer close(staffNotificationDone)
+			if err := staffNotificationWorker.Run(appCtx); err != nil {
+				componentErrors <- fmt.Errorf("worker уведомлений сотрудников: %w", err)
+			}
+		}()
+		logger.Info("Worker событийных уведомлений сотрудников запущен")
 	}
 
 	var componentErr error
@@ -391,6 +412,15 @@ func run(logger *slog.Logger) error {
 	if deliveryDone != nil {
 		select {
 		case <-deliveryDone:
+		case <-shutdownCtx.Done():
+			if shutdownErr == nil {
+				shutdownErr = shutdownCtx.Err()
+			}
+		}
+	}
+	if staffNotificationDone != nil {
+		select {
+		case <-staffNotificationDone:
 		case <-shutdownCtx.Done():
 			if shutdownErr == nil {
 				shutdownErr = shutdownCtx.Err()

@@ -252,6 +252,58 @@ func restoreStaffNotificationsTx(ctx context.Context, tx pgx.Tx, staffID int64) 
 	`, staffID); err != nil {
 		return mapDatabaseError("восстановить эскалации администратора", err)
 	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE staff_event_notification_deliveries delivery
+		SET delivery_status = 'pending', attempt_count = 0,
+		    next_attempt_at = now(), locked_at = NULL, last_error_code = NULL,
+		    last_error_at = NULL, updated_at = now()
+		WHERE delivery.recipient_staff_id = $1
+		  AND delivery.delivery_status = 'failed'
+		  AND delivery.last_error_code = 'staff_telegram_not_linked'
+		  AND EXISTS (
+		      SELECT 1 FROM staff_accounts staff
+		      WHERE staff.id = $1 AND staff.account_status = 'active' AND staff.telegram_id IS NOT NULL
+		  )
+		  AND (
+		      (delivery.event_type = 'student_message_received' AND EXISTS (
+		          SELECT 1 FROM staff_role_assignments assignment
+		          JOIN staff_roles role ON role.id = assignment.role_id
+		          WHERE assignment.staff_id = $1 AND assignment.revoked_at IS NULL
+		            AND role.role_code = 'administrator'
+		      ))
+		      OR
+		      (delivery.event_type = 'student_lesson_completed' AND (
+		          EXISTS (
+		              SELECT 1 FROM staff_role_assignments assignment
+		              JOIN staff_roles role ON role.id = assignment.role_id
+		              WHERE assignment.staff_id = $1 AND assignment.revoked_at IS NULL
+		                AND role.role_code = 'administrator'
+		          )
+		          OR EXISTS (
+		              SELECT 1 FROM student_curator_assignments assignment
+		              JOIN staff_role_assignments role_assignment
+		                ON role_assignment.staff_id = assignment.curator_staff_id AND role_assignment.revoked_at IS NULL
+		              JOIN staff_roles role ON role.id = role_assignment.role_id AND role.role_code = 'curator'
+		              WHERE assignment.student_id = delivery.student_id
+		                AND assignment.curator_staff_id = $1 AND assignment.status = 'active'
+		          )
+		          OR EXISTS (
+		              SELECT 1 FROM lesson_enrollments lesson
+		              JOIN course_enrollments course ON course.id = lesson.course_enrollment_id
+		              JOIN staff_role_assignments role_assignment
+		                ON role_assignment.staff_id = course.curator_staff_id AND role_assignment.revoked_at IS NULL
+		              JOIN staff_roles role ON role.id = role_assignment.role_id AND role.role_code = 'curator'
+		              WHERE lesson.id = delivery.lesson_enrollment_id AND course.curator_staff_id = $1
+		                AND NOT EXISTS (
+		                    SELECT 1 FROM student_curator_assignments assignment
+		                    WHERE assignment.student_id = delivery.student_id AND assignment.status = 'active'
+		                )
+		          )
+		      ))
+		  )
+	`, staffID); err != nil {
+		return mapDatabaseError("восстановить уведомления о действиях учеников", err)
+	}
 	return nil
 }
 

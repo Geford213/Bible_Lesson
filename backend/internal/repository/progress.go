@@ -322,10 +322,65 @@ func (r *EnrollmentRepository) Complete(ctx context.Context, studentID, enrollme
 			return Enrollment{}, mapDatabaseError("зафиксировать завершение курса", err)
 		}
 	}
+	if err := enqueueLessonCompletionNotificationDeliveries(ctx, tx, studentID, enrollmentID); err != nil {
+		return Enrollment{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Enrollment{}, mapDatabaseError("зафиксировать завершение урока", err)
 	}
 	return enrollment, nil
+}
+
+func enqueueLessonCompletionNotificationDeliveries(ctx context.Context, tx pgx.Tx, studentID, enrollmentID int64) error {
+	_, err := tx.Exec(ctx, `
+		WITH recipients AS (
+			SELECT assignment.curator_staff_id AS staff_id
+			FROM student_curator_assignments assignment
+			JOIN staff_accounts staff ON staff.id = assignment.curator_staff_id
+			JOIN staff_role_assignments role_assignment
+			  ON role_assignment.staff_id = staff.id AND role_assignment.revoked_at IS NULL
+			JOIN staff_roles role
+			  ON role.id = role_assignment.role_id AND role.role_code = 'curator'
+			WHERE assignment.student_id = $1 AND assignment.status = 'active'
+			  AND staff.account_status = 'active'
+
+			UNION
+
+			SELECT course.curator_staff_id AS staff_id
+			FROM lesson_enrollments lesson
+			JOIN course_enrollments course ON course.id = lesson.course_enrollment_id
+			JOIN staff_accounts staff ON staff.id = course.curator_staff_id
+			JOIN staff_role_assignments role_assignment
+			  ON role_assignment.staff_id = staff.id AND role_assignment.revoked_at IS NULL
+			JOIN staff_roles role
+			  ON role.id = role_assignment.role_id AND role.role_code = 'curator'
+			WHERE lesson.id = $2 AND lesson.student_id = $1
+			  AND course.curator_staff_id IS NOT NULL AND staff.account_status = 'active'
+			  AND NOT EXISTS (
+			      SELECT 1 FROM student_curator_assignments assignment
+			      WHERE assignment.student_id = $1 AND assignment.status = 'active'
+			  )
+
+			UNION
+
+			SELECT staff.id AS staff_id
+			FROM staff_accounts staff
+			JOIN staff_role_assignments role_assignment
+			  ON role_assignment.staff_id = staff.id AND role_assignment.revoked_at IS NULL
+			JOIN staff_roles role
+			  ON role.id = role_assignment.role_id AND role.role_code = 'administrator'
+			WHERE staff.account_status = 'active'
+		)
+		INSERT INTO staff_event_notification_deliveries
+			(event_type, student_id, lesson_enrollment_id, recipient_staff_id)
+		SELECT 'student_lesson_completed', $1, $2, recipients.staff_id
+		FROM recipients
+		ON CONFLICT DO NOTHING
+	`, studentID, enrollmentID)
+	if err != nil {
+		return mapDatabaseError("создать уведомления о завершении урока", err)
+	}
+	return nil
 }
 
 func setNullableInt64(target **int64, value pgtype.Int8) {
