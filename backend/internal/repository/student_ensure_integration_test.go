@@ -431,7 +431,7 @@ func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
 				},
 				{
 					name: "тестовые диалоги",
-					sql: `DELETE FROM conversations WHERE student_id = ANY($1::BIGINT[])`,
+					sql:  `DELETE FROM conversations WHERE student_id = ANY($1::BIGINT[])`,
 				},
 				{
 					name: "аудит автоматического назначения",
@@ -445,7 +445,7 @@ func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
 				},
 				{
 					name: "тестовые ученики",
-					sql: `DELETE FROM students WHERE id = ANY($1::BIGINT[])`,
+					sql:  `DELETE FROM students WHERE id = ANY($1::BIGINT[])`,
 				},
 			}
 			for _, statement := range cleanupStatements {
