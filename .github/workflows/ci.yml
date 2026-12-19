@@ -299,7 +299,7 @@ jobs:
             psql "$restore_migrator_database_url" -v ON_ERROR_STOP=1 -Atc \
             "SELECT NOT role.rolsuper AND NOT role.rolbypassrls
                 AND has_schema_privilege(current_user, 'public', 'CREATE')
-                AND (SELECT max(version) FROM public.schema_migrations) = 41
+                AND (SELECT max(version) FROM public.schema_migrations) = 42
              FROM pg_roles role WHERE role.rolname = current_user")"
           test "$migrator_flags" = "t"
 
@@ -351,7 +351,7 @@ jobs:
           migrator_version="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
             psql "$restore_migrator_database_url" -v ON_ERROR_STOP=1 -Atc \
             "SELECT version FROM public.schema_migrations")"
-          test "$migrator_version" = "41"
+          test "$migrator_version" = "42"
 
           echo "Restored ACLs verified: bible_runtime, bible_system and bible_migrator retain their intended privileges and RLS behavior."
 
