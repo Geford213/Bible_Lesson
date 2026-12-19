@@ -1,0 +1,241 @@
+package telegrambot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+)
+
+func (b *Bot) leaveStudentInteraction(ctx context.Context, studentID int64) error {
+	if b.conversations == nil {
+		return nil
+	}
+	if leaver, ok := b.conversations.(interface {
+		LeaveStudentInteraction(context.Context, int64) error
+	}); ok {
+		return leaver.LeaveStudentInteraction(ctx, studentID)
+	}
+
+	// Compatibility fallback for conversation providers that do not yet expose
+	// the combined operation. Production ConversationService uses one SQL call.
+	var failures []error
+	if err := b.conversations.SetStudentChatMode(ctx, studentID, false); err != nil {
+		failures = append(failures, err)
+	}
+	if err := b.conversations.SetStudentLessonMode(ctx, studentID, false); err != nil {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
+}
+
+func (b *Bot) showCourses(ctx context.Context, chatID, studentID, messageID int64, heading string) {
+	if err := b.leaveStudentInteraction(ctx, studentID); err != nil {
+		b.logger.Warn("не удалось завершить взаимодействие ученика при переходе к каталогу", "student_id", studentID, "error", err)
+	}
+	b.renderCourses(ctx, chatID, studentID, messageID, heading)
+}
+
+func (b *Bot) renderCourses(ctx context.Context, chatID, studentID, messageID int64, heading string) {
+	courses, err := b.catalog.ListCourses(ctx)
+	if err != nil {
+		b.logger.Error("не удалось загрузить каталог курсов", "student_id", studentID, "error", err)
+		b.render(ctx, chatID, messageID, "Не удалось загрузить каталог. Попробуйте позже.", keyboard(button("Назад", "home:main")))
+		return
+	}
+
+	var rows [][]InlineKeyboardButton
+	for _, course := range courses {
+		rows = append(rows, []InlineKeyboardButton{button(truncate(course.Title, 58), "course:"+strconv.FormatInt(course.ID, 10))})
+	}
+	text := heading
+	if text == "" {
+		text = "Выберите курс для изучения Библии."
+	}
+	if len(courses) == 0 {
+		text += "\n\nПока нет опубликованных курсов. Попробуйте позже."
+	}
+	rows = append(rows, []InlineKeyboardButton{button("Назад", "home:main")})
+	b.render(ctx, chatID, messageID, text, markup(rows))
+}
+
+func (b *Bot) showLessons(ctx context.Context, chatID, studentID, courseID, messageID int64) {
+	if err := b.leaveStudentInteraction(ctx, studentID); err != nil {
+		b.logger.Warn("не удалось завершить взаимодействие ученика при открытии уроков", "student_id", studentID, "error", err)
+	}
+	course, err := b.catalog.GetCourse(ctx, courseID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrInvalidInput) {
+			b.render(ctx, chatID, messageID, "Этот курс больше недоступен. Откройте каталог курсов.", keyboard(button("К курсам", "courses")))
+			return
+		}
+		b.logger.Error("не удалось получить курс", "student_id", studentID, "course_id", courseID, "error", err)
+		b.render(ctx, chatID, messageID, "Не удалось открыть курс. Попробуйте позже.", keyboard(button("К курсам", "courses")))
+		return
+	}
+
+	lessons, err := b.catalog.ListCourseLessons(ctx, courseID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrInvalidInput) {
+			b.render(ctx, chatID, messageID, "Этот курс больше недоступен. Откройте каталог курсов.", keyboard(button("К курсам", "courses")))
+			return
+		}
+		b.logger.Error("не удалось загрузить уроки курса", "student_id", studentID, "course_id", courseID, "error", err)
+		b.render(ctx, chatID, messageID, "Не удалось загрузить уроки. Попробуйте позже.", keyboard(button("К курсам", "courses")))
+		return
+	}
+
+	if navigator, ok := b.learning.(CourseEnrollmentNavigator); ok {
+		active, activeErr := navigator.ActiveCourse(ctx, studentID)
+		if activeErr == nil && active.Enrollment.CourseID == courseID {
+			runLessons, runErr := navigator.CourseLessons(ctx, studentID, active.Enrollment.ID)
+			if runErr != nil {
+				b.logger.Error("не удалось получить статусы уроков активного курса", "student_id", studentID, "course_enrollment_id", active.Enrollment.ID, "error", runErr)
+				b.render(ctx, chatID, messageID, "Не удалось загрузить прогресс курса. Попробуйте позже.", keyboard(button("Продолжить курс", "course:continue")))
+				return
+			}
+			submitted := make(map[int64]struct{}, len(runLessons))
+			for _, runLesson := range runLessons {
+				if runLesson.Status == "completed" {
+					submitted[runLesson.LessonID] = struct{}{}
+				}
+			}
+			available := lessons[:0]
+			for _, lesson := range lessons {
+				if _, sent := submitted[lesson.ID]; !sent {
+					available = append(available, lesson)
+				}
+			}
+			lessons = available
+		} else if activeErr != nil && !errors.Is(activeErr, domain.ErrNotFound) {
+			b.logger.Warn("не удалось проверить активный курс перед показом уроков", "student_id", studentID, "course_id", courseID, "error", activeErr)
+			b.render(ctx, chatID, messageID, "Не удалось проверить прогресс курса. Попробуйте позже.", keyboard(button("К курсам", "courses")))
+			return
+		}
+	}
+
+	var rows [][]InlineKeyboardButton
+	for _, lesson := range lessons {
+		title := fmt.Sprintf("%s · %d вопросов", lesson.Title, lesson.QuestionCount)
+		rows = append(rows, []InlineKeyboardButton{button(truncate(title, 58), fmt.Sprintf("lesson:%d:%d", courseID, lesson.ID))})
+	}
+	if len(lessons) == 0 {
+		rows = append(rows, []InlineKeyboardButton{button("Обновить уроки", "course:"+strconv.FormatInt(courseID, 10))})
+	}
+	rows = append(rows, []InlineKeyboardButton{button("К курсам", "courses")})
+	text := "Курс: " + truncate(course.Title, 180) + "\n\nВыберите урок."
+	if len(lessons) == 0 {
+		text = "Курс: " + truncate(course.Title, 180) + "\n\nВ этом курсе пока нет опубликованных уроков."
+	}
+	b.render(ctx, chatID, messageID, text, markup(rows))
+}
+
+func (b *Bot) openLesson(ctx context.Context, chatID, studentID, courseID, lessonID, messageID int64) {
+	var lesson domain.Lesson
+	var err error
+	if metadata, ok := b.catalog.(interface {
+		GetLessonInCourse(context.Context, int64, int64) (domain.Lesson, error)
+	}); ok {
+		lesson, err = metadata.GetLessonInCourse(ctx, courseID, lessonID)
+	} else {
+		detail, detailErr := b.catalog.GetLessonDetailInCourse(ctx, courseID, lessonID)
+		err = detailErr
+		lesson = detail.Lesson
+		if lesson.QuestionCount == 0 {
+			lesson.QuestionCount = len(detail.Questions)
+		}
+	}
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrInvalidInput) {
+			b.render(ctx, chatID, messageID, "Этот урок недоступен в выбранном курсе. Откройте список уроков.", keyboard(
+				button("К урокам", fmt.Sprintf("lessons:%d", courseID)),
+				button("К курсам", "courses"),
+			))
+			return
+		}
+		b.logger.Error("не удалось открыть урок из курса", "student_id", studentID, "course_id", courseID, "lesson_id", lessonID, "error", err)
+		b.render(ctx, chatID, messageID, "Не удалось открыть урок. Попробуйте позже.", keyboard(button("К урокам", fmt.Sprintf("lessons:%d", courseID))))
+		return
+	}
+	if lesson.QuestionCount == 0 {
+		b.render(ctx, chatID, messageID, "Урок «"+truncate(lesson.Title, 150)+"» пока не содержит вопросов.", keyboard(
+			button("К урокам", fmt.Sprintf("lessons:%d", courseID)),
+			button("К курсам", "courses"),
+		))
+		return
+	}
+
+	var progress domain.Progress
+	if courseStarter, ok := b.learning.(interface {
+		StartCourse(context.Context, int64, int64, string) (domain.CourseEnrollmentProgress, error)
+		StartLessonForCourse(context.Context, int64, int64, int64, int64) (domain.Progress, error)
+	}); ok {
+		courseRun, startErr := courseStarter.StartCourse(ctx, studentID, courseID, "ai")
+		if errors.Is(startErr, domain.ErrActiveCourse) {
+			active := courseRun.Enrollment
+			message := fmt.Sprintf(
+				"У вас уже начат курс «%s».\n\nПрогресс: %d из %d уроков завершено.\n\nСначала продолжите текущий курс. После его завершения можно будет начать следующий.",
+				truncate(active.CourseTitle, 180),
+				courseRun.CompletedLessons,
+				courseRun.TotalLessons,
+			)
+			b.render(ctx, chatID, messageID, message, keyboard(
+				button("Продолжить текущий курс", fmt.Sprintf("course:%d", active.CourseID)),
+				button("К курсам", "courses"),
+			))
+			return
+		}
+		if startErr != nil {
+			err = startErr
+		} else {
+			progress, err = courseStarter.StartLessonForCourse(
+				ctx, studentID, courseRun.Enrollment.ID, courseID, lesson.ID,
+			)
+		}
+	} else {
+		progress, err = b.learning.StartLesson(ctx, studentID, lesson.ID, "ai")
+	}
+	if err != nil {
+		if errors.Is(err, domain.ErrNoCurator) {
+			b.render(ctx, chatID, messageID, "Для прохождения с координатором сначала должно быть назначено ответственное лицо. Обратитесь к администратору платформы.", keyboard(
+				button("К курсам", "courses"),
+			))
+			return
+		}
+		if errors.Is(err, domain.ErrLegacyProgress) {
+			b.render(ctx, chatID, messageID, "У вас найдено старое незавершённое прохождение, которое нельзя безопасно связать с курсом автоматически. Обратитесь к администратору, чтобы сохранить и восстановить ваш прогресс.", keyboard(
+				button("К курсам", "courses"),
+			))
+			return
+		}
+		if errors.Is(err, domain.ErrNotFound) || errors.Is(err, domain.ErrInvalidState) || errors.Is(err, domain.ErrInvalidInput) {
+			b.render(ctx, chatID, messageID, "Не удалось начать этот урок: он мог стать недоступен. Вернитесь к списку уроков.", keyboard(button("К урокам", fmt.Sprintf("lessons:%d", courseID))))
+			return
+		}
+		b.logger.Error("не удалось начать прохождение урока", "student_id", studentID, "course_id", courseID, "lesson_id", lessonID, "error", err)
+		b.render(ctx, chatID, messageID, "Не удалось загрузить состояние урока. Попробуйте ещё раз.", keyboard(button("К урокам", fmt.Sprintf("lessons:%d", courseID))))
+		return
+	}
+
+	questionID := int64(0)
+	if progress.Enrollment.CurrentQuestionID != nil {
+		questionID = *progress.Enrollment.CurrentQuestionID
+	} else if progress.FirstQuestionID != nil {
+		questionID = *progress.FirstQuestionID
+	}
+	if questionID <= 0 {
+		b.render(ctx, chatID, messageID, "В этом уроке пока нет доступных вопросов.", keyboard(
+			button("К урокам", fmt.Sprintf("lessons:%d", courseID)),
+			button("К курсам", "courses"),
+		))
+		return
+	}
+	state, err := b.learning.OpenQuestion(ctx, studentID, progress.Enrollment.ID, questionID)
+	if err != nil {
+		b.logger.Error("не удалось открыть текущий вопрос", "student_id", studentID, "enrollment_id", progress.Enrollment.ID, "error", err)
+		b.render(ctx, chatID, messageID, "Не удалось открыть вопрос. Вернитесь к списку уроков и попробуйте снова.", keyboard(button("К урокам", fmt.Sprintf("lessons:%d", courseID))))
+		return
+	}
+	b.renderQuestion(ctx, chatID, studentID, messageID, state, &lesson, courseID)
+}
