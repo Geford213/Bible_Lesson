@@ -79,6 +79,16 @@ func (s *StaffReferralService) AssignStudentByReferral(
 }
 
 func validStaffReferralCode(code string) bool {
+	if len(code) == len(staffReferralCodePrefix)+43 && strings.HasPrefix(code, staffReferralCodePrefix) {
+		for _, char := range code[len(staffReferralCodePrefix):] {
+			if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
+				(char >= '0' && char <= '9') || char == '_' || char == '-' {
+				continue
+			}
+			return false
+		}
+		return true
+	}
 	if len(code) != 2+staffReferralCodeBytes*2 ||
 		(!strings.HasPrefix(code, staffReferralCodePrefix) &&
 			!strings.HasPrefix(code, staffReferralCuratorOnlyCodePrefix)) {

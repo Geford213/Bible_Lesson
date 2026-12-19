@@ -2,8 +2,11 @@ package repository
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
@@ -16,7 +19,27 @@ const (
 	staffReferralCuratorOnlyCodePrefix = "k_"
 )
 
+const staffReferralLegacyCodeBytes = 43
+
+func validLegacyStaffReferralCode(code string) bool {
+	if len(code) != len(staffReferralCodePrefix)+staffReferralLegacyCodeBytes ||
+		!strings.HasPrefix(code, staffReferralCodePrefix) {
+		return false
+	}
+	for _, char := range code[len(staffReferralCodePrefix):] {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
+			(char >= '0' && char <= '9') || char == '_' || char == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func validStaffReferralCode(code string) bool {
+	if validLegacyStaffReferralCode(code) {
+		return true
+	}
 	if len(code) != 64 ||
 		(!strings.HasPrefix(code, staffReferralCodePrefix) &&
 			!strings.HasPrefix(code, staffReferralCuratorOnlyCodePrefix)) {
@@ -28,6 +51,77 @@ func validStaffReferralCode(code string) bool {
 	}
 	raw, err := hex.DecodeString(encoded)
 	return err == nil && len(raw) == 31 && hex.EncodeToString(raw) == encoded
+}
+
+func staffReferralLegacyCodeHMAC(key []byte, code string) []byte {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(code))
+	return mac.Sum(nil)
+}
+
+// BackfillLegacyReferralCodes replaces every stored legacy bearer token with
+// an HMAC-SHA256 digest and clears the plaintext in one transaction. Re-running
+// this method is safe and leaves already migrated rows untouched.
+func (r *StaffManagementRepository) BackfillLegacyReferralCodes(ctx context.Context) error {
+	if r == nil || r.pool == nil || len(r.referralHMACKey) != 32 {
+		return ErrInvalidState
+	}
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return mapDatabaseError("начать перенос старых реферальных кодов в HMAC", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	type legacyReferral struct {
+		staffID int64
+		code    string
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT staff_id, legacy_code
+		FROM staff_referral_codes
+		WHERE legacy_code IS NOT NULL
+		ORDER BY staff_id
+		FOR UPDATE
+	`)
+	if err != nil {
+		return mapDatabaseError("прочитать старые реферальные коды для HMAC", err)
+	}
+	legacyCodes := make([]legacyReferral, 0)
+	for rows.Next() {
+		var item legacyReferral
+		if err := rows.Scan(&item.staffID, &item.code); err != nil {
+			rows.Close()
+			return mapDatabaseError("прочитать старый реферальный код", err)
+		}
+		legacyCodes = append(legacyCodes, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return mapDatabaseError("перечислить старые реферальные коды", err)
+	}
+	rows.Close()
+
+	for _, item := range legacyCodes {
+		if !validLegacyStaffReferralCode(item.code) {
+			return fmt.Errorf("staff referral legacy code for staff_id %d has an invalid format", item.staffID)
+		}
+		digest := staffReferralLegacyCodeHMAC(r.referralHMACKey, item.code)
+		tag, err := tx.Exec(ctx, `
+			UPDATE staff_referral_codes
+			SET legacy_code_hmac = $2, legacy_code = NULL
+			WHERE staff_id = $1 AND legacy_code = $3 AND legacy_code_hmac IS NULL
+		`, item.staffID, digest, item.code)
+		if err != nil {
+			return mapDatabaseError("сохранить HMAC старого реферального кода", err)
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("staff referral legacy code for staff_id %d changed during HMAC backfill", item.staffID)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return mapDatabaseError("зафиксировать перенос старых реферальных кодов в HMAC", err)
+	}
+	return nil
 }
 
 // GetReferralCode reads an existing curator token without generating one.
@@ -175,6 +269,14 @@ func (r *StaffManagementRepository) AssignStudentByReferral(
 		return domain.ReferralAssignmentResult{}, ErrInvalidState
 	}
 
+	var legacyCodeHMAC []byte
+	if validLegacyStaffReferralCode(code) {
+		if len(r.referralHMACKey) != 32 {
+			return domain.ReferralAssignmentResult{}, ErrInvalidState
+		}
+		legacyCodeHMAC = staffReferralLegacyCodeHMAC(r.referralHMACKey, code)
+	}
+
 	var curatorStaffID int64
 	var courseModePolicy string
 	err = tx.QueryRow(ctx, `
@@ -182,7 +284,8 @@ func (r *StaffManagementRepository) AssignStudentByReferral(
 		       CASE WHEN referral.curator_only_code = $1 THEN 'curator_only' ELSE 'choice' END
 		FROM staff_referral_codes referral
 		JOIN staff_accounts staff ON staff.id = referral.staff_id
-		WHERE (referral.code = $1 OR referral.curator_only_code = $1)
+		WHERE (referral.code = $1 OR referral.curator_only_code = $1
+		       OR referral.legacy_code_hmac = $2)
 		  AND staff.account_status = 'active'
 		  AND EXISTS (
 		    SELECT 1
@@ -192,8 +295,8 @@ func (r *StaffManagementRepository) AssignStudentByReferral(
 		      AND assignment.revoked_at IS NULL
 		      AND role.role_code IN ('curator', 'administrator')
 		  )
-		FOR UPDATE OF staff
-	`, code).Scan(&curatorStaffID, &courseModePolicy)
+		FOR UPDATE OF staff, referral
+	`, code, legacyCodeHMAC).Scan(&curatorStaffID, &courseModePolicy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ReferralAssignmentResult{}, ErrNotFound
 	}

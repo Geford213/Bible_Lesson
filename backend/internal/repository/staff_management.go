@@ -14,11 +14,27 @@ import (
 
 // StaffManagementRepository выполняет операции управления сотрудниками и назначениями в PostgreSQL.
 type StaffManagementRepository struct {
-	pool *pgxpool.Pool
+	pool             *pgxpool.Pool
+	referralHMACKey  []byte
 }
 
 func NewStaffManagementRepository(pool *pgxpool.Pool) *StaffManagementRepository {
 	return &StaffManagementRepository{pool: pool}
+}
+
+// NewStaffManagementRepositoryWithReferralHMACKey enables compatibility with
+// legacy referral links without keeping their bearer codes in PostgreSQL.
+func NewStaffManagementRepositoryWithReferralHMACKey(
+	pool *pgxpool.Pool,
+	referralHMACKey []byte,
+) (*StaffManagementRepository, error) {
+	if pool == nil || len(referralHMACKey) != 32 {
+		return nil, ErrInvalidInput
+	}
+	return &StaffManagementRepository{
+		pool:            pool,
+		referralHMACKey: append([]byte(nil), referralHMACKey...),
+	}, nil
 }
 
 func (r *StaffManagementRepository) ListStaffAccounts(ctx context.Context, actorID int64) ([]domain.StaffAccountSummary, error) {

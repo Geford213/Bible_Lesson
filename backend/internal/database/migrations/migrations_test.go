@@ -209,6 +209,22 @@ func TestMigrationsHaveMatchingDirections(t *testing.T) {
 				t.Errorf("000039 down-миграция не удаляет ограничение адресата доставленного уведомления")
 			}
 
+		case strings.HasPrefix(filepath.Base(upPath), "000040_"):
+			required = []string{
+				"ADD COLUMN legacy_code_hmac BYTEA",
+				"octet_length(legacy_code_hmac) = 32",
+				"legacy_code IS NULL OR legacy_code_hmac IS NULL",
+				"CREATE UNIQUE INDEX staff_referral_codes_legacy_code_hmac_uq",
+			}
+			downContent, readErr := os.ReadFile(filepath.Join(directory, "000040_staff_referral_legacy_code_hmac.down.sql"))
+			if readErr != nil {
+				t.Fatalf("прочитать необратимую down-миграцию HMAC старых реферальных кодов: %v", readErr)
+			}
+			if !strings.Contains(string(downContent), "intentionally irreversible") ||
+				!strings.Contains(string(downContent), "RAISE EXCEPTION") {
+				t.Errorf("000040 down-миграция должна запрещать потерю HMAC старых реферальных кодов")
+			}
+
 		}
 		for _, item := range required {
 			if !strings.Contains(string(content), item) {

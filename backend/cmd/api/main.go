@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -102,6 +103,13 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	staffReferralHMACKey, err := readStaffReferralHMACKey()
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(mfaEncryptionKey, staffReferralHMACKey) {
+		return fmt.Errorf("STAFF_REFERRAL_HMAC_KEY must be independent from STAFF_MFA_ENCRYPTION_KEY")
+	}
 
 	startupCtx, cancelStartup := context.WithTimeout(context.Background(), cfg.Database.ConnectTimeout)
 	pools, err := database.OpenPools(startupCtx, cfg.Database)
@@ -171,7 +179,16 @@ func run(logger *slog.Logger) error {
 		},
 	)
 	staffTelegramService := service.NewStaffTelegramService(repository.NewStaffTelegramRepository(systemPool))
-	staffManagementRepository := repository.NewStaffManagementRepository(systemPool)
+	staffManagementRepository, err := repository.NewStaffManagementRepositoryWithReferralHMACKey(systemPool, staffReferralHMACKey)
+	if err != nil {
+		return fmt.Errorf("настроить HMAC реферальных ссылок: %w", err)
+	}
+	referralBackfillCtx, cancelReferralBackfill := context.WithTimeout(context.Background(), cfg.Database.ConnectTimeout)
+	err = staffManagementRepository.BackfillLegacyReferralCodes(referralBackfillCtx)
+	cancelReferralBackfill()
+	if err != nil {
+		return fmt.Errorf("перенести старые реферальные коды в HMAC: %w", err)
+	}
 	staffReferralService := service.NewStaffReferralService(staffManagementRepository, conversationService)
 
 	var telegramAPI *telegrambot.HTTPClient
@@ -439,6 +456,17 @@ func readStaffMFAEncryptionKey() ([]byte, error) {
 	key, err := base64.StdEncoding.Strict().DecodeString(encoded)
 	if err != nil || len(key) != 32 {
 		return nil, fmt.Errorf("STAFF_MFA_ENCRYPTION_KEY must be a base64-encoded 32-byte key (generate one with: openssl rand -base64 32)")
+	}
+	return key, nil
+}
+
+// readStaffReferralHMACKey loads the independent 256-bit key used to HMAC
+// legacy Telegram referral codes. The key must remain stable across deployments.
+func readStaffReferralHMACKey() ([]byte, error) {
+	encoded := strings.TrimSpace(os.Getenv("STAFF_REFERRAL_HMAC_KEY"))
+	key, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || len(key) != 32 {
+		return nil, fmt.Errorf("STAFF_REFERRAL_HMAC_KEY must be a base64-encoded 32-byte key (generate one with: openssl rand -base64 32)")
 	}
 	return key, nil
 }

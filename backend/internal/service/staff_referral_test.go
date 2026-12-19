@@ -146,3 +146,29 @@ func TestGetReferralCodeDoesNotCreateMissingCode(t *testing.T) {
 			created, read, store)
 	}
 }
+
+func TestAssignStudentByReferralAcceptsLegacyTelegramStartCodeFormat(t *testing.T) {
+	store := &staffReferralTestStore{assignment: domain.ReferralAssignmentResult{
+		CuratorStaffID: 42, Assigned: true,
+	}}
+	legacyCode := "c_" + strings.Repeat("A", 43)
+	if !validStaffReferralCode(legacyCode) {
+		t.Fatal("legacy 43-character Telegram referral payload must remain valid")
+	}
+	result, err := NewStaffReferralService(store).AssignStudentByReferral(context.Background(), 91, legacyCode)
+	if err != nil {
+		t.Fatalf("legacy referral code should remain compatible: %v", err)
+	}
+	if !result.Assigned || store.assignmentCode != legacyCode || store.assignCalls != 1 {
+		t.Fatalf("legacy code did not reach the store unchanged: result=%+v store=%+v", result, store)
+	}
+	for _, invalid := range []string{
+		"c_" + strings.Repeat("A", 42),
+		"c_" + strings.Repeat("A", 42) + "!",
+		"k_" + strings.Repeat("A", 43),
+	} {
+		if validStaffReferralCode(invalid) {
+			t.Errorf("invalid legacy code %q was accepted", invalid)
+		}
+	}
+}
