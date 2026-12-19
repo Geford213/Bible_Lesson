@@ -83,7 +83,7 @@ func (w *StaffNotificationWorker) deliver(ctx context.Context, delivery domain.S
 		}
 		return
 	}
-	if delivery.EventType == "student_message_received" &&
+	if delivery.EventType == "student_message_received" && delivery.IsUnreadReminder &&
 		(!delivery.UnreadMessage || delivery.UnreadReminderIntervalMinutes <= 0) {
 		if err := w.queue.MarkStaffEventNotificationCancelled(ctx, delivery.ID); err != nil {
 			w.log.Error("не удалось отменить повтор прочитанного сообщения ученика", "delivery_id", delivery.ID, "error", err)

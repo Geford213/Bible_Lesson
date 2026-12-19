@@ -147,3 +147,17 @@ func TestStaffNotificationWorkerLabelsRepeatedAdminAlert(t *testing.T) {
 		t.Fatalf("repeated admin alert was not delivered with a reminder label: queue=%+v messages=%+v", queue, api.messages)
 	}
 }
+func TestStaffNotificationWorkerSendsFirstAdminAlertWhenRepeatsAreDisabled(t *testing.T) {
+	api := &fakeAPI{}
+	queue := &staffNotificationQueueStub{}
+	worker := NewStaffNotificationWorker(queue, api, nil)
+	worker.deliver(context.Background(), domain.StaffEventNotification{
+		ID: 9, EventType: "student_message_received", RecipientChatID: 123,
+		StudentDisplayName: "Мария", ConversationID: 77, MessageType: "text",
+		MessageText: "Помогите с заданием", Current: true, NotificationsEnabled: true,
+		UnreadMessage: true, UnreadReminderIntervalMinutes: 0, IsUnreadReminder: false,
+	})
+	if !queue.sent || queue.cancelled || len(api.messages) != 1 {
+		t.Fatalf("disabling repeats must not suppress the first notification: queue=%+v messages=%+v", queue, api.messages)
+	}
+}

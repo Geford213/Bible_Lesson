@@ -599,7 +599,6 @@ func (r *StaffTelegramRepository) ListNotifications(ctx context.Context, staffID
 	return result, nil
 }
 
-
 func (r *StaffTelegramRepository) GetUnreadMessageReminderInterval(ctx context.Context, staffID int64) (int, error) {
 	if staffID <= 0 {
 		return 0, ErrInvalidInput
@@ -686,6 +685,7 @@ func (r *StaffTelegramRepository) SetUnreadMessageReminderInterval(ctx context.C
 			    updated_at = now()
 			WHERE recipient_staff_id = $1
 			  AND event_type = 'student_message_received'
+			  AND last_notified_at IS NOT NULL
 			  AND delivery_status IN ('pending', 'retry')
 		`, staffID); err != nil {
 			return mapDatabaseError("отключить повторы событий о сообщениях", err)
@@ -718,6 +718,7 @@ func (r *StaffTelegramRepository) SetUnreadMessageReminderInterval(ctx context.C
 			    last_error_code = NULL, last_error_at = NULL, updated_at = now()
 			WHERE recipient_staff_id = $1
 			  AND event_type = 'student_message_received'
+			  AND last_notified_at IS NOT NULL
 			  AND (
 			      delivery_status IN ('pending', 'retry')
 			      OR (delivery_status = 'cancelled' AND last_error_code = 'unread_reminder_disabled')

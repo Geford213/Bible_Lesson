@@ -4,21 +4,21 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strings"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
 type notificationStaffStub struct {
-	account      domain.StaffTelegramAccount
-	bindErr      error
-	findErr      error
-	bindCalls    int
-	boundID      int64
-	boundUser    string
-	boundToken   string
+	account            domain.StaffTelegramAccount
+	bindErr            error
+	findErr            error
+	bindCalls          int
+	boundID            int64
+	boundUser          string
+	boundToken         string
 	restoreCalls       int
 	restoreErr         error
 	unreadInterval     int
@@ -187,10 +187,10 @@ func TestNotificationBotShowsAndChangesUnreadReminderInterval(t *testing.T) {
 	}
 
 	callback := &CallbackQuery{
-		ID: "settings-callback-1",
-		From: &user,
+		ID:      "settings-callback-1",
+		From:    &user,
 		Message: &Message{MessageID: 777, Chat: Chat{ID: user.ID, Type: "private"}},
-		Data: "unread:120",
+		Data:    "unread:120",
 	}
 	if !bot.processBusinessUpdate(context.Background(), Update{UpdateID: 21, CallbackQuery: callback}) {
 		t.Fatal("valid interval callback should be acknowledged")
@@ -216,10 +216,10 @@ func TestNotificationBotCanDisableUnreadReminderRepeats(t *testing.T) {
 	}
 	bot := newTestNotificationBot(api, staff)
 	callback := &CallbackQuery{
-		ID: "settings-callback-off",
-		From: &user,
+		ID:      "settings-callback-off",
+		From:    &user,
 		Message: &Message{MessageID: 778, Chat: Chat{ID: user.ID, Type: "private"}},
-		Data: "unread:0",
+		Data:    "unread:0",
 	}
 	if !bot.processBusinessUpdate(context.Background(), Update{UpdateID: 22, CallbackQuery: callback}) {
 		t.Fatal("disable callback should be acknowledged")
@@ -240,10 +240,10 @@ func TestNotificationBotRejectsUnsupportedUnreadReminderInterval(t *testing.T) {
 	}
 	bot := newTestNotificationBot(api, staff)
 	callback := &CallbackQuery{
-		ID: "settings-callback-invalid",
-		From: &user,
+		ID:      "settings-callback-invalid",
+		From:    &user,
 		Message: &Message{MessageID: 779, Chat: Chat{ID: user.ID, Type: "private"}},
-		Data: "unread:90",
+		Data:    "unread:90",
 	}
 	if !bot.processBusinessUpdate(context.Background(), Update{UpdateID: 23, CallbackQuery: callback}) {
 		t.Fatal("invalid option should be acknowledged as a terminal callback")

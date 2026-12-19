@@ -322,6 +322,7 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationCancelled(c
 		SET delivery_status = 'cancelled', locked_at = NULL,
 		    last_error_code = CASE
 		        WHEN event_type = 'student_message_received'
+		         AND last_notified_at IS NOT NULL
 		         AND COALESCE((
 		             SELECT preferences.unread_message_interval_minutes
 		             FROM public.staff_notification_preferences preferences
@@ -331,6 +332,7 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationCancelled(c
 		    END,
 		    last_error_at = CASE
 		        WHEN event_type = 'student_message_received'
+		         AND last_notified_at IS NOT NULL
 		         AND COALESCE((
 		             SELECT preferences.unread_message_interval_minutes
 		             FROM public.staff_notification_preferences preferences
