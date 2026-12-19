@@ -58,18 +58,35 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 	studentYear := createStudent(4, "analytics-year", "blocked", time.Date(2026, 10, 10, 10, 0, 0, 0, location))
 	studentIDs := []int64{studentToday.id, studentWeek.id, studentMonth.id, studentYear.id}
 	staffIDs := []int64{adminID, curatorID, otherCuratorID}
+	courseIDs := make([]int64, 0, 2)
+	lessonIDs := make([]int64, 0, 3)
+	versionIDs := make([]int64, 0, 3)
+	runIDs := make([]int64, 0, 4)
 
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cleanupCancel()
-		if _, err := pool.Exec(cleanupCtx, "DELETE FROM student_curator_assignments WHERE student_id = ANY($1::bigint[])", studentIDs); err != nil {
-			t.Errorf("cleanup dashboard student curator assignments: %v", err)
+		cleanup := []struct {
+			label string
+			query string
+			args  []any
+		}{
+			{"lesson enrollments", "DELETE FROM lesson_enrollments WHERE course_enrollment_id = ANY($1::bigint[])", []any{runIDs}},
+			{"course lesson snapshots", "DELETE FROM course_enrollment_lessons WHERE course_enrollment_id = ANY($1::bigint[])", []any{runIDs}},
+			{"course enrollments", "DELETE FROM course_enrollments WHERE student_id = ANY($1::bigint[])", []any{studentIDs}},
+			{"student curator assignments", "DELETE FROM student_curator_assignments WHERE student_id = ANY($1::bigint[])", []any{studentIDs}},
+			{"students", "DELETE FROM students WHERE id = ANY($1::bigint[])", []any{studentIDs}},
+			{"course lessons", "DELETE FROM course_lessons WHERE course_id = ANY($1::bigint[])", []any{courseIDs}},
+			{"lesson versions", "DELETE FROM lesson_versions WHERE id = ANY($1::bigint[])", []any{versionIDs}},
+			{"lessons", "DELETE FROM lessons WHERE id = ANY($1::bigint[])", []any{lessonIDs}},
+			{"courses", "DELETE FROM courses WHERE id = ANY($1::bigint[])", []any{courseIDs}},
+			{"staff roles", "DELETE FROM staff_role_assignments WHERE staff_id = ANY($1::bigint[])", []any{staffIDs}},
+			{"staff accounts", "DELETE FROM staff_accounts WHERE id = ANY($1::bigint[])", []any{staffIDs}},
 		}
-		if _, err := pool.Exec(cleanupCtx, "DELETE FROM staff_role_assignments WHERE staff_id = ANY($1::bigint[])", staffIDs); err != nil {
-			t.Errorf("cleanup dashboard staff roles: %v", err)
-		}
-		if _, err := pool.Exec(cleanupCtx, "DELETE FROM staff_accounts WHERE id = ANY($1::bigint[])", staffIDs); err != nil {
-			t.Errorf("cleanup dashboard staff accounts: %v", err)
+		for _, item := range cleanup {
+			if _, err := pool.Exec(cleanupCtx, item.query, item.args...); err != nil {
+				t.Errorf("cleanup dashboard %s: %v", item.label, err)
+			}
 		}
 	})
 
@@ -80,9 +97,10 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 	createCourse := func(slug, title string, lessonCount int) (int64, []int64, []int64) {
 		t.Helper()
 		var courseID int64
-		if err := pool.QueryRow(ctx, "INSERT INTO courses (slug, title, status, created_by_staff_id, published_at) VALUES ($1, $2, 'published', NULL, $3) RETURNING id", slug+"-"+suffix, title, now).Scan(&courseID); err != nil {
+		if err := pool.QueryRow(ctx, "INSERT INTO courses (slug, title, status, created_by_staff_id, published_at) VALUES ($1, $2, 'draft', NULL, NULL) RETURNING id", slug+"-"+suffix, title).Scan(&courseID); err != nil {
 			t.Fatalf("create course %s: %v", title, err)
 		}
+		courseIDs = append(courseIDs, courseID)
 		lessonIDs := make([]int64, 0, lessonCount)
 		versionIDs := make([]int64, 0, lessonCount)
 		for index := 1; index <= lessonCount; index++ {
@@ -90,14 +108,14 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 			if err := pool.QueryRow(ctx, "INSERT INTO lessons DEFAULT VALUES RETURNING id").Scan(&lessonID); err != nil {
 				t.Fatalf("create lesson for %s: %v", title, err)
 			}
-			if err := pool.QueryRow(ctx, "INSERT INTO lesson_versions (lesson_id, version_number, title, status, created_by_staff_id, published_at) VALUES ($1, 1, $2, 'published', NULL, $3) RETURNING id", lessonID, fmt.Sprintf("%s — урок %d", title, index), now).Scan(&versionID); err != nil {
-				t.Fatalf("create published lesson version for %s: %v", title, err)
+			lessonIDs = append(lessonIDs, lessonID)
+			if err := pool.QueryRow(ctx, "INSERT INTO lesson_versions (lesson_id, version_number, title, status, created_by_staff_id, published_at) VALUES ($1, 1, $2, 'draft', NULL, NULL) RETURNING id", lessonID, fmt.Sprintf("%s — урок %d", title, index)).Scan(&versionID); err != nil {
+				t.Fatalf("create draft lesson version for %s: %v", title, err)
 			}
+			versionIDs = append(versionIDs, versionID)
 			if _, err := pool.Exec(ctx, "INSERT INTO course_lessons (course_id, lesson_id, position) VALUES ($1, $2, $3)", courseID, lessonID, index); err != nil {
 				t.Fatalf("add lesson to course %s: %v", title, err)
 			}
-			lessonIDs = append(lessonIDs, lessonID)
-			versionIDs = append(versionIDs, versionID)
 		}
 		return courseID, lessonIDs, versionIDs
 	}
@@ -117,6 +135,7 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 		if err := pool.QueryRow(ctx, "INSERT INTO course_enrollments (student_id, course_id, run_number, mode, curator_staff_id, status, started_at, completed_at, created_at, updated_at) VALUES ($1, $2, 1, $3, $4, $5, $6, $7, $6, $6) RETURNING id", studentID, courseID, mode, assignedCuratorID, status, startedAt, completedAt).Scan(&id); err != nil {
 			t.Fatalf("create course run for student %d: %v", studentID, err)
 		}
+		runIDs = append(runIDs, id)
 		return testRun{id: id}
 	}
 	addRunLessons := func(runID, studentID int64, mode string, lessonIDs, versionIDs []int64, statuses []string) {
@@ -154,6 +173,11 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 	}
 	if adminStatistics.Scope != "global" || adminStatistics.Participants.Total != 4 {
 		t.Fatalf("unexpected global scope/participant count: %+v", adminStatistics)
+	}
+	if len(adminStatistics.RecentRegistrations) != 4 ||
+		adminStatistics.RecentRegistrations[0].ID != studentToday.id ||
+		adminStatistics.RecentRegistrations[1].ID != studentWeek.id {
+		t.Fatalf("unexpected latest global registrations: %+v", adminStatistics.RecentRegistrations)
 	}
 	if adminStatistics.Registrations.Today != 1 || adminStatistics.Registrations.Week != 2 ||
 		adminStatistics.Registrations.Month != 3 || adminStatistics.Registrations.Year != 4 {
@@ -205,6 +229,11 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 	}
 	if curatorStatistics.Scope != "assigned_students" || curatorStatistics.Participants.Total != 2 {
 		t.Fatalf("curator statistics escaped the assigned student scope: %+v", curatorStatistics)
+	}
+	if len(curatorStatistics.RecentRegistrations) != 2 ||
+		curatorStatistics.RecentRegistrations[0].ID != studentToday.id ||
+		curatorStatistics.RecentRegistrations[1].ID != studentWeek.id {
+		t.Fatalf("curator recent registrations escaped current assignments: %+v", curatorStatistics.RecentRegistrations)
 	}
 	if curatorStatistics.Registrations.Today != 1 || curatorStatistics.Registrations.Week != 2 ||
 		curatorStatistics.Registrations.Month != 2 || curatorStatistics.Registrations.Year != 2 {

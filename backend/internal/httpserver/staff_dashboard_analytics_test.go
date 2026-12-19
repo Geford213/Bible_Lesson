@@ -56,6 +56,9 @@ func TestStaffDashboardStatisticsEndpointSerializesRegistrationChartsDonutsAndCo
 				{CourseID: 11, CourseTitle: "Основы веры", Participants: 3, TotalLessons: 8, CompletedLessons: 5, Percentage: 63},
 			},
 		},
+		RecentRegistrations: []domain.DashboardRecentRegistration{
+			{ID: 15, DisplayName: "Новый участник", RegisteredAt: time.Date(2026, 12, 19, 11, 0, 0, 0, time.UTC)},
+		},
 	}
 	management := &dashboardStatisticsManagementStub{result: want}
 	handler := newDashboardStatisticsHandler(identity, management)
@@ -86,5 +89,8 @@ func TestStaffDashboardStatisticsEndpointSerializesRegistrationChartsDonutsAndCo
 		len(got.CourseProgress.ByCourse) != 1 ||
 		got.CourseProgress.ByCourse[0].CourseID != 11 {
 		t.Fatalf("course progress/ring data missing: %+v", got.CourseProgress)
+	}
+	if len(got.RecentRegistrations) != 1 || got.RecentRegistrations[0].ID != 15 {
+		t.Fatalf("latest registrations missing from the dashboard contract: %+v", got.RecentRegistrations)
 	}
 }

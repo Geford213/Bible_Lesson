@@ -187,6 +187,10 @@ func (r *StaffManagementRepository) GetDashboardStatistics(
 	if err := r.loadDashboardLearningAnalytics(ctx, tx, actorID, &statistics); err != nil {
 		return domain.DashboardStatistics{}, err
 	}
+	statistics.RecentRegistrations, err = r.loadDashboardRecentRegistrations(ctx, tx, actorID)
+	if err != nil {
+		return domain.DashboardStatistics{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.DashboardStatistics{}, mapDatabaseError("завершить чтение статистики кабинета", err)
 	}

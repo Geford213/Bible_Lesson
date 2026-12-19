@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
-  getStaffSession, listAdminStudents, listCourseLessons, listStaffAccounts, listStaffCourses, loginStaff, logoutStaff,
-  type AdminStudent, type Course, type Lesson, type StaffAccount, type StaffIdentity, type StaffLoginChallenge,
+  getDashboardStatistics, getStaffSession, listCourseLessons, listStaffCourses, loginStaff, logoutStaff,
+  type Course, type DashboardStatistics, type Lesson, type StaffIdentity, type StaffLoginChallenge,
   verifyStaffMFA,
 } from './api'
 import DocxImportPage from './DocxImportPage'
@@ -63,19 +63,6 @@ const registrationPeriodDescriptions: Record<RegistrationPeriod, string> = {
   year: 'Новые участники с начала года',
 }
 
-function registrationPeriodStart(period: RegistrationPeriod, now = new Date()): Date {
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-  if (period === 'week') {
-    const daysSinceMonday = (start.getDay() + 6) % 7
-    start.setDate(start.getDate() - daysSinceMonday)
-  } else if (period === 'month') {
-    start.setDate(1)
-  } else if (period === 'year') {
-    start.setMonth(0, 1)
-  }
-  return start
-}
-
 function formatRegistrationDate(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return 'Дата неизвестна'
@@ -84,46 +71,6 @@ function formatRegistrationDate(value: string): string {
 
 function formatDashboardNumber(value: number): string {
   return new Intl.NumberFormat('ru-RU').format(value)
-}
-
-type RegistrationBucket = { label: string; count: number; title: string }
-
-function buildRegistrationBuckets(
-  students: AdminStudent[],
-  period: RegistrationPeriod,
-  now = new Date(),
-): RegistrationBucket[] {
-  const definitions = period === 'day'
-    ? Array.from({ length: 6 }, (_, index) => ({
-      label: String(index * 4).padStart(2, '0'),
-      title: `${String(index * 4).padStart(2, '0')}:00–${String(index * 4 + 4).padStart(2, '0')}:00`,
-    }))
-    : period === 'week'
-      ? ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((label) => ({ label, title: label }))
-      : period === 'month'
-        ? ['1–7', '8–14', '15–21', '22–28', '29–31'].map((label) => ({ label, title: `${label} числа месяца` }))
-        : ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек']
-          .map((label) => ({ label, title: label }))
-
-  const buckets = definitions.map((definition) => ({ ...definition, count: 0 }))
-  const start = registrationPeriodStart(period, now).getTime()
-  const end = now.getTime()
-
-  for (const student of students) {
-    const registeredAt = new Date(student.registered_at)
-    const timestamp = registeredAt.getTime()
-    if (Number.isNaN(timestamp) || timestamp < start || timestamp > end) continue
-
-    let index = 0
-    if (period === 'day') index = Math.min(5, Math.floor(registeredAt.getHours() / 4))
-    else if (period === 'week') index = (registeredAt.getDay() + 6) % 7
-    else if (period === 'month') index = Math.min(4, Math.floor((registeredAt.getDate() - 1) / 7))
-    else index = registeredAt.getMonth()
-
-    buckets[index].count += 1
-  }
-
-  return buckets
 }
 
 function DashboardRing({
@@ -280,13 +227,10 @@ function App() {
   const [coursesState, setCoursesState] = useState<'loading' | 'loaded' | 'error'>('loading')
   const [coursesError, setCoursesError] = useState('')
   const [coursesRevision, setCoursesRevision] = useState(0)
-  const [dashboardStudents, setDashboardStudents] = useState<AdminStudent[]>([])
-  const [dashboardStudentsState, setDashboardStudentsState] = useState<'loading' | 'loaded' | 'error'>('loading')
-  const [dashboardStudentsError, setDashboardStudentsError] = useState('')
+  const [dashboardStats, setDashboardStats] = useState<DashboardStatistics | null>(null)
+  const [dashboardStatsState, setDashboardStatsState] = useState<'loading' | 'loaded' | 'error'>('loading')
+  const [dashboardStatsError, setDashboardStatsError] = useState('')
   const [dashboardStatsRevision, setDashboardStatsRevision] = useState(0)
-  const [dashboardStaffAccounts, setDashboardStaffAccounts] = useState<StaffAccount[]>([])
-  const [dashboardStaffState, setDashboardStaffState] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle')
-  const [dashboardStaffError, setDashboardStaffError] = useState('')
   const [registrationPeriod, setRegistrationPeriod] = useState<RegistrationPeriod>('week')
   const [selectedCourseID, setSelectedCourseID] = useState<number | null>(null)
   const [lessons, setLessons] = useState<Lesson[]>([])
@@ -344,49 +288,33 @@ function App() {
 
   useEffect(() => {
     if (authState !== 'signed-in' || !staff || staff.must_change_password || activePage !== 'overview') return
-    if (!staff.roles.some((role) => role === 'administrator' || role === 'curator')) {
-      setDashboardStudents([])
-      setDashboardStudentsState('loaded')
-      setDashboardStudentsError('')
+    const hasDashboardAccess = staff.roles.some((role) => role === 'administrator' || role === 'curator')
+    if (!hasDashboardAccess) {
+      setDashboardStats(null)
+      setDashboardStatsState('loaded')
+      setDashboardStatsError('')
       return
     }
-    const controller = new AbortController()
-    setDashboardStudentsState('loading')
-    setDashboardStudentsError('')
-    void listAdminStudents(controller.signal).then((items) => {
-      if (controller.signal.aborted) return
-      setDashboardStudents(items)
-      setDashboardStudentsState('loaded')
-    }).catch((error: unknown) => {
-      if (controller.signal.aborted) return
-      const message = error instanceof Error ? error.message : 'Не удалось загрузить статистику учеников.'
-      setDashboardStudentsError(message)
-      setDashboardStudentsState('error')
-      if (message.includes('Сессия завершена')) onSessionExpired()
-    })
-    return () => controller.abort()
-  }, [authState, staff, activePage, dashboardStatsRevision, onSessionExpired])
 
-  useEffect(() => {
-    if (authState !== 'signed-in' || !staff || staff.must_change_password || activePage !== 'overview' ||
-      !staff.roles.includes('administrator')) {
-      setDashboardStaffAccounts([])
-      setDashboardStaffState('idle')
-      setDashboardStaffError('')
-      return
-    }
     const controller = new AbortController()
-    setDashboardStaffState('loading')
-    setDashboardStaffError('')
-    void listStaffAccounts(controller.signal).then((accounts) => {
+    setDashboardStatsState('loading')
+    setDashboardStatsError('')
+    let timezone = 'UTC'
+    try {
+      timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+    } catch {
+      // UTC is the API default if the browser does not expose a time zone.
+    }
+
+    void getDashboardStatistics(timezone, controller.signal).then((statistics) => {
       if (controller.signal.aborted) return
-      setDashboardStaffAccounts(accounts)
-      setDashboardStaffState('loaded')
+      setDashboardStats(statistics)
+      setDashboardStatsState('loaded')
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return
-      const message = error instanceof Error ? error.message : 'Не удалось загрузить список сотрудников.'
-      setDashboardStaffError(message)
-      setDashboardStaffState('error')
+      const message = error instanceof Error ? error.message : 'Не удалось загрузить статистику главной страницы.'
+      setDashboardStatsError(message)
+      setDashboardStatsState('error')
       if (message.includes('Сессия завершена')) onSessionExpired()
     })
     return () => controller.abort()
@@ -499,44 +427,27 @@ function App() {
     return query ? lessons.filter((lesson) => (lesson.title + ' ' + (lesson.description ?? '')).toLocaleLowerCase('ru-RU').includes(query)) : lessons
   }, [lessons, searchTerm])
   const publishedCourses = courses.filter((course) => course.status === 'published')
-  const registeredStudentCount = dashboardStudents.length
-  const learningStudentCount = dashboardStudents.filter((student) => student.in_progress_enrollments > 0).length
-  const completedStudentCount = dashboardStudents.filter((student) => student.completed_enrollments > 0).length
+  const registeredStudentCount = dashboardStats?.participants.total ?? 0
+  const learningStudentCount = dashboardStats?.learning.active_participants ?? 0
+  const completedStudentCount = dashboardStats?.learning.completed_course_participants ?? 0
   const isAdministrator = staff?.roles.includes('administrator') ?? false
-  const activeCuratorCount = dashboardStaffAccounts.filter((account) =>
-    account.roles.includes('curator') && account.account_status === 'active').length
-  const registrationStart = useMemo(() => registrationPeriodStart(registrationPeriod), [registrationPeriod])
-  const newRegistrationsCount = useMemo(() => dashboardStudents.filter((student) => {
-    const registeredAt = new Date(student.registered_at)
-    return !Number.isNaN(registeredAt.getTime()) && registeredAt >= registrationStart
-  }).length, [dashboardStudents, registrationStart])
-  const recentRegistrations = useMemo(() => dashboardStudents
-    .filter((student) => !Number.isNaN(new Date(student.registered_at).getTime()))
-    .slice()
-    .sort((left, right) => Date.parse(right.registered_at) - Date.parse(left.registered_at))
-    .slice(0, 5), [dashboardStudents])
-  const registrationBuckets = useMemo(
-    () => buildRegistrationBuckets(dashboardStudents, registrationPeriod),
-    [dashboardStudents, registrationPeriod],
-  )
+  const activeCuratorCount = dashboardStats?.curators?.active ?? 0
+  const newRegistrationsCount = dashboardStats?.registrations[registrationPeriod] ?? 0
+  const recentRegistrations = dashboardStats?.recent_registrations ?? []
+  const registrationBuckets = dashboardStats?.registration_series[registrationPeriod] ?? []
   const registrationBucketMax = Math.max(0, ...registrationBuckets.map((bucket) => bucket.count))
-  const activeLearningPercentage = registeredStudentCount > 0
-    ? Math.round(learningStudentCount / registeredStudentCount * 100) : 0
-  const studentsWithoutActiveLearning = Math.max(0, registeredStudentCount - learningStudentCount)
-  const curatorAssignedCount = dashboardStudents.filter((student) =>
-    typeof student.curator_staff_id === 'number' && student.curator_staff_id > 0).length
-  const curatorAssignmentPercentage = registeredStudentCount > 0
-    ? Math.round(curatorAssignedCount / registeredStudentCount * 100) : 0
-  const activeCourseLessonProgress = useMemo(() => dashboardStudents.reduce((totals, student) => {
-    const course = student.active_course
-    if (!course || course.total_lessons <= 0) return totals
-    totals.completed += Math.max(0, Math.min(course.completed_lessons, course.total_lessons))
-    totals.total += course.total_lessons
-    totals.students += 1
-    return totals
-  }, { completed: 0, total: 0, students: 0 }), [dashboardStudents])
-  const lessonProgressPercentage = activeCourseLessonProgress.total > 0
-    ? Math.round(activeCourseLessonProgress.completed / activeCourseLessonProgress.total * 100) : 0
+  const learningDistribution = dashboardStats?.distributions.learning_activity.find((item) => item.key === 'learning')
+  const activeLearningPercentage = learningDistribution?.percentage ?? 0
+  const studentsWithoutActiveLearning = dashboardStats?.learning.not_learning_participants ?? 0
+  const curatorAssignmentDistribution = dashboardStats?.distributions.curator_assignments?.find((item) => item.key === 'assigned')
+  const curatorAssignedCount = curatorAssignmentDistribution?.count ?? 0
+  const curatorAssignmentPercentage = curatorAssignmentDistribution?.percentage ?? 0
+  const activeCourseLessonProgress = {
+    completed: dashboardStats?.course_progress.completed_lessons ?? 0,
+    total: dashboardStats?.course_progress.total_lessons ?? 0,
+    students: dashboardStats?.course_progress.participants ?? 0,
+  }
+  const lessonProgressPercentage = dashboardStats?.course_progress.percentage ?? 0
   const navigate = (page: Page, conversationID?: number | null) => {
     const url = new URL(window.location.href)
     if (page === 'dialogs') {
@@ -619,7 +530,7 @@ function App() {
               <span className="dashboard-data-status"><i /> Данные платформы</span>
               <button className="secondary-button dashboard-refresh-button" type="button"
                 onClick={() => setDashboardStatsRevision((revision) => revision + 1)}
-                disabled={dashboardStudentsState === 'loading' || dashboardStaffState === 'loading'}>
+                disabled={dashboardStatsState === 'loading'}>
                 <Icon name="refresh" size={15} /> Обновить
               </button>
             </div>
@@ -647,35 +558,30 @@ function App() {
             aria-label="Ключевые показатели">
             <article className="stat-card dashboard-kpi-card">
               <div className="stat-top"><span>{isAdministrator ? 'Всего участников' : 'Участники у вас'}</span><span className="stat-icon stat-icon--mint"><Icon name="users" size={19} /></span></div>
-              <div className="stat-value">{dashboardStudentsState === 'loaded' ? formatDashboardNumber(registeredStudentCount) : '—'}</div>
+              <div className="stat-value">{dashboardStatsState === 'loaded' ? formatDashboardNumber(registeredStudentCount) : '—'}</div>
               <div className="stat-foot"><span>{isAdministrator ? 'Все зарегистрированные профили' : 'Закреплённые за вами профили'}</span></div>
             </article>
             <article className="stat-card dashboard-kpi-card">
               <div className="stat-top"><span>Сейчас обучаются</span><span className="stat-icon stat-icon--lavender"><Icon name="layers" size={19} /></span></div>
-              <div className="stat-value">{dashboardStudentsState === 'loaded' ? formatDashboardNumber(learningStudentCount) : '—'}</div>
+              <div className="stat-value">{dashboardStatsState === 'loaded' ? formatDashboardNumber(learningStudentCount) : '—'}</div>
               <div className="stat-foot"><span>Есть активный курс со статусом «В процессе»</span></div>
             </article>
             <article className="stat-card dashboard-kpi-card">
               <div className="stat-top"><span>Завершили курс</span><span className="stat-icon stat-icon--blue"><Icon name="book" size={19} /></span></div>
-              <div className="stat-value">{dashboardStudentsState === 'loaded' ? formatDashboardNumber(completedStudentCount) : '—'}</div>
+              <div className="stat-value">{dashboardStatsState === 'loaded' ? formatDashboardNumber(completedStudentCount) : '—'}</div>
               <div className="stat-foot"><span>Участники с завершённым обучением</span></div>
             </article>
             {isAdministrator && <article className="stat-card dashboard-kpi-card">
               <div className="stat-top"><span>Активные кураторы</span><span className="stat-icon stat-icon--peach"><Icon name="staff" size={19} /></span></div>
-              <div className="stat-value">{dashboardStaffState === 'loaded' ? formatDashboardNumber(activeCuratorCount) : '—'}</div>
+              <div className="stat-value">{dashboardStatsState === 'loaded' ? formatDashboardNumber(activeCuratorCount) : '—'}</div>
               <div className="stat-foot"><span>Сотрудники с ролью куратора</span></div>
             </article>}
           </section>
 
-          {dashboardStudentsState === 'error' && <div className="health-notice health-notice--error" role="alert">
-            <span className="health-dot" />Не удалось загрузить статистику участников: {dashboardStudentsError}
+          {dashboardStatsState === 'error' && <div className="health-notice health-notice--error" role="alert">
+            <span className="health-dot" />Не удалось загрузить статистику главной страницы: {dashboardStatsError}
             <button type="button" onClick={() => setDashboardStatsRevision((revision) => revision + 1)}><Icon name="refresh" size={14} /> Повторить</button>
           </div>}
-          {isAdministrator && dashboardStaffState === 'error' && <div className="health-notice health-notice--error" role="alert">
-            <span className="health-dot" />Не удалось загрузить список кураторов: {dashboardStaffError}
-            <button type="button" onClick={() => setDashboardStatsRevision((revision) => revision + 1)}><Icon name="refresh" size={14} /> Повторить</button>
-          </div>}
-
           <section className="dashboard-overview-grid" aria-label="Регистрации и новые участники">
             <article className="panel dashboard-registration-panel">
               <div className="dashboard-panel-heading">
@@ -693,7 +599,7 @@ function App() {
                     onClick={() => setRegistrationPeriod(period)}>{registrationPeriodLabels[period]}</button>)}
               </div>
               <div className="dashboard-registration-total">
-                <strong>{dashboardStudentsState === 'loaded' ? formatDashboardNumber(newRegistrationsCount) : '—'}</strong>
+                <strong>{dashboardStatsState === 'loaded' ? formatDashboardNumber(newRegistrationsCount) : '—'}</strong>
                 <span>{registrationPeriodDescriptions[registrationPeriod]}</span>
               </div>
               <div className="dashboard-period-footnote">
@@ -701,7 +607,7 @@ function App() {
                   registrationPeriod === 'week' ? 'С понедельника текущей недели' :
                     registrationPeriod === 'month' ? 'С первого числа текущего месяца' : 'С 1 января текущего года'}
               </div>
-              {dashboardStudentsState === 'loaded' ? <div className="dashboard-registration-chart"
+              {dashboardStatsState === 'loaded' ? <div className="dashboard-registration-chart"
                 role="img" aria-label={`Новые регистрации: ${registrationBuckets.map((bucket) => `${bucket.title}: ${bucket.count}`).join(', ')}`}>
                 <div className="dashboard-registration-chart-grid" aria-hidden="true">
                   {registrationBuckets.map((bucket, index) => {
@@ -724,15 +630,15 @@ function App() {
                 <div>
                   <p className="eyebrow">ПОСЛЕДНИЕ РЕГИСТРАЦИИ</p>
                   <h2>Новые участники платформы</h2>
-                  <p>{dashboardStudentsState === 'loaded' ? `${dashboardStudents.length} профилей в доступной области` : 'Загружаем данные…'}</p>
+                  <p>{dashboardStatsState === 'loaded' ? `${registeredStudentCount} профилей в доступной области` : 'Загружаем данные…'}</p>
                 </div>
                 <button className="text-button dashboard-view-all" type="button" onClick={() => navigate('students')}>
                   Все участники <Icon name="chevron" size={14} />
                 </button>
               </div>
-              {dashboardStudentsState === 'loading' && <p className="dashboard-empty-message" role="status">Загружаем регистрации…</p>}
-              {dashboardStudentsState === 'loaded' && recentRegistrations.length === 0 && <p className="dashboard-empty-message">Пока нет зарегистрированных участников.</p>}
-              {dashboardStudentsState === 'loaded' && recentRegistrations.length > 0 && <div className="dashboard-recent-list">
+              {dashboardStatsState === 'loading' && <p className="dashboard-empty-message" role="status">Загружаем регистрации…</p>}
+              {dashboardStatsState === 'loaded' && recentRegistrations.length === 0 && <p className="dashboard-empty-message">Пока нет зарегистрированных участников.</p>}
+              {dashboardStatsState === 'loaded' && recentRegistrations.length > 0 && <div className="dashboard-recent-list">
                 {recentRegistrations.map((student) => {
                   const name = student.staff_label || student.preferred_name || student.display_name || 'Участник без имени'
                   return <div className="dashboard-recent-item" key={student.id}>
@@ -755,14 +661,14 @@ function App() {
                 </div>
                 <span className="dashboard-panel-icon"><Icon name="layers" size={18} /></span>
               </div>
-              {dashboardStudentsState === 'loaded' && registeredStudentCount > 0 ? <>
+              {dashboardStatsState === 'loaded' && registeredStudentCount > 0 ? <>
                 <DashboardRing percentage={activeLearningPercentage} title="Сейчас обучаются"
                   detail={`${formatDashboardNumber(learningStudentCount)} из ${formatDashboardNumber(registeredStudentCount)} участников`} accent="brand" />
                 <div className="dashboard-insight-legend">
                   <span><i className="dashboard-legend-dot dashboard-legend-dot--brand" /> Есть активное обучение <strong>{formatDashboardNumber(learningStudentCount)}</strong></span>
                   <span><i className="dashboard-legend-dot dashboard-legend-dot--muted" /> Нет активного обучения <strong>{formatDashboardNumber(studentsWithoutActiveLearning)}</strong></span>
                 </div>
-              </> : <p className="dashboard-chart-loading">{dashboardStudentsState === 'loaded' ? 'Пока нет участников для расчёта.' : 'Показатель появится после загрузки данных.'}</p>}
+              </> : <p className="dashboard-chart-loading">{dashboardStatsState === 'loaded' ? 'Пока нет участников для расчёта.' : 'Показатель появится после загрузки данных.'}</p>}
             </article>
 
             <article className="panel dashboard-insight-card">
@@ -774,13 +680,13 @@ function App() {
                 </div>
                 <span className="dashboard-panel-icon dashboard-panel-icon--green"><Icon name="book" size={18} /></span>
               </div>
-              {dashboardStudentsState === 'loaded' && activeCourseLessonProgress.total > 0 ? <>
+              {dashboardStatsState === 'loaded' && activeCourseLessonProgress.total > 0 ? <>
                 <DashboardRing percentage={lessonProgressPercentage} title="Уроки завершены"
                   detail={`${formatDashboardNumber(activeCourseLessonProgress.completed)} из ${formatDashboardNumber(activeCourseLessonProgress.total)} уроков`} accent="green" />
                 <div className="dashboard-insight-footnote">
                   Учтены активные курсы у {formatDashboardNumber(activeCourseLessonProgress.students)} участников.
                 </div>
-              </> : <p className="dashboard-chart-loading">{dashboardStudentsState === 'loaded' ? 'Нет данных о прогрессе активных курсов.' : 'Показатель появится после загрузки данных.'}</p>}
+              </> : <p className="dashboard-chart-loading">{dashboardStatsState === 'loaded' ? 'Нет данных о прогрессе активных курсов.' : 'Показатель появится после загрузки данных.'}</p>}
             </article>
 
             {isAdministrator && <article className="panel dashboard-insight-card">
@@ -792,14 +698,14 @@ function App() {
                 </div>
                 <span className="dashboard-panel-icon dashboard-panel-icon--amber"><Icon name="staff" size={18} /></span>
               </div>
-              {dashboardStudentsState === 'loaded' && registeredStudentCount > 0 ? <>
+              {dashboardStatsState === 'loaded' && registeredStudentCount > 0 ? <>
                 <DashboardRing percentage={curatorAssignmentPercentage} title="Назначен куратор"
                   detail={`${formatDashboardNumber(curatorAssignedCount)} из ${formatDashboardNumber(registeredStudentCount)} участников`} accent="amber" />
                 <div className="dashboard-insight-legend">
                   <span><i className="dashboard-legend-dot dashboard-legend-dot--amber" /> Назначен <strong>{formatDashboardNumber(curatorAssignedCount)}</strong></span>
                   <span><i className="dashboard-legend-dot dashboard-legend-dot--muted" /> Не назначен <strong>{formatDashboardNumber(Math.max(0, registeredStudentCount - curatorAssignedCount))}</strong></span>
                 </div>
-              </> : <p className="dashboard-chart-loading">{dashboardStudentsState === 'loaded' ? 'Пока нет участников для расчёта.' : 'Показатель появится после загрузки данных.'}</p>}
+              </> : <p className="dashboard-chart-loading">{dashboardStatsState === 'loaded' ? 'Пока нет участников для расчёта.' : 'Показатель появится после загрузки данных.'}</p>}
             </article>}
           </section>
 
