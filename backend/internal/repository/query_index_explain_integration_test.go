@@ -154,7 +154,7 @@ func TestDashboardAndAttemptHistoryUseOrderedIndexes(t *testing.T) {
 		INSERT INTO lesson_enrollments (student_id, lesson_id, lesson_version_id, mode)
 		SELECT student.id, $2, $3, 'ai'
 		FROM students AS student
-		WHERE student.telegram_id BETWEEN $1 + 1 AND $1 + 1000
+		WHERE student.telegram_id BETWEEN $1::BIGINT + 1 AND $1::BIGINT + 1000
 	`, telegramBase, lessonID, lessonVersionID); err != nil {
 		t.Fatalf("create attempt-history fixture enrollments: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestDashboardAndAttemptHistoryUseOrderedIndexes(t *testing.T) {
 		SELECT enrollment.id, enrollment.lesson_version_id, $2, 'EXPLAIN fixture answer'
 		FROM lesson_enrollments AS enrollment
 		JOIN students AS student ON student.id = enrollment.student_id
-		WHERE student.telegram_id BETWEEN $1 + 1 AND $1 + 1000
+		WHERE student.telegram_id BETWEEN $1::BIGINT + 1 AND $1::BIGINT + 1000
 		  AND enrollment.lesson_version_id = $3
 	`, telegramBase, questionID, lessonVersionID); err != nil {
 		t.Fatalf("create attempt-history fixture answers: %v", err)
@@ -182,7 +182,7 @@ func TestDashboardAndAttemptHistoryUseOrderedIndexes(t *testing.T) {
 		JOIN lesson_enrollments AS enrollment ON enrollment.id = answer.enrollment_id
 		JOIN students AS student ON student.id = enrollment.student_id
 		CROSS JOIN generate_series(1, 50) AS attempt_number
-		WHERE student.telegram_id BETWEEN $1 + 1 AND $1 + 1000
+		WHERE student.telegram_id BETWEEN $1::BIGINT + 1 AND $1::BIGINT + 1000
 		  AND answer.question_id = $2
 	`, telegramBase, questionID); err != nil {
 		t.Fatalf("seed answer-attempt history query-plan fixture: %v", err)
