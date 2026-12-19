@@ -334,4 +334,3 @@ func refreshStaffCSRFCookieForSPA(
 		Secure: secure, SameSite: http.SameSiteStrictMode,
 	}).String())
 }
-

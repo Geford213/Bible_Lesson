@@ -365,4 +365,3 @@ func miniAppStateResponse(state service.NavigationState, atEnd bool) miniAppQues
 	question := miniAppQuestionFromState(state)
 	return miniAppQuestionResponse{Question: &question, Progress: state.Progress, AtEnd: atEnd}
 }
-

@@ -347,7 +347,6 @@ func (h handlers) staffMFAVerify(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-
 func (h handlers) staffLogout(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
 	if !sameOrigin(r) {
@@ -383,4 +382,3 @@ func (h handlers) staffLogout(w http.ResponseWriter, r *http.Request) {
 	clearStaffAuthCookies(w, h.cookieSecure)
 	w.WriteHeader(http.StatusNoContent)
 }
-

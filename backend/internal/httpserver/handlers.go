@@ -84,7 +84,6 @@ type StaffAuthoringAPI interface {
 	PublishCourse(context.Context, int64, int64) error
 }
 
-
 type handlers struct {
 	database            databasePinger
 	logger              *slog.Logger
@@ -358,4 +357,3 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 	}
 	return securityHeaders(mux)
 }
-

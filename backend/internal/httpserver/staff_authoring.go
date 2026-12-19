@@ -420,4 +420,3 @@ func (h handlers) staffPublishLessonVersion(w http.ResponseWriter, r *http.Reque
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
-

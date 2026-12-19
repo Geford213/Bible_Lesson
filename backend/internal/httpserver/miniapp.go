@@ -257,4 +257,3 @@ func (h *miniAppHandler) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/miniapp/lesson-enrollments/{enrollmentID}/questions/navigate", h.navigateQuestion)
 	mux.HandleFunc("POST /api/v1/miniapp/lesson-enrollments/{enrollmentID}/complete", h.completeLesson)
 }
-

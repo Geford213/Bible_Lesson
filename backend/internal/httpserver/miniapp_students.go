@@ -99,4 +99,3 @@ func (h *miniAppHandler) getStudentWithStatus(
 	}
 	return student, true
 }
-

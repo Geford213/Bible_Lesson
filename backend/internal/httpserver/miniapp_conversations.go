@@ -180,4 +180,3 @@ func miniAppConversationMessageFromDomain(message domain.ConversationMessage) mi
 		CreatedAt:   message.CreatedAt,
 	}
 }
-

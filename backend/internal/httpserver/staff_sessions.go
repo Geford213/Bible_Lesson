@@ -136,4 +136,3 @@ func (h handlers) staffMe(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt: identity.ExpiresAt,
 	})
 }
-

@@ -128,4 +128,3 @@ func parseAndVerifyTelegramWebAppInitData(raw, botToken string) (telegramWebAppU
 	}
 	return user, time.Unix(authDate, 0), nil
 }
-

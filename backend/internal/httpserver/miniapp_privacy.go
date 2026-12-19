@@ -92,4 +92,3 @@ func (h *miniAppHandler) deletePersonalData(w http.ResponseWriter, r *http.Reque
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
-

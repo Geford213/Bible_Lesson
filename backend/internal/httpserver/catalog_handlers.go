@@ -13,7 +13,6 @@ type healthResponse struct {
 	Status string `json:"status"`
 }
 
-
 func (h handlers) live(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, healthResponse{Status: "ok"})
 }
@@ -52,7 +51,6 @@ func (h handlers) ready(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, healthResponse{Status: "ok"})
 }
-
 
 type coursesResponse struct {
 	Courses []courseResponse `json:"courses"`
@@ -232,4 +230,3 @@ func toQuestionResponse(question domain.LessonQuestion) questionResponse {
 	}
 	return response
 }
-

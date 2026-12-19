@@ -31,11 +31,9 @@ func decodeJSONBodyWithLimit(w http.ResponseWriter, r *http.Request, destination
 	return nil
 }
 
-
 type apiErrorResponse struct {
 	Error string `json:"error"`
 }
-
 
 func parsePositiveID(w http.ResponseWriter, raw string) (int64, bool) {
 	id, err := strconv.ParseInt(raw, 10, 64)
@@ -79,4 +77,3 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
 }
-
