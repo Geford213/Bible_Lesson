@@ -91,27 +91,27 @@ type DashboardCourseProgress struct {
 
 // DashboardRecentRegistration — минимальные сведения о последней регистрации в доступной области.
 type DashboardRecentRegistration struct {
-	ID               int64      `json:"id"`
-	DisplayName      string     `json:"display_name"`
-	StaffLabel       *string    `json:"staff_label,omitempty"`
-	PreferredName    *string    `json:"preferred_name,omitempty"`
-	TelegramUsername *string    `json:"telegram_username,omitempty"`
-	RegisteredAt     time.Time  `json:"registered_at"`
+	ID               int64     `json:"id"`
+	DisplayName      string    `json:"display_name"`
+	StaffLabel       *string   `json:"staff_label,omitempty"`
+	PreferredName    *string   `json:"preferred_name,omitempty"`
+	TelegramUsername *string   `json:"telegram_username,omitempty"`
+	RegisteredAt     time.Time `json:"registered_at"`
 }
 
 // DashboardStatistics — агрегированная проекция главной страницы staff-кабинета.
 // Scope равен "global" для администратора и "assigned_students" для куратора.
 // Новые поля аналитики добавляются без изменения существующих ключей ответа.
 type DashboardStatistics struct {
-	GeneratedAt         time.Time                    `json:"generated_at"`
-	Timezone            string                       `json:"timezone"`
-	Scope               string                       `json:"scope"`
-	Participants        DashboardParticipantCounts   `json:"participants"`
-	Curators            *DashboardCuratorCounts      `json:"curators,omitempty"`
-	Registrations       DashboardRegistrationCounts  `json:"registrations"`
-	RegistrationSeries  DashboardRegistrationSeries  `json:"registration_series"`
-	Learning            DashboardLearningSummary     `json:"learning"`
-	Distributions       DashboardDistributions       `json:"distributions"`
-	CourseProgress      DashboardCourseProgress      `json:"course_progress"`
+	GeneratedAt         time.Time                     `json:"generated_at"`
+	Timezone            string                        `json:"timezone"`
+	Scope               string                        `json:"scope"`
+	Participants        DashboardParticipantCounts    `json:"participants"`
+	Curators            *DashboardCuratorCounts       `json:"curators,omitempty"`
+	Registrations       DashboardRegistrationCounts   `json:"registrations"`
+	RegistrationSeries  DashboardRegistrationSeries   `json:"registration_series"`
+	Learning            DashboardLearningSummary      `json:"learning"`
+	Distributions       DashboardDistributions        `json:"distributions"`
+	CourseProgress      DashboardCourseProgress       `json:"course_progress"`
 	RecentRegistrations []DashboardRecentRegistration `json:"recent_registrations"`
 }

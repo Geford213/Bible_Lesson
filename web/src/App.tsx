@@ -432,7 +432,9 @@ function App() {
   const completedStudentCount = dashboardStats?.learning.completed_course_participants ?? 0
   const isAdministrator = staff?.roles.includes('administrator') ?? false
   const activeCuratorCount = dashboardStats?.curators?.active ?? 0
-  const newRegistrationsCount = dashboardStats?.registrations[registrationPeriod] ?? 0
+  const newRegistrationsCount = dashboardStats
+    ? dashboardStats.registrations[registrationPeriod === 'day' ? 'today' : registrationPeriod]
+    : 0
   const recentRegistrations = dashboardStats?.recent_registrations ?? []
   const registrationBuckets = dashboardStats?.registration_series[registrationPeriod] ?? []
   const registrationBucketMax = Math.max(0, ...registrationBuckets.map((bucket) => bucket.count))
