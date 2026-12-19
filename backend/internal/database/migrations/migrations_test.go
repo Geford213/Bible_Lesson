@@ -211,3 +211,30 @@ func TestMigrationsHaveMatchingDirections(t *testing.T) {
 		}
 	}
 }
+
+func TestSeparateRuntimeSystemRolesRollbackDoesNotRestoreUserSettableGlobalAccess(t *testing.T) {
+	directory := filepath.Join("..", "..", "..", "db", "migrations")
+	downPath := filepath.Join(directory, "000036_separate_runtime_system_rls_roles.down.sql")
+	downContent, err := os.ReadFile(downPath)
+	if err != nil {
+		t.Fatalf("read runtime/system role rollback migration: %v", err)
+	}
+
+	content := string(downContent)
+	if strings.Contains(content, "app.rls_system_access") {
+		t.Fatal("000036 down migration must not restore the user-settable global RLS access switch")
+	}
+
+	required := []string{
+		"SELECT current_user IN ('bible_system', 'bible_migrator')",
+		"current_setting('app.rls_student_id', true)",
+		"current_setting('app.rls_telegram_id', true)",
+		"GRANT EXECUTE ON FUNCTION public.app_rls_can_access_student(BIGINT, BIGINT)",
+		"TO bible_runtime",
+	}
+	for _, fragment := range required {
+		if !strings.Contains(content, fragment) {
+			t.Errorf("000036 down migration is missing secure access predicate %q", fragment)
+		}
+	}
+}

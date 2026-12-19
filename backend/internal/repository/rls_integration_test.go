@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -87,6 +89,39 @@ func TestRuntimeRLSBlocksCrossStudentQueriesAndWrites(t *testing.T) {
 	runtimeConn.Release()
 	if visibleRuns != 0 {
 		t.Fatalf("setting app.rls_system_access exposed %d course runs to bible_runtime, want 0", visibleRuns)
+	}
+
+	// Execute the actual 000036 rollback SQL with the migration owner and
+	// repeat the attack. A downgrade must not reintroduce a user-controlled
+	// switch that grants bible_runtime unscoped access.
+	migratorPool := roleRegressionPool(t, "MIGRATIONS_DATABASE_URL")
+	downMigrationPath := filepath.Join("..", "..", "db", "migrations", "000036_separate_runtime_system_rls_roles.down.sql")
+	downMigration, err := os.ReadFile(downMigrationPath)
+	if err != nil {
+		t.Fatalf("read 000036 down migration: %v", err)
+	}
+	if _, err := migratorPool.Exec(ctx, string(downMigration)); err != nil {
+		t.Fatalf("execute 000036 down migration: %v", err)
+	}
+
+	rollbackConn, err := runtimePool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire runtime connection after migration rollback: %v", err)
+	}
+	if _, err := rollbackConn.Exec(ctx, "SELECT set_config('app.rls_system_access', 'on', false)"); err != nil {
+		rollbackConn.Release()
+		t.Fatalf("set legacy system-access GUC after migration rollback: %v", err)
+	}
+	if err := rollbackConn.QueryRow(ctx,
+		"SELECT count(*) FROM course_enrollments WHERE student_id = ANY($1)",
+		[]int64{studentA, studentB},
+	).Scan(&visibleRuns); err != nil {
+		rollbackConn.Release()
+		t.Fatalf("recheck runtime visibility after 000036 rollback: %v", err)
+	}
+	rollbackConn.Release()
+	if visibleRuns != 0 {
+		t.Fatalf("rolling back 000036 and setting app.rls_system_access exposed %d course runs to bible_runtime, want 0", visibleRuns)
 	}
 
 	if err := systemPool.QueryRow(ctx,
