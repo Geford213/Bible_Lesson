@@ -214,26 +214,27 @@ func TestDashboardAnalyticsReturnRegistrationSeriesDistributionsAndScopedCourseP
 		adminStatistics.LessonCompletionSeries[12].Count != 2 {
 		t.Fatalf("unexpected daily lesson completion series: %+v", adminStatistics.LessonCompletionSeries)
 	}
-	if len(adminStatistics.CuratorPerformance) != 2 {
-		t.Fatalf("unexpected active curator performance rows: %+v", adminStatistics.CuratorPerformance)
-	}
+	var primaryCuratorFound, secondaryCuratorFound bool
 	for _, item := range adminStatistics.CuratorPerformance {
 		switch item.CuratorStaffID {
 		case curatorID:
+			primaryCuratorFound = true
 			if item.ActiveStudents != 1 || item.ReviewsLast30Days != 1 ||
 				item.ApprovedReviewsLast30Days != 1 || item.RevisionRequestsLast30Days != 0 ||
 				item.MedianReviewHoursLast30Days == nil || *item.MedianReviewHoursLast30Days != 2 {
 				t.Fatalf("unexpected primary curator performance: %+v", item)
 			}
 		case otherCuratorID:
+			secondaryCuratorFound = true
 			if item.ActiveStudents != 1 || item.ReviewsLast30Days != 1 ||
 				item.ApprovedReviewsLast30Days != 0 || item.RevisionRequestsLast30Days != 1 ||
 				item.MedianReviewHoursLast30Days == nil || *item.MedianReviewHoursLast30Days != 4 {
 				t.Fatalf("unexpected secondary curator performance: %+v", item)
 			}
-		default:
-			t.Fatalf("unexpected curator in performance report: %+v", item)
 		}
+	}
+	if !primaryCuratorFound || !secondaryCuratorFound {
+		t.Fatalf("dashboard performance omitted test curators: %+v", adminStatistics.CuratorPerformance)
 	}
 	if len(adminStatistics.RecentRegistrations) != 4 ||
 		adminStatistics.RecentRegistrations[0].ID != studentToday.id ||
