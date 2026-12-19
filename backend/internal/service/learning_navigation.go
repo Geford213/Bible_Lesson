@@ -6,6 +6,14 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
+type NavigationState struct {
+	Question      domain.LessonQuestion
+	SavedAnswer   *domain.SavedAnswer
+	LatestAttempt *domain.AnswerAttempt
+	Progress      domain.Progress
+	StaleCallback bool
+}
+
 // CurrentQuestion восстанавливает активный вопрос ученика из PostgreSQL, не полагаясь на память процесса.
 func (s *LearningService) CurrentQuestion(ctx context.Context, studentID int64) (NavigationState, error) {
 	if err := s.requireActiveStudent(ctx, studentID); err != nil {

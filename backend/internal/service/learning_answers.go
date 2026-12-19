@@ -8,6 +8,11 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
+type SubmissionResult struct {
+	Answer   domain.SavedAnswer
+	Progress domain.Progress
+}
+
 // SubmitAnswer сохраняет ответ и непроверенную попытку. Здесь намеренно нет эвристической оценки.
 func (s *LearningService) SubmitAnswer(ctx context.Context, params domain.AnswerSubmission) (SubmissionResult, error) {
 	if params.StudentID <= 0 || params.EnrollmentID <= 0 || params.QuestionID <= 0 {
