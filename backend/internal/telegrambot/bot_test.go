@@ -636,11 +636,13 @@ func TestStartWithChoiceReferralAssignsCuratorAndOffersModeChoice(t *testing.T) 
 	}
 }
 
-func TestStartWithCuratorOnlyReferralExplainsForcedMode(t *testing.T) {
+func TestStartWithCuratorOnlyReferralShowsDedicatedWelcome(t *testing.T) {
 	api := &fakeAPI{}
 	students := &fakeStudents{}
-	catalog, learning := fixture()
-	bot := newTestBot(api, students, catalog, learning)
+	catalog, _ := fixture()
+	learning := newFakeCourseLearning(catalog)
+	learning.courseModePolicy = "curator_only"
+	bot := newCourseTestBot(api, students, catalog, learning)
 	bot.studentReferrals = &fakeStudentReferralAssigner{
 		result: domain.ReferralAssignmentResult{
 			CuratorStaffID: 42, Assigned: true, CourseModePolicy: "curator_only",
@@ -649,13 +651,40 @@ func TestStartWithCuratorOnlyReferralExplainsForcedMode(t *testing.T) {
 
 	bot.handleUpdate(context.Background(), testUpdate(1, "/start k_"+strings.Repeat("a", 62), testUser()))
 
-	if len(api.messages) != 1 ||
-		!strings.Contains(api.messages[0].text, "Все новые курсы будут проходиться только с ним") ||
-		!strings.Contains(api.messages[0].text, "без выбора") {
-		t.Fatalf("curator-only referral notice is missing: %+v", api.messages)
+	if len(api.messages) != 1 {
+		t.Fatalf("expected one welcome message, got %+v", api.messages)
+	}
+	welcome := api.messages[0].text
+	for _, expected := range []string{
+		"Добро пожаловать в наш Telegram-бот для изучения Библии",
+		"Изучать библейские материалы и проходить уроки",
+		"Вы перешли по приглашению куратора",
+		"Начать прохождение уроков",
+	} {
+		if !strings.Contains(welcome, expected) {
+			t.Fatalf("curator-only welcome is missing %q: %q", expected, welcome)
+		}
+	}
+	for _, unexpected := range []string{
+		"Есть выбор прохождения",
+		"Самостоятельно",
+		"с ИИ",
+		"Координатор закреплён за вами",
+	} {
+		if strings.Contains(welcome, unexpected) {
+			t.Fatalf("curator-only welcome must not contain %q: %q", unexpected, welcome)
+		}
 	}
 	if !hasButton(api.messages[0].markup, "home:lessons") || learning.startCalls != 0 {
 		t.Fatalf("referral should assign the curator but must not start a course immediately: message=%+v starts=%d", api.messages[0], learning.startCalls)
+	}
+
+	bot.handleCallback(context.Background(), testCallback("home:main", testUser(), api.messages[0].messageID))
+	mainMenu := lastEdit(t, api)
+	if !strings.Contains(mainMenu.text, "Вы перешли по приглашению куратора") ||
+		strings.Contains(mainMenu.text, "Есть выбор прохождения") ||
+		strings.Contains(mainMenu.text, "Самостоятельно") {
+		t.Fatalf("returning to the main menu must preserve the curator-only welcome: %q", mainMenu.text)
 	}
 }
 
