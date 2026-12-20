@@ -306,7 +306,7 @@ func TestEnsureCuratorAssignedSelectsLeastLoadedCurator(t *testing.T) {
 		SELECT staff.id
 		FROM staff_accounts staff
 		WHERE staff.account_status = 'active'
-		  		  		  AND EXISTS (
+		  AND EXISTS (
 		      SELECT 1
 		      FROM staff_role_assignments role_assignment
 		      JOIN staff_roles role ON role.id = role_assignment.role_id
@@ -500,7 +500,7 @@ func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
 		SELECT staff.id
 		FROM staff_accounts staff
 		WHERE staff.account_status = 'active'
-		  		  		  AND EXISTS (
+		  AND EXISTS (
 		      SELECT 1
 		      FROM staff_role_assignments role_assignment
 		      JOIN staff_roles role ON role.id = role_assignment.role_id
@@ -558,7 +558,7 @@ func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
 		SELECT staff.id
 		FROM public.staff_accounts staff
 		WHERE staff.account_status = 'active'
-		  		  		  AND EXISTS (
+		  AND EXISTS (
 		      SELECT 1
 		      FROM public.staff_role_assignments role_assignment
 		      JOIN public.staff_roles role ON role.id = role_assignment.role_id
