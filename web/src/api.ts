@@ -254,6 +254,8 @@ export type CuratorAnswer = {
   question_number: number
   prompt: string
   answer_type: string
+  expected_answer: string
+  correct_options: string[]
   attempt_id?: number
   submitted_answer: string
   selected_option_ids: number[]
@@ -784,6 +786,27 @@ export async function listCuratorLessonAnswers(
   )
   if (!body || !Array.isArray(body.answers)) throw new Error('Сервер вернул некорректные ответы ученика.')
   return body.answers
+}
+
+export async function approveCuratorLesson(
+  studentID: number, courseEnrollmentID: number, lessonID: number,
+): Promise<{ accepted_answers: number }> {
+  if (![studentID, courseEnrollmentID, lessonID].every((id) => Number.isSafeInteger(id) && id > 0)) {
+    throw new Error('Некорректный идентификатор ученика, курса или урока.')
+  }
+  const response = await fetch(
+    `/api/v1/staff/course-learning/students/${studentID}/courses/${courseEnrollmentID}/lessons/${lessonID}/approve`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...csrfHeaders() },
+      cache: 'no-store', credentials: 'same-origin', body: '{}',
+    },
+  )
+  const body = await readJSONResponse<{ accepted_answers: number }>(response)
+  if (!body || !Number.isSafeInteger(body.accepted_answers) || body.accepted_answers < 0) {
+    throw new Error('Сервер вернул некорректный результат проверки урока.')
+  }
+  return body
 }
 
 export async function reviewCuratorAnswerAttempt(

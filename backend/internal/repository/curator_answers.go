@@ -81,7 +81,8 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 	}
 
 	rows, err := tx.Query(ctx, `
-		SELECT q.id, q.question_number, q.prompt, q.answer_type,
+		SELECT q.id, q.question_number, q.prompt, q.answer_type, q.expected_answer,
+		       COALESCE(correct.correct_options, ARRAY[]::TEXT[]),
 		       latest.id, COALESCE(latest.submitted_answer_text, ''),
 		       COALESCE(latest.options, ARRAY[]::BIGINT[]),
 		       COALESCE(latest.processing_status, ''),
@@ -92,6 +93,11 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 		JOIN course_enrollment_lessons cel
 		  ON cel.course_enrollment_id = ce.id AND cel.lesson_id = $4
 		JOIN lesson_questions q ON q.lesson_version_id = cel.lesson_version_id
+		LEFT JOIN LATERAL (
+		    SELECT array_agg(option.option_text ORDER BY option.sort_order) AS correct_options
+		    FROM question_options option
+		    WHERE option.question_id = q.id AND option.is_correct
+		) correct ON TRUE
 		LEFT JOIN lesson_enrollments le
 		  ON le.course_enrollment_id = ce.id
 		 AND le.lesson_id = cel.lesson_id
@@ -214,6 +220,7 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 		var attemptsJSON []byte
 		if err := rows.Scan(
 			&answer.QuestionID, &answer.QuestionNumber, &answer.Prompt, &answer.AnswerType,
+			&answer.ExpectedAnswer, &answer.CorrectOptions,
 			&attemptID, &answer.SubmittedAnswer, &answer.SelectedOptionIDs,
 			&answer.ProcessingStatus, &decision, &feedback, &reviewedAt, &submittedAt,
 			&reviewerID, &reviewerName, &attemptsJSON,

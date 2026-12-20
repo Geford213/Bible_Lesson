@@ -20,8 +20,13 @@ type fakeCuratorLearningAPI struct {
 	listQueueCalls  int
 	listCourseCalls int
 	listAnswerCalls int
-	reviewCalls     int
-	lastStaffID     int64
+	reviewCalls          int
+	approveCalls         int
+	approvedAnswers      int
+	lastApproveStudentID int64
+	lastApproveRunID     int64
+	lastApproveLessonID  int64
+	lastStaffID          int64
 	lastStudentID   int64
 	lastRunID       int64
 	lastLessonID    int64
@@ -46,6 +51,13 @@ func (f *fakeCuratorLearningAPI) ListLessonAnswers(_ context.Context, staffID, s
 	f.listAnswerCalls++
 	f.lastStaffID, f.lastStudentID, f.lastRunID, f.lastLessonID = staffID, studentID, runID, lessonID
 	return f.answers, nil
+}
+
+func (f *fakeCuratorLearningAPI) ApproveLesson(_ context.Context, staffID, studentID, runID, lessonID int64) (int, error) {
+	f.approveCalls++
+	f.lastStaffID = staffID
+	f.lastApproveStudentID, f.lastApproveRunID, f.lastApproveLessonID = studentID, runID, lessonID
+	return f.approvedAnswers, nil
 }
 
 func (f *fakeCuratorLearningAPI) ReviewAttempt(_ context.Context, staffID, attemptID int64, decision, feedback string) (domain.AnswerAttemptReview, error) {
@@ -140,6 +152,7 @@ func TestStaffCourseLearningReadRolesAndReviewIdempotencyStatus(t *testing.T) {
 	}
 	authAPI := &fakeStaffAuthAPI{authIdentity: identity}
 	learning := &fakeCuratorLearningAPI{
+		approvedAnswers: 3,
 		access: domain.CuratorCourseAccess{
 			Enrollment: domain.CourseEnrollment{ID: 77, StudentID: 88, Mode: "curator"},
 			Lessons:    []domain.CourseEnrollmentLesson{{LessonID: 99, Status: "in_progress"}},
@@ -186,6 +199,17 @@ func TestStaffCourseLearningReadRolesAndReviewIdempotencyStatus(t *testing.T) {
 		learning.lastStudentID != 88 || learning.lastRunID != 77 || learning.lastLessonID != 99 {
 		t.Fatalf("administrator answer read status/calls = %d/%d; body=%s",
 			adminAnswers.Code, learning.listAnswerCalls, adminAnswers.Body.String())
+	}
+
+	adminApproval := makeAdminRequest(http.MethodPost,
+		"/api/v1/staff/course-learning/students/88/courses/77/lessons/99/approve", "{}", true)
+	if adminApproval.Code != http.StatusOK || learning.approveCalls != 1 ||
+		learning.lastStaffID != identity.StaffID || learning.lastApproveStudentID != 88 ||
+		learning.lastApproveRunID != 77 || learning.lastApproveLessonID != 99 ||
+		!strings.Contains(adminApproval.Body.String(), "\"accepted_answers\":3") {
+		t.Fatalf("administrator lesson approval status/calls/actor/ids = %d/%d/%d/%d/%d; body=%s",
+			adminApproval.Code, learning.approveCalls, learning.lastStaffID,
+			learning.lastApproveStudentID, learning.lastApproveRunID, adminApproval.Body.String())
 	}
 
 	adminReview := makeAdminRequest(http.MethodPost,

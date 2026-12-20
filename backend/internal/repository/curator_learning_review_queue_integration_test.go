@@ -265,12 +265,18 @@ func TestCuratorReviewQueueAggregatesCurrentAttemptsAndScopesAssignments(t *test
 	if _, err := queueRepo.ListLessonAnswers(ctx, adminID, studentA.ID, runA.Enrollment.ID, lessonIDs[0]); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("администратор получил ответы ученика другого куратора: %v", err)
 	}
-	adminReview, err := queueRepo.ReviewAttempt(ctx, domain.ReviewAnswerAttemptParams{
-		CuratorStaffID: adminID, AttemptID: adminLesson.answer.AttemptID,
-		Decision: "approved", Feedback: "",
-	})
-	if err != nil || adminReview.CuratorStaffID != adminID || adminReview.Decision != "approved" {
-		t.Fatalf("администратор не смог проверить ответ своего ученика: review=%+v err=%v", adminReview, err)
+	acceptedAnswers, err := service.NewCuratorLearningService(queueRepo).ApproveLesson(
+		ctx, adminID, adminReferralStudent.ID, adminRun.Enrollment.ID, courseTwoLessons[0],
+	)
+	if err != nil || acceptedAnswers != 1 {
+		t.Fatalf("администратор не смог принять ответы урока своего ученика: accepted=%d err=%v", acceptedAnswers, err)
+	}
+	approvedAnswers, err := queueRepo.ListLessonAnswers(
+		ctx, adminID, adminReferralStudent.ID, adminRun.Enrollment.ID, courseTwoLessons[0],
+	)
+	if err != nil || len(approvedAnswers) != 1 || approvedAnswers[0].ReviewDecision == nil ||
+		*approvedAnswers[0].ReviewDecision != "approved" {
+		t.Fatalf("после массового принятия ответ не имеет решения approved: answers=%+v err=%v", approvedAnswers, err)
 	}
 	if _, err := queueRepo.ReviewAttempt(ctx, domain.ReviewAnswerAttemptParams{
 		CuratorStaffID: adminID, AttemptID: lessonA.answer.AttemptID,

@@ -25,6 +25,8 @@ type CuratorAnswer struct {
 	QuestionNumber      int             `json:"question_number"`
 	Prompt              string          `json:"prompt"`
 	AnswerType          string          `json:"answer_type"`
+	ExpectedAnswer      string          `json:"expected_answer"`
+	CorrectOptions      []string        `json:"correct_options"`
 	AttemptID           *int64          `json:"attempt_id,omitempty"`
 	SubmittedAnswer     string          `json:"submitted_answer"`
 	SelectedOptionIDs   []int64         `json:"selected_option_ids"`

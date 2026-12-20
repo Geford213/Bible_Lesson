@@ -4,7 +4,7 @@ import {
   assignStudentCurator, createStaffLessonReferralLink, createStaffReferralLink, endStudentCuratorAssignment, getCourseLessonDetail,
   getStaffReferralLink, listCourseLessons, listCourses,
   listAdminStudents, listCuratorCourseLessons, listCuratorLessonAnswers, listCuratorReviewQueue,
-  ensureStaffConversationForStudent, listStaffAccounts, reviewCuratorAnswerAttempt, setStudentLabel, staffConversationEventsURL,
+  approveCuratorLesson, ensureStaffConversationForStudent, listStaffAccounts, setStudentLabel, staffConversationEventsURL,
   type AdminStudent, type AnswerAttempt, type Course, type CourseEnrollmentLesson, type CourseLessonDetail, type Lesson,
   type CuratorAnswer, type CuratorCourseAccess, type CuratorReviewQueueItem,
   type StaffAccount, type StaffIdentity, type StaffLessonReferralLink, type StaffReferralLink,
@@ -360,10 +360,7 @@ export default function StudentsPage({
   const [answersLoaded, setAnswersLoaded] = useState<Record<number, boolean>>({})
   const [answersLoading, setAnswersLoading] = useState<Record<number, boolean>>({})
   const [answersErrors, setAnswersErrors] = useState<Record<number, string>>({})
-  const [revisionQuestionID, setRevisionQuestionID] = useState<number | null>(null)
-  const [feedbackDrafts, setFeedbackDrafts] = useState<Record<number, string>>({})
-  const [busyAttemptID, setBusyAttemptID] = useState<number | null>(null)
-  const busyAttemptRef = useRef<number | null>(null)
+  const [busyReviewLessonID, setBusyReviewLessonID] = useState<number | null>(null)
   const answerLoadingRef = useRef(new Set<string>())
   const studentDetailRef = useRef<HTMLElement | null>(null)
 
@@ -753,67 +750,50 @@ export default function StudentsPage({
     }
   }
 
-  async function submitReview(
-    lesson: CourseEnrollmentLesson, answer: CuratorAnswer, decision: 'approved' | 'needs_revision',
-  ) {
-    const attemptID = answer.attempt_id
-    if (!attemptID || busyAttemptRef.current === attemptID) return
-    const feedback = feedbackDrafts[answer.question_id] ?? ''
-    if (decision === 'needs_revision' && !feedback.trim()) {
-      setAnswersErrors((current) => ({ ...current, [lesson.lesson_id]: 'Напишите, что ученику нужно исправить.' }))
-      return
-    }
-    busyAttemptRef.current = attemptID
-    setBusyAttemptID(attemptID)
+  async function approveLesson(lesson: CourseEnrollmentLesson) {
+    if (!selectedStudent || !activeCourse || !canManageStudent(selectedStudent) || busyReviewLessonID !== null) return
+    setBusyReviewLessonID(lesson.lesson_id)
     setAnswersErrors((current) => ({ ...current, [lesson.lesson_id]: '' }))
     setNotice('')
     try {
-      await reviewCuratorAnswerAttempt(attemptID, decision, decision === 'approved' ? '' : feedback)
-      setNotice(decision === 'approved' ? 'Ответ принят.' : 'Ответ отправлен ученику на исправление.')
-      setRevisionQuestionID(null)
-      setFeedbackDrafts((current) => ({ ...current, [answer.question_id]: '' }))
+      const result = await approveCuratorLesson(
+        selectedStudent.id, activeCourse.course_enrollment_id, lesson.lesson_id,
+      )
+      setNotice(result.accepted_answers > 0
+        ? `Принято ответов: ${result.accepted_answers}.`
+        : 'Все ответы этого урока уже приняты.')
       setReviewQueueRevision((value) => value + 1)
-      if (selectedStudent && activeCourse) {
-        try {
-          const [updatedAnswers, updatedCourse] = await Promise.all([
-            listCuratorLessonAnswers(selectedStudent.id, activeCourse.course_enrollment_id, lesson.lesson_id),
-            listCuratorCourseLessons(selectedStudent.id, activeCourse.course_enrollment_id),
-          ])
-          setAnswersByLesson((current) => ({ ...current, [lesson.lesson_id]: updatedAnswers }))
-          setAnswersLoaded((current) => ({ ...current, [lesson.lesson_id]: true }))
-          setCourseAccess(updatedCourse)
-          const pendingReviews = updatedCourse.lessons.reduce((total, item) => total + item.pending_reviews, 0)
-          const needsRevision = updatedCourse.lessons.reduce((total, item) => total + item.needs_revision, 0)
-          const completedLessons = updatedCourse.lessons.filter((item) => item.status === 'completed').length
-          setStudents((current) => current.map((student) => student.id === selectedStudent.id
-            ? {
-              ...student,
-              active_course: {
-                ...(student.active_course ?? activeCourse),
-                status: updatedCourse.enrollment.status,
-                total_lessons: updatedCourse.lessons.length,
-                completed_lessons: completedLessons,
-                pending_reviews: pendingReviews,
-                needs_revision: needsRevision,
-              },
-            }
-            : student))
-        } catch (refreshError: unknown) {
-          setAnswersErrors((current) => ({
-            ...current,
-            [lesson.lesson_id]: 'Решение сохранено, но данные не обновились. Нажмите «Обновить» и откройте урок снова.',
-          }))
-          if (messageOf(refreshError, '').includes('Сессия завершена')) onSessionExpired()
-          setRevision((value) => value + 1)
+
+      const [updatedAnswers, updatedCourse] = await Promise.all([
+        listCuratorLessonAnswers(selectedStudent.id, activeCourse.course_enrollment_id, lesson.lesson_id),
+        listCuratorCourseLessons(selectedStudent.id, activeCourse.course_enrollment_id),
+      ])
+      setAnswersByLesson((current) => ({ ...current, [lesson.lesson_id]: updatedAnswers }))
+      setAnswersLoaded((current) => ({ ...current, [lesson.lesson_id]: true }))
+      setCourseAccess(updatedCourse)
+      const pendingReviews = updatedCourse.lessons.reduce((total, item) => total + item.pending_reviews, 0)
+      const needsRevision = updatedCourse.lessons.reduce((total, item) => total + item.needs_revision, 0)
+      const completedLessons = updatedCourse.lessons.filter((item) => item.status === 'completed').length
+      setStudents((current) => current.map((student) => student.id === selectedStudent.id
+        ? {
+          ...student,
+          active_course: {
+            ...(student.active_course ?? activeCourse),
+            status: updatedCourse.enrollment.status,
+            total_lessons: updatedCourse.lessons.length,
+            completed_lessons: completedLessons,
+            pending_reviews: pendingReviews,
+            needs_revision: needsRevision,
+          },
         }
-      }
+        : student))
     } catch (reason: unknown) {
-      const message = messageOf(reason, 'Не удалось сохранить решение.')
+      const message = messageOf(reason, 'Не удалось принять ответы урока.')
       setAnswersErrors((current) => ({ ...current, [lesson.lesson_id]: message }))
       if (message.includes('Сессия завершена')) onSessionExpired()
+      setReviewQueueRevision((value) => value + 1)
     } finally {
-      busyAttemptRef.current = null
-      setBusyAttemptID(null)
+      setBusyReviewLessonID(null)
     }
   }
 
@@ -986,13 +966,6 @@ export default function StudentsPage({
               )}>{lessonLabel(lesson, activeCourse.mode)}</span>
               <span className="student-lesson-chevron" aria-hidden="true">{expanded ? '−' : '+'}</span>
             </button>
-            {selectedStudent && canManageStudent(selectedStudent) && activeCourse.mode === 'curator' && lesson.status === 'completed' && lesson.pending_reviews > 0 && <div className="student-lesson-review-action">
-              <button className="primary-button" type="button"
-                onClick={() => {
-                  setExpandedLessonIDs((current) => current.includes(lesson.lesson_id) ? current : [...current, lesson.lesson_id])
-                  void loadLessonAnswers(lesson, true)
-                }}>Проверить урок · {lesson.pending_reviews}</button>
-            </div>}
             {expanded && <div className="student-lesson-content">
               {answersLoading[lesson.lesson_id] && <p className="catalog-message" role="status">Загружаем ответы и историю попыток…</p>}
               {answersErrors[lesson.lesson_id] && <div className="catalog-error" role="alert"><span>{answersErrors[lesson.lesson_id]}</span>
@@ -1016,10 +989,9 @@ export default function StudentsPage({
                 const latest = latestAttempt(answer)
                 const options = questionOptions.find((question) => question.id === answer.question_id)?.options ?? []
                 const selectedOptions = options.filter((option) => answer.selected_option_ids.includes(option.id))
-                const canReview = Boolean(selectedStudent && canManageStudent(selectedStudent)) && activeCourse.mode === 'curator' &&
-                  answer.attempt_id !== undefined && answer.review_status === 'pending_review' &&
-                  answer.processing_status === 'pending'
-                const isBusy = answer.attempt_id !== undefined && busyAttemptID === answer.attempt_id
+                const expectedAnswer = answer.answer_type === 'text'
+                  ? answer.expected_answer
+                  : answer.correct_options.length > 0 ? answer.correct_options.join('\n') : answer.expected_answer
                 return <article className="curator-answer-card" key={answer.question_id}>
                   <div className="curator-answer-heading"><strong>Вопрос {answer.question_number}</strong>
                     <span className={'review-state review-state--' + answerClass(answer, activeCourse.mode)}>
@@ -1037,10 +1009,10 @@ export default function StudentsPage({
                   </p>}
                   {!answer.review_feedback && answer.attempts.slice(1).find((attempt) => attempt.review_feedback)?.review_feedback &&
                     <p className="curator-review-feedback"><strong>Предыдущее замечание куратора:</strong> {answer.attempts.slice(1).find((attempt) => attempt.review_feedback)?.review_feedback}</p>}
-                  {selectedOptions.length > 0 && <div className="curator-selected-options">
-                    <span>Выбранные варианты</span>
-                    <p>{selectedOptions.map((option) => option.text).join('\n')}</p>
-                  </div>}
+                  <div className="curator-selected-options">
+                    <span>{answer.answer_type === 'text' ? 'Ожидаемый ответ' : 'Правильный ответ'}</span>
+                    <p>{expectedAnswer || 'Эталонный ответ не задан в материалах урока.'}</p>
+                  </div>
                   {activeCourse.mode === 'ai' && latest?.explanation && <p className="curator-review-feedback"><strong>Пояснение ИИ:</strong> {latest.explanation}</p>}
                   {activeCourse.mode === 'ai' && Boolean(latest?.missing_points.length) &&
                     <p className="answer-processing-note">Не раскрыты темы: {latest?.missing_points.join(' · ')}</p>}
@@ -1059,29 +1031,22 @@ export default function StudentsPage({
                   </details>}
                   <div className="curator-answer-actions">
                     {chatButton(selectedStudent, lesson, answer, selectedOptions.map((option) => option.text).join(', '))}
-                    {canReview && <>
-                      <button className="primary-button" type="button" disabled={busyAttemptID !== null}
-                        onClick={() => void submitReview(lesson, answer, 'approved')}>{isBusy ? 'Сохраняем…' : 'Принять ответ'}</button>
-                      <button className="secondary-button" type="button" disabled={busyAttemptID !== null}
-                        onClick={() => setRevisionQuestionID((current) => current === answer.question_id ? null : answer.question_id)}>Попросить исправить</button>
-                    </>}
                   </div>
-                  {canReview && revisionQuestionID === answer.question_id && <div className="review-feedback-form">
-                    <label htmlFor={`review-feedback-${answer.question_id}`}>Объяснение для ученика</label>
-                    <textarea id={`review-feedback-${answer.question_id}`} rows={3} maxLength={4000} required
-                      value={feedbackDrafts[answer.question_id] ?? ''}
-                      onChange={(event) => setFeedbackDrafts((current) => ({ ...current, [answer.question_id]: event.target.value }))}
-                      placeholder="Укажите, что нужно уточнить или исправить…" />
-                    <div className="review-feedback-footer"><span>{(feedbackDrafts[answer.question_id] ?? '').length}/4000</span>
-                      <button className="primary-button" type="button" disabled={busyAttemptID !== null || !(feedbackDrafts[answer.question_id] ?? '').trim()}
-                        onClick={() => void submitReview(lesson, answer, 'needs_revision')}>{isBusy ? 'Сохраняем…' : 'Отправить на исправление'}</button>
-                    </div>
-                  </div>}
                   {latest && latest.processing_status !== 'pending' && !latest.review_decision && <p className="answer-processing-note">Результат обработки: {latest.processing_status}</p>}
                 </article>
               })}
               {!answersLoading[lesson.lesson_id] && answersLoaded[lesson.lesson_id] && answers.length === 0 &&
                 <p className="catalog-message">В этом уроке пока нет вопросов или ответов для просмотра.</p>}
+              {!answersLoading[lesson.lesson_id] && answersLoaded[lesson.lesson_id] &&
+                selectedStudent && canManageStudent(selectedStudent) && activeCourse.mode === 'curator' &&
+                lesson.status === 'completed' && pendingAnswers > 0 && (
+                  <div className="student-lesson-review-action">
+                    <button className="primary-button" type="button" disabled={busyReviewLessonID !== null}
+                      onClick={() => void approveLesson(lesson)}>
+                      {busyReviewLessonID === lesson.lesson_id ? 'Принимаем ответы…' : 'Принять ответы'}
+                    </button>
+                  </div>
+                )}
             </div>}
           </article>
         })}

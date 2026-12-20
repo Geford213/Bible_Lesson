@@ -12,6 +12,7 @@ type CuratorLearningAPI interface {
 	ListReviewQueue(context.Context, int64) ([]domain.CuratorReviewQueueItem, error)
 	ListCourseLessons(context.Context, int64, int64, int64) (domain.CuratorCourseAccess, error)
 	ListLessonAnswers(context.Context, int64, int64, int64, int64) ([]domain.CuratorAnswer, error)
+	ApproveLesson(context.Context, int64, int64, int64, int64) (int, error)
 	ReviewAttempt(context.Context, int64, int64, string, string) (domain.AnswerAttemptReview, error)
 }
 
@@ -86,6 +87,33 @@ func (h handlers) staffCuratorLessonAnswers(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, struct {
 		Answers []domain.CuratorAnswer `json:"answers"`
 	}{Answers: answers})
+}
+
+func (h handlers) staffCuratorApproveLesson(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	identity := staffIdentityFromRequest(r)
+	studentID, ok := parsePositiveID(w, r.PathValue("studentID"))
+	if !ok {
+		return
+	}
+	courseEnrollmentID, ok := parsePositiveID(w, r.PathValue("courseEnrollmentID"))
+	if !ok {
+		return
+	}
+	lessonID, ok := parsePositiveID(w, r.PathValue("lessonID"))
+	if !ok {
+		return
+	}
+	accepted, err := h.courseLearning.ApproveLesson(
+		r.Context(), identity.StaffID, studentID, courseEnrollmentID, lessonID,
+	)
+	if err != nil {
+		h.writeAPIError(w, err, "принять ответы урока")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		AcceptedAnswers int `json:"accepted_answers"`
+	}{AcceptedAnswers: accepted})
 }
 
 func (h handlers) staffCuratorReviewAttempt(w http.ResponseWriter, r *http.Request) {

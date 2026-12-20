@@ -54,6 +54,48 @@ func (s *CuratorLearningService) ListLessonAnswers(
 	return s.store.ListLessonAnswers(ctx, curatorStaffID, studentID, courseEnrollmentID, lessonID)
 }
 
+func (s *CuratorLearningService) ApproveLesson(
+	ctx context.Context,
+	curatorStaffID, studentID, courseEnrollmentID, lessonID int64,
+) (int, error) {
+	if curatorStaffID <= 0 || studentID <= 0 || courseEnrollmentID <= 0 || lessonID <= 0 {
+		return 0, domain.ErrInvalidInput
+	}
+	answers, err := s.store.ListLessonAnswers(ctx, curatorStaffID, studentID, courseEnrollmentID, lessonID)
+	if err != nil {
+		return 0, err
+	}
+	if len(answers) == 0 {
+		return 0, domain.ErrNotFound
+	}
+
+	pending := make([]domain.CuratorAnswer, 0, len(answers))
+	for _, answer := range answers {
+		if answer.AttemptID == nil {
+			return 0, domain.ErrInvalidState
+		}
+		if answer.ReviewDecision != nil {
+			if *answer.ReviewDecision == "approved" {
+				continue
+			}
+			return 0, domain.ErrInvalidState
+		}
+		if answer.ProcessingStatus != "pending" {
+			return 0, domain.ErrInvalidState
+		}
+		pending = append(pending, answer)
+	}
+
+	approved := 0
+	for _, answer := range pending {
+		if _, err := s.ReviewAttempt(ctx, curatorStaffID, *answer.AttemptID, "approved", ""); err != nil {
+			return approved, err
+		}
+		approved++
+	}
+	return approved, nil
+}
+
 func (s *CuratorLearningService) ReviewAttempt(
 	ctx context.Context,
 	curatorStaffID, attemptID int64,

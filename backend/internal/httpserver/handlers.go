@@ -336,6 +336,8 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 			}
 			staffCourseLearningMux.HandleFunc("GET /api/v1/staff/course-learning/students/{studentID}/courses/{courseEnrollmentID}/lessons", h.staffCuratorCourseLessons)
 			staffCourseLearningMux.HandleFunc("GET /api/v1/staff/course-learning/students/{studentID}/courses/{courseEnrollmentID}/lessons/{lessonID}/answers", h.staffCuratorLessonAnswers)
+			staffCourseLearningMux.Handle("POST /api/v1/staff/course-learning/students/{studentID}/courses/{courseEnrollmentID}/lessons/{lessonID}/approve",
+				h.staffSensitiveActionMiddleware(staffActionContentReview, http.HandlerFunc(h.staffCuratorApproveLesson)))
 			staffCourseLearningMux.Handle("POST /api/v1/staff/course-learning/attempts/{attemptID}/review", h.staffSensitiveActionMiddleware(staffActionContentReview, http.HandlerFunc(h.staffCuratorReviewAttempt)))
 			mux.Handle("/api/v1/staff/course-learning/", h.staffCourseLearningMiddleware(staffCourseLearningMux))
 		}

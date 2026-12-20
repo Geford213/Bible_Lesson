@@ -138,6 +138,7 @@ type AnswerDraft = {
   answerText: string
   selectedOptionIDs: number[]
   dirty: boolean
+  idempotencyKey?: string
 }
 
 type Bootstrap = {
@@ -617,53 +618,6 @@ function App() {
     })
   }
 
-  const saveAnswer = (questionID: number) => {
-    if (!lessonState) return
-    const question = lessonState.questions.find((item) => item.id === questionID)
-    if (!question) return
-    const draft = answerDrafts[questionID] || {
-      answerText: question.saved_answer?.answer_text || '',
-      selectedOptionIDs: question.saved_answer?.selected_option_ids || [],
-      dirty: false,
-    }
-    if (question.answer_type === 'text' && !draft.answerText.trim()) {
-      setError('Напишите ответ перед отправкой.')
-      return
-    }
-    if (question.answer_type !== 'text' && draft.selectedOptionIDs.length === 0) {
-      setError('Выберите вариант ответа.')
-      return
-    }
-    void perform(async () => {
-      const saved = await api<QuestionState>(
-        '/api/v1/miniapp/lesson-enrollments/' + lessonState.progress.enrollment.id + '/questions/' + question.id + '/answer',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            answer_text: question.answer_type === 'text' ? draft.answerText.trim() : '',
-            selected_option_ids: question.answer_type === 'text' ? [] : draft.selectedOptionIDs,
-            idempotency_key: makeIdempotencyKey(),
-          }),
-        },
-      )
-      if (!saved.question) throw new Error('Сервер не вернул сохранённый вопрос.')
-      setLessonState((current) => current ? {
-        ...current,
-        progress: saved.progress,
-        questions: current.questions.map((item) => item.id === question.id ? saved.question! : item),
-      } : current)
-      setAnswerDrafts((current) => ({
-        ...current,
-        [question.id]: {
-          answerText: question.answer_type === 'text' ? draft.answerText.trim() : '',
-          selectedOptionIDs: question.answer_type === 'text' ? [] : [...draft.selectedOptionIDs],
-          dirty: false,
-        },
-      }))
-      setNotice('Ответ на вопрос ' + question.number + ' сохранён.')
-    })
-  }
-
   const openChat = () => {
     void perform(async () => {
       await api('/api/v1/miniapp/conversation/read', { method: 'POST' })
@@ -725,14 +679,63 @@ function App() {
   }
 
   const finishLesson = () => {
-    if (!lessonState || !allQuestionsAnswered) {
-      setError('Сначала сохраните ответы на все вопросы урока.')
+    if (!lessonState) return
+    const missingQuestion = lessonState.questions.find((question) => {
+      const draft = answerDrafts[question.id] || {
+        answerText: question.saved_answer?.answer_text || '',
+        selectedOptionIDs: question.saved_answer?.selected_option_ids || [],
+        dirty: false,
+      }
+      return question.answer_type === 'text' ? !draft.answerText.trim() : draft.selectedOptionIDs.length === 0
+    })
+    if (missingQuestion) {
+      setError('Ответьте на вопрос ' + missingQuestion.number + ' перед отправкой урока.')
       return
     }
+
     void perform(async () => {
-      await api('/api/v1/miniapp/lesson-enrollments/' + lessonState.progress.enrollment.id + '/complete', {
-        method: 'POST',
-      })
+      const enrollmentID = lessonState.progress.enrollment.id
+      for (const question of lessonState.questions) {
+        const draft = answerDrafts[question.id] || {
+          answerText: question.saved_answer?.answer_text || '',
+          selectedOptionIDs: question.saved_answer?.selected_option_ids || [],
+          dirty: false,
+        }
+        if (question.saved_answer && !draft.dirty) continue
+
+        const idempotencyKey = draft.idempotencyKey || makeIdempotencyKey()
+        setAnswerDrafts((current) => ({
+          ...current,
+          [question.id]: { ...draft, idempotencyKey },
+        }))
+        const saved = await api<QuestionState>(
+          '/api/v1/miniapp/lesson-enrollments/' + enrollmentID + '/questions/' + question.id + '/answer',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              answer_text: question.answer_type === 'text' ? draft.answerText.trim() : '',
+              selected_option_ids: question.answer_type === 'text' ? [] : draft.selectedOptionIDs,
+              idempotency_key: idempotencyKey,
+            }),
+          },
+        )
+        if (!saved.question) throw new Error('Сервер не вернул сохранённый ответ на вопрос ' + question.number + '.')
+        setLessonState((current) => current ? {
+          ...current,
+          progress: saved.progress,
+          questions: current.questions.map((item) => item.id === question.id ? saved.question! : item),
+        } : current)
+        setAnswerDrafts((current) => ({
+          ...current,
+          [question.id]: {
+            answerText: question.answer_type === 'text' ? draft.answerText.trim() : '',
+            selectedOptionIDs: question.answer_type === 'text' ? [] : [...draft.selectedOptionIDs],
+            dirty: false,
+          },
+        }))
+      }
+
+      await api('/api/v1/miniapp/lesson-enrollments/' + enrollmentID + '/complete', { method: 'POST' })
       if (runProgress) await loadRunLessons(runProgress.enrollment.id)
       const updated = await loadBootstrap()
       setBootstrap(updated)
@@ -781,14 +784,19 @@ function App() {
   )
   const selectedCourse = courseDetails?.course
   const lessonTitle = runLessons.find((lesson) => lesson.lesson_id === activeLessonID)?.title || selectedCourse?.title || 'Урок'
-  const answeredQuestionCount = lessonState?.questions.filter((question) => {
-    const draft = answerDrafts[question.id]
-    return Boolean(question.saved_answer && !draft?.dirty)
-  }).length || 0
+  const isDraftAnswered = (question: Question) => {
+    const draft = answerDrafts[question.id] || {
+      answerText: question.saved_answer?.answer_text || '',
+      selectedOptionIDs: question.saved_answer?.selected_option_ids || [],
+      dirty: false,
+    }
+    return question.answer_type === 'text' ? Boolean(draft.answerText.trim()) : draft.selectedOptionIDs.length > 0
+  }
+  const answeredQuestionCount = lessonState?.questions.filter(isDraftAnswered).length || 0
   const allQuestionsAnswered = Boolean(lessonState && (
     lessonState.questions.length === 0
       ? lessonState.at_end
-      : lessonState.questions.every((question) => Boolean(question.saved_answer && !answerDrafts[question.id]?.dirty))
+      : lessonState.questions.every(isDraftAnswered)
   ))
   const completedRunLessons = runLessons.filter((lesson) => lesson.status === 'completed').length
   const remainingRunLessons = runLessons.length - completedRunLessons
@@ -1163,7 +1171,6 @@ function App() {
                 selectedOptionIDs: question.saved_answer?.selected_option_ids || [],
                 dirty: false,
               }
-              const isSaved = Boolean(question.saved_answer && !draft.dirty)
               return (
                 <article className="mini-panel mini-question-card" key={question.id}>
                   <div className="mini-question-label">ВОПРОС {question.number}</div>
@@ -1191,7 +1198,7 @@ function App() {
                         onChange={(event) => {
                           setAnswerDrafts((current) => ({
                             ...current,
-                            [question.id]: { ...draft, answerText: event.target.value, dirty: true },
+                            [question.id]: { ...draft, answerText: event.target.value, dirty: true, idempotencyKey: makeIdempotencyKey() },
                           }))
                           setError('')
                         }}
@@ -1217,7 +1224,7 @@ function App() {
                                     : [...currentDraft.selectedOptionIDs, option.id]
                                 return {
                                   ...current,
-                                  [question.id]: { ...currentDraft, selectedOptionIDs, dirty: true },
+                                  [question.id]: { ...currentDraft, selectedOptionIDs, dirty: true, idempotencyKey: makeIdempotencyKey() },
                                 }
                               })
                               setError('')
@@ -1237,10 +1244,6 @@ function App() {
                     </div>
                   )}
 
-                  {isSaved && <div className="mini-saved-note"><span>✓</span> Ответ сохранён</div>}
-                  <button className="mini-primary-button mini-full-button" type="button" onClick={() => saveAnswer(question.id)} disabled={busy}>
-                    {busy ? 'Сохраняем…' : question.saved_answer ? 'Обновить ответ' : 'Сохранить ответ'} <span>→</span>
-                  </button>
                 </article>
               )
             })}
@@ -1248,11 +1251,11 @@ function App() {
             <div className="mini-panel mini-finish-card">
               <div className="mini-finish-icon">✦</div>
               <p className="mini-overline">ЗАВЕРШЕНИЕ УРОКА</p>
-              <h2>{allQuestionsAnswered ? 'Все ответы сохранены' : 'Ответьте на вопросы в удобном порядке'}</h2>
-              <p>Сохранено ответов: {answeredQuestionCount} из {lessonState.questions.length}. Каждый ответ можно сохранить отдельно.</p>
-              {!allQuestionsAnswered && <p>Чтобы отправить урок дальше, сначала сохраните ответ на каждый вопрос.</p>}
+              <h2>{allQuestionsAnswered ? 'Все ответы готовы' : 'Ответьте на вопросы в удобном порядке'}</h2>
+              <p>Заполнено ответов: {answeredQuestionCount} из {lessonState.questions.length}. Все ответы сохранятся при отправке урока.</p>
+              {!allQuestionsAnswered && <p>Заполните каждый вопрос, затем отправьте урок одной кнопкой.</p>}
               <button className="mini-primary-button mini-full-button" type="button" onClick={finishLesson} disabled={busy || !allQuestionsAnswered}>
-                Завершить урок <span>→</span>
+                {busy ? 'Сохраняем…' : 'Сохранить ответы и завершить урок'} <span>→</span>
               </button>
             </div>
           </section>
