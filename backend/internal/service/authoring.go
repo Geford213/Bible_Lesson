@@ -53,12 +53,37 @@ func (s *AuthoringService) ListQuestionsForStaffVersion(ctx context.Context, les
 func (s *AuthoringService) CreateDraftCourse(ctx context.Context, params domain.CreateCourseParams) (domain.Course, error) {
 	params.Slug = strings.TrimSpace(params.Slug)
 	params.Title = strings.TrimSpace(params.Title)
-	if params.Slug == "" || len(params.Slug) > 100 || params.Title == "" || len(params.Title) > 200 ||
+	if (params.Slug != "" && len(params.Slug) > 100) || params.Title == "" || len(params.Title) > 200 ||
 		params.CreatedByStaffID < 0 ||
 		(params.Description != nil && len(*params.Description) > 4000) {
 		return domain.Course{}, domain.ErrInvalidInput
 	}
 	return s.store.CreateDraftCourse(ctx, params)
+}
+
+// ListCourseCategoriesForStaff includes empty categories so administrators can prepare content in advance.
+func (s *AuthoringService) ListCourseCategoriesForStaff(ctx context.Context) ([]domain.CourseCategory, error) {
+	store, ok := s.store.(interface {
+		ListCourseCategoriesForStaff(context.Context) ([]domain.CourseCategory, error)
+	})
+	if !ok {
+		return nil, domain.ErrInvalidState
+	}
+	return store.ListCourseCategoriesForStaff(ctx)
+}
+
+func (s *AuthoringService) CreateCourseCategory(ctx context.Context, title string, createdByStaffID int64) (domain.CourseCategory, error) {
+	title = strings.TrimSpace(title)
+	if title == "" || len(title) > 120 || createdByStaffID <= 0 {
+		return domain.CourseCategory{}, domain.ErrInvalidInput
+	}
+	store, ok := s.store.(interface {
+		CreateCourseCategory(context.Context, string, int64) (domain.CourseCategory, error)
+	})
+	if !ok {
+		return domain.CourseCategory{}, domain.ErrInvalidState
+	}
+	return store.CreateCourseCategory(ctx, title, createdByStaffID)
 }
 
 func (s *AuthoringService) CreateDraftLesson(ctx context.Context, params domain.CreateLessonParams) (domain.Lesson, error) {

@@ -163,19 +163,116 @@ func (r *CatalogRepository) PublishCourse(ctx context.Context, courseID, publish
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	var slug, status string
-	if err := tx.QueryRow(ctx, "SELECT slug, status FROM courses WHERE id = $1 FOR UPDATE", courseID).Scan(&slug, &status); err != nil {
+	var slug, courseStatus string
+	if err := tx.QueryRow(ctx, "SELECT slug, status FROM courses WHERE id = $1 FOR UPDATE", courseID).Scan(&slug, &courseStatus); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		return mapDatabaseError("проверить курс для публикации", err)
 	}
-	if status == "published" {
-		return tx.Commit(ctx)
-	}
-	if status != "draft" {
+	if courseStatus != "draft" && courseStatus != "published" {
 		return ErrInvalidState
 	}
+
+	// Publish the latest prepared version of every lesson in one transaction.
+	// Locking the course row serializes this operation with lesson creation.
+	rows, err := tx.Query(ctx, `
+		SELECT l.id, lv.id, lv.version_number
+		FROM course_lessons cl
+		JOIN lessons l ON l.id = cl.lesson_id
+		JOIN LATERAL (
+			SELECT id, version_number, status
+			FROM lesson_versions
+			WHERE lesson_id = l.id
+			ORDER BY version_number DESC, id DESC
+			LIMIT 1
+		) lv ON lv.status = 'draft'
+		WHERE cl.course_id = $1
+		ORDER BY cl.position, l.id
+	`, courseID)
+	if err != nil {
+		return mapDatabaseError("получить черновики уроков для публикации", err)
+	}
+	type draftLessonVersion struct {
+		lessonID  int64
+		versionID int64
+		version   int
+	}
+	drafts := make([]draftLessonVersion, 0)
+	for rows.Next() {
+		var draft draftLessonVersion
+		if err := rows.Scan(&draft.lessonID, &draft.versionID, &draft.version); err != nil {
+			rows.Close()
+			return mapDatabaseError("прочитать черновик урока для публикации", err)
+		}
+		drafts = append(drafts, draft)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return mapDatabaseError("обойти черновики уроков для публикации", err)
+	}
+	rows.Close()
+
+	publishedDraftCount := 0
+	for _, draft := range drafts {
+		var lockedStatus string
+		if err := tx.QueryRow(ctx, `
+			SELECT status FROM lesson_versions WHERE id = $1 AND lesson_id = $2 FOR UPDATE
+		`, draft.versionID, draft.lessonID).Scan(&lockedStatus); err != nil {
+			return mapDatabaseError("заблокировать черновую версию урока", err)
+		}
+		if lockedStatus != "draft" {
+			continue
+		}
+		var lockedLessonID int64
+		if err := tx.QueryRow(ctx, "SELECT id FROM lessons WHERE id = $1 FOR UPDATE", draft.lessonID).Scan(&lockedLessonID); err != nil {
+			return mapDatabaseError("заблокировать урок для публикации в составе курса", err)
+		}
+
+		var questionCount, invalidChoiceCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)::INTEGER,
+			       count(*) FILTER (
+			           WHERE q.answer_type IN ('single_choice', 'multiple_choice')
+			             AND (SELECT count(*) FROM question_options o WHERE o.question_id = q.id) < 2
+			       )::INTEGER
+			FROM lesson_questions q
+			WHERE q.lesson_version_id = $1
+		`, draft.versionID).Scan(&questionCount, &invalidChoiceCount); err != nil {
+			return mapDatabaseError("проверить готовность чернового урока", err)
+		}
+		if questionCount == 0 || invalidChoiceCount > 0 {
+			return ErrInvalidState
+		}
+
+		if _, err := tx.Exec(ctx, `
+			UPDATE lesson_versions SET status = 'archived'
+			WHERE lesson_id = $1 AND status = 'published'
+		`, draft.lessonID); err != nil {
+			return mapDatabaseError("архивировать предыдущую версию урока", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE lesson_versions SET status = 'published', published_at = now()
+			WHERE id = $1 AND status = 'draft'
+		`, draft.versionID); err != nil {
+			return mapDatabaseError("опубликовать черновик урока", err)
+		}
+		if err := enqueueLessonVersionBibleChapters(ctx, tx, draft.versionID); err != nil {
+			return err
+		}
+		if publishedByStaffID > 0 {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+				VALUES ($1, 'lesson_version.publish', 'lesson_version', $2,
+				        jsonb_build_object('lesson_id', $3::bigint, 'version_number', $4::integer,
+				                           'status', 'published', 'published_with_course', $5::bigint))
+			`, publishedByStaffID, draft.versionID, draft.lessonID, draft.version, courseID); err != nil {
+				return mapDatabaseError("записать аудит публикации урока в составе курса", err)
+			}
+		}
+		publishedDraftCount++
+	}
+
 	var hasPublishedLesson bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -185,26 +282,40 @@ func (r *CatalogRepository) PublishCourse(ctx context.Context, courseID, publish
 			WHERE cl.course_id = $1
 		)
 	`, courseID).Scan(&hasPublishedLesson); err != nil {
-		return mapDatabaseError("проверить уроки курса перед публикацией", err)
+		return mapDatabaseError("проверить опубликованные уроки курса", err)
 	}
 	if !hasPublishedLesson {
 		return ErrInvalidState
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE courses SET status = 'published', published_at = now(), updated_at = now()
-		WHERE id = $1 AND status = 'draft'
-	`, courseID); err != nil {
-		return mapDatabaseError("опубликовать курс", err)
-	}
-	if publishedByStaffID > 0 {
+
+	if courseStatus == "draft" {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
-			VALUES ($1, 'course.publish', 'course', $2,
-			        jsonb_build_object('slug', $3::text, 'status', 'published'))
-		`, publishedByStaffID, courseID, slug); err != nil {
-			return mapDatabaseError("записать аудит публикации курса", err)
+			UPDATE courses SET status = 'published', published_at = now(), updated_at = now()
+			WHERE id = $1 AND status = 'draft'
+		`, courseID); err != nil {
+			return mapDatabaseError("опубликовать курс", err)
+		}
+	} else if publishedDraftCount > 0 {
+		if _, err := tx.Exec(ctx, "UPDATE courses SET updated_at = now() WHERE id = $1", courseID); err != nil {
+			return mapDatabaseError("обновить дату изменения расширенного курса", err)
 		}
 	}
+
+	if publishedByStaffID > 0 && (courseStatus == "draft" || publishedDraftCount > 0) {
+		action := "course.publish"
+		if courseStatus == "published" {
+			action = "course.extend"
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+			VALUES ($1, $2, 'course', $3,
+			        jsonb_build_object('slug', $4::text, 'status', 'published',
+			                           'published_lesson_count', $5::integer))
+		`, publishedByStaffID, action, courseID, slug, publishedDraftCount); err != nil {
+			return mapDatabaseError("записать аудит публикации или расширения курса", err)
+		}
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return mapDatabaseError("зафиксировать публикацию курса", err)
 	}

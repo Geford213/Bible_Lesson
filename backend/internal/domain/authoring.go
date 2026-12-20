@@ -4,6 +4,7 @@ import "time"
 
 // CreateCourseParams задаёт содержимое нового чернового курса.
 type CreateCourseParams struct {
+	CategoryID       int64
 	Slug             string
 	Title            string
 	Description      *string

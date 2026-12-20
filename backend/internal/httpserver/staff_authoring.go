@@ -1,12 +1,78 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"mime"
 	"net/http"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
+
+func (h handlers) staffListCourseCategories(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	if !ok || identity.StaffID <= 0 {
+		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
+		return
+	}
+	if !staffHasRole(identity, "administrator") {
+		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
+		return
+	}
+	categoryAPI, ok := h.authoring.(interface {
+		ListCourseCategoriesForStaff(context.Context) ([]domain.CourseCategory, error)
+	})
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "course_categories_unavailable"})
+		return
+	}
+	categories, err := categoryAPI.ListCourseCategoriesForStaff(r.Context())
+	if err != nil {
+		h.writeAPIError(w, err, "получить категории курсов")
+		return
+	}
+	if categories == nil {
+		categories = make([]domain.CourseCategory, 0)
+	}
+	writeJSON(w, http.StatusOK, staffCourseCategoriesResponse{Categories: categories})
+}
+
+func (h handlers) staffCreateCourseCategory(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	if !ok || identity.StaffID <= 0 {
+		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
+		return
+	}
+	if !staffHasRole(identity, "administrator") {
+		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
+		return
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		writeJSON(w, http.StatusUnsupportedMediaType, apiErrorResponse{Error: "content_type_must_be_json"})
+		return
+	}
+	var input staffCreateCourseCategoryRequest
+	if err := decodeJSONBodyWithLimit(w, r, &input, maxStaffAdminBodyBytes); err != nil {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_request"})
+		return
+	}
+	categoryAPI, ok := h.authoring.(interface {
+		CreateCourseCategory(context.Context, string, int64) (domain.CourseCategory, error)
+	})
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "course_categories_unavailable"})
+		return
+	}
+	category, err := categoryAPI.CreateCourseCategory(r.Context(), input.Title, identity.StaffID)
+	if err != nil {
+		h.writeAPIError(w, err, "создать категорию курсов")
+		return
+	}
+	writeJSON(w, http.StatusCreated, category)
+}
 
 func (h handlers) staffListCourses(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
@@ -136,7 +202,7 @@ func (h handlers) staffCreateDraftCourse(w http.ResponseWriter, r *http.Request)
 	}
 
 	course, err := h.authoring.CreateDraftCourse(r.Context(), domain.CreateCourseParams{
-		Slug: input.Slug, Title: input.Title, Description: input.Description,
+		CategoryID: input.CategoryID, Slug: input.Slug, Title: input.Title, Description: input.Description,
 		CreatedByStaffID: identity.StaffID,
 	})
 	if err != nil {

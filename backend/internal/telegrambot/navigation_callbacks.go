@@ -65,7 +65,7 @@ func (b *Bot) handleCallbackWithUpdateID(ctx context.Context, updateID int64, ca
 			b.render(ctx, chatID, messageID, "Не удалось выключить режим общения. Попробуйте ещё раз.", keyboard(button("Повторить", "chat:cancel")))
 			return !isRetryableUpdateError(err)
 		}
-		b.renderCourses(ctx, chatID, student.ID, messageID, "Режим общения выключен. Выберите курс, чтобы продолжить обучение.")
+		b.renderCourses(ctx, chatID, student.ID, messageID, "Режим общения выключен. Выберите категорию курса, чтобы продолжить обучение.")
 		return true
 	case callback.Data == "courses":
 		b.showCourses(ctx, chatID, student.ID, messageID, "Выберите курс для изучения Библии.")

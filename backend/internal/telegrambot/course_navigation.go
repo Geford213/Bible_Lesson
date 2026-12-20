@@ -46,6 +46,31 @@ func (b *Bot) renderCourses(ctx context.Context, chatID, studentID, messageID in
 		return
 	}
 
+	if categoryReader, ok := b.catalog.(interface {
+		ListCourseCategories(context.Context) ([]domain.CourseCategory, error)
+	}); ok {
+		categories, categoryErr := categoryReader.ListCourseCategories(ctx)
+		if categoryErr != nil {
+			b.logger.Error("не удалось загрузить категории курсов", "student_id", studentID, "error", categoryErr)
+			b.render(ctx, chatID, messageID, "Не удалось загрузить каталог. Попробуйте позже.", keyboard(button("Назад", "home:main")))
+			return
+		}
+		if len(categories) > 0 {
+			rows := make([][]InlineKeyboardButton, 0, len(categories)+1)
+			for _, category := range categories {
+				label := fmt.Sprintf("%s · %d", category.Title, category.CourseCount)
+				rows = append(rows, []InlineKeyboardButton{button(truncate(label, 58), "category:"+strconv.FormatInt(category.ID, 10))})
+			}
+			headingText := heading
+			if headingText == "" {
+				headingText = "Сначала выберите категорию курса."
+			}
+			rows = append(rows, []InlineKeyboardButton{button("Назад", "home:main")})
+			b.render(ctx, chatID, messageID, headingText, markup(rows))
+			return
+		}
+	}
+
 	var rows [][]InlineKeyboardButton
 	for _, course := range courses {
 		rows = append(rows, []InlineKeyboardButton{button(truncate(course.Title, 58), "course:"+strconv.FormatInt(course.ID, 10))})
@@ -59,6 +84,54 @@ func (b *Bot) renderCourses(ctx context.Context, chatID, studentID, messageID in
 	}
 	rows = append(rows, []InlineKeyboardButton{button("Назад", "home:main")})
 	b.render(ctx, chatID, messageID, text, markup(rows))
+}
+
+func (b *Bot) renderCategoryCourses(ctx context.Context, chatID, studentID, messageID, categoryID int64) {
+	categoryReader, ok := b.catalog.(interface {
+		ListCourseCategories(context.Context) ([]domain.CourseCategory, error)
+	})
+	if !ok {
+		b.showStaleCallback(ctx, chatID, studentID, messageID)
+		return
+	}
+	categories, err := categoryReader.ListCourseCategories(ctx)
+	if err != nil {
+		b.logger.Error("не удалось загрузить категории курса", "student_id", studentID, "error", err)
+		b.render(ctx, chatID, messageID, "Не удалось загрузить категорию. Попробуйте позже.", keyboard(button("К категориям", "courses")))
+		return
+	}
+	var selected *domain.CourseCategory
+	for index := range categories {
+		if categories[index].ID == categoryID {
+			selected = &categories[index]
+			break
+		}
+	}
+	if selected == nil {
+		b.showStaleCallback(ctx, chatID, studentID, messageID)
+		return
+	}
+	courses, err := b.catalog.ListCourses(ctx)
+	if err != nil {
+		b.logger.Error("не удалось загрузить курсы категории", "student_id", studentID, "category_id", categoryID, "error", err)
+		b.render(ctx, chatID, messageID, "Не удалось загрузить курсы. Попробуйте позже.", keyboard(button("К категориям", "courses")))
+		return
+	}
+	rows := make([][]InlineKeyboardButton, 0, len(courses)+1)
+	count := 0
+	for _, course := range courses {
+		if course.CategoryID != categoryID {
+			continue
+		}
+		rows = append(rows, []InlineKeyboardButton{button(truncate(course.Title, 58), "course:"+strconv.FormatInt(course.ID, 10))})
+		count++
+	}
+	message := "Категория: " + truncate(selected.Title, 160) + "\n\nВыберите курс."
+	if count == 0 {
+		message += "\n\nВ этой категории пока нет опубликованных курсов."
+	}
+	rows = append(rows, []InlineKeyboardButton{button("К категориям", "courses")})
+	b.render(ctx, chatID, messageID, message, markup(rows))
 }
 
 func (b *Bot) showLessons(ctx context.Context, chatID, studentID, courseID, messageID int64) {

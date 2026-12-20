@@ -33,6 +33,14 @@ type staffCoursesResponse struct {
 	Courses []domain.Course `json:"courses"`
 }
 
+type staffCourseCategoriesResponse struct {
+	Categories []domain.CourseCategory `json:"categories"`
+}
+
+type staffCreateCourseCategoryRequest struct {
+	Title string `json:"title"`
+}
+
 type staffLessonsResponse struct {
 	Lessons []domain.StaffLesson `json:"lessons"`
 }
@@ -66,6 +74,7 @@ type staffQuestionOptionResponse struct {
 }
 
 type staffCreateDraftCourseRequest struct {
+	CategoryID  int64   `json:"category_id"`
 	Slug        string  `json:"slug"`
 	Title       string  `json:"title"`
 	Description *string `json:"description"`

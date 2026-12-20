@@ -107,6 +107,7 @@ type miniAppCabinetResponse struct {
 
 type miniAppBootstrapResponse struct {
 	Student      miniAppStudentResponse           `json:"student"`
+	Categories   []domain.CourseCategory          `json:"categories"`
 	Courses      []domain.Course                  `json:"courses"`
 	Cabinet      miniAppCabinetResponse           `json:"cabinet"`
 	ActiveCourse *domain.CourseEnrollmentProgress `json:"active_course,omitempty"`

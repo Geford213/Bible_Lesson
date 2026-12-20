@@ -18,6 +18,33 @@ func NewCatalogRepository(pool *pgxpool.Pool) *CatalogRepository {
 	return &CatalogRepository{pool: pool}
 }
 
+func (r *CatalogRepository) ListPublishedCourseCategories(ctx context.Context) ([]domain.CourseCategory, error) {
+	const query = `
+		SELECT cc.id, cc.title, cc.sort_order, count(c.id)::INTEGER
+		FROM course_categories cc
+		JOIN courses c ON c.category_id = cc.id AND c.status = 'published'
+		GROUP BY cc.id, cc.title, cc.sort_order
+		ORDER BY cc.sort_order, cc.title, cc.id
+	`
+	rows, err := r.pool.Query(ctx, query)
+	if err != nil {
+		return nil, mapDatabaseError("получить категории опубликованных курсов", err)
+	}
+	defer rows.Close()
+	categories := make([]domain.CourseCategory, 0)
+	for rows.Next() {
+		var category domain.CourseCategory
+		if err := rows.Scan(&category.ID, &category.Title, &category.SortOrder, &category.CourseCount); err != nil {
+			return nil, mapDatabaseError("прочитать категорию опубликованных курсов", err)
+		}
+		categories = append(categories, category)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapDatabaseError("обойти категории опубликованных курсов", err)
+	}
+	return categories, nil
+}
+
 func (r *CatalogRepository) ListPublishedCourses(ctx context.Context) ([]domain.Course, error) {
 	const query = `
 		SELECT c.id, c.slug, c.title, c.description, c.status, c.published_at,
@@ -27,8 +54,10 @@ func (r *CatalogRepository) ListPublishedCourses(ctx context.Context) ([]domain.
 		           FROM course_lessons cl
 		           JOIN lesson_versions lv ON lv.lesson_id = cl.lesson_id AND lv.status = 'published'
 		           WHERE cl.course_id = c.id
-		       ) AS lesson_count
+		       ) AS lesson_count,
+	       c.category_id, cc.title
 		FROM courses c
+		JOIN course_categories cc ON cc.id = c.category_id
 		WHERE c.status = 'published'
 		ORDER BY c.title, c.id
 	`
@@ -56,8 +85,10 @@ func (r *CatalogRepository) ListCoursesForStaff(ctx context.Context) ([]domain.C
 	const query = `
 		SELECT c.id, c.slug, c.title, c.description, c.status, c.published_at,
 		       c.created_at, c.updated_at,
-		       (SELECT count(*)::INTEGER FROM course_lessons cl WHERE cl.course_id = c.id) AS lesson_count
+		       (SELECT count(*)::INTEGER FROM course_lessons cl WHERE cl.course_id = c.id) AS lesson_count,
+	       c.category_id, cc.title
 		FROM courses c
+		JOIN course_categories cc ON cc.id = c.category_id
 		ORDER BY c.updated_at DESC, c.id DESC
 	`
 	rows, err := r.pool.Query(ctx, query)
@@ -151,8 +182,10 @@ func (r *CatalogRepository) GetPublishedCourseByID(ctx context.Context, courseID
 		           FROM course_lessons cl
 		           JOIN lesson_versions lv ON lv.lesson_id = cl.lesson_id AND lv.status = 'published'
 		           WHERE cl.course_id = c.id
-		       ) AS lesson_count
+		       ) AS lesson_count,
+	       c.category_id, cc.title
 		FROM courses c
+		JOIN course_categories cc ON cc.id = c.category_id
 		WHERE c.id = $1 AND c.status = 'published'
 	`, courseID))
 	if err != nil {
@@ -269,6 +302,7 @@ func scanCourse(row interface{ Scan(...any) error }) (domain.Course, error) {
 	if err := row.Scan(
 		&course.ID, &course.Slug, &course.Title, &description, &course.Status,
 		&publishedTime, &course.CreatedAt, &course.UpdatedAt, &course.LessonCount,
+		&course.CategoryID, &course.CategoryTitle,
 	); err != nil {
 		return domain.Course{}, err
 	}

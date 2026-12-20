@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -32,10 +33,24 @@ func (h *miniAppHandler) bootstrap(w http.ResponseWriter, r *http.Request) {
 		writeMiniAppDomainError(w, err)
 		return
 	}
+	categories := make([]domain.CourseCategory, 0)
+	if categoryReader, ok := h.deps.Catalog.(interface {
+		ListCourseCategories(context.Context) ([]domain.CourseCategory, error)
+	}); ok {
+		categories, err = categoryReader.ListCourseCategories(r.Context())
+		if err != nil {
+			writeMiniAppDomainError(w, err)
+			return
+		}
+	}
+	if categories == nil {
+		categories = make([]domain.CourseCategory, 0)
+	}
 	response := miniAppBootstrapResponse{
-		Student: miniAppStudentResponse{DisplayName: student.DisplayName},
-		Courses: courses,
-		Cabinet: miniAppCabinetFromDomain(cabinet),
+		Student:    miniAppStudentResponse{DisplayName: student.DisplayName},
+		Categories: categories,
+		Courses:    courses,
+		Cabinet:    miniAppCabinetFromDomain(cabinet),
 	}
 	active, err := h.deps.Learning.ActiveCourse(r.Context(), student.ID)
 	if err == nil {

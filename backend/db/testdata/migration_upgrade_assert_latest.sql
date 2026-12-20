@@ -33,6 +33,17 @@ BEGIN
         RAISE EXCEPTION 'legacy course was lost during migration';
     END IF;
 
+    IF NOT EXISTS (
+        SELECT 1
+        FROM courses AS course
+        JOIN course_categories AS category ON category.id = course.category_id
+        WHERE course.id = v_course_id
+          AND category.is_default = TRUE
+          AND category.title = 'Основные курсы'
+    ) THEN
+        RAISE EXCEPTION 'legacy course was not assigned to the default course category';
+    END IF;
+
     SELECT id, lesson_id, lesson_version_id, current_question_id
     INTO v_enrollment_id, v_lesson_id, v_version_id, v_question_id
     FROM lesson_enrollments

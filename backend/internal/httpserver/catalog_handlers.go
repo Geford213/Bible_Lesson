@@ -57,12 +57,14 @@ type coursesResponse struct {
 }
 
 type courseResponse struct {
-	ID          int64      `json:"id"`
-	Slug        string     `json:"slug"`
-	Title       string     `json:"title"`
-	Description *string    `json:"description,omitempty"`
-	PublishedAt *time.Time `json:"published_at,omitempty"`
-	LessonCount int        `json:"lesson_count"`
+	ID            int64      `json:"id"`
+	Slug          string     `json:"slug"`
+	CategoryID    int64      `json:"category_id"`
+	CategoryTitle string     `json:"category_title"`
+	Title         string     `json:"title"`
+	Description   *string    `json:"description,omitempty"`
+	PublishedAt   *time.Time `json:"published_at,omitempty"`
+	LessonCount   int        `json:"lesson_count"`
 }
 
 type lessonsResponse struct {
@@ -193,7 +195,7 @@ func (h handlers) getLessonInCourse(w http.ResponseWriter, r *http.Request) {
 
 func toCourseResponse(course domain.Course) courseResponse {
 	return courseResponse{
-		ID: course.ID, Slug: course.Slug, Title: course.Title,
+		ID: course.ID, Slug: course.Slug, CategoryID: course.CategoryID, CategoryTitle: course.CategoryTitle, Title: course.Title,
 		Description: course.Description, PublishedAt: course.PublishedAt,
 		LessonCount: course.LessonCount,
 	}

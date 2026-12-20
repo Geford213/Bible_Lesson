@@ -16,9 +16,18 @@ declare global {
   }
 }
 
+type CourseCategory = {
+  id: number
+  title: string
+  sort_order: number
+  course_count: number
+}
+
 type Course = {
   id: number
   slug: string
+  category_id: number
+  category_title: string
   title: string
   description?: string | null
   status: string
@@ -143,6 +152,7 @@ type AnswerDraft = {
 
 type Bootstrap = {
   student: { display_name: string }
+  categories: CourseCategory[]
   courses: Course[]
   cabinet: Cabinet
   active_course?: CourseRun
@@ -324,6 +334,7 @@ function App() {
   const initData = webApp?.initData || ''
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null)
   const [view, setView] = useState<View>('account')
+  const [selectedCategoryID, setSelectedCategoryID] = useState<number | null>(null)
   const [tab, setTab] = useState<'account' | 'catalog'>('account')
   const [courseDetails, setCourseDetails] = useState<CourseDetails | null>(null)
   const [runProgress, setRunProgress] = useState<CourseRun | null>(null)
@@ -918,7 +929,7 @@ function App() {
             <div className="mini-welcome mini-welcome-compact">
               <p className="mini-overline">ОТКРОЙТЕ ДЛЯ СЕБЯ</p>
               <h1>Курсы Библии</h1>
-              <p>Выберите направление и проходите уроки последовательно.</p>
+              <p>Сначала выберите категорию, затем курс и проходите уроки по порядку.</p>
             </div>
             {currentCourse && (
               <div className="mini-warning-note mini-catalog-warning">
@@ -935,42 +946,73 @@ function App() {
             )}
             {bootstrap.courses.length === 0 ? (
               <div className="mini-panel mini-empty"><div className="mini-empty-icon">✧</div><h3>Курсы скоро появятся</h3><p>Пока нет опубликованных курсов. Загляните сюда немного позже.</p></div>
-            ) : (
+            ) : selectedCategoryID === null ? (
               <div className="mini-course-grid">
-                {bootstrap.courses.map((course, index) => {
-                  const isCurrentCourse = currentCourse?.enrollment.course_id === course.id
-                  const isLocked = Boolean(currentCourse && !isCurrentCourse)
-                  return (
-                    <button
-                      className={'mini-course-card' + (isLocked ? ' is-locked' : '')}
-                      type="button"
-                      key={course.id}
-                      onClick={() => openCourse(course.id)}
-                      disabled={busy || isLocked}
-                      aria-label={isLocked
-                        ? course.title + '. Недоступен до завершения текущего курса.'
-                        : course.title + '. Открыть курс.'}
-                    >
-                      <div className={'mini-course-art mini-course-art-' + (index % 4)}>
-                        <span className="mini-art-symbol">{['✧', '⌖', '✦', '❋'][index % 4]}</span>
-                        <span className="mini-art-label">КУРС {String(index + 1).padStart(2, '0')}</span>
-                      </div>
-                      <div className="mini-course-card-body">
-                        <span className="mini-course-card-meta">
-                          {course.lesson_count} {course.lesson_count === 1 ? 'урок' : course.lesson_count >= 2 && course.lesson_count <= 4 ? 'урока' : 'уроков'}
-                          {isCurrentCourse ? ' · Текущий курс' : isLocked ? ' · Временно недоступен' : ''}
-                        </span>
-                        <h3>{course.title}</h3>
-                        <p>{course.description || 'Последовательное изучение библейских тем и текстов.'}</p>
-                        <span className="mini-course-open">
-                          {isCurrentCourse ? 'Открыть текущий курс' : isLocked ? 'Сначала завершите текущий' : 'Открыть курс'}
-                          <b>{isLocked ? '⌑' : '→'}</b>
-                        </span>
-                      </div>
-                    </button>
-                  )
-                })}
+                {bootstrap.categories.map((category, index) => (
+                  <button
+                    className="mini-course-card"
+                    type="button"
+                    key={category.id}
+                    onClick={() => setSelectedCategoryID(category.id)}
+                    disabled={busy}
+                    aria-label={category.title + '. Открыть категорию.'}
+                  >
+                    <div className={'mini-course-art mini-course-art-' + (index % 4)}>
+                      <span className="mini-art-symbol">{['✧', '⌖', '✦', '❋'][index % 4]}</span>
+                      <span className="mini-art-label">КАТЕГОРИЯ {String(index + 1).padStart(2, '0')}</span>
+                    </div>
+                    <div className="mini-course-card-body">
+                      <span className="mini-course-card-meta">{category.course_count} курсов</span>
+                      <h3>{category.title}</h3>
+                      <p>Откройте категорию, чтобы выбрать курс и начать последовательное обучение.</p>
+                      <span className="mini-course-open">Посмотреть курсы <b>→</b></span>
+                    </div>
+                  </button>
+                ))}
               </div>
+            ) : (
+              <>
+                <div className="mini-panel">
+                  <button className="mini-secondary-button" type="button" onClick={() => setSelectedCategoryID(null)} disabled={busy}>← Все категории</button>
+                  <h2>{bootstrap.categories.find((category) => category.id === selectedCategoryID)?.title || 'Курсы категории'}</h2>
+                  <p>Выберите курс. Внутри него уроки будут идти по порядку.</p>
+                </div>
+                <div className="mini-course-grid">
+                  {bootstrap.courses.filter((course) => course.category_id === selectedCategoryID).map((course, index) => {
+                    const isCurrentCourse = currentCourse?.enrollment.course_id === course.id
+                    const isLocked = Boolean(currentCourse && !isCurrentCourse)
+                    return (
+                      <button
+                        className={'mini-course-card' + (isLocked ? ' is-locked' : '')}
+                        type="button"
+                        key={course.id}
+                        onClick={() => openCourse(course.id)}
+                        disabled={busy || isLocked}
+                        aria-label={isLocked
+                          ? course.title + '. Недоступен до завершения текущего курса.'
+                          : course.title + '. Открыть курс.'}
+                      >
+                        <div className={'mini-course-art mini-course-art-' + (index % 4)}>
+                          <span className="mini-art-symbol">{['✧', '⌖', '✦', '❋'][index % 4]}</span>
+                          <span className="mini-art-label">КУРС {String(index + 1).padStart(2, '0')}</span>
+                        </div>
+                        <div className="mini-course-card-body">
+                          <span className="mini-course-card-meta">
+                            {course.lesson_count} {course.lesson_count === 1 ? 'урок' : course.lesson_count >= 2 && course.lesson_count <= 4 ? 'урока' : 'уроков'}
+                            {isCurrentCourse ? ' · Текущий курс' : isLocked ? ' · Временно недоступен' : ''}
+                          </span>
+                          <h3>{course.title}</h3>
+                          <p>{course.description || 'Последовательное изучение библейских тем и текстов.'}</p>
+                          <span className="mini-course-open">
+                            {isCurrentCourse ? 'Открыть текущий курс' : isLocked ? 'Сначала завершите текущий' : 'Открыть курс'}
+                            <b>{isLocked ? '⌑' : '→'}</b>
+                          </span>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </>
             )}
           </section>
         )}

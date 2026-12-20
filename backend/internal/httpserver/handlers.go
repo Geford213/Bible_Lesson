@@ -281,6 +281,8 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 			staffAdminMux.Handle("POST /api/v1/staff/admin/courses/{courseID}/import/docx", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffImportDOCX)))
 			staffAdminMux.Handle("POST /api/v1/staff/admin/staff/{staffID}/roles", h.staffSensitiveActionMiddleware(staffActionAccessControl, http.HandlerFunc(h.staffAssignRole)))
 			staffAdminMux.Handle("DELETE /api/v1/staff/admin/staff/{staffID}/roles/{roleCode}", h.staffSensitiveActionMiddleware(staffActionAccessControl, http.HandlerFunc(h.staffRevokeRole)))
+			staffAdminMux.HandleFunc("GET /api/v1/staff/admin/course-categories", h.staffListCourseCategories)
+			staffAdminMux.Handle("POST /api/v1/staff/admin/course-categories", h.staffSensitiveActionMiddleware(staffActionContentWrite, http.HandlerFunc(h.staffCreateCourseCategory)))
 			staffAdminMux.HandleFunc("GET /api/v1/staff/admin/courses", h.staffListCourses)
 			staffAdminMux.HandleFunc("GET /api/v1/staff/admin/courses/{courseID}/lessons", h.staffListLessonsForCourse)
 			staffAdminMux.HandleFunc("GET /api/v1/staff/admin/lesson-versions/{versionID}/questions", h.staffListQuestionsForVersion)

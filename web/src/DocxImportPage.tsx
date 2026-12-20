@@ -1,76 +1,87 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
-  createStaffDraftCourse, importDOCXToDraft, listStaffCourses, listStaffLessonsForCourse,
-  previewDOCX, publishStaffCourse, publishStaffLessonVersion,
-  type Course, type DOCXPreview, type ImportedDraftLesson, type StaffIdentity, type StaffLesson,
+  createStaffCourseCategory, createStaffDraftCourse, importDOCXToDraft,
+  listStaffCourseCategories, listStaffCourses, listStaffLessonsForCourse,
+  publishStaffCourse,
+  type Course, type CourseCategory, type StaffIdentity, type StaffLesson,
 } from './api'
 import './docx-import.css'
 
 type RequestState = 'idle' | 'loading' | 'loaded' | 'error'
 const maxDOCXBytes = 8 * 1024 * 1024
-const previewLimit = 12_000
 const errorText = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback
 
 export default function DocxImportPage({ staff, onSessionExpired }: { staff: StaffIdentity; onSessionExpired: () => void }) {
-
+  const [categories, setCategories] = useState<CourseCategory[]>([])
   const [courses, setCourses] = useState<Course[]>([])
-  const [coursesState, setCoursesState] = useState<RequestState>('idle')
-  const [coursesError, setCoursesError] = useState('')
-  const [coursesRevision, setCoursesRevision] = useState(0)
-  const draftCourses = useMemo(() => courses.filter((item) => item.status === 'draft'), [courses])
+  const [selectedCategoryID, setSelectedCategoryID] = useState<number | null>(null)
   const [selectedCourseID, setSelectedCourseID] = useState<number | null>(null)
-  const [courseLessons, setCourseLessons] = useState<StaffLesson[]>([])
+  const [catalogState, setCatalogState] = useState<RequestState>('idle')
+  const [catalogError, setCatalogError] = useState('')
+  const [catalogRevision, setCatalogRevision] = useState(0)
+
+  const [newCategoryTitle, setNewCategoryTitle] = useState('')
+  const [creatingCategory, setCreatingCategory] = useState(false)
+  const [categoryMessage, setCategoryMessage] = useState('')
+  const [newCourseTitle, setNewCourseTitle] = useState('')
+  const [creatingCourse, setCreatingCourse] = useState(false)
+  const [courseMessage, setCourseMessage] = useState('')
+
+  const [lessons, setLessons] = useState<StaffLesson[]>([])
   const [lessonsState, setLessonsState] = useState<RequestState>('idle')
   const [lessonsError, setLessonsError] = useState('')
   const [lessonsRevision, setLessonsRevision] = useState(0)
-  const [publishingLessonVersionID, setPublishingLessonVersionID] = useState<number | null>(null)
+  const [files, setFiles] = useState<File[]>([])
+  const [importBusy, setImportBusy] = useState(false)
+  const [importMessage, setImportMessage] = useState('')
+  const [importError, setImportError] = useState('')
   const [publishingCourse, setPublishingCourse] = useState(false)
   const [publishMessage, setPublishMessage] = useState('')
   const [publishError, setPublishError] = useState('')
-
-  const [courseTitle, setCourseTitle] = useState('')
-  const [courseSlug, setCourseSlug] = useState('')
-  const [createCourseBusy, setCreateCourseBusy] = useState(false)
-  const [createCourseMessage, setCreateCourseMessage] = useState('')
-
-  const [file, setFile] = useState<File | null>(null)
-  const [preview, setPreview] = useState<DOCXPreview | null>(null)
-  const [previewedFile, setPreviewedFile] = useState<File | null>(null)
-  const [previewState, setPreviewState] = useState<RequestState>('idle')
-  const [previewError, setPreviewError] = useState('')
-  const [importBusy, setImportBusy] = useState(false)
-  const [importError, setImportError] = useState('')
-  const [importedLesson, setImportedLesson] = useState<ImportedDraftLesson | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+
+  const categoryCourses = useMemo(
+    () => courses.filter((course) => course.category_id === selectedCategoryID),
+    [courses, selectedCategoryID],
+  )
+  const selectedCourse = courses.find((course) => course.id === selectedCourseID) ?? null
+  const draftLessonCount = lessons.filter((lesson) => lesson.version_status === 'draft').length
+  const publishedLessonCount = lessons.filter((lesson) => lesson.version_status === 'published').length
+  const canAddLessons = Boolean(selectedCourse && selectedCourse.status !== 'archived')
+
+  const refreshCatalog = () => setCatalogRevision((revision) => revision + 1)
 
   useEffect(() => {
     if (!staff) return
     const controller = new AbortController()
-    setCoursesState('loading')
-    setCoursesError('')
-    void listStaffCourses(controller.signal).then((items) => {
+    setCatalogState('loading')
+    setCatalogError('')
+    void Promise.all([
+      listStaffCourseCategories(controller.signal),
+      listStaffCourses(controller.signal),
+    ]).then(([nextCategories, nextCourses]) => {
       if (controller.signal.aborted) return
-      setCourses(items)
-      setCoursesState('loaded')
-      setSelectedCourseID((current) =>
-        current !== null && items.some((item) => item.id === current && item.status === 'draft')
+      setCategories(nextCategories)
+      setCourses(nextCourses)
+      setSelectedCategoryID((current) =>
+        current !== null && nextCategories.some((category) => category.id === current)
           ? current
-          : items.find((item) => item.status === 'draft')?.id ?? null,
+          : nextCategories[0]?.id ?? null,
       )
+      setCatalogState('loaded')
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return
-      const message = errorText(error, 'Не удалось загрузить курсы для импорта.')
-      setCoursesError(message)
-      setCoursesState('error')
+      const message = errorText(error, 'Не удалось загрузить категории и курсы.')
+      setCatalogError(message)
+      setCatalogState('error')
       if (message.includes('Сессия завершена')) onSessionExpired()
     })
     return () => controller.abort()
-  }, [staff, coursesRevision, onSessionExpired])
+  }, [staff, catalogRevision, onSessionExpired])
 
   useEffect(() => {
-    if (!staff || coursesState !== 'loaded' || selectedCourseID === null ||
-      !draftCourses.some((course) => course.id === selectedCourseID)) {
-      setCourseLessons([])
+    if (catalogState !== 'loaded' || selectedCourseID === null) {
+      setLessons([])
       setLessonsState('idle')
       setLessonsError('')
       return
@@ -80,7 +91,7 @@ export default function DocxImportPage({ staff, onSessionExpired }: { staff: Sta
     setLessonsError('')
     void listStaffLessonsForCourse(selectedCourseID, controller.signal).then((items) => {
       if (controller.signal.aborted) return
-      setCourseLessons(items)
+      setLessons(items)
       setLessonsState('loaded')
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return
@@ -90,40 +101,137 @@ export default function DocxImportPage({ staff, onSessionExpired }: { staff: Sta
       if (message.includes('Сессия завершена')) onSessionExpired()
     })
     return () => controller.abort()
-  }, [staff, coursesState, selectedCourseID, draftCourses, lessonsRevision, onSessionExpired])
+  }, [catalogState, selectedCourseID, lessonsRevision, onSessionExpired])
 
-  async function handlePublishLesson(lesson: StaffLesson) {
-    if (lesson.version_status !== 'draft' || lesson.question_count < 1) return
-    setPublishingLessonVersionID(lesson.lesson_version_id)
-    setPublishMessage('')
-    setPublishError('')
+  async function handleCreateCategory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const title = newCategoryTitle.trim()
+    if (!title || title.length > 120) {
+      setCategoryMessage('Название категории должно содержать от 1 до 120 символов.')
+      return
+    }
+    setCreatingCategory(true)
+    setCategoryMessage('')
     try {
-      await publishStaffLessonVersion(lesson.lesson_version_id)
-      setPublishMessage(`Урок «${lesson.title}» опубликован. Теперь можно опубликовать курс.`)
-      setLessonsRevision((revision) => revision + 1)
-      setCoursesRevision((revision) => revision + 1)
+      const created = await createStaffCourseCategory(title)
+      setCategories((current) => [...current, created].sort((a, b) => a.sort_order - b.sort_order))
+      setSelectedCategoryID(created.id)
+      setSelectedCourseID(null)
+      setNewCategoryTitle('')
+      setCategoryMessage('Категория создана.')
     } catch (error: unknown) {
-      const message = errorText(error, 'Не удалось опубликовать урок.')
-      setPublishError(message)
+      const message = errorText(error, 'Не удалось создать категорию.')
+      setCategoryMessage(message)
       if (message.includes('Сессия завершена')) onSessionExpired()
     } finally {
-      setPublishingLessonVersionID(null)
+      setCreatingCategory(false)
     }
   }
 
-  async function handlePublishCourse() {
-    if (selectedCourseID === null || !courseLessons.some((lesson) => lesson.version_status === 'published')) return
-    const currentCourse = courses.find((course) => course.id === selectedCourseID)
-    if (!currentCourse || currentCourse.status !== 'draft') return
-    setPublishingCourse(true)
-    setPublishMessage('')
-    setPublishError('')
+  async function handleCreateCourse(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (selectedCategoryID === null) {
+      setCourseMessage('Сначала выберите или создайте категорию.')
+      return
+    }
+    const title = newCourseTitle.trim()
+    if (!title || title.length > 200) {
+      setCourseMessage('Название курса должно содержать от 1 до 200 символов.')
+      return
+    }
+    setCreatingCourse(true)
+    setCourseMessage('')
     try {
-      await publishStaffCourse(selectedCourseID)
-      setPublishMessage(`Курс «${currentCourse.title}» опубликован и теперь доступен ученикам.`)
-      setCoursesRevision((revision) => revision + 1)
+      const created = await createStaffDraftCourse(selectedCategoryID, title)
+      setCourses((current) => [created, ...current.filter((course) => course.id !== created.id)])
+      setCategories((current) => current.map((category) =>
+        category.id === selectedCategoryID ? { ...category, course_count: category.course_count + 1 } : category,
+      ))
+      setSelectedCourseID(created.id)
+      setNewCourseTitle('')
+      setCourseMessage('Черновик курса создан и сохранён. Ученики его пока не видят.')
     } catch (error: unknown) {
-      const message = errorText(error, 'Не удалось опубликовать курс.')
+      const message = errorText(error, 'Не удалось создать черновик курса.')
+      setCourseMessage(message)
+      if (message.includes('Сессия завершена')) onSessionExpired()
+    } finally {
+      setCreatingCourse(false)
+    }
+  }
+
+  function chooseFiles(list: FileList | null) {
+    const selected = Array.from(list ?? [])
+    const invalid = selected.find((file) =>
+      !file.name.toLocaleLowerCase('en-US').endsWith('.docx') ||
+      file.size <= 0 || file.size > maxDOCXBytes,
+    )
+    if (invalid) {
+      setFiles([])
+      setImportError(
+        !invalid.name.toLocaleLowerCase('en-US').endsWith('.docx')
+          ? `«${invalid.name}»: выберите файл DOCX.`
+          : invalid.size <= 0
+            ? `«${invalid.name}»: файл пуст.`
+            : `«${invalid.name}»: размер превышает 8 МБ.`,
+      )
+      return
+    }
+    setFiles(selected)
+    setImportError('')
+    setImportMessage('')
+    setPublishError('')
+    setPublishMessage('')
+  }
+
+  async function handleImportBatch() {
+    if (!selectedCourse || !canAddLessons || files.length === 0 || importBusy) return
+    setImportBusy(true)
+    setImportError('')
+    setImportMessage('')
+    setPublishError('')
+    setPublishMessage('')
+    const successful: string[] = []
+    const failed: string[] = []
+    for (const file of files) {
+      try {
+        await importDOCXToDraft(selectedCourse.id, file)
+        successful.push(file.name)
+      } catch (error: unknown) {
+        failed.push(`${file.name}: ${errorText(error, 'ошибка импорта')}`)
+      }
+    }
+    setFiles([])
+    if (fileInput.current) fileInput.current.value = ''
+    setImportMessage(
+      successful.length
+        ? `Сохранено черновиков уроков: ${successful.length}. ${successful.join(', ')}`
+        : 'Ни один урок не был импортирован.',
+    )
+    if (failed.length) setImportError(`Не удалось импортировать (${failed.length}): ${failed.join(' · ')}`)
+    setImportBusy(false)
+    setLessonsRevision((revision) => revision + 1)
+    refreshCatalog()
+  }
+
+  async function handlePublishCourse() {
+    if (!selectedCourse || (draftLessonCount === 0 && !(selectedCourse.status === 'draft' && publishedLessonCount > 0)) ||
+      importBusy || publishingCourse || lessonsState !== 'loaded') return
+    setPublishingCourse(true)
+    setPublishError('')
+    setPublishMessage('')
+    try {
+      await publishStaffCourse(selectedCourse.id)
+      setPublishMessage(
+        selectedCourse.status === 'draft'
+          ? draftLessonCount > 0
+            ? `Курс «${selectedCourse.title}» опубликован вместе с ${draftLessonCount} подготовленными уроками.`
+            : `Курс «${selectedCourse.title}» опубликован.`
+          : `В опубликованный курс «${selectedCourse.title}» добавлено ${draftLessonCount} новых уроков.`,
+      )
+      setLessonsRevision((revision) => revision + 1)
+      refreshCatalog()
+    } catch (error: unknown) {
+      const message = errorText(error, 'Не удалось опубликовать курс и подготовленные уроки.')
       setPublishError(message)
       if (message.includes('Сессия завершена')) onSessionExpired()
     } finally {
@@ -131,174 +239,125 @@ export default function DocxImportPage({ staff, onSessionExpired }: { staff: Sta
     }
   }
 
-  function chooseFile(next: File | null) {
-    setFile(next)
-    setPreview(null)
-    setPreviewedFile(null)
-    setPreviewState('idle')
-    setPreviewError('')
-    setImportError('')
-    setImportedLesson(null)
-  }
-
-  function validateFile(candidate: File): string | null {
-    if (!candidate.name.toLocaleLowerCase('en-US').endsWith('.docx')) return 'Выберите документ с расширением .docx.'
-    if (candidate.size === 0) return 'Выбранный файл пуст.'
-    if (candidate.size > maxDOCXBytes) return 'Размер файла не должен превышать 8 МБ.'
-    return null
-  }
-
-  async function handlePreview() {
-    if (!file) return
-    const invalid = validateFile(file)
-    if (invalid) {
-      setPreviewError(invalid)
-      setPreviewState('error')
-      return
-    }
-    setPreviewState('loading')
-    setPreviewError('')
-    setImportError('')
-    setPreview(null)
-    setPreviewedFile(null)
-    try {
-      const result = await previewDOCX(file)
-      setPreview(result)
-      setPreviewedFile(file)
-      setPreviewState('loaded')
-    } catch (error: unknown) {
-      setPreviewError(errorText(error, 'Не удалось проверить документ.'))
-      setPreviewState('error')
-    }
-  }
-
-  async function handleImport() {
-    if (!file || selectedCourseID === null || previewedFile !== file) return
-    const invalid = validateFile(file)
-    if (invalid) {
-      setImportError(invalid)
-      return
-    }
-    setImportError('')
-    setImportBusy(true)
-    try {
-      const result = await importDOCXToDraft(selectedCourseID, file)
-      setImportedLesson(result)
-      setFile(null)
-      setPreview(null)
-      setPreviewedFile(null)
-      setPreviewState('idle')
-      if (fileInput.current) fileInput.current.value = ''
-      setCoursesRevision((revision) => revision + 1)
-    } catch (error: unknown) {
-      setImportError(errorText(error, 'Не удалось импортировать урок.'))
-    } finally {
-      setImportBusy(false)
-    }
-  }
-
-  async function handleCreateCourse(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setCreateCourseMessage('')
-    const title = courseTitle.trim()
-    const slug = courseSlug.trim()
-    if (!title || title.length > 200) {
-      setCreateCourseMessage('Название курса обязательно и не должно превышать 200 символов.')
-      return
-    }
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 100) {
-      setCreateCourseMessage('Slug: латинские строчные буквы и цифры, дефис между частями; максимум 100 символов.')
-      return
-    }
-    setCreateCourseBusy(true)
-    try {
-      const created = await createStaffDraftCourse(title, slug)
-      setCourses((items) => [created, ...items.filter((item) => item.id !== created.id)])
-      setSelectedCourseID(created.id)
-      setCourseTitle('')
-      setCourseSlug('')
-      setCreateCourseMessage('Черновой курс создан.')
-    } catch (error: unknown) {
-      setCreateCourseMessage(errorText(error, 'Не удалось создать курс.'))
-    } finally {
-      setCreateCourseBusy(false)
-    }
-  }
-
-  const previewText = preview?.text ?? ''
-  const visiblePreview = previewText.slice(0, previewLimit)
-  const previewTruncated = previewText.length > previewLimit
-
   return <section className="section-page docx-import-page">
     <div className="welcome-row">
-      <div><p className="eyebrow">АДМИНИСТРИРОВАНИЕ</p><h1>Импорт DOCX</h1><p className="page-subtitle">Проверьте извлечённый текст и сохраните урок в виде черновика.</p></div>
+      <div>
+        <p className="eyebrow">УПРАВЛЕНИЕ КОНТЕНТОМ</p>
+        <h1>Курсы и уроки</h1>
+        <p className="page-subtitle">Сначала категория, затем курс. Все изменения сохраняются как черновики до публикации.</p>
+      </div>
     </div>
-    <div className="docx-session-line"><span className="docx-session-dot" /><span>Вход выполнен: <strong>{staff.display_name || staff.email}</strong> ({staff.email}). Для импорта нужна роль администратора.</span></div>
+    <div className="docx-session-line"><span className="docx-session-dot" /><span>Вход выполнен: <strong>{staff.display_name || staff.email}</strong>. Черновики доступны только сотрудникам.</span></div>
 
-    {coursesState === 'error' && <div className="docx-message docx-message--error" role="alert"><span>{coursesError}</span><button className="secondary-button" type="button" onClick={() => setCoursesRevision((revision) => revision + 1)}>Повторить загрузку курсов</button></div>}
-
-    {coursesState === 'loaded' && draftCourses.length === 0 && <div className="panel docx-panel">
-      <div className="docx-panel-heading"><div><h2>Сначала создайте черновой курс</h2><p>Импорт добавит в него новый урок. Опубликованные курсы не изменяются.</p></div></div>
-      <form className="docx-form docx-course-form" onSubmit={handleCreateCourse}>
-        <label className="docx-field"><span>Название курса</span><input className="docx-input" required maxLength={200} value={courseTitle} onChange={(event) => setCourseTitle(event.target.value)} placeholder="Например, Евангелие от Иоанна" /></label>
-        <label className="docx-field"><span>Slug (латиницей)</span><input className="docx-input" required maxLength={100} value={courseSlug} onChange={(event) => setCourseSlug(event.target.value)} placeholder="john-gospel" autoCapitalize="none" autoCorrect="off" /></label>
-        <button className="secondary-button" type="submit" disabled={createCourseBusy}>{createCourseBusy ? 'Создаём…' : 'Создать черновой курс'}</button>
-      </form>
-      {createCourseMessage && <p className={'docx-message ' + (createCourseMessage === 'Черновой курс создан.' ? 'docx-message--success' : 'docx-message--error')} role="status">{createCourseMessage}</p>}
-    </div>}
+    {catalogError && <div className="docx-message docx-message--error" role="alert"><span>{catalogError}</span><button className="secondary-button" type="button" onClick={refreshCatalog}>Повторить загрузку</button></div>}
+    {catalogState === 'loading' && <p className="catalog-message" role="status">Загружаем категории и курсы…</p>}
 
     <div className="panel docx-panel">
-      <div className="docx-panel-heading"><div><h2>Документ урока</h2><p>DOCX до 8 МБ. Сервер проверяет структуру документа перед сохранением.</p></div><span className="soft-pill">Только черновик</span></div>
+      <div className="docx-panel-heading">
+        <div><h2>1. Категория курса</h2><p>Создайте категорию один раз. В ней можно хранить любое количество курсов.</p></div>
+        <span className="soft-pill">{categories.length} категорий</span>
+      </div>
       <div className="docx-form">
-        <label className="docx-field"><span>Черновой курс</span>
-          <select className="docx-input" value={selectedCourseID ?? ''} onChange={(event) => { setSelectedCourseID(event.target.value ? Number(event.target.value) : null); setImportedLesson(null); setImportError('') }} disabled={coursesState !== 'loaded' || draftCourses.length === 0}>
-            <option value="">Выберите курс</option>
-            {draftCourses.map((course) => <option key={course.id} value={course.id}>{course.title} · {course.lesson_count} уроков</option>)}
+        <label className="docx-field"><span>Выбрать категорию</span>
+          <select className="docx-input" value={selectedCategoryID ?? ''} disabled={catalogState !== 'loaded' || importBusy} onChange={(event) => {
+            setSelectedCategoryID(event.target.value ? Number(event.target.value) : null)
+            setSelectedCourseID(null)
+            setCourseMessage('')
+          }}>
+            <option value="">Выберите категорию</option>
+            {categories.map((category) => <option key={category.id} value={category.id}>{category.title} · {category.course_count} курсов</option>)}
           </select>
         </label>
-        {coursesState === 'loading' && <p className="catalog-message" role="status">Загружаем курсы…</p>}
-        <label className="docx-field"><span>Файл DOCX</span><input ref={fileInput} className="docx-input docx-file-input" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={previewState === 'loading' || importBusy} onChange={(event) => chooseFile(event.target.files?.[0] ?? null)} /></label>
-        {file && <p className="docx-file-meta"><strong>{file.name}</strong><span>{(file.size / (1024 * 1024)).toFixed(2)} МБ</span></p>}
-        <div className="docx-actions">
-          <button className="secondary-button" type="button" onClick={() => void handlePreview()} disabled={!file || previewState === 'loading' || importBusy}>{previewState === 'loading' ? 'Читаем DOCX…' : 'Проверить содержимое'}</button>
-          <button className="primary-button" type="button" onClick={() => void handleImport()} disabled={!file || !preview || previewedFile !== file || selectedCourseID === null || coursesState !== 'loaded' || importBusy || previewState === 'loading'}>{importBusy ? 'Сохраняем черновик…' : 'Импортировать как черновик'}</button>
-        </div>
-        <p className="docx-footnote">Предпросмотр показывает извлечённый текст, а не результат валидации. Финальная проверка вопросов и вариантов выполняется сервером при импорте. Публикация не выполняется.</p>
+        <form className="docx-form docx-course-form" onSubmit={(event) => void handleCreateCategory(event)}>
+          <label className="docx-field"><span>Новая категория</span><input className="docx-input" required maxLength={120} value={newCategoryTitle} disabled={importBusy} onChange={(event) => setNewCategoryTitle(event.target.value)} placeholder="Например, Основы веры" /></label>
+          <button className="secondary-button" type="submit" disabled={creatingCategory || importBusy}>{creatingCategory ? 'Создаём…' : 'Создать категорию'}</button>
+        </form>
+        {categoryMessage && <p className="docx-message docx-message--info" role="status">{categoryMessage}</p>}
       </div>
-      {previewError && <p className="docx-message docx-message--error" role="alert">{previewError}</p>}
-      {importError && <p className="docx-message docx-message--error" role="alert">{importError}</p>}
-      {preview && previewedFile === file && <div className="docx-preview-block">
-        <div className="docx-preview-header"><h3>Предпросмотр извлечённого текста</h3><span>{preview.characters.toLocaleString('ru-RU')} символов</span></div>
-        <pre className="docx-preview-text">{visiblePreview}{previewTruncated ? '\n\n… Предпросмотр сокращён. При импорте проверяется полный документ.' : ''}</pre>
-        <p className="docx-message docx-message--info">Текст извлечён. Окончательная проверка структуры выполняется при импорте.</p>
-      </div>}
     </div>
 
-    {publishError && <p className="docx-message docx-message--error" role="alert">{publishError}</p>}
-    {publishMessage && <p className="docx-message docx-message--success" role="status">{publishMessage}</p>}
+    <div className="panel docx-panel">
+      <div className="docx-panel-heading"><div><h2>2. Курс</h2><p>Выберите существующий курс или создайте новый черновик. Slug, ID и другие технические поля система заполнит сама.</p></div>
+        {selectedCourse && <span className={'course-state course-state--' + selectedCourse.status}>{selectedCourse.status === 'published' ? 'Опубликован' : selectedCourse.status === 'draft' ? 'Черновик' : 'Архив'}</span>}
+      </div>
+      <div className="docx-form">
+        <label className="docx-field"><span>Курс в выбранной категории</span>
+          <select className="docx-input" value={selectedCourseID ?? ''} disabled={catalogState !== 'loaded' || selectedCategoryID === null || importBusy} onChange={(event) => {
+            setSelectedCourseID(event.target.value ? Number(event.target.value) : null)
+            setCourseMessage('')
+            setImportMessage('')
+            setPublishMessage('')
+          }}>
+            <option value="">Выберите курс</option>
+            {categoryCourses.map((course) => <option key={course.id} value={course.id}>{course.title} · {course.lesson_count} уроков · {course.status === 'published' ? 'опубликован' : course.status === 'draft' ? 'черновик' : 'архив'}</option>)}
+          </select>
+        </label>
+        <form className="docx-form docx-course-form" onSubmit={(event) => void handleCreateCourse(event)}>
+          <label className="docx-field"><span>Название нового курса</span><input className="docx-input" required maxLength={200} value={newCourseTitle} disabled={importBusy} onChange={(event) => setNewCourseTitle(event.target.value)} placeholder="Например, Евангелие от Иоанна" /></label>
+          <button className="secondary-button" type="submit" disabled={creatingCourse || selectedCategoryID === null || importBusy}>{creatingCourse ? 'Создаём…' : 'Создать черновик курса'}</button>
+        </form>
+        {courseMessage && <p className="docx-message docx-message--info" role="status">{courseMessage}</p>}
+        {selectedCourse && <div className="docx-message docx-message--info" role="status">
+          <strong>{selectedCourse.title}</strong>
+          <span>{selectedCourse.category_title} · {selectedCourse.lesson_count} уроков · {selectedCourse.status === 'draft' ? 'Черновик: ученики пока не видят курс.' : selectedCourse.status === 'published' ? 'Опубликован: можно добавлять новые уроки.' : 'Архивный курс нельзя изменять.'}</span>
+        </div>}
+      </div>
+    </div>
 
-    {coursesState === 'loaded' && selectedCourseID !== null && draftCourses.some((course) => course.id === selectedCourseID) && <div className="panel docx-panel">
-      <div className="docx-panel-heading"><div><h2>Публикация курса</h2><p>Сначала опубликуйте хотя бы один урок после проверки его вопросов, затем опубликуйте сам курс.</p></div><span className="soft-pill">Черновик</span></div>
+    <div className="panel docx-panel">
+      <div className="docx-panel-heading">
+        <div><h2>3. Добавить уроки</h2><p>Можно выбрать сразу 20–30 DOCX-файлов. Каждый файл импортируется отдельно и сохраняется как черновик.</p></div>
+        <span className="soft-pill">До 8 МБ на файл</span>
+      </div>
+      <div className="docx-form">
+        <label className="docx-field"><span>Файлы уроков DOCX</span>
+          <input ref={fileInput} className="docx-input docx-file-input" type="file" multiple accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={!canAddLessons || importBusy} onChange={(event) => chooseFiles(event.target.files)} />
+        </label>
+        {files.length > 0 && <p className="docx-file-meta"><strong>Выбрано файлов: {files.length}</strong><span>{(files.reduce((sum, file) => sum + file.size, 0) / (1024 * 1024)).toFixed(2)} МБ всего</span></p>}
+        {files.length > 0 && <ul className="docx-batch-file-list">{files.map((file) => <li key={file.name}>{file.name}</li>)}</ul>}
+        <div className="docx-actions">
+          <button className="primary-button" type="button" onClick={() => void handleImportBatch()} disabled={!canAddLessons || files.length === 0 || importBusy}>
+            {importBusy ? 'Импортируем по очереди…' : `Сохранить ${files.length || ''} уроков как черновики`}
+          </button>
+        </div>
+        {!selectedCourse && <p className="docx-footnote">Сначала выберите курс.</p>}
+        {selectedCourse?.status === 'archived' && <p className="docx-footnote">Архивный курс нельзя расширять.</p>}
+        {selectedCourse?.status === 'published' && <p className="docx-footnote">Опубликованный курс останется доступным ученикам. Новые уроки пока будут видны только в этой панели.</p>}
+        <p className="docx-footnote">Импорт проверяет структуру и вопросы на сервере. Ошибка одного файла не отменяет успешно сохранённые остальные уроки.</p>
+      </div>
+      {importError && <p className="docx-message docx-message--error" role="alert">{importError}</p>}
+      {importMessage && <p className="docx-message docx-message--success" role="status">{importMessage}</p>}
+    </div>
+
+    {selectedCourse && <div className="panel docx-panel">
+      <div className="docx-panel-heading">
+        <div><h2>4. Содержимое курса</h2><p>Черновики не видны ученикам. Публикация курса выпускает сразу все подготовленные черновые уроки.</p></div>
+        <span className="soft-pill">{lessonsState === 'loaded' ? lessons.length : '—'} уроков</span>
+      </div>
       {lessonsState === 'loading' && <p className="catalog-message" role="status">Загружаем уроки курса…</p>}
       {lessonsState === 'error' && <div className="catalog-error" role="alert"><span>{lessonsError}</span><button className="secondary-button" type="button" onClick={() => setLessonsRevision((revision) => revision + 1)}>Повторить</button></div>}
-      {lessonsState === 'loaded' && courseLessons.length === 0 && <p className="catalog-message">В этом курсе пока нет уроков. Сначала импортируйте DOCX.</p>}
-      {lessonsState === 'loaded' && courseLessons.length > 0 && <div className="publish-lesson-list">
-        {courseLessons.map((lesson) => <div className="publish-lesson-row" key={lesson.lesson_version_id}>
-          <div className="publish-lesson-copy"><strong>{lesson.title}</strong><span>Версия {lesson.version_number} · {lesson.question_count} вопросов</span></div>
+      {lessonsState === 'loaded' && lessons.length === 0 && <p className="catalog-message">В этом курсе пока нет уроков.</p>}
+      {lessonsState === 'loaded' && lessons.length > 0 && <div className="publish-lesson-list">
+        {lessons.map((lesson) => <div className="publish-lesson-row" key={lesson.lesson_version_id}>
+          <div className="publish-lesson-copy"><strong>{lesson.position}. {lesson.title}</strong><span>Версия {lesson.version_number} · {lesson.question_count} вопросов</span></div>
           <span className={'course-state course-state--' + lesson.version_status}>{lesson.version_status === 'published' ? 'Опубликован' : lesson.version_status === 'draft' ? 'Черновик' : 'Архив'}</span>
-          {lesson.version_status === 'draft' && <button className="secondary-button publish-action" type="button" disabled={lesson.question_count < 1 || publishingLessonVersionID !== null || publishingCourse} onClick={() => void handlePublishLesson(lesson)}>{publishingLessonVersionID === lesson.lesson_version_id ? 'Публикуем…' : 'Опубликовать урок'}</button>}
-          {lesson.version_status === 'draft' && lesson.question_count < 1 && <span className="publish-hint">Добавьте хотя бы один вопрос</span>}
         </div>)}
       </div>}
-      <div className="publish-course-footer">
-        <p className="docx-footnote">Курс можно опубликовать, когда в нём есть хотя бы один опубликованный урок. Публикация не удаляет черновики.</p>
-        <button className="primary-button" type="button" disabled={publishingCourse || publishingLessonVersionID !== null || !courseLessons.some((lesson) => lesson.version_status === 'published') || lessonsState !== 'loaded'} onClick={() => void handlePublishCourse()}>{publishingCourse ? 'Публикуем курс…' : 'Опубликовать курс'}</button>
-      </div>
-    </div>}
-
-    {importedLesson && <div className="docx-message docx-message--success" role="status">
-      <strong>Черновик сохранён: {importedLesson.title}</strong>
-      <span>Версия {importedLesson.version_number} · {importedLesson.question_count} вопросов · ID версии {importedLesson.lesson_version_id}. Урок не опубликован.</span>
+      {draftLessonCount > 0 && <div className="publish-course-footer">
+        <p className="docx-footnote">{draftLessonCount} черновых уроков готовы к публикации. Уже опубликованные уроки останутся без изменений.</p>
+        <button className="primary-button" type="button" disabled={importBusy || publishingCourse || lessonsState !== 'loaded'} onClick={() => void handlePublishCourse()}>
+          {publishingCourse ? 'Публикуем…' : selectedCourse.status === 'draft' ? 'Опубликовать курс и все черновики' : 'Опубликовать новые уроки'}
+        </button>
+      </div>}
+      {selectedCourse.status === 'published' && draftLessonCount === 0 && lessonsState === 'loaded' && <p className="docx-footnote">Курс опубликован. Когда добавите новые уроки, здесь появится кнопка их публикации.</p>}
+      {selectedCourse.status === 'draft' && draftLessonCount === 0 && publishedLessonCount > 0 && <div className="publish-course-footer">
+        <p className="docx-footnote">В курсе уже есть опубликованные уроки. Теперь можно сделать доступным сам курс.</p>
+        <button className="primary-button" type="button" disabled={importBusy || publishingCourse || lessonsState !== 'loaded'} onClick={() => void handlePublishCourse()}>
+          {publishingCourse ? 'Публикуем…' : 'Опубликовать курс'}
+        </button>
+      </div>}
+      {publishError && <p className="docx-message docx-message--error" role="alert">{publishError}</p>}
+      {publishMessage && <p className="docx-message docx-message--success" role="status">{publishMessage}</p>}
     </div>}
   </section>
 }

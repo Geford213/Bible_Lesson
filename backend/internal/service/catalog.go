@@ -31,6 +31,17 @@ func (s *CatalogService) ListCourses(ctx context.Context) ([]domain.Course, erro
 	return s.courses.ListPublishedCourses(ctx)
 }
 
+// ListCourseCategories returns only categories that contain courses visible to students.
+func (s *CatalogService) ListCourseCategories(ctx context.Context) ([]domain.CourseCategory, error) {
+	store, ok := s.courses.(interface {
+		ListPublishedCourseCategories(context.Context) ([]domain.CourseCategory, error)
+	})
+	if !ok {
+		return []domain.CourseCategory{}, nil
+	}
+	return store.ListPublishedCourseCategories(ctx)
+}
+
 func (s *CatalogService) GetCourse(ctx context.Context, courseID int64) (domain.Course, error) {
 	return s.courses.GetPublishedCourseByID(ctx, courseID)
 }

@@ -64,6 +64,19 @@ func TestDraftAuthoringPublicationAndLearnerCatalog(t *testing.T) {
 	if question.ID <= 0 || len(question.Options) != 2 || len(question.Criteria) != 1 || len(question.BiblePassages) != 1 {
 		t.Fatalf("не все связанные материалы были созданы: %+v", question)
 	}
+	secondLesson, err := authoring.CreateDraftLesson(ctx, domain.CreateLessonParams{
+		CourseID: course.ID, Title: "Второй подготовленный урок",
+	})
+	if err != nil {
+		t.Fatalf("создать второй черновой урок: %v", err)
+	}
+	if _, err := authoring.CreateQuestion(ctx, domain.CreateQuestionParams{
+		LessonVersionID: secondLesson.LessonVersionID,
+		QuestionNumber: 1, Prompt: "Вопрос второго урока",
+		ExpectedAnswer: "Ответ второго урока", AnswerType: "text",
+	}); err != nil {
+		t.Fatalf("подготовить второй урок: %v", err)
+	}
 
 	courses, err := repo.ListPublishedCourses(ctx)
 	if err != nil {
@@ -74,14 +87,11 @@ func TestDraftAuthoringPublicationAndLearnerCatalog(t *testing.T) {
 			t.Fatal("черновой курс виден в ученическом каталоге")
 		}
 	}
-	if err := authoring.PublishCourse(ctx, course.ID, 0); !errors.Is(err, domain.ErrInvalidState) {
-		t.Fatalf("курс без опубликованных уроков должен отклоняться: %v", err)
-	}
-	if err := authoring.PublishLessonVersion(ctx, lesson.LessonVersionID, 0); err != nil {
-		t.Fatalf("опубликовать версию урока: %v", err)
+	if course.CategoryID <= 0 || course.CategoryTitle == "" {
+		t.Fatalf("созданный курс должен получить категорию по умолчанию: %+v", course)
 	}
 	if err := authoring.PublishCourse(ctx, course.ID, 0); err != nil {
-		t.Fatalf("опубликовать курс: %v", err)
+		t.Fatalf("одной публикацией курса должны выпускаться подготовленные уроки: %v", err)
 	}
 	courses, err = repo.ListPublishedCourses(ctx)
 	if err != nil {
@@ -91,13 +101,32 @@ func TestDraftAuthoringPublicationAndLearnerCatalog(t *testing.T) {
 	for _, published := range courses {
 		if published.ID == course.ID {
 			found = true
-			if published.LessonCount != 1 {
-				t.Fatalf("число опубликованных уроков = %d, хотели 1", published.LessonCount)
+			if published.LessonCount != 2 {
+				t.Fatalf("число опубликованных уроков = %d, хотели 2", published.LessonCount)
+			}
+			if published.CategoryID != course.CategoryID || published.CategoryTitle != course.CategoryTitle {
+				t.Fatalf("категория курса в каталоге не совпадает с созданной: %+v", published)
 			}
 		}
 	}
 	if !found {
 		t.Fatal("опубликованный курс не появился в ученическом каталоге")
+	}
+	publishedCategories, err := repo.ListPublishedCourseCategories(ctx)
+	if err != nil {
+		t.Fatalf("получить категории ученического каталога: %v", err)
+	}
+	categoryFound := false
+	for _, category := range publishedCategories {
+		if category.ID == course.CategoryID {
+			categoryFound = true
+			if category.Title != course.CategoryTitle || category.CourseCount < 1 {
+				t.Fatalf("категория курса опубликована некорректно: %+v", category)
+			}
+		}
+	}
+	if !categoryFound {
+		t.Fatal("категория опубликованного курса не появилась в ученическом каталоге")
 	}
 
 	questions, err := NewContentRepository(pool).ListQuestionsForVersion(ctx, lesson.LessonVersionID)
@@ -133,7 +162,7 @@ func TestDraftAuthoringPublicationAndLearnerCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("получить уроки после обновления версии: %v", err)
 	}
-	if len(currentLessons) != 1 || currentLessons[0].LessonVersionID != revision.LessonVersionID ||
+	if len(currentLessons) != 2 || currentLessons[0].LessonVersionID != revision.LessonVersionID ||
 		currentLessons[0].VersionNumber != 2 {
 		t.Fatalf("ученический каталог не переключился на новую версию: %+v", currentLessons)
 	}
@@ -146,6 +175,37 @@ func TestDraftAuthoringPublicationAndLearnerCatalog(t *testing.T) {
 		len(archivedQuestions[0].Options) != 2 || len(archivedQuestions[0].Criteria) != 1 ||
 		len(archivedQuestions[0].BiblePassages) != 1 {
 		t.Fatalf("архивная версия не сохранила прежние материалы: %+v", archivedQuestions)
+	}
+	// A published course can be extended much later. The new lesson stays a
+	// draft until the same course-level publish action releases it.
+	additionalLesson, err := authoring.CreateDraftLesson(ctx, domain.CreateLessonParams{
+		CourseID: course.ID, Title: "Дополнительный урок спустя время",
+	})
+	if err != nil {
+		t.Fatalf("добавить урок в уже опубликованный курс: %v", err)
+	}
+	if _, err := authoring.CreateQuestion(ctx, domain.CreateQuestionParams{
+		LessonVersionID: additionalLesson.LessonVersionID, QuestionNumber: 1,
+		Prompt: "Вопрос нового урока", ExpectedAnswer: "Ответ", AnswerType: "text",
+	}); err != nil {
+		t.Fatalf("добавить вопрос в новый урок опубликованного курса: %v", err)
+	}
+	staffLessons, err := repo.ListLessonsForStaffByCourseID(ctx, course.ID)
+	if err != nil {
+		t.Fatalf("получить расширенное содержимое курса: %v", err)
+	}
+	if len(staffLessons) != 3 || staffLessons[2].VersionStatus != "draft" {
+		t.Fatalf("новый урок должен оставаться черновиком до публикации курса: %+v", staffLessons)
+	}
+	if err := authoring.PublishCourse(ctx, course.ID, 0); err != nil {
+		t.Fatalf("опубликовать новые уроки уже опубликованного курса: %v", err)
+	}
+	currentLessons, err = repo.ListPublishedLessonsByCourseID(ctx, course.ID)
+	if err != nil {
+		t.Fatalf("получить уроки расширенного курса: %v", err)
+	}
+	if len(currentLessons) != 3 || currentLessons[2].LessonVersionID != additionalLesson.LessonVersionID {
+		t.Fatalf("новый урок не появился в опубликованном курсе: %+v", currentLessons)
 	}
 	if err := authoring.PublishCourse(ctx, course.ID, 0); err != nil {
 		t.Fatalf("повторная публикация курса должна быть идемпотентной: %v", err)

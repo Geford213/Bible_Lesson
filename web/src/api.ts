@@ -1,6 +1,15 @@
+export type CourseCategory = {
+  id: number
+  title: string
+  sort_order: number
+  course_count: number
+}
+
 export type Course = {
   id: number
   slug: string
+  category_id: number
+  category_title: string
   title: string
   description?: string
   status: string
@@ -345,6 +354,7 @@ export type StaffLoginChallenge = {
 
 export type StaffLoginResult = StaffLoginResponse | StaffLoginChallenge
 type StaffCoursesResponse = { courses: Course[] }
+type StaffCourseCategoriesResponse = { categories: CourseCategory[] }
 type StaffLessonsResponse = { lessons: StaffLesson[] }
 type StaffAccountsResponse = { accounts: StaffAccount[] }
 type AdminStudentsResponse = { students: AdminStudent[] }
@@ -389,7 +399,7 @@ function errorMessage(status: number, body: APIErrorBody): string {
     invalid_request: 'Проверьте введённые данные.',
     invalid_input: 'Данные не прошли проверку. Проверьте поля и повторите попытку.',
     not_found: 'Курс не найден.',
-    invalid_state: 'Действие недоступно в текущем состоянии. Для публикации урока нужны вопросы, а для курса — хотя бы один опубликованный урок.',
+    invalid_state: 'Действие недоступно в текущем состоянии. Проверьте, что у каждого нового урока есть вопросы и заполнены варианты ответов.',
     invalid_docx: 'Не удалось прочитать DOCX. Проверьте файл и его формат.',
     invalid_multipart: 'Не удалось прочитать загрузку файла. Повторите попытку.',
     content_type_must_be_multipart: 'Для загрузки нужен файл DOCX.',
@@ -530,12 +540,35 @@ export async function listStaffCourses(signal?: AbortSignal): Promise<Course[]> 
   return body.courses
 }
 
-export async function createStaffDraftCourse(title: string, slug: string): Promise<Course> {
+export async function listStaffCourseCategories(signal?: AbortSignal): Promise<CourseCategory[]> {
+  const response = await fetch('/api/v1/staff/admin/course-categories', {
+    method: 'GET', headers: { Accept: 'application/json' },
+    cache: 'no-store', credentials: 'same-origin', signal,
+  })
+  const body = await readJSONResponse<StaffCourseCategoriesResponse>(response)
+  if (!body || !Array.isArray(body.categories)) {
+    throw new Error('Сервер вернул некорректный список категорий.')
+  }
+  return body.categories
+}
+
+export async function createStaffCourseCategory(title: string): Promise<CourseCategory> {
+  const response = await fetch('/api/v1/staff/admin/course-categories', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...csrfHeaders() },
+    cache: 'no-store', credentials: 'same-origin',
+    body: JSON.stringify({ title: title.trim() }),
+  })
+  return readJSONResponse<CourseCategory>(response)
+}
+
+export async function createStaffDraftCourse(categoryID: number, title: string): Promise<Course> {
+  if (!Number.isSafeInteger(categoryID) || categoryID <= 0) throw new Error('Сначала выберите категорию.')
   const response = await fetch('/api/v1/staff/admin/courses', {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...csrfHeaders() },
     cache: 'no-store', credentials: 'same-origin',
-    body: JSON.stringify({ title: title.trim(), slug: slug.trim(), description: null }),
+    body: JSON.stringify({ category_id: categoryID, title: title.trim(), description: null }),
   })
   return readJSONResponse<Course>(response)
 }

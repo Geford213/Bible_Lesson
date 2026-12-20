@@ -38,7 +38,7 @@ func (r *CatalogRepository) CreateDraftLesson(ctx context.Context, params domain
 		}
 		return domain.Lesson{}, mapDatabaseError("проверить курс для нового урока", err)
 	}
-	if courseStatus != "draft" {
+	if courseStatus != "draft" && courseStatus != "published" {
 		return domain.Lesson{}, ErrInvalidState
 	}
 
@@ -147,7 +147,7 @@ func (r *CatalogRepository) ImportDraftLesson(ctx context.Context, params domain
 		}
 		return domain.Lesson{}, mapDatabaseError("проверить курс для импорта урока", err)
 	}
-	if courseStatus != "draft" {
+	if courseStatus != "draft" && courseStatus != "published" {
 		return domain.Lesson{}, ErrInvalidState
 	}
 
