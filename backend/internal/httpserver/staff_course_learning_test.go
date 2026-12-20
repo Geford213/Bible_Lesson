@@ -13,13 +13,13 @@ import (
 )
 
 type fakeCuratorLearningAPI struct {
-	access          domain.CuratorCourseAccess
-	answers         []domain.CuratorAnswer
-	review          domain.AnswerAttemptReview
-	queue           []domain.CuratorReviewQueueItem
-	listQueueCalls  int
-	listCourseCalls int
-	listAnswerCalls int
+	access               domain.CuratorCourseAccess
+	answers              []domain.CuratorAnswer
+	review               domain.AnswerAttemptReview
+	queue                []domain.CuratorReviewQueueItem
+	listQueueCalls       int
+	listCourseCalls      int
+	listAnswerCalls      int
 	reviewCalls          int
 	approveCalls         int
 	approvedAnswers      int
@@ -27,12 +27,12 @@ type fakeCuratorLearningAPI struct {
 	lastApproveRunID     int64
 	lastApproveLessonID  int64
 	lastStaffID          int64
-	lastStudentID   int64
-	lastRunID       int64
-	lastLessonID    int64
-	lastAttemptID   int64
-	lastDecision    string
-	lastFeedback    string
+	lastStudentID        int64
+	lastRunID            int64
+	lastLessonID         int64
+	lastAttemptID        int64
+	lastDecision         string
+	lastFeedback         string
 }
 
 func (f *fakeCuratorLearningAPI) ListReviewQueue(_ context.Context, staffID int64) ([]domain.CuratorReviewQueueItem, error) {
