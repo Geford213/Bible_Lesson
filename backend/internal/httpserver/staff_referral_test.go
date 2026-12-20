@@ -288,7 +288,6 @@ func TestPostReferralLinkExplicitlyCreatesCode(t *testing.T) {
 	}
 }
 
-
 func TestCuratorCanCreateTelegramLinkForSelectedLesson(t *testing.T) {
 	lessonCode := "l_" + strings.Repeat("c", 62)
 	referrals := &fakeStaffReferralLinkAPI{

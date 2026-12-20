@@ -273,7 +273,6 @@ func TestReferralCodesAndAssignmentsRespectCuratorHistory(t *testing.T) {
 	}
 }
 
-
 func TestLessonReferralStoresOnlyHMACAndAssignsInvitingCurator(t *testing.T) {
 	pool := integrationPool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

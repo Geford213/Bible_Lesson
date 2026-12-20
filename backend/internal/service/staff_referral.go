@@ -104,7 +104,6 @@ func validStaffReferralCode(code string) bool {
 	return err == nil && len(raw) == staffReferralCodeBytes && hex.EncodeToString(raw) == encoded
 }
 
-
 // CreateLessonReferralLink creates a high-entropy Telegram deep link for one
 // published lesson. The raw token is returned only to the caller; storage keeps
 // only its keyed digest.

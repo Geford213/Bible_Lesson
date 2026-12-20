@@ -26,11 +26,11 @@ type StaffLessonReferralLink struct {
 }
 
 type LessonReferralAssignmentResult struct {
-	CuratorStaffID int64  `json:"curator_staff_id"`
-	CourseID       int64  `json:"course_id"`
-	CourseTitle    string `json:"course_title"`
-	LessonID       int64  `json:"lesson_id"`
-	LessonTitle    string `json:"lesson_title"`
-	Assigned       bool   `json:"assigned"`
-	AlreadyAssigned  bool   `json:"already_assigned"`
+	CuratorStaffID  int64  `json:"curator_staff_id"`
+	CourseID        int64  `json:"course_id"`
+	CourseTitle     string `json:"course_title"`
+	LessonID        int64  `json:"lesson_id"`
+	LessonTitle     string `json:"lesson_title"`
+	Assigned        bool   `json:"assigned"`
+	AlreadyAssigned bool   `json:"already_assigned"`
 }

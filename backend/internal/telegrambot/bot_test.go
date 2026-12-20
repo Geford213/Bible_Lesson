@@ -1899,7 +1899,6 @@ func TestAPIRetryDelayHonorsTelegramRetryAfter(t *testing.T) {
 	}
 }
 
-
 func TestStartWithLessonReferralShowsWelcomeAndOpensSelectedLessonWithCurator(t *testing.T) {
 	api := &fakeAPI{}
 	students := &fakeStudents{}

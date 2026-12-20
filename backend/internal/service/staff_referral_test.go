@@ -20,17 +20,17 @@ type staffReferralTestStore struct {
 	assignCalls    int
 	assignErr      error
 
-	lessonLink         domain.StaffLessonReferralLink
-	lessonLinkErr      error
-	lessonLinkCalls    int
-	lessonStaffID      int64
-	lessonCourseID     int64
-	lessonID           int64
-	lessonCode         string
-	lessonAssignment   domain.LessonReferralAssignmentResult
-	lessonAssignErr    error
-	lessonAssignCalls  int
-	lessonAssignCode   string
+	lessonLink        domain.StaffLessonReferralLink
+	lessonLinkErr     error
+	lessonLinkCalls   int
+	lessonStaffID     int64
+	lessonCourseID    int64
+	lessonID          int64
+	lessonCode        string
+	lessonAssignment  domain.LessonReferralAssignmentResult
+	lessonAssignErr   error
+	lessonAssignCalls int
+	lessonAssignCode  string
 }
 
 func (s *staffReferralTestStore) GetReferralCode(_ context.Context, staffID int64) (domain.StaffReferralCode, error) {
@@ -207,7 +207,6 @@ func TestAssignStudentByReferralAcceptsLegacyTelegramStartCodeFormat(t *testing.
 		}
 	}
 }
-
 
 func TestCreateLessonReferralLinkGeneratesOpaqueTelegramToken(t *testing.T) {
 	store := &staffReferralTestStore{lessonLink: domain.StaffLessonReferralLink{

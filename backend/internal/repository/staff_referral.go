@@ -346,7 +346,6 @@ func (r *StaffManagementRepository) AssignStudentByReferral(
 	}, nil
 }
 
-
 // CreateLessonReferralCode stores an HMAC digest for a staff-owned invitation to
 // a specific published lesson. The bearer token itself is never persisted.
 func (r *StaffManagementRepository) CreateLessonReferralCode(
