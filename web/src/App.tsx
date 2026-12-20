@@ -236,6 +236,7 @@ function App() {
   const [registrationPeriod, setRegistrationPeriod] = useState<RegistrationPeriod>('week')
   const [curatorPerformancePeriodDays, setCuratorPerformancePeriodDays] = useState<CuratorPerformancePeriodDays>(30)
   const [selectedCourseID, setSelectedCourseID] = useState<number | null>(null)
+  const [expandedCourseID, setExpandedCourseID] = useState<number | null>(null)
   const [lessons, setLessons] = useState<Lesson[]>([])
   const [lessonsState, setLessonsState] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle')
   const [lessonsError, setLessonsError] = useState('')
@@ -349,6 +350,41 @@ function App() {
     return () => controller.abort()
   }, [authState, activePage, selectedCourseID, courses])
 
+  useEffect(() => {
+    if (
+      authState !== 'signed-in' ||
+      !staff ||
+      staff.must_change_password ||
+      staff.roles.includes('administrator') ||
+      activePage !== 'courses' ||
+      expandedCourseID === null
+    ) return
+
+    const selected = courses.find((course) => course.id === expandedCourseID)
+    if (!selected || selected.status !== 'published') {
+      setLessons([])
+      setLessonsState('loaded')
+      setLessonsError('')
+      return
+    }
+
+    const controller = new AbortController()
+    setLessonsState('loading')
+    setLessonsError('')
+    void listCourseLessons(expandedCourseID, controller.signal).then((items) => {
+      if (controller.signal.aborted) return
+      setLessons(items)
+      setLessonsState('loaded')
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return
+      const message = error instanceof Error ? error.message : 'Не удалось загрузить уроки курса.'
+      setLessonsError(message)
+      setLessonsState('error')
+      if (message.includes('Сессия завершена')) onSessionExpired()
+    })
+    return () => controller.abort()
+  }, [authState, activePage, staff, expandedCourseID, courses, onSessionExpired])
+
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setAuthError('')
@@ -431,6 +467,7 @@ function App() {
     return query ? lessons.filter((lesson) => (lesson.title + ' ' + (lesson.description ?? '')).toLocaleLowerCase('ru-RU').includes(query)) : lessons
   }, [lessons, searchTerm])
   const publishedCourses = courses.filter((course) => course.status === 'published')
+  const expandedCourse = courses.find((course) => course.id === expandedCourseID) ?? null
   const registeredStudentCount = dashboardStats?.participants.total ?? 0
   const learningStudentCount = dashboardStats?.learning.active_participants ?? 0
   const completedStudentCount = dashboardStats?.learning.completed_course_participants ?? 0
@@ -479,6 +516,17 @@ function App() {
   const lessonCompletionTotal = lessonCompletionBuckets.reduce((total, bucket) => total + bucket.count, 0)
   const lessonCompletionMax = Math.max(0, ...lessonCompletionBuckets.map((bucket) => bucket.count))
   const curatorPerformance = dashboardStats?.curator_performance ?? []
+  const toggleCuratorCourse = (courseID: number) => {
+    if (expandedCourseID === courseID) {
+      setExpandedCourseID(null)
+      setLessons([])
+      setLessonsState('idle')
+      setLessonsError('')
+    } else {
+      setExpandedCourseID(courseID)
+    }
+  }
+
   const navigate = (page: Page, conversationID?: number | null) => {
     const url = new URL(window.location.href)
     if (page === 'dialogs') {
@@ -935,15 +983,33 @@ function App() {
         </>}
         {activePage === 'courses' && isAdministrator && <section className="section-page section-page--courses"><div className="welcome-row"><div><p className="eyebrow">УПРАВЛЕНИЕ КОНТЕНТОМ</p><h1>Курсы</h1><p className="page-subtitle">Все курсы, сохранённые в базе данных.</p></div><button className="primary-button" onClick={() => navigate('docx-import')}><Icon name="book" size={16} /> Управление курсами</button></div><div className="panel table-panel"><div className="panel-heading"><div><h2>Все курсы</h2><p>{courses.length} записей в базе</p></div><button className="icon-button" aria-label="Обновить список" onClick={() => setCoursesRevision((revision) => revision + 1)}><Icon name="refresh" /></button></div>{coursesState === 'loading' && <p className="catalog-message" role="status">Загружаем курсы…</p>}{coursesState === 'loaded' && <div className="table-scroll"><table><thead><tr><th>Название</th><th>Статус</th><th>Количество уроков</th><th /></tr></thead><tbody>{filteredCourses.map((course) => <tr key={course.id}><td><div className="table-course"><div className="course-thumb course-thumb--mint">{course.title.trim().slice(0, 2).toLocaleUpperCase('ru-RU')}</div><div><strong>{course.title}</strong><span>{course.category_title}{course.description ? ' · ' + course.description : ''}</span></div></div></td><td><span className={'course-state course-state--' + course.status}>{course.status === 'published' ? 'Опубликован' : course.status === 'draft' ? 'Черновик' : 'Архив'}</span></td><td>{course.lesson_count}</td><td><button className="row-action" aria-label={'Посмотреть уроки курса ' + course.title} disabled={course.status !== 'published'} onClick={() => { setSelectedCourseID(course.id); navigate('lessons') }}><Icon name="chevron" size={17} /></button></td></tr>)}{filteredCourses.length === 0 && <tr><td colSpan={4} className="empty-state">{searchTerm.trim() ? 'По запросу ничего не найдено.' : 'В базе пока нет курсов.'}</td></tr>}</tbody></table></div>}</div></section>}
         {activePage === 'courses' && !isAdministrator && <section className="section-page section-page--courses">
-          <div className="welcome-row"><div><p className="eyebrow">УЧЕБНЫЕ МАТЕРИАЛЫ</p><h1>Курсы</h1><p className="page-subtitle">Список доступных курсов и количество уроков в каждом.</p></div></div>
+          <div className="welcome-row"><div><p className="eyebrow">УЧЕБНЫЕ МАТЕРИАЛЫ</p><h1>Курсы</h1><p className="page-subtitle">Нажмите на курс, чтобы посмотреть уроки внутри него.</p></div></div>
           <div className="panel table-panel">
             <div className="panel-heading"><div><h2>Список курсов</h2><p>{courses.length} опубликованных курсов</p></div><button className="icon-button" aria-label="Обновить список" onClick={() => setCoursesRevision((revision) => revision + 1)}><Icon name="refresh" /></button></div>
             {coursesState === 'loading' && <p className="catalog-message" role="status">Загружаем курсы…</p>}
-            {coursesState === 'loaded' && <div className="table-scroll"><table><thead><tr><th>Название курса</th><th>Количество уроков</th></tr></thead><tbody>
-              {filteredCourses.map((course) => <tr key={course.id}><td><strong>{course.title}</strong></td><td>{course.lesson_count}</td></tr>)}
-              {filteredCourses.length === 0 && <tr><td colSpan={2} className="empty-state">{searchTerm.trim() ? 'По запросу ничего не найдено.' : 'Опубликованных курсов пока нет.'}</td></tr>}
+            {coursesState === 'loaded' && <div className="table-scroll"><table><thead><tr><th>Название курса</th><th>Количество уроков</th><th /></tr></thead><tbody>
+              {filteredCourses.map((course) => <tr key={course.id}>
+                <td><strong>{course.title}</strong></td>
+                <td>{course.lesson_count}</td>
+                <td><button className="row-action" type="button" aria-label={(expandedCourseID === course.id ? 'Скрыть уроки курса ' : 'Посмотреть уроки курса ') + course.title} aria-expanded={expandedCourseID === course.id} onClick={() => toggleCuratorCourse(course.id)}><Icon name="chevron" size={17} /></button></td>
+              </tr>)}
+              {filteredCourses.length === 0 && <tr><td colSpan={3} className="empty-state">{searchTerm.trim() ? 'По запросу ничего не найдено.' : 'Опубликованных курсов пока нет.'}</td></tr>}
             </tbody></table></div>}
           </div>
+          {expandedCourse && <div className="panel table-panel">
+            <div className="panel-heading"><div><h2>{expandedCourse.title}</h2><p>{expandedCourse.lesson_count} уроков в курсе</p></div><button className="icon-button" type="button" aria-label="Свернуть курс" onClick={() => toggleCuratorCourse(expandedCourse.id)}><Icon name="x" /></button></div>
+            {lessonsState === 'loading' && <p className="catalog-message" role="status">Загружаем уроки курса…</p>}
+            {lessonsState === 'error' && <div className="catalog-error" role="alert"><span>{lessonsError}</span><button className="secondary-button" type="button" onClick={() => setExpandedCourseID(expandedCourse.id)}>Повторить</button></div>}
+            {lessonsState === 'loaded' && lessons.length === 0 && <p className="catalog-message">В этом курсе пока нет опубликованных уроков.</p>}
+            {lessonsState === 'loaded' && lessons.length > 0 && <div className="lesson-list">
+              {lessons.map((lesson) => <div className="lesson-row" key={lesson.id}>
+                <div className="lesson-icon"><Icon name="book" /></div>
+                <div className="lesson-copy"><strong>{lesson.position}. {lesson.title}</strong><span>{lesson.description || 'Урок курса'}</span></div>
+                <span className="lesson-duration"><Icon name="layers" size={14} />{lesson.question_count} вопр.</span>
+                <span className="status-pill"><i />Опубликован</span>
+              </div>)}
+            </div>}
+          </div>}
         </section>}
 
         {activePage === 'lessons' && isAdministrator && <section className="section-page section-page--lessons"><div className="welcome-row"><div><p className="eyebrow">УЧЕБНЫЕ МАТЕРИАЛЫ</p><h1>Уроки</h1><p className="page-subtitle">Опубликованные уроки выбранного курса.</p></div><span className="soft-pill">{lessonsState === 'loaded' ? lessons.length : '—'} уроков</span></div><div className="panel table-panel"><div className="panel-heading"><div><h2>Библиотека уроков</h2><p>Выберите опубликованный курс из базы данных.</p></div><label className="course-select-label"><span>Курс</span><select value={selectedCourseID ?? ''} onChange={(event) => setSelectedCourseID(event.target.value ? Number(event.target.value) : null)} disabled={publishedCourses.length === 0}><option value="">Выберите курс</option>{publishedCourses.map((course) => <option key={course.id} value={course.id}>{course.title}</option>)}</select></label></div>{publishedCourses.length === 0 && coursesState === 'loaded' && <p className="catalog-message">Пока нет опубликованных курсов. Черновые уроки можно импортировать в разделе «Импорт DOCX».</p>}{lessonsState === 'loading' && <p className="catalog-message" role="status">Загружаем уроки…</p>}{lessonsState === 'error' && <div className="catalog-error" role="alert"><span>{lessonsError}</span><button className="secondary-button" onClick={() => setCoursesRevision((revision) => revision + 1)}>Обновить данные</button></div>}{lessonsState === 'loaded' && selectedCourseID !== null && <div className="lesson-list">{filteredLessons.map((lesson) => <div className="lesson-row" key={lesson.id}><div className="lesson-icon"><Icon name="book" /></div><div className="lesson-copy"><strong>{lesson.title}</strong><span>{lesson.description || 'Опубликованный урок'}</span></div><span className="lesson-duration"><Icon name="layers" size={14} />{lesson.question_count} вопр.</span><span className="status-pill"><i />Опубликован</span></div>)}{filteredLessons.length === 0 && <p className="catalog-message">{searchTerm.trim() ? 'По запросу ничего не найдено.' : 'В выбранном курсе пока нет опубликованных уроков.'}</p>}</div>}</div></section>}
