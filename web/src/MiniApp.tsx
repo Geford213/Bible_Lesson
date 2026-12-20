@@ -353,8 +353,8 @@ function App() {
   useEffect(() => {
     webApp?.ready()
     webApp?.expand()
-    webApp?.setHeaderColor?.('#f5f7f2')
-    webApp?.setBackgroundColor?.('#f5f7f2')
+    webApp?.setHeaderColor?.('#F3EEE6')
+    webApp?.setBackgroundColor?.('#F3EEE6')
     webApp?.disableVerticalSwipes?.()
     if (!initData) {
       setLoading(false)

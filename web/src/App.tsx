@@ -473,7 +473,7 @@ function App() {
   const participantStatusTotal = activeStatusCount + inactiveStatusCount + blockedStatusCount
   const activeStatusShare = participantStatusTotal > 0 ? activeStatusCount / participantStatusTotal * 100 : 0
   const inactiveStatusShare = participantStatusTotal > 0 ? inactiveStatusCount / participantStatusTotal * 100 : 0
-  const participantStatusDonut = `conic-gradient(#63866d 0% ${activeStatusShare}%, #c28a4d ${activeStatusShare}% ${activeStatusShare + inactiveStatusShare}%, #b04737 ${activeStatusShare + inactiveStatusShare}% 100%)`
+  const participantStatusDonut = `conic-gradient(#49372D 0% ${activeStatusShare}%, #B5A596 ${activeStatusShare}% ${activeStatusShare + inactiveStatusShare}%, #D8C8B5 ${activeStatusShare + inactiveStatusShare}% 100%)`
   const lessonCompletionBuckets = dashboardStats?.lesson_completion_series ?? []
   const lessonCompletionTotal = lessonCompletionBuckets.reduce((total, bucket) => total + bucket.count, 0)
   const lessonCompletionMax = Math.max(0, ...lessonCompletionBuckets.map((bucket) => bucket.count))
@@ -818,7 +818,7 @@ function App() {
                     role="img"
                     aria-label={`Самостоятельно: ${selfStudyRuns}, с куратором: ${curatorStudyRuns}`}
                     style={{
-                      background: `conic-gradient(#b04737 0% ${selfStudyShare}%, #63866d ${selfStudyShare}% 100%)`,
+                      background: `conic-gradient(#49372D 0% ${selfStudyShare}%, #B5A596 ${selfStudyShare}% 100%)`,
                     }}>
                     <div className="dashboard-mode-donut-center">
                       <strong>{formatDashboardNumber(courseModeTotal)}</strong>

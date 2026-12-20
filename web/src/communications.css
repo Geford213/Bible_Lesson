@@ -14,17 +14,17 @@
 }
 .conversation-list .panel-heading, .conversation-thread-heading {
   padding: 18px 20px;
-  border-bottom: 1px solid #edf1ee;
+  border-bottom: 1px solid #F3EEE6;
 }
 .conversation-thread-heading h2, .conversation-list .panel-heading h2,
 .telegram-binding-panel h2, .telegram-token-panel h2 {
   margin: 0;
-  color: #405047;
+  color: #49372D;
   font-size: 15px;
 }
 .conversation-thread-heading p, .conversation-list .panel-heading p {
   margin: 5px 0 0;
-  color: #91a097;
+  color: #B5A596;
   font-size: 11px;
 }
 .conversation-list-item {
@@ -33,14 +33,14 @@
   width: 100%;
   padding: 14px 18px;
   border: 0;
-  border-bottom: 1px solid #f0f3f1;
-  background: #fff;
-  color: #66756b;
+  border-bottom: 1px solid #F3EEE6;
+  background: #FFFFFF;
+  color: #8B8177;
   text-align: left;
   cursor: pointer;
 }
 .conversation-list-item:hover, .conversation-list-item--active {
-  background: #f5f9f6;
+  background: #F3EEE6;
 }
 .conversation-list-top {
   display: flex;
@@ -49,28 +49,28 @@
   gap: 8px;
 }
 .conversation-list-top strong {
-  color: #405047;
+  color: #49372D;
   font-size: 12px;
 }
 .conversation-list-top i {
   min-width: 20px;
   padding: 3px 6px;
   border-radius: 20px;
-  background: #e5f0e8;
-  color: #467353;
+  background: #F3EEE6;
+  color: #8B8177;
   font-size: 10px;
   font-style: normal;
   text-align: center;
 }
 .conversation-preview {
   overflow: hidden;
-  color: #7f8c83;
+  color: #8B8177;
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .conversation-list-item time {
-  color: #a1aaa4;
+  color: #B5A596;
   font-size: 10px;
 }
 .conversation-thread {
@@ -90,20 +90,20 @@
   max-width: min(86%, 620px);
   padding: 12px 14px;
   border-radius: 10px;
-  background: #f5f8f6;
+  background: #F3EEE6;
 }
 .conversation-message--curator {
   align-self: flex-end;
-  background: #edf5ef;
+  background: #F3EEE6;
 }
 .conversation-message > span, .conversation-message time, .conversation-message small {
   display: block;
-  color: #8b9890;
+  color: #8B8177;
   font-size: 10px;
 }
 .conversation-message p {
   margin: 6px 0;
-  color: #405047;
+  color: #49372D;
   font-size: 12px;
   line-height: 1.65;
   white-space: pre-wrap;
@@ -116,15 +116,15 @@
   display: grid;
   gap: 10px;
   padding: 16px;
-  border-top: 1px solid #edf1ee;
+  border-top: 1px solid #F3EEE6;
 }
 .conversation-compose textarea {
   width: 100%;
   resize: vertical;
   padding: 12px;
-  border: 1px solid #e3eae5;
+  border: 1px solid #F3EEE6;
   border-radius: 9px;
-  color: #405047;
+  color: #49372D;
   font: inherit;
   font-size: 12px;
 }
@@ -136,11 +136,11 @@
   place-content: center;
   flex: 1;
   padding: 30px;
-  color: #8b9890;
+  color: #8B8177;
   text-align: center;
 }
 .conversation-empty h2 {
-  color: #405047;
+  color: #49372D;
   font-size: 16px;
 }
 .conversation-empty p {
@@ -155,7 +155,7 @@
   padding: 22px;
 }
 .telegram-binding-panel p, .telegram-token-panel p, .telegram-help-note {
-  color: #829087;
+  color: #8B8177;
   font-size: 12px;
   line-height: 1.75;
 }
@@ -177,10 +177,10 @@
   display: block;
   overflow-wrap: anywhere;
   padding: 12px;
-  border: 1px solid #e5ece7;
+  border: 1px solid #F3EEE6;
   border-radius: 8px;
-  background: #f6faf7;
-  color: #405047;
+  background: #F3EEE6;
+  color: #49372D;
   user-select: all;
 }
 .telegram-token-panel button {
@@ -232,7 +232,7 @@
 }
 .notification-preferences-panel h2 {
   margin: 0;
-  color: #405047;
+  color: #49372D;
   font-size: 15px;
 }
 .notification-preferences-panel .page-subtitle {
@@ -244,12 +244,12 @@
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  color: #405047;
+  color: #49372D;
   cursor: pointer;
 }
 .notification-setting-row input {
   margin-top: 3px;
-  accent-color: #5b8067;
+  accent-color: #8B8177;
 }
 .notification-setting-row span {
   display: grid;
@@ -257,7 +257,7 @@
   font-size: 12px;
 }
 .notification-setting-row small, .notification-timezone-field small {
-  color: #87948b;
+  color: #8B8177;
   font-size: 11px;
   line-height: 1.6;
 }
