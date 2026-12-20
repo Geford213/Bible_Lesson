@@ -136,7 +136,6 @@ func validCourseSlug(slug string) bool {
 	return true
 }
 
-
 // ListCourseCategoriesForStaff includes categories with no courses so content can be prepared ahead of publication.
 func (r *CatalogRepository) ListCourseCategoriesForStaff(ctx context.Context) ([]domain.CourseCategory, error) {
 	const query = `

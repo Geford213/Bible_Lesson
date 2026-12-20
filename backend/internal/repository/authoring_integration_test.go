@@ -72,7 +72,7 @@ func TestDraftAuthoringPublicationAndLearnerCatalog(t *testing.T) {
 	}
 	if _, err := authoring.CreateQuestion(ctx, domain.CreateQuestionParams{
 		LessonVersionID: secondLesson.LessonVersionID,
-		QuestionNumber: 1, Prompt: "Вопрос второго урока",
+		QuestionNumber:  1, Prompt: "Вопрос второго урока",
 		ExpectedAnswer: "Ответ второго урока", AnswerType: "text",
 	}); err != nil {
 		t.Fatalf("подготовить второй урок: %v", err)
