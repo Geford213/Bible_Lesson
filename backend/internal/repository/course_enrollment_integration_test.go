@@ -992,4 +992,3 @@ func TestPublishedCourseExtensionAppliesToNewRunsWithoutChangingExistingProgress
 			newRun, newLessons)
 	}
 }
-

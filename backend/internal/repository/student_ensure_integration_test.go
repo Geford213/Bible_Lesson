@@ -492,8 +492,8 @@ func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
 		}
 		return staffID
 	}
-	createCurator("a-"+suffix)
-	createCurator("b-"+suffix)
+	createCurator("a-" + suffix)
+	createCurator("b-" + suffix)
 
 	var lowestCuratorID int64
 	if err := systemPool.QueryRow(ctx, `
