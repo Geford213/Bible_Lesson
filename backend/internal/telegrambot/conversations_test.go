@@ -523,7 +523,7 @@ func TestCuratorChatReturnsToCoursesAndLessonDeliveryFollowsCurrentScreen(t *tes
 		t.Fatalf("возврат из чата должен закрыть оба режима: chat=%v lesson=%v",
 			conversations.chatMode[student.ID], conversations.lessonMode[student.ID])
 	}
-	if !strings.Contains(lastEdit(t, api).text, "Выберите курс") {
+	if !strings.Contains(lastEdit(t, api).text, "Выберите категорию курса") {
 		t.Fatalf("после возврата должен открыться каталог курсов: %q", lastEdit(t, api).text)
 	}
 
