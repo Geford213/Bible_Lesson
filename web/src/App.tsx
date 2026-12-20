@@ -997,7 +997,7 @@ function App() {
                 <td>{course.lesson_count}</td>
                 <td><button className="row-action" type="button" aria-label={(expandedCourseID === course.id ? 'Скрыть уроки курса ' : 'Посмотреть уроки курса ') + course.title} aria-expanded={expandedCourseID === course.id} onClick={() => toggleCuratorCourse(course.id)}><Icon name="chevron" size={17} /></button></td>
               </tr>)}
-              {filteredCourses.length === 0 && <tr><td colSpan={3} className="empty-state">{searchTerm.trim() ? 'По запросу ничего не найдено.' : 'Опубликованных курсов пока нет.'}</td></tr>}
+              {filteredCourses.length === 0 && <tr><td colSpan={3} className="empty-state">{searchTerm.trim() ? 'По запросу ничего не найдено.' : 'Курсов пока нет.'}</td></tr>}
             </tbody></table></div>}
           </div>
           {expandedCourse && <div className="panel table-panel">
