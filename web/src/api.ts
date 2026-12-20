@@ -377,7 +377,7 @@ function errorMessage(status: number, body: APIErrorBody): string {
     invalid_mfa_code: 'Неверный или просроченный код подтверждения. Проверьте код и попробуйте ещё раз.',
     rate_limited: 'Слишком много попыток входа. Повторите попытку позже.',
     unauthorized: 'Сессия завершена. Войдите в систему ещё раз.',
-    insufficient_permissions: 'Для этого действия нужна роль администратора.',
+    insufficient_permissions: 'У вашей учётной записи недостаточно прав для этого действия.',
     password_change_required: 'Перед продолжением установите собственный пароль.',
     self_status_change_forbidden: 'Нельзя отключить собственную учётную запись.',
     conflict: 'Операция конфликтует с текущими данными. Обновите страницу и повторите попытку.',
@@ -400,7 +400,7 @@ function errorMessage(status: number, body: APIErrorBody): string {
   }
   if (body.error && messages[body.error]) return messages[body.error]
   if (status === 401) return 'Сессия завершена. Войдите в систему ещё раз.'
-  if (status === 403) return 'Доступ запрещён. Для импорта нужна роль администратора.'
+  if (status === 403) return 'Доступ запрещён. У вашей учётной записи недостаточно прав для этого действия.'
   if (status === 413) return 'Файл превышает допустимый размер 8 МБ.'
   if (status === 404) return 'Запрошенный ресурс не найден.'
   return 'Не удалось выполнить запрос. Попробуйте ещё раз.'

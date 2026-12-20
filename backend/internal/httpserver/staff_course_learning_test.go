@@ -190,9 +190,11 @@ func TestStaffCourseLearningReadRolesAndReviewIdempotencyStatus(t *testing.T) {
 
 	adminReview := makeAdminRequest(http.MethodPost,
 		"/api/v1/staff/course-learning/attempts/2/review", `{"decision":"approved","feedback":"Принято."}`, true)
-	if adminReview.Code != http.StatusForbidden || learning.reviewCalls != 0 {
-		t.Fatalf("administrator must not submit curator review: status=%d calls=%d body=%s",
-			adminReview.Code, learning.reviewCalls, adminReview.Body.String())
+	if adminReview.Code != http.StatusCreated || learning.reviewCalls != 1 ||
+		learning.lastStaffID != identity.StaffID || learning.lastAttemptID != 2 ||
+		learning.lastDecision != "approved" || learning.lastFeedback != "Принято." {
+		t.Fatalf("administrator review request did not reach the authorized review service: status=%d calls=%d actor=%d attempt=%d body=%s",
+			adminReview.Code, learning.reviewCalls, learning.lastStaffID, learning.lastAttemptID, adminReview.Body.String())
 	}
 
 	curatorIdentity := identity

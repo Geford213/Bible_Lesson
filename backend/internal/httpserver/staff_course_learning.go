@@ -132,12 +132,9 @@ func (h handlers) staffCourseLearningMiddleware(next http.Handler) http.Handler 
 			writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
 			return
 		}
-		// Administrators may inspect learning progress, but only curators may
-		// submit review decisions through this endpoint.
-		if isUnsafeMethod(r.Method) && !isCurator {
-			writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
-			return
-		}
+		// Curators and administrators may submit review decisions. The repository
+		// revalidates the active student-curator assignment inside the transaction,
+		// so an administrator can review only students assigned directly to them.
 		next.ServeHTTP(w, r)
 	})
 	return h.staffSessionMiddleware(roleChecked)
