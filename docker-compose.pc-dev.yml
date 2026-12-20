@@ -1,0 +1,10 @@
+# Local-only Mini App browser development.
+# Use together with docker-compose.yml. The fake token is used only for HMAC validation;
+# APP_ENV=test + E2E_DISABLE_TELEGRAM_BOT prevent any Telegram polling or delivery.
+services:
+  backend:
+    environment:
+      APP_ENV: "test"
+      E2E_DISABLE_TELEGRAM_BOT: "true"
+      TELEGRAM_BOT_TOKEN: "123456789:LOCAL_DEV_ONLY_TOKEN"
+      NOTIFICATION_TELEGRAM_BOT_TOKEN: ""
