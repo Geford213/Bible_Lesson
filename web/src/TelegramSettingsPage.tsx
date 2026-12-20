@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { QRCodeCanvas } from 'qrcode.react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
-  createStaffReferralLink, createStaffTelegramLinkToken, getStaffTelegramBindingStatus, getStaffNotificationPreferences,
-  getStaffReferralLink, listCuratorTelegramNotifications, updateStaffNotificationPreferences,
+  createStaffTelegramLinkToken, getStaffTelegramBindingStatus, getStaffNotificationPreferences,
+  listCuratorTelegramNotifications, updateStaffNotificationPreferences,
   type CuratorNotification, type StaffIdentity, type StaffNotificationPreferences,
-  type StaffReferralLink, type StaffTelegramBindingStatus, type StaffTelegramLinkToken,
+  type StaffTelegramBindingStatus, type StaffTelegramLinkToken,
 } from './api'
 import './communications.css'
 
@@ -38,8 +37,6 @@ export default function TelegramSettingsPage({ staff, onSessionExpired }: { staf
   const [status, setStatus] = useState<StaffTelegramBindingStatus | null>(null)
   const [items, setItems] = useState<CuratorNotification[]>([])
   const [token, setToken] = useState<StaffTelegramLinkToken | null>(null)
-  const [referralLink, setReferralLink] = useState<StaffReferralLink | null>(null)
-  const referralQrCanvas = useRef<HTMLCanvasElement>(null)
   const [confirmRebind, setConfirmRebind] = useState(false)
   const [preferences, setPreferences] = useState<StaffNotificationPreferences>({
     reminders_enabled: true, notifications_enabled: true, timezone: 'UTC',
@@ -61,15 +58,11 @@ export default function TelegramSettingsPage({ staff, onSessionExpired }: { staf
       (staff.roles.includes('curator') || staff.roles.includes('administrator'))
         ? getStaffNotificationPreferences(controller.signal)
         : Promise.resolve(null),
-      (staff.roles.includes('curator') || staff.roles.includes('administrator'))
-        ? getStaffReferralLink(controller.signal)
-        : Promise.resolve(null),
-    ]).then(([binding, notifications, prefs, referral]) => {
+    ]).then(([binding, notifications, prefs]) => {
       if (controller.signal.aborted) return
       setStatus(binding)
       setItems(notifications)
       if (prefs) setPreferences(prefs)
-      setReferralLink(referral)
       setLoading(false)
     }).catch((reason: unknown) => {
       if (controller.signal.aborted) return
@@ -117,23 +110,6 @@ export default function TelegramSettingsPage({ staff, onSessionExpired }: { staf
     }
   }
 
-  async function createReferralLink() {
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      const value = await createStaffReferralLink()
-      setReferralLink(value)
-      setNotice('Персональная ссылка создана.')
-    } catch (reason: unknown) {
-      const message = messageOf(reason, 'Не удалось создать персональную ссылку.')
-      setError(message)
-      if (message.includes('Сессия завершена')) onSessionExpired()
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function copyCommand() {
     if (!token) return
     try {
@@ -141,39 +117,6 @@ export default function TelegramSettingsPage({ staff, onSessionExpired }: { staf
       setNotice('Команда скопирована. Отправьте её боту в личном чате.')
     } catch {
       setError('Не удалось скопировать команду автоматически. Выделите её и скопируйте вручную.')
-    }
-  }
-
-  async function copyReferralLink() {
-    if (!referralLink) return
-    const value = referralLink.url || '/start ' + referralLink.code
-    try {
-      await navigator.clipboard.writeText(value)
-      setNotice(referralLink.url
-        ? 'Персональная ссылка скопирована. Отправьте её ученику.'
-        : 'Команда скопирована. Передайте ученику также ссылку на Telegram-бота.')
-    } catch {
-      setError('Не удалось скопировать приглашение автоматически. Выделите его и скопируйте вручную.')
-    }
-  }
-
-  function downloadReferralQRCode() {
-    const canvas = referralQrCanvas.current
-    if (!referralLink?.url || !canvas) {
-      setError('Не удалось подготовить QR-код. Обновите страницу и попробуйте ещё раз.')
-      return
-    }
-    try {
-      const download = document.createElement('a')
-      download.href = canvas.toDataURL('image/png')
-      download.download = 'personal-referral-qr.png'
-      document.body.append(download)
-      download.click()
-      download.remove()
-      setError('')
-      setNotice('QR-код скачан в формате PNG. Ссылка для приглашения также остаётся доступна ниже.')
-    } catch {
-      setError('Не удалось скачать QR-код. Попробуйте открыть страницу в другом браузере.')
     }
   }
 
@@ -207,40 +150,6 @@ export default function TelegramSettingsPage({ staff, onSessionExpired }: { staf
         </div>}
       </div>
     </section>
-    {(staff.roles.includes('curator') || staff.roles.includes('administrator')) && <section className="panel telegram-token-panel">
-      <h2>Персональная ссылка для приглашения</h2>
-      <p>Отправьте эту ссылку ученику. При первом запуске бота он будет закреплён за вами, если у него ещё нет истории назначений куратора. Ссылка не меняет выбранный учеником способ прохождения курса.</p>
-      {loading && <p className="catalog-message">Загружаем персональную ссылку…</p>}
-      {!loading && referralLink?.url && <div className="telegram-referral-layout">
-        <div className="telegram-referral-qr">
-          <QRCodeCanvas
-            ref={referralQrCanvas}
-            value={referralLink.url}
-            size={512}
-            level="M"
-            includeMargin
-            title="QR-код персональной ссылки для приглашения"
-          />
-          <span>Отсканируйте код, чтобы открыть персональное приглашение.</span>
-          <button className="secondary-button" type="button" onClick={downloadReferralQRCode}>Скачать QR-код PNG</button>
-        </div>
-        <div className="telegram-referral-details">
-          <code>{referralLink.url}</code>
-          <button className="secondary-button" type="button" onClick={() => void copyReferralLink()}>Скопировать ссылку</button>
-        </div>
-      </div>}
-      {!loading && referralLink && !referralLink.url && <>
-        <code>/start {referralLink.code}</code>
-        <p>Код приглашения готов, но username бота пока недоступен. Проверьте, что Telegram-бот настроен и запущен.</p>
-        <button className="secondary-button" type="button" onClick={() => void copyReferralLink()}>Скопировать команду</button>
-      </>}
-      {!loading && !referralLink && <>
-        <p className="catalog-message">Персональная ссылка ещё не создана.</p>
-        <button className="primary-button" type="button" disabled={busy} onClick={() => void createReferralLink()}>
-          {busy ? 'Создаём ссылку…' : 'Создать персональную ссылку'}
-        </button>
-      </>}
-    </section>}
     {token && <section className="panel telegram-token-panel">
       <h2>Одноразовая команда</h2>
       <p>Откройте личный чат с ботом и отправьте эту команду. Код доступен только сейчас, действует до {new Date(token.expires_at).toLocaleTimeString('ru-RU')} и не сохраняется в открытом виде.</p>
