@@ -208,7 +208,7 @@ func (r *StudentRepository) UpdateProfile(ctx context.Context, params UpdateStud
 }
 
 // EnsureCuratorAssigned assigns an unassigned active student to the least-loaded
-// active curator with a linked Telegram account.
+// active curator, regardless of Telegram linkage.
 func (r *StudentRepository) EnsureCuratorAssigned(ctx context.Context, studentID int64) error {
 	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {
@@ -227,7 +227,7 @@ func (r *StudentRepository) EnsureCuratorAssigned(ctx context.Context, studentID
 		return err
 	}
 	if err := ensureCoordinatorAssignedTx(ctx, tx, r.pool.systemPool, studentID, "student.curator.auto_assign"); err != nil {
-		if errors.Is(err, errNoAvailableLinkedCoordinator) {
+		if errors.Is(err, errNoAvailableCoordinator) {
 			return domain.ErrNoCurator
 		}
 		return err

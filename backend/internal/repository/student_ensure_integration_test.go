@@ -251,10 +251,10 @@ func TestEnsureCuratorAssignedSelectsLeastLoadedCurator(t *testing.T) {
 		t.Fatalf("получить роль куратора: %v", err)
 	}
 	if err := pool.QueryRow(ctx, `
-		INSERT INTO staff_accounts (display_name, email, password_hash, account_status, telegram_id)
-		VALUES ($1, $2, 'test-hash', 'active', $3)
+		INSERT INTO staff_accounts (display_name, email, password_hash, account_status)
+		VALUES ($1, $2, 'test-hash', 'active')
 		RETURNING id
-	`, "auto-assignment-curator-"+suffix, "auto-assignment-"+suffix+"@example.test", time.Now().UnixNano()).Scan(&curatorID); err != nil {
+	`, "auto-assignment-curator-"+suffix, "auto-assignment-"+suffix+"@example.test").Scan(&curatorID); err != nil {
 		t.Fatalf("создать тестового куратора: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
@@ -306,9 +306,7 @@ func TestEnsureCuratorAssignedSelectsLeastLoadedCurator(t *testing.T) {
 		SELECT staff.id
 		FROM staff_accounts staff
 		WHERE staff.account_status = 'active'
-		  AND staff.telegram_id IS NOT NULL
-		  AND staff.telegram_id > 0
-		  AND EXISTS (
+		  		  		  AND EXISTS (
 		      SELECT 1
 		      FROM staff_role_assignments role_assignment
 		      JOIN staff_roles role ON role.id = role_assignment.role_id
@@ -473,16 +471,16 @@ func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
 	})
 
 	telegramBase := time.Now().UnixNano()
-	createCurator := func(curatorSuffix string, telegramID int64) int64 {
+	createCurator := func(curatorSuffix string) int64 {
 		t.Helper()
 		var staffID int64
 		if err := adminPool.QueryRow(ctx, `
 			INSERT INTO staff_accounts (
-				display_name, email, password_hash, account_status, telegram_id
+				display_name, email, password_hash, account_status
 			)
-			VALUES ($1, $2, 'test-hash', 'active', $3)
+			VALUES ($1, $2, 'test-hash', 'active')
 			RETURNING id
-		`, "system-load-curator-"+curatorSuffix, "system-load-"+curatorSuffix+"@example.test", telegramID).Scan(&staffID); err != nil {
+		`, "system-load-curator-"+curatorSuffix, "system-load-"+curatorSuffix+"@example.test").Scan(&staffID); err != nil {
 			t.Fatalf("создать тестового куратора: %v", err)
 		}
 		staffIDs = append(staffIDs, staffID)
@@ -494,17 +492,15 @@ func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
 		}
 		return staffID
 	}
-	createCurator("a-"+suffix, telegramBase+1)
-	createCurator("b-"+suffix, telegramBase+2)
+	createCurator("a-"+suffix)
+	createCurator("b-"+suffix)
 
 	var lowestCuratorID int64
 	if err := systemPool.QueryRow(ctx, `
 		SELECT staff.id
 		FROM staff_accounts staff
 		WHERE staff.account_status = 'active'
-		  AND staff.telegram_id IS NOT NULL
-		  AND staff.telegram_id > 0
-		  AND EXISTS (
+		  		  		  AND EXISTS (
 		      SELECT 1
 		      FROM staff_role_assignments role_assignment
 		      JOIN staff_roles role ON role.id = role_assignment.role_id
@@ -562,9 +558,7 @@ func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
 		SELECT staff.id
 		FROM public.staff_accounts staff
 		WHERE staff.account_status = 'active'
-		  AND staff.telegram_id IS NOT NULL
-		  AND staff.telegram_id > 0
-		  AND EXISTS (
+		  		  		  AND EXISTS (
 		      SELECT 1
 		      FROM public.staff_role_assignments role_assignment
 		      JOIN public.staff_roles role ON role.id = role_assignment.role_id

@@ -185,10 +185,10 @@ func currentCuratorTx(ctx context.Context, tx pgx.Tx, studentID int64) (int64, e
 	return curatorID, nil
 }
 
-var errNoAvailableLinkedCoordinator = errors.New("no active Telegram-linked coordinator")
+var errNoAvailableCoordinator = errors.New("no active curator")
 
 // ensureCoordinatorAssignedTx reuses an active assignment or assigns the least-loaded
-// active coordinator who has linked Telegram. The student row must already be locked.
+// active curator. Telegram linkage is only used for notification delivery. The student row must already be locked.
 // Global load data is read only through the dedicated bible_system pool. The runtime
 // transaction retains the advisory lock until the assignment commits, so concurrent
 // automatic allocations see the committed load from the previous allocation.
@@ -235,8 +235,6 @@ func ensureCoordinatorAssignedTx(
 			SELECT staff.id
 			FROM public.staff_accounts staff
 			WHERE staff.account_status = 'active'
-			  AND staff.telegram_id IS NOT NULL
-			  AND staff.telegram_id > 0
 			  AND EXISTS (
 			      SELECT 1
 			      FROM public.staff_role_assignments role_assignment
@@ -257,7 +255,7 @@ func ensureCoordinatorAssignedTx(
 			LIMIT 1
 		`, excludedCuratorIDs).Scan(&curatorStaffID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errNoAvailableLinkedCoordinator
+			return errNoAvailableCoordinator
 		}
 		if err != nil {
 			return mapDatabaseError("получить глобальную нагрузку координаторов через bible_system", err)
@@ -278,8 +276,6 @@ func ensureCoordinatorAssignedTx(
 			 AND role.role_code = 'curator'
 			WHERE staff.id = $1
 			  AND staff.account_status = 'active'
-			  AND staff.telegram_id IS NOT NULL
-			  AND staff.telegram_id > 0
 			FOR UPDATE OF staff, role_assignment
 		`, curatorStaffID).Scan(&lockedCuratorID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -298,7 +294,7 @@ func ensureCoordinatorAssignedTx(
 
 func assignSupportCoordinatorTx(ctx context.Context, tx pgx.Tx, systemPool *pgxpool.Pool, studentID int64) error {
 	err := ensureCoordinatorAssignedTx(ctx, tx, systemPool, studentID, "student.curator.support_assign")
-	if errors.Is(err, errNoAvailableLinkedCoordinator) {
+	if errors.Is(err, errNoAvailableCoordinator) {
 		return ErrInvalidState
 	}
 	return err
@@ -308,7 +304,7 @@ func assignSupportCoordinatorTx(ctx context.Context, tx pgx.Tx, systemPool *pgxp
 // change the student's saved learning mode; it only ensures a current coordinator.
 func assignCourseCoordinatorTx(ctx context.Context, tx pgx.Tx, systemPool *pgxpool.Pool, studentID int64) error {
 	err := ensureCoordinatorAssignedTx(ctx, tx, systemPool, studentID, "student.curator.course_assign")
-	if errors.Is(err, errNoAvailableLinkedCoordinator) {
+	if errors.Is(err, errNoAvailableCoordinator) {
 		return domain.ErrNoCurator
 	}
 	return err
