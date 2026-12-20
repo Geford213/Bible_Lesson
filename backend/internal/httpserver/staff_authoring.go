@@ -98,6 +98,59 @@ func (h handlers) staffListCourses(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, staffCoursesResponse{Courses: courses})
 }
 
+// staffBrowseCourses exposes the read-only course overview to curators and administrators.
+// Unlike the student catalog, it includes existing draft and archived courses so staff
+// can inspect the complete course library without receiving authoring permissions.
+func (h handlers) staffBrowseCourses(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	if !ok || identity.StaffID <= 0 {
+		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
+		return
+	}
+	if !staffHasRole(identity, "curator") && !staffHasRole(identity, "administrator") {
+		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
+		return
+	}
+	courses, err := h.authoring.ListCoursesForStaff(r.Context())
+	if err != nil {
+		h.writeAPIError(w, err, "получить список курсов для просмотра")
+		return
+	}
+	if courses == nil {
+		courses = make([]domain.Course, 0)
+	}
+	writeJSON(w, http.StatusOK, staffCoursesResponse{Courses: courses})
+}
+
+// staffBrowseCourseLessons exposes lesson titles and status only. Question prompts,
+// expected answers, and authoring operations remain administrator-only.
+func (h handlers) staffBrowseCourseLessons(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	if !ok || identity.StaffID <= 0 {
+		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
+		return
+	}
+	if !staffHasRole(identity, "curator") && !staffHasRole(identity, "administrator") {
+		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
+		return
+	}
+	courseID, ok := parsePositiveID(w, r.PathValue("courseID"))
+	if !ok {
+		return
+	}
+	lessons, err := h.authoring.ListLessonsForStaffByCourseID(r.Context(), courseID)
+	if err != nil {
+		h.writeAPIError(w, err, "получить уроки курса для просмотра")
+		return
+	}
+	if lessons == nil {
+		lessons = make([]domain.StaffLesson, 0)
+	}
+	writeJSON(w, http.StatusOK, staffLessonsResponse{Lessons: lessons})
+}
+
 func (h handlers) staffListLessonsForCourse(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
 	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)

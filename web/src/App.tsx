@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
-  getDashboardStatistics, getStaffSession, listCourseLessons, listCourses, listStaffCourses, loginStaff, logoutStaff,
-  type Course, type DashboardStatistics, type Lesson, type StaffIdentity, type StaffLoginChallenge,
+  getDashboardStatistics, getStaffSession, listCourseLessons, listCuratorBrowseCourseLessons, listCuratorBrowseCourses, listStaffCourses, loginStaff, logoutStaff,
+  type Course, type DashboardStatistics, type Lesson, type StaffIdentity, type StaffLesson, type StaffLoginChallenge,
   verifyStaffMFA,
 } from './api'
 import DocxImportPage from './DocxImportPage'
@@ -237,6 +237,10 @@ function App() {
   const [curatorPerformancePeriodDays, setCuratorPerformancePeriodDays] = useState<CuratorPerformancePeriodDays>(30)
   const [selectedCourseID, setSelectedCourseID] = useState<number | null>(null)
   const [expandedCourseID, setExpandedCourseID] = useState<number | null>(null)
+  const [curatorLessons, setCuratorLessons] = useState<StaffLesson[]>([])
+  const [curatorLessonsState, setCuratorLessonsState] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle')
+  const [curatorLessonsError, setCuratorLessonsError] = useState('')
+  const [curatorLessonsRevision, setCuratorLessonsRevision] = useState(0)
   const [lessons, setLessons] = useState<Lesson[]>([])
   const [lessonsState, setLessonsState] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle')
   const [lessonsError, setLessonsError] = useState('')
@@ -270,7 +274,7 @@ function App() {
     const controller = new AbortController()
     setCoursesState('loading')
     setCoursesError('')
-    const loadCourses = staff.roles.includes('administrator') ? listStaffCourses : listCourses
+    const loadCourses = staff.roles.includes('administrator') ? listStaffCourses : listCuratorBrowseCourses
     void loadCourses(controller.signal).then((items) => {
       if (controller.signal.aborted) return
       setCourses(items)
@@ -361,29 +365,29 @@ function App() {
     ) return
 
     const selected = courses.find((course) => course.id === expandedCourseID)
-    if (!selected || selected.status !== 'published') {
-      setLessons([])
-      setLessonsState('loaded')
-      setLessonsError('')
+    if (!selected) {
+      setCuratorLessons([])
+      setCuratorLessonsState('loaded')
+      setCuratorLessonsError('')
       return
     }
 
     const controller = new AbortController()
-    setLessonsState('loading')
-    setLessonsError('')
-    void listCourseLessons(expandedCourseID, controller.signal).then((items) => {
+    setCuratorLessonsState('loading')
+    setCuratorLessonsError('')
+    void listCuratorBrowseCourseLessons(expandedCourseID, controller.signal).then((items) => {
       if (controller.signal.aborted) return
-      setLessons(items)
-      setLessonsState('loaded')
+      setCuratorLessons(items)
+      setCuratorLessonsState('loaded')
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return
       const message = error instanceof Error ? error.message : 'Не удалось загрузить уроки курса.'
-      setLessonsError(message)
-      setLessonsState('error')
+      setCuratorLessonsError(message)
+      setCuratorLessonsState('error')
       if (message.includes('Сессия завершена')) onSessionExpired()
     })
     return () => controller.abort()
-  }, [authState, activePage, staff, expandedCourseID, courses, onSessionExpired])
+  }, [authState, activePage, staff, expandedCourseID, curatorLessonsRevision, courses, onSessionExpired])
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -519,9 +523,9 @@ function App() {
   const toggleCuratorCourse = (courseID: number) => {
     if (expandedCourseID === courseID) {
       setExpandedCourseID(null)
-      setLessons([])
-      setLessonsState('idle')
-      setLessonsError('')
+      setCuratorLessons([])
+      setCuratorLessonsState('idle')
+      setCuratorLessonsError('')
     } else {
       setExpandedCourseID(courseID)
     }
@@ -985,11 +989,11 @@ function App() {
         {activePage === 'courses' && !isAdministrator && <section className="section-page section-page--courses">
           <div className="welcome-row"><div><p className="eyebrow">УЧЕБНЫЕ МАТЕРИАЛЫ</p><h1>Курсы</h1><p className="page-subtitle">Нажмите на курс, чтобы посмотреть уроки внутри него.</p></div></div>
           <div className="panel table-panel">
-            <div className="panel-heading"><div><h2>Список курсов</h2><p>{courses.length} опубликованных курсов</p></div><button className="icon-button" aria-label="Обновить список" onClick={() => setCoursesRevision((revision) => revision + 1)}><Icon name="refresh" /></button></div>
+            <div className="panel-heading"><div><h2>Список курсов</h2><p>{courses.length} курсов в библиотеке</p></div><button className="icon-button" aria-label="Обновить список" onClick={() => setCoursesRevision((revision) => revision + 1)}><Icon name="refresh" /></button></div>
             {coursesState === 'loading' && <p className="catalog-message" role="status">Загружаем курсы…</p>}
             {coursesState === 'loaded' && <div className="table-scroll"><table><thead><tr><th>Название курса</th><th>Количество уроков</th><th /></tr></thead><tbody>
               {filteredCourses.map((course) => <tr key={course.id}>
-                <td><strong>{course.title}</strong></td>
+                <td><button className="course-title-toggle" type="button" aria-expanded={expandedCourseID === course.id} onClick={() => toggleCuratorCourse(course.id)}>{course.title}</button></td>
                 <td>{course.lesson_count}</td>
                 <td><button className="row-action" type="button" aria-label={(expandedCourseID === course.id ? 'Скрыть уроки курса ' : 'Посмотреть уроки курса ') + course.title} aria-expanded={expandedCourseID === course.id} onClick={() => toggleCuratorCourse(course.id)}><Icon name="chevron" size={17} /></button></td>
               </tr>)}
@@ -998,15 +1002,15 @@ function App() {
           </div>
           {expandedCourse && <div className="panel table-panel">
             <div className="panel-heading"><div><h2>{expandedCourse.title}</h2><p>{expandedCourse.lesson_count} уроков в курсе</p></div><button className="icon-button" type="button" aria-label="Свернуть курс" onClick={() => toggleCuratorCourse(expandedCourse.id)}><Icon name="x" /></button></div>
-            {lessonsState === 'loading' && <p className="catalog-message" role="status">Загружаем уроки курса…</p>}
-            {lessonsState === 'error' && <div className="catalog-error" role="alert"><span>{lessonsError}</span><button className="secondary-button" type="button" onClick={() => setExpandedCourseID(expandedCourse.id)}>Повторить</button></div>}
-            {lessonsState === 'loaded' && lessons.length === 0 && <p className="catalog-message">В этом курсе пока нет опубликованных уроков.</p>}
-            {lessonsState === 'loaded' && lessons.length > 0 && <div className="lesson-list">
-              {lessons.map((lesson) => <div className="lesson-row" key={lesson.id}>
+            {curatorLessonsState === 'loading' && <p className="catalog-message" role="status">Загружаем уроки курса…</p>}
+            {curatorLessonsState === 'error' && <div className="catalog-error" role="alert"><span>{curatorLessonsError}</span><button className="secondary-button" type="button" onClick={() => setCuratorLessonsRevision((revision) => revision + 1)}>Повторить</button></div>}
+            {curatorLessonsState === 'loaded' && curatorLessons.length === 0 && <p className="catalog-message">В этом курсе пока нет уроков.</p>}
+            {curatorLessonsState === 'loaded' && curatorLessons.length > 0 && <div className="lesson-list">
+              {curatorLessons.map((lesson) => <div className="lesson-row" key={lesson.id}>
                 <div className="lesson-icon"><Icon name="book" /></div>
                 <div className="lesson-copy"><strong>{lesson.position}. {lesson.title}</strong><span>{lesson.description || 'Урок курса'}</span></div>
                 <span className="lesson-duration"><Icon name="layers" size={14} />{lesson.question_count} вопр.</span>
-                <span className="status-pill"><i />Опубликован</span>
+                <span className={lesson.version_status === 'published' ? 'status-pill' : 'status-pill status-pill--draft'}><i />{lesson.version_status === 'published' ? 'Опубликован' : lesson.version_status === 'draft' ? 'Черновик' : 'Архив'}</span>
               </div>)}
             </div>}
           </div>}

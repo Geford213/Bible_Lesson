@@ -306,6 +306,14 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 			staffAdminMux.Handle("DELETE /api/v1/staff/admin/students/{studentID}/curator", h.staffSensitiveActionMiddleware(staffActionStudentAssign, http.HandlerFunc(h.staffEndStudentCuratorAssignment)))
 		}
 		mux.Handle("/api/v1/staff/admin/", h.staffAdminMiddleware(staffAdminMux))
+		if h.authoring != nil {
+			staffCourseBrowseMux := http.NewServeMux()
+			staffCourseBrowseMux.HandleFunc("GET /api/v1/staff/courses", h.staffBrowseCourses)
+			staffCourseBrowseMux.HandleFunc("GET /api/v1/staff/courses/{courseID}/lessons", h.staffBrowseCourseLessons)
+			protectedCourseBrowse := h.staffCuratorOrAdminMiddleware(staffCourseBrowseMux)
+			mux.Handle("/api/v1/staff/courses", protectedCourseBrowse)
+			mux.Handle("/api/v1/staff/courses/", protectedCourseBrowse)
+		}
 		if h.conversations != nil {
 			staffConversationMux := http.NewServeMux()
 			staffConversationMux.HandleFunc("GET /api/v1/staff/conversations", h.staffListConversations)

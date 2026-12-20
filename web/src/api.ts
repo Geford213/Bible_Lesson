@@ -540,6 +540,18 @@ export async function listStaffCourses(signal?: AbortSignal): Promise<Course[]> 
   return body.courses
 }
 
+export async function listCuratorBrowseCourses(signal?: AbortSignal): Promise<Course[]> {
+  const response = await fetch('/api/v1/staff/courses', {
+    method: 'GET', headers: { Accept: 'application/json' },
+    cache: 'no-store', credentials: 'same-origin', signal,
+  })
+  const body = await readJSONResponse<StaffCoursesResponse>(response)
+  if (!body || !Array.isArray(body.courses)) {
+    throw new Error('Сервер вернул некорректный список курсов.')
+  }
+  return body.courses
+}
+
 export async function listStaffCourseCategories(signal?: AbortSignal): Promise<CourseCategory[]> {
   const response = await fetch('/api/v1/staff/admin/course-categories', {
     method: 'GET', headers: { Accept: 'application/json' },
@@ -580,6 +592,21 @@ export async function listStaffLessonsForCourse(courseID: number, signal?: Abort
     { method: 'GET', headers: { Accept: 'application/json' }, cache: 'no-store', credentials: 'same-origin', signal },
   ))
   if (!body || !Array.isArray(body.lessons)) throw new Error('Сервер вернул некорректный список уроков курса.')
+  return body.lessons
+}
+
+export async function listCuratorBrowseCourseLessons(
+  courseID: number, signal?: AbortSignal,
+): Promise<StaffLesson[]> {
+  if (!Number.isSafeInteger(courseID) || courseID <= 0) throw new Error('Некорректный идентификатор курса.')
+  const response = await fetch(`/api/v1/staff/courses/${courseID}/lessons`, {
+    method: 'GET', headers: { Accept: 'application/json' },
+    cache: 'no-store', credentials: 'same-origin', signal,
+  })
+  const body = await readJSONResponse<StaffLessonsResponse>(response)
+  if (!body || !Array.isArray(body.lessons)) {
+    throw new Error('Сервер вернул некорректный список уроков курса.')
+  }
   return body.lessons
 }
 
