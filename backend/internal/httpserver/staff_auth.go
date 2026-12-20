@@ -79,7 +79,20 @@ func (h handlers) staffLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.staffAuth.Login(r.Context(), input.Email, input.Password)
+	trustedDeviceToken := ""
+	if cookie, cookieErr := r.Cookie(staffTrustedDeviceCookieName); cookieErr == nil {
+		trustedDeviceToken = cookie.Value
+	}
+	var result service.StaffLoginResult
+	deviceAPI, supportsTrustedDevice := h.staffAuth.(staffTrustedDeviceAuthAPI)
+	if supportsTrustedDevice {
+		result, err = deviceAPI.LoginWithTrustedDevice(
+			r.Context(), input.Email, input.Password, trustedDeviceToken,
+			normalizeStaffUserAgent(r.UserAgent()), loginClientIP(r),
+		)
+	} else {
+		result, err = h.staffAuth.Login(r.Context(), input.Email, input.Password)
+	}
 	if errors.Is(err, service.ErrInvalidStaffCredentials) {
 		if !complete(LoginOutcomeFailure) {
 			return
@@ -103,6 +116,11 @@ func (h handlers) staffLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, supportsMFA := h.staffAuth.(StaffMFAAuthAPI); !supportsMFA {
+		if result.SessionToken != "" {
+			if revokeErr := h.staffAuth.Logout(r.Context(), result.SessionToken); revokeErr != nil {
+				h.logger.Error("не удалось отозвать сессию без MFA-поддержки", "error", revokeErr)
+			}
+		}
 		if !complete(LoginOutcomeNeutral) {
 			return
 		}
@@ -122,6 +140,9 @@ func (h handlers) staffLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		// A password-authenticated challenge is not a failed login. Wrong
 		// second-factor codes are counted by the shared limiter in staffMFAVerify.
+		if trustedDeviceToken != "" {
+			clearStaffTrustedDeviceCookie(w, h.cookieSecure)
+		}
 		if !complete(LoginOutcomeNeutral) {
 			return
 		}
@@ -131,15 +152,10 @@ func (h handlers) staffLogin(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if !result.MFARequired {
-		if !complete(LoginOutcomeNeutral) {
-			return
-		}
-		h.logger.Error("MFA-совместимый сервис авторизации не запросил второй фактор")
-		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
-		return
-	}
-	if result.SessionToken == "" || result.CSRFToken == "" || !result.ExpiresAt.After(time.Now()) {
+	// A direct session is accepted only when the request actually carried a
+	// device token. The production auth service validates it before returning.
+	if !supportsTrustedDevice || trustedDeviceToken == "" || result.StaffID <= 0 || result.Email == "" ||
+		result.SessionToken == "" || result.CSRFToken == "" || !result.ExpiresAt.After(time.Now()) {
 		if !complete(LoginOutcomeNeutral) {
 			return
 		}
@@ -149,6 +165,16 @@ func (h handlers) staffLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !complete(LoginOutcomeSuccess) {
 		return
+	}
+	if recorder, ok := h.loginLimiter.(staffLoginSuccessRecorder); ok {
+		if err := recorder.RecordSuccessfulLogin(r.Context(), loginClientIP(r), result.Email); err != nil {
+			h.logger.Error("не удалось сбросить лимиты после входа с доверенного устройства", "error", err)
+			if revokeErr := h.staffAuth.Logout(r.Context(), result.SessionToken); revokeErr != nil {
+				h.logger.Error("не удалось отозвать сессию после ошибки лимитера", "error", revokeErr)
+			}
+			writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
+			return
+		}
 	}
 
 	setStaffAuthCookies(w, result.SessionToken, result.CSRFToken, result.ExpiresAt, h.cookieSecure)
@@ -338,6 +364,9 @@ func (h handlers) staffMFAVerify(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	setStaffAuthCookies(w, result.SessionToken, result.CSRFToken, result.ExpiresAt, h.cookieSecure)
+	if result.TrustedDeviceToken != "" && result.TrustedDeviceExpiresAt.After(time.Now()) {
+		setStaffTrustedDeviceCookie(w, result.TrustedDeviceToken, result.TrustedDeviceExpiresAt, h.cookieSecure)
+	}
 	writeJSON(w, http.StatusOK, staffMFAVerifyResponse{
 		Staff: staffIdentityResponse{
 			ID: result.StaffID, DisplayName: result.DisplayName, Email: result.Email,

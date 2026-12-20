@@ -274,6 +274,28 @@ func setStaffAuthCookies(w http.ResponseWriter, sessionToken, csrfToken string, 
 	}).String())
 }
 
+// setStaffTrustedDeviceCookie is intentionally independent from the ordinary
+// session cookies: logout revokes the session but must not forget this browser.
+func setStaffTrustedDeviceCookie(w http.ResponseWriter, token string, expiresAt time.Time, secure bool) {
+	maxAge := int(time.Until(expiresAt).Seconds())
+	if token == "" || maxAge < 1 {
+		return
+	}
+	w.Header().Add("Set-Cookie", (&http.Cookie{
+		Name: staffTrustedDeviceCookieName, Value: token, Path: staffAuthCookiePath,
+		Expires: expiresAt, MaxAge: maxAge, HttpOnly: true,
+		Secure: secure, SameSite: http.SameSiteStrictMode,
+	}).String())
+}
+
+func clearStaffTrustedDeviceCookie(w http.ResponseWriter, secure bool) {
+	w.Header().Add("Set-Cookie", (&http.Cookie{
+		Name: staffTrustedDeviceCookieName, Value: "", Path: staffAuthCookiePath,
+		Expires: time.Unix(1, 0).UTC(), MaxAge: -1, HttpOnly: true,
+		Secure: secure, SameSite: http.SameSiteStrictMode,
+	}).String())
+}
+
 func clearStaffAuthCookies(w http.ResponseWriter, secure bool) {
 	expired := time.Unix(1, 0).UTC()
 	w.Header().Add("Set-Cookie", (&http.Cookie{

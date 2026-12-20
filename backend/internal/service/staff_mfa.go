@@ -193,10 +193,20 @@ func (s *StaffAuthService) verifyMFA(
 	if err != nil {
 		return StaffLoginResult{}, err
 	}
+	session.AuthVersion = credentials.AuthVersion
 	result := StaffLoginResult{
 		StaffID: credentials.ID, DisplayName: credentials.DisplayName, Email: credentials.Email,
 		Roles: append([]string(nil), credentials.Roles...), MustChangePassword: credentials.MustChangePassword,
 		SessionToken: sessionToken, CSRFToken: csrfToken, ExpiresAt: session.ExpiresAt,
+	}
+	prepareTrustedDevice := func() error {
+		token, expiresAt, issueErr := s.issueTrustedDeviceToken(credentials.ID, credentials.AuthVersion, userAgent)
+		if issueErr != nil {
+			return issueErr
+		}
+		result.TrustedDeviceToken = token
+		result.TrustedDeviceExpiresAt = expiresAt
+		return nil
 	}
 
 	if challenge.Type == "enroll" {
@@ -212,6 +222,16 @@ func (s *StaffAuthService) verifyMFA(
 		if err != nil {
 			return StaffLoginResult{}, err
 		}
+		// Enrollment increments auth_version, so sign the cookie against the
+		// post-enrollment version. This also invalidates any older device token.
+		token, expiresAt, issueErr := s.issueTrustedDeviceToken(
+			credentials.ID, credentials.AuthVersion+1, userAgent,
+		)
+		if issueErr != nil {
+			return StaffLoginResult{}, issueErr
+		}
+		result.TrustedDeviceToken = token
+		result.TrustedDeviceExpiresAt = expiresAt
 		if err := store.CompleteMFAEnrollment(ctx, challengeHash, credentials.ID,
 			challenge.PendingSecretCiphertext, counter, recoveryHashes, session); err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
@@ -230,6 +250,9 @@ func (s *StaffAuthService) verifyMFA(
 	// first so a valid one-time code can still recover access if the encryption
 	// key is temporarily unavailable; the repository consumes it atomically.
 	if recoveryHash, valid := hashStaffMFARecoveryCode(code); valid {
+		if err := prepareTrustedDevice(); err != nil {
+			return StaffLoginResult{}, err
+		}
 		if err := store.CompleteMFALogin(ctx, challengeHash, credentials.ID, nil, &recoveryHash, session); err == nil {
 			return result, nil
 		} else if !errors.Is(err, domain.ErrNotFound) {
@@ -246,6 +269,9 @@ func (s *StaffAuthService) verifyMFA(
 		return StaffLoginResult{}, err
 	}
 	if counter, valid := verifyStaffTOTP(secret, code, s.now()); valid {
+		if err := prepareTrustedDevice(); err != nil {
+			return StaffLoginResult{}, err
+		}
 		if err := store.CompleteMFALogin(ctx, challengeHash, credentials.ID, &counter, nil, session); err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
 				return invalidIdentity, ErrInvalidMFACode

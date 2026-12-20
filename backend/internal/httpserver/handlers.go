@@ -11,12 +11,13 @@ import (
 )
 
 const (
-	readinessTimeout       = 2 * time.Second
-	maxStaffLoginBodyBytes = 8 << 10
-	maxStaffAdminBodyBytes = 16 << 10
-	staffSessionCookieName = "staff_session"
-	staffCSRFCookieName    = "staff_csrf"
-	staffAuthCookiePath    = "/api/v1/staff/"
+	readinessTimeout             = 2 * time.Second
+	maxStaffLoginBodyBytes       = 8 << 10
+	maxStaffAdminBodyBytes       = 16 << 10
+	staffSessionCookieName       = "staff_session"
+	staffCSRFCookieName          = "staff_csrf"
+	staffTrustedDeviceCookieName = "staff_mfa_device"
+	staffAuthCookiePath          = "/api/v1/staff/"
 	// The SPA is served from /, so its JavaScript must be able to read this
 	// double-submit token. The HttpOnly session cookie remains API-scoped.
 	staffCSRFCookiePath = "/"
@@ -38,6 +39,10 @@ type StaffAuthAPI interface {
 	Login(context.Context, string, string) (service.StaffLoginResult, error)
 	AuthenticateSession(context.Context, string) (domain.StaffSessionIdentity, error)
 	Logout(context.Context, string) error
+}
+
+type staffTrustedDeviceAuthAPI interface {
+	LoginWithTrustedDevice(context.Context, string, string, string, string, string) (service.StaffLoginResult, error)
 }
 
 type StaffMFAAuthAPI interface {

@@ -198,6 +198,8 @@ func (r *StaffAuthRepository) CompleteStaffMFADeviceRotation(
 		UPDATE staff_accounts
 		SET mfa_secret_ciphertext = $2,
 		    mfa_last_counter = $3,
+		    auth_version = auth_version + 1,
+		    mfa_challenge_last_issued_at = NULL,
 		    mfa_enabled_at = now(),
 		    mfa_recovery_codes_rotated_at = now(),
 		    updated_at = now()

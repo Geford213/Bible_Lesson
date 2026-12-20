@@ -2,12 +2,15 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/base32"
+	"errors"
 	"net/url"
 	"testing"
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
 func TestStaffTOTPMatchesRFC6238SixDigitVector(t *testing.T) {
@@ -230,5 +233,88 @@ func TestNewStaffMFASessionCarriesOnlyNonSecretDeviceMetadata(t *testing.T) {
 	if bytes.Contains(session.TokenHash[:], []byte(sessionToken)) ||
 		bytes.Contains(session.CSRFTokenHash[:], []byte(csrfToken)) {
 		t.Fatal("session token or CSRF token was stored as raw bytes")
+	}
+}
+
+
+func TestStaffTrustedDeviceTokenIsBoundToBrowserAndExpiresAfterThreeDays(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	svc := &StaffAuthService{
+		now:              func() time.Time { return now },
+		mfaEncryptionKey: bytes.Repeat([]byte{0x5a}, 32),
+	}
+	token, expiresAt, err := svc.issueTrustedDeviceToken(42, 7, "Example Browser/1.0")
+	if err != nil {
+		t.Fatalf("issue trusted-device token: %v", err)
+	}
+	if token == "" || expiresAt.Sub(now) != staffTrustedDeviceTTL {
+		t.Fatalf("token/expiry = (%q, %s), want token and %s", token, expiresAt, staffTrustedDeviceTTL)
+	}
+	if !svc.validTrustedDeviceToken(token, 42, 7, "Example Browser/1.0") {
+		t.Fatal("valid token was rejected for the issuing account and browser")
+	}
+	if svc.validTrustedDeviceToken(token, 43, 7, "Example Browser/1.0") {
+		t.Fatal("token was accepted for another staff account")
+	}
+	if svc.validTrustedDeviceToken(token, 42, 8, "Example Browser/1.0") {
+		t.Fatal("token was accepted after auth_version changed")
+	}
+	if svc.validTrustedDeviceToken(token, 42, 7, "Different Browser/1.0") {
+		t.Fatal("token was accepted for a different browser")
+	}
+	now = expiresAt
+	if svc.validTrustedDeviceToken(token, 42, 7, "Example Browser/1.0") {
+		t.Fatal("token was accepted at or after its expiry")
+	}
+}
+
+func TestTrustedDeviceLoginRequiresPasswordAndCreatesMFAAuthenticatedSession(t *testing.T) {
+	const password = "correct horse battery staple"
+	passwordHash, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+	store := &fakeStaffAuthStore{credentials: domain.StaffCredentials{
+		ID: 42, AuthVersion: 7, DisplayName: "Admin", Email: "admin@example.test",
+		PasswordHash: passwordHash, AccountStatus: "active", MFAEnabled: true,
+		Roles: []string{"administrator"},
+	}}
+	svc := NewStaffAuthService(store)
+	svc.mfaEncryptionKey = bytes.Repeat([]byte{0x5a}, 32)
+	token, expiresAt, err := svc.issueTrustedDeviceToken(42, 7, "Example Browser/1.0")
+	if err != nil {
+		t.Fatalf("issue trusted-device token: %v", err)
+	}
+
+	result, err := svc.LoginWithTrustedDevice(
+		context.Background(), "admin@example.test", password, token,
+		"Example Browser/1.0", "203.0.113.17",
+	)
+	if err != nil {
+		t.Fatalf("trusted-device login: %v", err)
+	}
+	if result.MFARequired || result.SessionToken == "" || result.CSRFToken == "" ||
+		result.StaffID != 42 || !result.ExpiresAt.After(time.Now()) {
+		t.Fatalf("unexpected trusted-device login result: %+v", result)
+	}
+	if !store.created || store.session.AuthVersion != 7 ||
+		store.session.UserAgent != "Example Browser/1.0" || store.session.IPAddress != "203.0.113.17" {
+		t.Fatalf("created session does not match the password-checked account/device: %+v", store.session)
+	}
+	if result.TrustedDeviceToken != "" || !expiresAt.After(time.Now()) {
+		t.Fatal("password-only login must preserve the original fixed trust expiry instead of extending it")
+	}
+
+	wrongPasswordStore := &fakeStaffAuthStore{credentials: store.credentials}
+	wrongPasswordService := NewStaffAuthService(wrongPasswordStore)
+	wrongPasswordService.mfaEncryptionKey = bytes.Repeat([]byte{0x5a}, 32)
+	if _, err := wrongPasswordService.LoginWithTrustedDevice(
+		context.Background(), "admin@example.test", "wrong password", token,
+		"Example Browser/1.0", "203.0.113.17",
+	); !errors.Is(err, ErrInvalidStaffCredentials) {
+		t.Fatalf("wrong password with a valid device token returned %v, want invalid credentials", err)
+	}
+	if wrongPasswordStore.created {
+		t.Fatal("trusted-device token bypassed the account password")
 	}
 }

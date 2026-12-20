@@ -18,6 +18,7 @@ type StaffCredentials struct {
 // StaffSession contains token digests intended for persistent storage.
 type StaffSession struct {
 	StaffID       int64
+	AuthVersion   int64
 	TokenHash     [32]byte
 	CSRFTokenHash [32]byte
 	ExpiresAt     time.Time

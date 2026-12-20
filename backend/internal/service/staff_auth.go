@@ -48,20 +48,22 @@ type StaffAuthStore interface {
 }
 
 type StaffLoginResult struct {
-	MFARequired        bool
-	MFAEnrollment      bool
-	MFAChallengeToken  string
-	TOTPSecret         string
-	TOTPUri            string
-	RecoveryCodes      []string
-	StaffID            int64
-	DisplayName        string
-	Email              string
-	Roles              []string
-	MustChangePassword bool
-	SessionToken       string
-	CSRFToken          string
-	ExpiresAt          time.Time
+	MFARequired            bool
+	MFAEnrollment          bool
+	MFAChallengeToken      string
+	TOTPSecret             string
+	TOTPUri                string
+	RecoveryCodes          []string
+	StaffID                int64
+	DisplayName            string
+	Email                  string
+	Roles                  []string
+	MustChangePassword     bool
+	SessionToken           string
+	CSRFToken              string
+	ExpiresAt              time.Time
+	TrustedDeviceToken     string
+	TrustedDeviceExpiresAt time.Time
 }
 
 type StaffAuthService struct {
@@ -94,10 +96,27 @@ func (s *StaffAuthService) verifyDummyPassword(password string) error {
 	return err
 }
 
-// Login verifies credentials and persists a server-side session.
+// Login verifies credentials and starts MFA unless this device has a valid trust cookie.
 // The caller must send raw tokens only through appropriately secured cookies,
 // must not log them, and must not expose SessionToken in JSON responses.
 func (s *StaffAuthService) Login(ctx context.Context, email, password string) (StaffLoginResult, error) {
+	return s.login(ctx, email, password, "", "", "")
+}
+
+// LoginWithTrustedDevice still requires the account password. A device token
+// suppresses the TOTP challenge only while its signature, account version,
+// expiry and browser binding remain valid.
+func (s *StaffAuthService) LoginWithTrustedDevice(
+	ctx context.Context,
+	email, password, trustedDeviceToken, userAgent, ipAddress string,
+) (StaffLoginResult, error) {
+	return s.login(ctx, email, password, trustedDeviceToken, userAgent, ipAddress)
+}
+
+func (s *StaffAuthService) login(
+	ctx context.Context,
+	email, password, trustedDeviceToken, userAgent, ipAddress string,
+) (StaffLoginResult, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if email == "" || len(email) > 254 || password == "" || len(password) > 1024 {
 		return StaffLoginResult{}, ErrInvalidStaffCredentials
@@ -137,6 +156,27 @@ func (s *StaffAuthService) Login(ctx context.Context, email, password string) (S
 	if len(s.mfaEncryptionKey) != 32 {
 		return StaffLoginResult{}, errInvalidMFAStore
 	}
+
+	if credentials.MFAEnabled && s.validTrustedDeviceToken(
+		trustedDeviceToken, credentials.ID, credentials.AuthVersion, userAgent,
+	) {
+		sessionToken, csrfToken, session, err := newStaffMFASession(
+			credentials.ID, s.now(), userAgent, ipAddress,
+		)
+		if err != nil {
+			return StaffLoginResult{}, err
+		}
+		session.AuthVersion = credentials.AuthVersion
+		if err := s.store.CreateSession(ctx, session); err != nil {
+			return StaffLoginResult{}, err
+		}
+		return StaffLoginResult{
+			StaffID: credentials.ID, DisplayName: credentials.DisplayName, Email: credentials.Email,
+			Roles: append([]string(nil), credentials.Roles...), MustChangePassword: credentials.MustChangePassword,
+			SessionToken: sessionToken, CSRFToken: csrfToken, ExpiresAt: session.ExpiresAt,
+		}, nil
+	}
+
 	return s.beginMFAChallenge(ctx, credentials)
 }
 

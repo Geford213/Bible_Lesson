@@ -155,20 +155,28 @@ func (r *StaffAuthRepository) UpdatePasswordAndRevokeSessions(ctx context.Contex
 
 // CreateSession persists only token digests; raw tokens must never be stored.
 func (r *StaffAuthRepository) CreateSession(ctx context.Context, session domain.StaffSession) error {
-	if session.StaffID <= 0 || session.ExpiresAt.IsZero() || !session.ExpiresAt.After(time.Now()) {
+	if session.StaffID <= 0 || session.AuthVersion <= 0 ||
+		session.ExpiresAt.IsZero() || !session.ExpiresAt.After(time.Now()) {
 		return ErrInvalidInput
 	}
 	const query = `
 		INSERT INTO staff_sessions
-			(staff_id, token_hash, csrf_token_hash, expires_at, user_agent, ip_address)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6, '')::inet)
+			(staff_id, token_hash, csrf_token_hash, expires_at, mfa_verified_at, user_agent, ip_address)
+		SELECT id, $2, $3, $4, now(), $5, NULLIF($6, '')::inet
+		FROM staff_accounts
+		WHERE id = $1 AND account_status = 'active'
+			AND mfa_enabled = TRUE AND mfa_secret_ciphertext IS NOT NULL
+			AND auth_version = $7
 	`
-	_, err := r.pool.Exec(ctx, query,
+	tag, err := r.pool.Exec(ctx, query,
 		session.StaffID, session.TokenHash[:], session.CSRFTokenHash[:], session.ExpiresAt,
-		session.UserAgent, session.IPAddress,
+		session.UserAgent, session.IPAddress, session.AuthVersion,
 	)
 	if err != nil {
-		return mapDatabaseError("создать сессию сотрудника", err)
+		return mapDatabaseError("создать сессию сотрудника по доверенному MFA-устройству", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrNotFound
 	}
 	return nil
 }
