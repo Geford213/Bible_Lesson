@@ -16,6 +16,44 @@ const studentWelcomeText = `Здравствуйте! Вы попали в ча�
 
 Самостоятельно — все уроки будут проходить автоматически, но вы всегда сможете нажать «Связаться с координатором» и написать ему, если появится сложный вопрос. Вам обязательно ответят!`
 
+const studentCuratorOnlyWelcomeText = `Здравствуйте! 👋
+
+Добро пожаловать в наш Telegram-бот для изучения Библии!
+
+Этот бот создан для того, чтобы помочь вам последовательно изучать Библию, проходить тематические курсы и уроки, проверять свои знания и отслеживать результаты обучения.
+
+Здесь вы сможете:
+📖 Изучать библейские материалы и проходить уроки.
+📝 Отвечать на вопросы по изученным темам.
+📊 Отслеживать свой прогресс и возвращаться к ранее пройденным урокам.
+💬 Общаться со своим куратором и обращаться к нему за помощью, если возникнут вопросы.
+
+Вы перешли по приглашению куратора, который будет сопровождать вас в процессе обучения и помогать разбираться в сложных моментах.
+
+Чтобы приступить к обучению, нажмите кнопку «Начать прохождение уроков» и выберите интересующий вас курс.
+
+Рады приветствовать вас! Желаем интересного и плодотворного изучения Библии! 🙏`
+
+func (b *Bot) welcomeTextForStudent(ctx context.Context, studentID int64) string {
+	policyReader, ok := b.learning.(interface {
+		CourseModePolicy(context.Context, int64) (string, error)
+	})
+	if !ok {
+		return studentWelcomeText
+	}
+
+	policy, err := policyReader.CourseModePolicy(ctx, studentID)
+	if err != nil {
+		b.logger.Warn("не удалось определить политику прохождения курса для приветствия",
+			"student_id", studentID, "error", err)
+		return studentWelcomeText
+	}
+	if policy == "curator_only" {
+		return studentCuratorOnlyWelcomeText
+	}
+	return studentWelcomeText
+}
+
 type studentCabinetReader interface {
 	GetStudentCabinet(context.Context, int64) (domain.StudentCabinet, error)
 }
@@ -29,7 +67,7 @@ func (b *Bot) showMainMenu(ctx context.Context, chatID, studentID, messageID int
 		return !isRetryableUpdateError(err)
 	}
 
-	text := studentWelcomeText
+	text := b.welcomeTextForStudent(ctx, studentID)
 	if strings.TrimSpace(notice) != "" {
 		text += "\n\n" + strings.TrimSpace(notice)
 	}
