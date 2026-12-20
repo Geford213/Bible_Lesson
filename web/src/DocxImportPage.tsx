@@ -226,7 +226,7 @@ export default function DocxImportPage({ staff, onSessionExpired }: { staff: Sta
           ? draftLessonCount > 0
             ? `Курс «${selectedCourse.title}» опубликован вместе с ${draftLessonCount} подготовленными уроками.`
             : `Курс «${selectedCourse.title}» опубликован.`
-          : `В опубликованный курс «${selectedCourse.title}» добавлено ${draftLessonCount} новых уроков.`,
+          : `В опубликованный курс «${selectedCourse.title}» добавлено ${draftLessonCount} новых уроков. Они войдут в следующие прохождения; текущие прохождения сохраняют прежнюю программу и прогресс.`,
       )
       setLessonsRevision((revision) => revision + 1)
       refreshCatalog()
@@ -244,7 +244,7 @@ export default function DocxImportPage({ staff, onSessionExpired }: { staff: Sta
       <div>
         <p className="eyebrow">УПРАВЛЕНИЕ КОНТЕНТОМ</p>
         <h1>Курсы и уроки</h1>
-        <p className="page-subtitle">Сначала категория, затем курс. Все изменения сохраняются как черновики до публикации.</p>
+        <p className="page-subtitle">Сначала создайте категорию, выберите в ней курс и добавляйте уроки. Категории сохраняются сразу, а курсы и новые уроки становятся видны ученикам после публикации.</p>
       </div>
     </div>
     <div className="docx-session-line"><span className="docx-session-dot" /><span>Вход выполнен: <strong>{staff.display_name || staff.email}</strong>. Черновики доступны только сотрудникам.</span></div>
@@ -299,7 +299,7 @@ export default function DocxImportPage({ staff, onSessionExpired }: { staff: Sta
         {courseMessage && <p className="docx-message docx-message--info" role="status">{courseMessage}</p>}
         {selectedCourse && <div className="docx-message docx-message--info" role="status">
           <strong>{selectedCourse.title}</strong>
-          <span>{selectedCourse.category_title} · {selectedCourse.lesson_count} уроков · {selectedCourse.status === 'draft' ? 'Черновик: ученики пока не видят курс.' : selectedCourse.status === 'published' ? 'Опубликован: можно добавлять новые уроки.' : 'Архивный курс нельзя изменять.'}</span>
+          <span>{selectedCourse.category_title} · {selectedCourse.lesson_count} уроков · {selectedCourse.status === 'draft' ? 'Черновик: ученики пока не видят курс.' : selectedCourse.status === 'published' ? 'Опубликован. Новые уроки попадут в новые прохождения; начатые ранее сохраняют свой список уроков и прогресс.' : 'Архивный курс нельзя изменять.'}</span>
         </div>}
       </div>
     </div>
@@ -322,7 +322,7 @@ export default function DocxImportPage({ staff, onSessionExpired }: { staff: Sta
         </div>
         {!selectedCourse && <p className="docx-footnote">Сначала выберите курс.</p>}
         {selectedCourse?.status === 'archived' && <p className="docx-footnote">Архивный курс нельзя расширять.</p>}
-        {selectedCourse?.status === 'published' && <p className="docx-footnote">Опубликованный курс останется доступным ученикам. Новые уроки пока будут видны только в этой панели.</p>}
+        {selectedCourse?.status === 'published' && <p className="docx-footnote">Опубликованный курс останется доступен ученикам. После публикации новые уроки войдут в следующие прохождения курса. Уже начатые прохождения сохраняют свой список уроков и прогресс.</p>}
         <p className="docx-footnote">Импорт проверяет структуру и вопросы на сервере. Ошибка одного файла не отменяет успешно сохранённые остальные уроки.</p>
       </div>
       {importError && <p className="docx-message docx-message--error" role="alert">{importError}</p>}
@@ -331,7 +331,7 @@ export default function DocxImportPage({ staff, onSessionExpired }: { staff: Sta
 
     {selectedCourse && <div className="panel docx-panel">
       <div className="docx-panel-heading">
-        <div><h2>4. Содержимое курса</h2><p>Черновики не видны ученикам. Публикация курса выпускает сразу все подготовленные черновые уроки.</p></div>
+        <div><h2>4. Уроки выбранного курса</h2><p>Черновики не видны ученикам. Публикация курса выпускает сразу все подготовленные черновые уроки.</p></div>
         <span className="soft-pill">{lessonsState === 'loaded' ? lessons.length : '—'} уроков</span>
       </div>
       {lessonsState === 'loading' && <p className="catalog-message" role="status">Загружаем уроки курса…</p>}

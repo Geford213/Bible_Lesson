@@ -903,3 +903,93 @@ func TestLessonAnswerSubmissionAndCompletionSerialize(t *testing.T) {
 		t.Fatalf("ответ потерян или продублирован: answers=%d attempts=%d", answerCount, attemptCount)
 	}
 }
+
+func TestPublishedCourseExtensionAppliesToNewRunsWithoutChangingExistingProgress(t *testing.T) {
+	pool := integrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	firstStudent, err := NewStudentRepository(pool).Create(ctx, CreateStudentParams{
+		TelegramID: time.Now().UnixNano(), DisplayName: "course-extension-existing-student",
+	})
+	if err != nil {
+		t.Fatalf("создать первого ученика: %v", err)
+	}
+	courseID, originalLessonIDs, _ := createCourseForEnrollmentTest(
+		t, ctx, pool, fmt.Sprintf("%d", time.Now().UnixNano()),
+		"Курс с поздним дополнением", 1,
+	)
+	enrollments := NewCourseEnrollmentRepository(pool)
+	existingRun, err := enrollments.Start(ctx, firstStudent.ID, courseID, "ai")
+	if err != nil {
+		t.Fatalf("начать первоначальное прохождение курса: %v", err)
+	}
+	if existingRun.TotalLessons != 1 {
+		t.Fatalf("первоначальное прохождение должно содержать 1 урок, получено %d", existingRun.TotalLessons)
+	}
+
+	// Через некоторое время автор добавляет следующий урок в уже опубликованный курс.
+	var addedLessonID, addedVersionID int64
+	if err := pool.QueryRow(ctx, "INSERT INTO lessons DEFAULT VALUES RETURNING id").Scan(&addedLessonID); err != nil {
+		t.Fatalf("создать поздний урок: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO lesson_versions (lesson_id, version_number, title, status)
+		VALUES ($1, 1, 'Новый урок курса', 'draft')
+		RETURNING id
+	`, addedLessonID).Scan(&addedVersionID); err != nil {
+		t.Fatalf("создать черновую версию позднего урока: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO course_lessons (course_id, lesson_id, position)
+		VALUES ($1, $2, 2)
+	`, courseID, addedLessonID); err != nil {
+		t.Fatalf("добавить поздний урок в курс: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO lesson_questions (lesson_version_id, question_number, prompt, expected_answer, answer_type)
+		VALUES ($1, 1, 'Вопрос нового урока', 'Ожидаемый ответ', 'text')
+	`, addedVersionID); err != nil {
+		t.Fatalf("добавить вопрос в поздний урок: %v", err)
+	}
+	if err := NewCatalogRepository(pool).PublishCourse(ctx, courseID, 0); err != nil {
+		t.Fatalf("опубликовать дополнение курса: %v", err)
+	}
+
+	// Текущий запуск остаётся привязан к своей исходной программе.
+	existingProgress, err := enrollments.GetForStudent(ctx, firstStudent.ID, existingRun.Enrollment.ID)
+	if err != nil {
+		t.Fatalf("получить прогресс уже начатого курса: %v", err)
+	}
+	existingLessons, err := enrollments.ListLessons(ctx, firstStudent.ID, existingRun.Enrollment.ID)
+	if err != nil {
+		t.Fatalf("получить уроки уже начатого курса: %v", err)
+	}
+	if existingProgress.TotalLessons != 1 || len(existingLessons) != 1 ||
+		existingLessons[0].LessonID != originalLessonIDs[0] {
+		t.Fatalf("публикация дополнения изменила уже начатое прохождение: progress=%+v lessons=%+v",
+			existingProgress, existingLessons)
+	}
+
+	// Новый ученик получает актуальную программу из двух уроков.
+	secondStudent, err := NewStudentRepository(pool).Create(ctx, CreateStudentParams{
+		TelegramID: time.Now().UnixNano() + 1, DisplayName: "course-extension-new-student",
+	})
+	if err != nil {
+		t.Fatalf("создать второго ученика: %v", err)
+	}
+	newRun, err := enrollments.Start(ctx, secondStudent.ID, courseID, "ai")
+	if err != nil {
+		t.Fatalf("начать новое прохождение расширенного курса: %v", err)
+	}
+	newLessons, err := enrollments.ListLessons(ctx, secondStudent.ID, newRun.Enrollment.ID)
+	if err != nil {
+		t.Fatalf("получить уроки нового прохождения: %v", err)
+	}
+	if newRun.TotalLessons != 2 || len(newLessons) != 2 ||
+		newLessons[1].LessonID != addedLessonID || newLessons[1].Position != 2 {
+		t.Fatalf("новое прохождение не получило полный обновлённый курс: progress=%+v lessons=%+v",
+			newRun, newLessons)
+	}
+}
+
