@@ -81,7 +81,7 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 	}
 
 	rows, err := tx.Query(ctx, `
-		SELECT q.id, q.question_number, q.prompt, q.answer_type, q.expected_answer,
+		SELECT q.id, q.question_number, q.prompt, q.answer_type, COALESCE(q.expected_answer, ''),
 		       COALESCE(correct.correct_options, ARRAY[]::TEXT[]),
 		       latest.id, COALESCE(latest.submitted_answer_text, ''),
 		       COALESCE(latest.options, ARRAY[]::BIGINT[]),
