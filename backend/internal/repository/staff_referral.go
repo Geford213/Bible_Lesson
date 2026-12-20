@@ -345,3 +345,213 @@ func (r *StaffManagementRepository) AssignStudentByReferral(
 		CuratorStaffID: curatorStaffID, Assigned: true, CourseModePolicy: courseModePolicy,
 	}, nil
 }
+
+
+// CreateLessonReferralCode stores an HMAC digest for a staff-owned invitation to
+// a specific published lesson. The bearer token itself is never persisted.
+func (r *StaffManagementRepository) CreateLessonReferralCode(
+	ctx context.Context,
+	staffID, courseID, lessonID int64,
+	code string,
+) (domain.StaffLessonReferralLink, error) {
+	if r == nil || r.pool == nil || staffID <= 0 || courseID <= 0 || lessonID <= 0 ||
+		!validStaffLessonReferralCode(code) {
+		return domain.StaffLessonReferralLink{}, ErrInvalidInput
+	}
+	if len(r.referralHMACKey) != 32 {
+		return domain.StaffLessonReferralLink{}, ErrInvalidState
+	}
+
+	digest := staffReferralLegacyCodeHMAC(r.referralHMACKey, code)
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return domain.StaffLessonReferralLink{}, mapDatabaseError("начать создание приглашения на урок", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var staffAllowed bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM staff_accounts staff
+			WHERE staff.id = $1
+			  AND staff.account_status = 'active'
+			  AND EXISTS (
+				  SELECT 1
+				  FROM staff_role_assignments assignment
+				  JOIN staff_roles role ON role.id = assignment.role_id
+				  WHERE assignment.staff_id = staff.id
+					AND assignment.revoked_at IS NULL
+					AND role.role_code IN ('curator', 'administrator')
+			  )
+		)
+	`, staffID).Scan(&staffAllowed); err != nil {
+		return domain.StaffLessonReferralLink{}, mapDatabaseError("проверить сотрудника для приглашения на урок", err)
+	}
+	if !staffAllowed {
+		return domain.StaffLessonReferralLink{}, ErrInvalidState
+	}
+
+	link := domain.StaffLessonReferralLink{
+		Code: code, CourseID: courseID, LessonID: lessonID,
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT course.title, published.title
+		FROM courses course
+		JOIN course_lessons curriculum
+		  ON curriculum.course_id = course.id
+		 AND curriculum.lesson_id = $2
+		JOIN LATERAL (
+			SELECT version.id, version.title
+			FROM lesson_versions version
+			WHERE version.lesson_id = curriculum.lesson_id
+			  AND version.status = 'published'
+			ORDER BY version.version_number DESC, version.id DESC
+			LIMIT 1
+		) published ON TRUE
+		WHERE course.id = $1
+		  AND course.status = 'published'
+		  AND EXISTS (
+			  SELECT 1 FROM lesson_questions question
+			  WHERE question.lesson_version_id = published.id
+		  )
+	`, courseID, lessonID).Scan(&link.CourseTitle, &link.LessonTitle)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.StaffLessonReferralLink{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.StaffLessonReferralLink{}, mapDatabaseError("проверить опубликованный урок для приглашения", err)
+	}
+
+	err = tx.QueryRow(ctx, `
+		INSERT INTO staff_lesson_referral_codes (staff_id, course_id, lesson_id, code_hmac)
+		VALUES ($1, $2, $3, $4)
+		RETURNING created_at
+	`, staffID, courseID, lessonID, digest).Scan(&link.CreatedAt)
+	if err != nil {
+		return domain.StaffLessonReferralLink{}, mapDatabaseError("сохранить приглашение на урок", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.StaffLessonReferralLink{}, mapDatabaseError("зафиксировать приглашение на урок", err)
+	}
+	return link, nil
+}
+
+// AssignStudentByLessonReferral resolves a token only while its owner is active
+// and the target lesson remains published in the selected course.
+func (r *StaffManagementRepository) AssignStudentByLessonReferral(
+	ctx context.Context,
+	studentID int64,
+	code string,
+) (domain.LessonReferralAssignmentResult, error) {
+	if r == nil || r.pool == nil || studentID <= 0 || !validStaffLessonReferralCode(code) {
+		return domain.LessonReferralAssignmentResult{}, ErrInvalidInput
+	}
+	if len(r.referralHMACKey) != 32 {
+		return domain.LessonReferralAssignmentResult{}, ErrInvalidState
+	}
+	digest := staffReferralLegacyCodeHMAC(r.referralHMACKey, code)
+
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return domain.LessonReferralAssignmentResult{}, mapDatabaseError("начать назначение по приглашению на урок", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var studentStatus string
+	err = tx.QueryRow(ctx, `
+		SELECT account_status FROM students WHERE id = $1 FOR UPDATE
+	`, studentID).Scan(&studentStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.LessonReferralAssignmentResult{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.LessonReferralAssignmentResult{}, mapDatabaseError("заблокировать ученика для назначения по приглашению", err)
+	}
+	if studentStatus != "active" {
+		return domain.LessonReferralAssignmentResult{}, ErrInvalidState
+	}
+
+	result := domain.LessonReferralAssignmentResult{}
+	err = tx.QueryRow(ctx, `
+		SELECT staff.id, course.id, curriculum.lesson_id, course.title, published.title
+		FROM staff_lesson_referral_codes referral
+		JOIN staff_accounts staff ON staff.id = referral.staff_id
+		JOIN courses course ON course.id = referral.course_id AND course.status = 'published'
+		JOIN course_lessons curriculum
+		  ON curriculum.course_id = course.id
+		 AND curriculum.lesson_id = referral.lesson_id
+		JOIN LATERAL (
+			SELECT version.id, version.title
+			FROM lesson_versions version
+			WHERE version.lesson_id = curriculum.lesson_id
+			  AND version.status = 'published'
+			ORDER BY version.version_number DESC, version.id DESC
+			LIMIT 1
+		) published ON TRUE
+		WHERE referral.code_hmac = $1
+		  AND staff.account_status = 'active'
+		  AND EXISTS (
+			  SELECT 1
+			  FROM staff_role_assignments assignment
+			  JOIN staff_roles role ON role.id = assignment.role_id
+			  WHERE assignment.staff_id = staff.id
+				AND assignment.revoked_at IS NULL
+				AND role.role_code IN ('curator', 'administrator')
+		  )
+		  AND EXISTS (
+			  SELECT 1 FROM lesson_questions question
+			  WHERE question.lesson_version_id = published.id
+		  )
+		FOR UPDATE OF staff
+	`, digest).Scan(
+		&result.CuratorStaffID, &result.CourseID, &result.LessonID,
+		&result.CourseTitle, &result.LessonTitle,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.LessonReferralAssignmentResult{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.LessonReferralAssignmentResult{}, mapDatabaseError("проверить приглашение и его владельца", err)
+	}
+
+	var previousCuratorID int64
+	var previousStatus string
+	err = tx.QueryRow(ctx, `
+		SELECT curator_staff_id, status
+		FROM student_curator_assignments
+		WHERE student_id = $1
+		ORDER BY assigned_at DESC, id DESC
+		LIMIT 1
+		FOR UPDATE
+	`, studentID).Scan(&previousCuratorID, &previousStatus)
+	if err == nil {
+		if previousStatus != "active" || previousCuratorID != result.CuratorStaffID {
+			return domain.LessonReferralAssignmentResult{}, ErrConflict
+		}
+		result.AlreadyAssigned = true
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return domain.LessonReferralAssignmentResult{}, mapDatabaseError("проверить историю назначений куратора", err)
+	} else {
+		if err := assignStudentCuratorTx(
+			ctx, tx, studentID, result.CuratorStaffID, nil, pgtype.Int8{},
+			"student.curator.lesson_referral_assign",
+		); err != nil {
+			return domain.LessonReferralAssignmentResult{}, err
+		}
+		result.Assigned = true
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return domain.LessonReferralAssignmentResult{}, mapDatabaseError("зафиксировать назначение по приглашению на урок", err)
+	}
+	return result, nil
+}
+
+func validStaffLessonReferralCode(code string) bool {
+	if len(code) != 64 || !strings.HasPrefix(code, "l_") {
+		return false
+	}
+	raw, err := hex.DecodeString(code[2:])
+	return err == nil && len(raw) == 31 && hex.EncodeToString(raw) == code[2:]
+}

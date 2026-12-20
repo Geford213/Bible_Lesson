@@ -85,6 +85,14 @@ func (b *Bot) handleCallbackWithUpdateID(ctx context.Context, updateID int64, ca
 		}
 		b.showLessons(ctx, chatID, student.ID, courseID, messageID)
 		return true
+	case len(parts) == 4 && parts[0] == "lesson" && parts[1] == "referral":
+		courseID, okCourse := parsePositiveID(parts[2])
+		lessonID, okLesson := parsePositiveID(parts[3])
+		if !okCourse || !okLesson {
+			b.showStaleCallback(ctx, chatID, student.ID, messageID)
+			return true
+		}
+		return b.openReferredLesson(ctx, chatID, student.ID, courseID, lessonID, messageID)
 	case len(parts) == 3 && parts[0] == "lesson" && parts[1] == "finish":
 		enrollmentID, ok := parsePositiveID(parts[2])
 		if !ok {

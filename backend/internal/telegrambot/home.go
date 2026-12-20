@@ -83,6 +83,32 @@ func (b *Bot) showMainMenu(ctx context.Context, chatID, studentID, messageID int
 	return true
 }
 
+func (b *Bot) showStudentLessonReferralWelcome(
+	ctx context.Context,
+	chatID, studentID int64,
+	referral domain.LessonReferralAssignmentResult,
+) bool {
+	if err := b.leaveStudentInteraction(ctx, studentID); err != nil {
+		b.logger.Warn("не удалось завершить предыдущее взаимодействие перед показом приглашения на урок",
+			"student_id", studentID, "error", err)
+	}
+	message := fmt.Sprintf(
+		"Здравствуйте! 👋\n\n"+
+			"Вы перешли по персональному приглашению куратора. За вами закреплён куратор, "+
+			"который будет сопровождать вас во время обучения, помогать разбираться в материалах "+
+			"и отвечать на вопросы.\n\n"+
+			"📖 Вам предложен урок «%s» из курса «%s». Вы будете проходить его с куратором.\n\n"+
+			"Нажмите «Начать урок», когда будете готовы. Желаем интересного и плодотворного изучения! 🙏",
+		truncate(referral.LessonTitle, 150),
+		truncate(referral.CourseTitle, 150),
+	)
+	b.render(ctx, chatID, 0, message, markup([][]InlineKeyboardButton{
+		{button("Начать урок", fmt.Sprintf("lesson:referral:%d:%d", referral.CourseID, referral.LessonID))},
+		{button("Главное меню", "home:main")},
+	}))
+	return true
+}
+
 func (b *Bot) showStudentCabinet(ctx context.Context, chatID, studentID, messageID int64) bool {
 	if err := b.leaveStudentInteraction(ctx, studentID); err != nil {
 		b.logger.Warn("не удалось завершить взаимодействие перед открытием личного кабинета", "student_id", studentID, "error", err)

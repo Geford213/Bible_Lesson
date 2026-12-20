@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -35,6 +36,64 @@ func (h handlers) staffCreateReferralLink(w http.ResponseWriter, r *http.Request
 		return
 	}
 	h.writeStaffReferralLinkResponse(w, r, identity.StaffID, referral)
+}
+
+type createStaffLessonReferralLinkRequest struct {
+	CourseID int64 `json:"course_id"`
+	LessonID int64 `json:"lesson_id"`
+}
+
+type staffLessonReferralLinkResponse struct {
+	Code        string `json:"code"`
+	URL         string `json:"url,omitempty"`
+	CourseID    int64  `json:"course_id"`
+	CourseTitle string `json:"course_title"`
+	LessonID    int64  `json:"lesson_id"`
+	LessonTitle string `json:"lesson_title"`
+}
+
+func (h handlers) staffCreateLessonReferralLink(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	var request createStaffLessonReferralLinkRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	if err := decoder.Decode(&request); err != nil {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_request"})
+		return
+	}
+	if request.CourseID <= 0 || request.LessonID <= 0 {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_request"})
+		return
+	}
+
+	identity := staffIdentityFromRequest(r)
+	referral, err := h.staffReferral.CreateLessonReferralLink(
+		r.Context(), identity.StaffID, request.CourseID, request.LessonID,
+	)
+	if err != nil {
+		h.writeAPIError(w, err, "создать приглашение на конкретный урок")
+		return
+	}
+
+	response := staffLessonReferralLinkResponse{
+		Code: referral.Code, CourseID: referral.CourseID, CourseTitle: referral.CourseTitle,
+		LessonID: referral.LessonID, LessonTitle: referral.LessonTitle,
+	}
+	if h.botUsernameProvider != nil {
+		username, usernameErr := h.botUsernameProvider.GetBotUsername(r.Context())
+		if usernameErr != nil {
+			h.logger.Warn("не удалось получить username Telegram-бота для приглашения на урок",
+				"staff_id", identity.StaffID, "error", usernameErr)
+		} else {
+			username = strings.TrimPrefix(strings.TrimSpace(username), "@")
+			if validTelegramBotUsername(username) && validTelegramStartParameter(referral.Code) {
+				response.URL = "https://t.me/" + username + "?start=" + url.QueryEscape(referral.Code)
+			} else {
+				h.logger.Warn("не удалось сформировать Telegram deep link для приглашения на урок",
+					"staff_id", identity.StaffID)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (h handlers) writeStaffReferralLinkResponse(

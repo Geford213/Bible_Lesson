@@ -417,3 +417,37 @@
   .staff-referral-actions { flex-direction: column; }
   .staff-referral-actions .secondary-button { width: 100%; }
 }
+
+
+/* Referral link for a selected course lesson. */
+.staff-lesson-referral-card {
+  display: grid; gap: 14px; padding: 18px; border: 1px solid #F3EEE6;
+  border-radius: 12px; background: #FFFFFF;
+}
+.staff-lesson-referral-card h3 { margin: 0 0 6px; color: #49372D; font-size: 14px; }
+.staff-lesson-referral-card p { margin: 0; color: #8B8177; font-size: 11px; line-height: 1.55; }
+.staff-lesson-referral-form {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end; gap: 12px;
+}
+.staff-lesson-referral-field { display: grid; gap: 6px; min-width: 0; }
+.staff-lesson-referral-field label { color: #8B8177; font-size: 11px; font-weight: 650; }
+.staff-lesson-referral-field select {
+  width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px;
+  border: 1px solid #E8E0D6; border-radius: 8px; background: #FFFFFF;
+  color: #49372D; font: inherit; font-size: 12px;
+}
+.staff-lesson-referral-form .primary-button { min-height: 40px; white-space: nowrap; }
+.staff-lesson-referral-result {
+  display: grid; gap: 8px; padding: 14px; border: 1px solid #E8E0D6;
+  border-radius: 9px; background: #FCFAF7;
+}
+.staff-lesson-referral-result input {
+  width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #E8E0D6;
+  border-radius: 8px; background: #FFFFFF; color: #49372D; font: inherit; font-size: 11px;
+}
+.staff-lesson-referral-result .staff-referral-actions { margin-top: 0; }
+@media (max-width: 760px) {
+  .staff-lesson-referral-form { grid-template-columns: 1fr; }
+  .staff-lesson-referral-form .primary-button { width: 100%; }
+}

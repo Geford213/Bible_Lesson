@@ -20,6 +20,8 @@ type StaffReferralStore interface {
 	GetReferralCode(context.Context, int64) (domain.StaffReferralCode, error)
 	GetOrCreateReferralCode(context.Context, int64, string, string) (domain.StaffReferralCode, error)
 	AssignStudentByReferral(context.Context, int64, string) (domain.ReferralAssignmentResult, error)
+	CreateLessonReferralCode(context.Context, int64, int64, int64, string) (domain.StaffLessonReferralLink, error)
+	AssignStudentByLessonReferral(context.Context, int64, string) (domain.LessonReferralAssignmentResult, error)
 }
 
 type StaffReferralService struct {
@@ -100,4 +102,53 @@ func validStaffReferralCode(code string) bool {
 	}
 	raw, err := hex.DecodeString(encoded)
 	return err == nil && len(raw) == staffReferralCodeBytes && hex.EncodeToString(raw) == encoded
+}
+
+
+// CreateLessonReferralLink creates a high-entropy Telegram deep link for one
+// published lesson. The raw token is returned only to the caller; storage keeps
+// only its keyed digest.
+func (s *StaffReferralService) CreateLessonReferralLink(
+	ctx context.Context,
+	staffID, courseID, lessonID int64,
+) (domain.StaffLessonReferralLink, error) {
+	if s == nil || s.store == nil || staffID <= 0 || courseID <= 0 || lessonID <= 0 {
+		return domain.StaffLessonReferralLink{}, domain.ErrInvalidInput
+	}
+	randomBytes := make([]byte, staffReferralCodeBytes)
+	if _, err := rand.Read(randomBytes); err != nil {
+		return domain.StaffLessonReferralLink{}, errors.New("не удалось создать приглашение на урок")
+	}
+	code := "l_" + hex.EncodeToString(randomBytes)
+	return s.store.CreateLessonReferralCode(ctx, staffID, courseID, lessonID, code)
+}
+
+// AssignStudentByLessonReferral validates the opaque invitation and atomically
+// assigns its owner as the student's curator without changing global course-mode
+// preferences for future courses.
+func (s *StaffReferralService) AssignStudentByLessonReferral(
+	ctx context.Context,
+	studentID int64,
+	code string,
+) (domain.LessonReferralAssignmentResult, error) {
+	code = strings.TrimSpace(code)
+	if s == nil || s.store == nil || studentID <= 0 || !validStaffLessonReferralCode(code) {
+		return domain.LessonReferralAssignmentResult{}, domain.ErrInvalidInput
+	}
+	result, err := s.store.AssignStudentByLessonReferral(ctx, studentID, code)
+	if err != nil {
+		return domain.LessonReferralAssignmentResult{}, err
+	}
+	if result.Assigned && s.events != nil {
+		s.events.PublishConversationChanged()
+	}
+	return result, nil
+}
+
+func validStaffLessonReferralCode(code string) bool {
+	if len(code) != 64 || !strings.HasPrefix(code, "l_") {
+		return false
+	}
+	raw, err := hex.DecodeString(code[2:])
+	return err == nil && len(raw) == staffReferralCodeBytes && hex.EncodeToString(raw) == code[2:]
 }

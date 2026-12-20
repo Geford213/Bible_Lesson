@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { QRCodeCanvas } from 'qrcode.react'
 import {
-  assignStudentCurator, createStaffReferralLink, endStudentCuratorAssignment, getCourseLessonDetail,
-  getStaffReferralLink,
+  assignStudentCurator, createStaffLessonReferralLink, createStaffReferralLink, endStudentCuratorAssignment, getCourseLessonDetail,
+  getStaffReferralLink, listCourseLessons, listCourses,
   listAdminStudents, listCuratorCourseLessons, listCuratorLessonAnswers, listCuratorReviewQueue,
   ensureStaffConversationForStudent, listStaffAccounts, reviewCuratorAnswerAttempt, setStudentLabel, staffConversationEventsURL,
-  type AdminStudent, type AnswerAttempt, type CourseEnrollmentLesson, type CourseLessonDetail,
+  type AdminStudent, type AnswerAttempt, type Course, type CourseEnrollmentLesson, type CourseLessonDetail, type Lesson,
   type CuratorAnswer, type CuratorCourseAccess, type CuratorReviewQueueItem,
-  type StaffAccount, type StaffIdentity, type StaffReferralLink,
+  type StaffAccount, type StaffIdentity, type StaffLessonReferralLink, type StaffReferralLink,
 } from './api'
 import './management.css'
 
@@ -102,6 +102,14 @@ function StaffReferralLinks() {
   const [error, setError] = useState('')
   const choiceQR = useRef<HTMLDivElement>(null)
   const curatorQR = useRef<HTMLDivElement>(null)
+  const [courses, setCourses] = useState<Course[]>([])
+  const [coursesLoading, setCoursesLoading] = useState(true)
+  const [selectedCourseID, setSelectedCourseID] = useState('')
+  const [lessons, setLessons] = useState<Lesson[]>([])
+  const [lessonsLoading, setLessonsLoading] = useState(false)
+  const [selectedLessonID, setSelectedLessonID] = useState('')
+  const [lessonLink, setLessonLink] = useState<StaffLessonReferralLink | null>(null)
+  const [creatingLessonLink, setCreatingLessonLink] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -116,6 +124,58 @@ function StaffReferralLinks() {
     })
     return () => controller.abort()
   }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void listCourses(controller.signal).then((result) => {
+      if (!controller.signal.aborted) setCourses(result)
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) {
+        setError(messageOf(reason, 'Не удалось загрузить список курсов.'))
+      }
+    }).finally(() => {
+      if (!controller.signal.aborted) setCoursesLoading(false)
+    })
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    setSelectedLessonID('')
+    setLessonLink(null)
+    if (!selectedCourseID) {
+      setLessons([])
+      return
+    }
+    const controller = new AbortController()
+    setLessonsLoading(true)
+    void listCourseLessons(Number(selectedCourseID), controller.signal).then((result) => {
+      if (!controller.signal.aborted) setLessons(result)
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) {
+        setLessons([])
+        setError(messageOf(reason, 'Не удалось загрузить уроки выбранного курса.'))
+      }
+    }).finally(() => {
+      if (!controller.signal.aborted) setLessonsLoading(false)
+    })
+    return () => controller.abort()
+  }, [selectedCourseID])
+
+  async function createLessonLink() {
+    if (!selectedCourseID || !selectedLessonID) return
+    setCreatingLessonLink(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await createStaffLessonReferralLink(Number(selectedCourseID), Number(selectedLessonID))
+      setLessonLink(result)
+      setNotice('Персональное приглашение на выбранный урок создано.')
+    } catch (reason: unknown) {
+      setError(messageOf(reason, 'Не удалось создать приглашение на урок.'))
+    } finally {
+      setCreatingLessonLink(false)
+    }
+  }
 
   async function createLinks() {
     setCreating(true)
@@ -210,6 +270,53 @@ function StaffReferralLinks() {
         links.curator_only_code, links.curator_only_url, curatorQR, 'referral-curator-only-qr.png',
       )}
     </div>}
+    <article className="staff-lesson-referral-card">
+      <div>
+        <p className="eyebrow">ПЕРСОНАЛЬНОЕ ПРИГЛАШЕНИЕ</p>
+        <h3>3. Ссылка на конкретный урок</h3>
+        <p>Выберите курс и урок. Новый ученик закрепится за вами как за куратором, увидит приветствие и сможет сразу открыть выбранный урок.</p>
+      </div>
+      <div className="staff-lesson-referral-form">
+        <div className="staff-lesson-referral-field">
+          <label htmlFor="staff-referral-course">Курс</label>
+          <select id="staff-referral-course" value={selectedCourseID}
+            onChange={(event) => {
+              setSelectedCourseID(event.target.value)
+              setSelectedLessonID('')
+              setLessons([])
+              setLessonLink(null)
+            }} disabled={coursesLoading || courses.length === 0}>
+            <option value="">{coursesLoading ? 'Загружаем курсы…' : courses.length ? 'Выберите курс' : 'Нет опубликованных курсов'}</option>
+            {courses.map((course) => <option key={course.id} value={course.id}>{course.title}</option>)}
+          </select>
+        </div>
+        <div className="staff-lesson-referral-field">
+          <label htmlFor="staff-referral-lesson">Урок</label>
+          <select id="staff-referral-lesson" value={selectedLessonID}
+            onChange={(event) => { setSelectedLessonID(event.target.value); setLessonLink(null) }}
+            disabled={!selectedCourseID || lessonsLoading || lessons.length === 0}>
+            <option value="">{lessonsLoading ? 'Загружаем уроки…' : lessons.length ? 'Выберите урок' : 'Нет доступных уроков'}</option>
+            {lessons.map((lesson) => <option key={lesson.id} value={lesson.id}>{lesson.position}. {lesson.title}</option>)}
+          </select>
+        </div>
+        <button className="primary-button" type="button"
+          disabled={!selectedCourseID || !selectedLessonID || creatingLessonLink}
+          onClick={() => void createLessonLink()}>
+          {creatingLessonLink ? 'Создаём ссылку…' : 'Создать приглашение'}
+        </button>
+      </div>
+      {lessonLink && <div className="staff-lesson-referral-result" role="status">
+        <p><strong>{lessonLink.lesson_title}</strong> · {lessonLink.course_title}</p>
+        {lessonLink.url
+          ? <input readOnly value={lessonLink.url}
+              onFocus={(event) => event.currentTarget.select()} aria-label="Ссылка на выбранный урок" />
+          : <p className="staff-referral-missing-url">Код приглашения: {lessonLink.code}. Не удалось получить адрес Telegram-бота.</p>}
+        <div className="staff-referral-actions">
+          <button className="secondary-button" type="button" disabled={!lessonLink.url}
+            onClick={() => lessonLink.url && void copyLink(lessonLink.url)}>Скопировать ссылку</button>
+        </div>
+      </div>}
+    </article>
   </section>
 }
 

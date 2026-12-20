@@ -19,6 +19,18 @@ type staffReferralTestStore struct {
 	assignmentCode string
 	assignCalls    int
 	assignErr      error
+
+	lessonLink         domain.StaffLessonReferralLink
+	lessonLinkErr      error
+	lessonLinkCalls    int
+	lessonStaffID      int64
+	lessonCourseID     int64
+	lessonID           int64
+	lessonCode         string
+	lessonAssignment   domain.LessonReferralAssignmentResult
+	lessonAssignErr    error
+	lessonAssignCalls  int
+	lessonAssignCode   string
 }
 
 func (s *staffReferralTestStore) GetReferralCode(_ context.Context, staffID int64) (domain.StaffReferralCode, error) {
@@ -48,6 +60,29 @@ func (s *staffReferralTestStore) AssignStudentByReferral(_ context.Context, _ in
 	s.assignCalls++
 	s.assignmentCode = code
 	return s.assignment, s.assignErr
+}
+
+func (s *staffReferralTestStore) CreateLessonReferralCode(
+	_ context.Context, staffID, courseID, lessonID int64, code string,
+) (domain.StaffLessonReferralLink, error) {
+	s.lessonLinkCalls++
+	s.lessonStaffID, s.lessonCourseID, s.lessonID, s.lessonCode = staffID, courseID, lessonID, code
+	if s.lessonLinkErr != nil {
+		return domain.StaffLessonReferralLink{}, s.lessonLinkErr
+	}
+	result := s.lessonLink
+	result.Code = code
+	result.CourseID = courseID
+	result.LessonID = lessonID
+	return result, nil
+}
+
+func (s *staffReferralTestStore) AssignStudentByLessonReferral(
+	_ context.Context, _ int64, code string,
+) (domain.LessonReferralAssignmentResult, error) {
+	s.lessonAssignCalls++
+	s.lessonAssignCode = code
+	return s.lessonAssignment, s.lessonAssignErr
 }
 
 func TestGetOrCreateReferralCodeReturnsStableShortCode(t *testing.T) {
@@ -170,5 +205,77 @@ func TestAssignStudentByReferralAcceptsLegacyTelegramStartCodeFormat(t *testing.
 		if validStaffReferralCode(invalid) {
 			t.Errorf("invalid legacy code %q was accepted", invalid)
 		}
+	}
+}
+
+
+func TestCreateLessonReferralLinkGeneratesOpaqueTelegramToken(t *testing.T) {
+	store := &staffReferralTestStore{lessonLink: domain.StaffLessonReferralLink{
+		CourseTitle: "Основы Библии", LessonTitle: "Начало изучения",
+	}}
+	result, err := NewStaffReferralService(store).CreateLessonReferralLink(context.Background(), 42, 10, 100)
+	if err != nil {
+		t.Fatalf("CreateLessonReferralLink() error = %v", err)
+	}
+	if len(result.Code) != 64 || !strings.HasPrefix(result.Code, "l_") ||
+		!validStaffLessonReferralCode(result.Code) {
+		t.Fatalf("lesson invitation token must fit Telegram's 64-character start parameter: %q", result.Code)
+	}
+	if store.lessonLinkCalls != 1 || store.lessonStaffID != 42 ||
+		store.lessonCourseID != 10 || store.lessonID != 100 || store.lessonCode != result.Code {
+		t.Fatalf("unexpected lesson referral store call: %+v", store)
+	}
+	if result.CourseTitle != "Основы Библии" || result.LessonTitle != "Начало изучения" {
+		t.Fatalf("lesson title metadata was not preserved: %+v", result)
+	}
+}
+
+func TestCreateLessonReferralLinkRejectsInvalidIDs(t *testing.T) {
+	store := &staffReferralTestStore{}
+	_, err := NewStaffReferralService(store).CreateLessonReferralLink(context.Background(), 42, 0, 100)
+	if !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("invalid lesson referral input error = %v, want ErrInvalidInput", err)
+	}
+	if store.lessonLinkCalls != 0 {
+		t.Fatal("invalid lesson referral input reached the store")
+	}
+}
+
+func TestAssignStudentByLessonReferralValidatesTokenAndPublishesOnlyNewAssignment(t *testing.T) {
+	store := &staffReferralTestStore{
+		lessonAssignment: domain.LessonReferralAssignmentResult{
+			CuratorStaffID: 42, CourseID: 10, LessonID: 100, Assigned: true,
+		},
+	}
+	publisher := &conversationEventPublisherTestStub{}
+	referrals := NewStaffReferralService(store, publisher)
+	if _, err := referrals.AssignStudentByLessonReferral(context.Background(), 11, "l_invalid"); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("invalid lesson referral token error = %v, want ErrInvalidInput", err)
+	}
+	if store.lessonAssignCalls != 0 {
+		t.Fatal("invalid lesson referral token reached the store")
+	}
+
+	code := "l_" + hex.EncodeToString(make([]byte, staffReferralCodeBytes))
+	result, err := referrals.AssignStudentByLessonReferral(context.Background(), 11, code)
+	if err != nil {
+		t.Fatalf("AssignStudentByLessonReferral() error = %v", err)
+	}
+	if store.lessonAssignCalls != 1 || store.lessonAssignCode != code ||
+		!result.Assigned || result.CuratorStaffID != 42 {
+		t.Fatalf("unexpected lesson referral assignment: result=%+v store=%+v", result, store)
+	}
+	if publisher.calls != 1 {
+		t.Fatalf("new lesson referral assignment should publish one event, got %d", publisher.calls)
+	}
+
+	store.lessonAssignment = domain.LessonReferralAssignmentResult{
+		CuratorStaffID: 42, CourseID: 10, LessonID: 100, AlreadyAssigned: true,
+	}
+	if _, err := referrals.AssignStudentByLessonReferral(context.Background(), 11, code); err != nil {
+		t.Fatalf("repeat lesson referral assignment: %v", err)
+	}
+	if publisher.calls != 1 {
+		t.Fatalf("idempotent lesson referral must not publish a second event, got %d", publisher.calls)
 	}
 }

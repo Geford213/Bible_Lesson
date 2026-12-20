@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,13 @@ type fakeStaffReferralLinkAPI struct {
 	readCalls   int
 	createCalls int
 	staffID     int64
+
+	lessonResult   domain.StaffLessonReferralLink
+	lessonErr      error
+	lessonCalls    int
+	lessonStaffID  int64
+	lessonCourseID int64
+	lessonID       int64
 }
 
 func (f *fakeStaffReferralLinkAPI) GetReferralCode(_ context.Context, staffID int64) (domain.StaffReferralCode, error) {
@@ -34,6 +42,14 @@ func (f *fakeStaffReferralLinkAPI) GetOrCreateReferralCode(_ context.Context, st
 	f.createCalls++
 	f.staffID = staffID
 	return f.result, f.err
+}
+
+func (f *fakeStaffReferralLinkAPI) CreateLessonReferralLink(
+	_ context.Context, staffID, courseID, lessonID int64,
+) (domain.StaffLessonReferralLink, error) {
+	f.lessonCalls++
+	f.lessonStaffID, f.lessonCourseID, f.lessonID = staffID, courseID, lessonID
+	return f.lessonResult, f.lessonErr
 }
 
 type fakeTelegramBotUsernameProvider struct {
@@ -66,6 +82,18 @@ func referralLinkRequest(handler http.Handler, method string) *httptest.Response
 		request.AddCookie(&http.Cookie{Name: staffCSRFCookieName, Value: referralTestCSRFToken})
 		request.Header.Set("X-CSRF-Token", referralTestCSRFToken)
 	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func lessonReferralLinkRequest(handler http.Handler, body string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodPost, "https://staff.example.test/api/v1/staff/referral-link/lesson", strings.NewReader(body))
+	request.Header.Set("Origin", "https://staff.example.test")
+	request.Header.Set("Content-Type", "application/json")
+	request.AddCookie(&http.Cookie{Name: staffSessionCookieName, Value: "session-token"})
+	request.AddCookie(&http.Cookie{Name: staffCSRFCookieName, Value: referralTestCSRFToken})
+	request.Header.Set("X-CSRF-Token", referralTestCSRFToken)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 	return recorder
@@ -257,5 +285,65 @@ func TestPostReferralLinkExplicitlyCreatesCode(t *testing.T) {
 	if referrals.readCalls != 0 || referrals.createCalls != 1 || username.calls != 1 {
 		t.Fatalf("POST must use create operation once: read=%d create=%d username=%d",
 			referrals.readCalls, referrals.createCalls, username.calls)
+	}
+}
+
+
+func TestCuratorCanCreateTelegramLinkForSelectedLesson(t *testing.T) {
+	lessonCode := "l_" + strings.Repeat("c", 62)
+	referrals := &fakeStaffReferralLinkAPI{
+		lessonResult: domain.StaffLessonReferralLink{
+			Code: lessonCode, CourseID: 10, CourseTitle: "Основы Библии",
+			LessonID: 100, LessonTitle: "Начало изучения",
+		},
+	}
+	username := &fakeTelegramBotUsernameProvider{username: "BibleStudyBot"}
+	handler := referralLinkTestHandler(domain.StaffSessionIdentity{
+		StaffID: 42, DisplayName: "Куратор", Email: "curator@example.test",
+		Roles: []string{"curator"}, ExpiresAt: time.Now().Add(time.Hour),
+		MFAAuthenticated: true,
+	}, referrals, username)
+
+	recorder := lessonReferralLinkRequest(handler, `{"course_id":10,"lesson_id":100}`)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
+	}
+	var body staffLessonReferralLinkResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode lesson referral response: %v", err)
+	}
+	if body.Code != lessonCode ||
+		body.URL != "https://t.me/BibleStudyBot?start="+lessonCode ||
+		body.CourseID != 10 || body.CourseTitle != "Основы Библии" ||
+		body.LessonID != 100 || body.LessonTitle != "Начало изучения" {
+		t.Fatalf("unexpected lesson referral response: %+v", body)
+	}
+	if referrals.lessonCalls != 1 || referrals.lessonStaffID != 42 ||
+		referrals.lessonCourseID != 10 || referrals.lessonID != 100 {
+		t.Fatalf("lesson referral was not scoped to the authenticated curator and selected lesson: %+v", referrals)
+	}
+	if username.calls != 1 {
+		t.Fatalf("bot username lookups = %d, want 1", username.calls)
+	}
+	if recorder.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("lesson referral response must not be cached")
+	}
+}
+
+func TestLessonReferralEndpointRejectsInvalidIDsBeforeCreatingLink(t *testing.T) {
+	referrals := &fakeStaffReferralLinkAPI{}
+	username := &fakeTelegramBotUsernameProvider{username: "BibleStudyBot"}
+	handler := referralLinkTestHandler(domain.StaffSessionIdentity{
+		StaffID: 42, DisplayName: "Куратор", Email: "curator@example.test",
+		Roles: []string{"curator"}, ExpiresAt: time.Now().Add(time.Hour),
+		MFAAuthenticated: true,
+	}, referrals, username)
+
+	recorder := lessonReferralLinkRequest(handler, `{"course_id":0,"lesson_id":100}`)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("invalid request status = %d, want 400; body=%s", recorder.Code, recorder.Body.String())
+	}
+	if referrals.lessonCalls != 0 || username.calls != 0 {
+		t.Fatalf("invalid IDs must not reach service or Telegram: service=%d username=%d", referrals.lessonCalls, username.calls)
 	}
 }

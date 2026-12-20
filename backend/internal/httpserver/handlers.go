@@ -62,6 +62,7 @@ type StaffMFASelfManagementAPI interface {
 type StaffReferralAPI interface {
 	GetReferralCode(context.Context, int64) (domain.StaffReferralCode, error)
 	GetOrCreateReferralCode(context.Context, int64) (domain.StaffReferralCode, error)
+	CreateLessonReferralLink(context.Context, int64, int64, int64) (domain.StaffLessonReferralLink, error)
 }
 
 type TelegramBotUsernameProvider interface {
@@ -343,6 +344,8 @@ func newHandlerWithManagementAndConversationsAndTelegramAndCourseLearningAndRefe
 			staffReferralMux.HandleFunc("GET /api/v1/staff/referral-link", h.staffReferralLink)
 			staffReferralMux.Handle("POST /api/v1/staff/referral-link", h.staffSensitiveActionMiddleware(staffActionReferralLink, http.HandlerFunc(h.staffCreateReferralLink)))
 			mux.Handle("/api/v1/staff/referral-link", h.staffCuratorMiddleware(staffReferralMux))
+			mux.Handle("POST /api/v1/staff/referral-link/lesson",
+				h.staffCuratorMiddleware(h.staffSensitiveActionMiddleware(staffActionReferralLink, http.HandlerFunc(h.staffCreateLessonReferralLink))))
 		}
 		if h.staffTelegram != nil {
 			staffTelegramMux := http.NewServeMux()

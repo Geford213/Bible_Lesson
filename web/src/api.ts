@@ -921,6 +921,15 @@ export type StaffReferralLink = {
   curator_only_url?: string
 }
 
+export type StaffLessonReferralLink = {
+  code: string
+  url?: string
+  course_id: number
+  course_title: string
+  lesson_id: number
+  lesson_title: string
+}
+
 export type CuratorNotification = {
   id: number
   message_id: number
@@ -1039,6 +1048,29 @@ export async function createStaffReferralLink(): Promise<StaffReferralLink> {
     cache: 'no-store', credentials: 'same-origin', body: '{}',
   })
   return validateStaffReferralLink(await readJSONResponse<StaffReferralLink>(response))
+}
+
+export async function createStaffLessonReferralLink(
+  courseID: number, lessonID: number,
+): Promise<StaffLessonReferralLink> {
+  if (![courseID, lessonID].every((id) => Number.isSafeInteger(id) && id > 0)) {
+    throw new Error('Выберите курс и урок.')
+  }
+  const response = await fetch('/api/v1/staff/referral-link/lesson', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...csrfHeaders() },
+    cache: 'no-store', credentials: 'same-origin',
+    body: JSON.stringify({ course_id: courseID, lesson_id: lessonID }),
+  })
+  const body = await readJSONResponse<StaffLessonReferralLink>(response)
+  if (!body || typeof body.code !== 'string' || !/^l_[a-f0-9]{62}$/.test(body.code) ||
+      body.course_id !== courseID || body.lesson_id !== lessonID ||
+      typeof body.course_title !== 'string' || !body.course_title.trim() ||
+      typeof body.lesson_title !== 'string' || !body.lesson_title.trim() ||
+      (body.url !== undefined && typeof body.url !== 'string')) {
+    throw new Error('Сервер вернул некорректное приглашение на урок.')
+  }
+  return body
 }
 
 export async function getStaffNotificationPreferences(signal?: AbortSignal): Promise<StaffNotificationPreferences> {

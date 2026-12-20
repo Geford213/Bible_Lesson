@@ -133,6 +133,20 @@ func (b *Bot) showLessons(ctx context.Context, chatID, studentID, courseID, mess
 }
 
 func (b *Bot) openLesson(ctx context.Context, chatID, studentID, courseID, lessonID, messageID int64) {
+	b.openLessonWithMode(ctx, chatID, studentID, courseID, lessonID, messageID, "ai", false)
+}
+
+func (b *Bot) openReferredLesson(ctx context.Context, chatID, studentID, courseID, lessonID, messageID int64) bool {
+	b.openLessonWithMode(ctx, chatID, studentID, courseID, lessonID, messageID, "curator", true)
+	return true
+}
+
+func (b *Bot) openLessonWithMode(
+	ctx context.Context,
+	chatID, studentID, courseID, lessonID, messageID int64,
+	requestedMode string,
+	enforceMode bool,
+) {
 	var lesson domain.Lesson
 	var err error
 	if metadata, ok := b.catalog.(interface {
@@ -172,7 +186,7 @@ func (b *Bot) openLesson(ctx context.Context, chatID, studentID, courseID, lesso
 		StartCourse(context.Context, int64, int64, string) (domain.CourseEnrollmentProgress, error)
 		StartLessonForCourse(context.Context, int64, int64, int64, int64) (domain.Progress, error)
 	}); ok {
-		courseRun, startErr := courseStarter.StartCourse(ctx, studentID, courseID, "ai")
+		courseRun, startErr := courseStarter.StartCourse(ctx, studentID, courseID, requestedMode)
 		if errors.Is(startErr, domain.ErrActiveCourse) {
 			active := courseRun.Enrollment
 			message := fmt.Sprintf(
@@ -189,13 +203,21 @@ func (b *Bot) openLesson(ctx context.Context, chatID, studentID, courseID, lesso
 		}
 		if startErr != nil {
 			err = startErr
+		} else if enforceMode && courseRun.Enrollment.Mode != requestedMode {
+			b.render(ctx, chatID, messageID,
+				"У вас уже начат этот курс в другом режиме обучения. Мы сохранили текущее прохождение без изменений. После его завершения вы сможете вернуться к приглашению и начать урок с куратором.",
+				keyboard(
+					button("Продолжить текущий курс", fmt.Sprintf("course:%d", courseRun.Enrollment.CourseID)),
+					button("К курсам", "courses"),
+				))
+			return
 		} else {
 			progress, err = courseStarter.StartLessonForCourse(
 				ctx, studentID, courseRun.Enrollment.ID, courseID, lesson.ID,
 			)
 		}
 	} else {
-		progress, err = b.learning.StartLesson(ctx, studentID, lesson.ID, "ai")
+		progress, err = b.learning.StartLesson(ctx, studentID, lesson.ID, requestedMode)
 	}
 	if err != nil {
 		if errors.Is(err, domain.ErrNoCurator) {

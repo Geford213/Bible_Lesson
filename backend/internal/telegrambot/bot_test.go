@@ -153,6 +153,12 @@ type fakeStudentReferralAssigner struct {
 	codes     []string
 	result    domain.ReferralAssignmentResult
 	err       error
+
+	lessonCalls     int
+	lessonStudentID []int64
+	lessonCodes     []string
+	lessonResult    domain.LessonReferralAssignmentResult
+	lessonErr       error
 }
 
 func (f *fakeStudentReferralAssigner) AssignStudentByReferral(_ context.Context, studentID int64, code string) (domain.ReferralAssignmentResult, error) {
@@ -160,6 +166,15 @@ func (f *fakeStudentReferralAssigner) AssignStudentByReferral(_ context.Context,
 	f.studentID = append(f.studentID, studentID)
 	f.codes = append(f.codes, code)
 	return f.result, f.err
+}
+
+func (f *fakeStudentReferralAssigner) AssignStudentByLessonReferral(
+	_ context.Context, studentID int64, code string,
+) (domain.LessonReferralAssignmentResult, error) {
+	f.lessonCalls++
+	f.lessonStudentID = append(f.lessonStudentID, studentID)
+	f.lessonCodes = append(f.lessonCodes, code)
+	return f.lessonResult, f.lessonErr
 }
 
 func (f *fakeStudents) EnsureByTelegramID(_ context.Context, params domain.EnsureStudentParams) (domain.Student, error) {
@@ -1881,5 +1896,61 @@ func TestAPIRetryDelayHonorsTelegramRetryAfter(t *testing.T) {
 				t.Fatalf("apiRetryDelay() = %s, want %s", got, test.want)
 			}
 		})
+	}
+}
+
+
+func TestStartWithLessonReferralShowsWelcomeAndOpensSelectedLessonWithCurator(t *testing.T) {
+	api := &fakeAPI{}
+	students := &fakeStudents{}
+	catalog, _ := fixture()
+	learning := newFakeCourseLearning(catalog)
+	bot := newCourseTestBot(api, students, catalog, learning)
+	code := "l_" + strings.Repeat("a", 62)
+	referrals := &fakeStudentReferralAssigner{
+		lessonResult: domain.LessonReferralAssignmentResult{
+			CuratorStaffID: 42, CourseID: 10, CourseTitle: "Курс о Евангелиях",
+			LessonID: 100, LessonTitle: "Начало изучения", Assigned: true,
+		},
+	}
+	bot.studentReferrals = referrals
+	user := testUser()
+
+	bot.handleUpdate(context.Background(), testUpdate(1, "/start "+code, user))
+
+	if referrals.lessonCalls != 1 || len(referrals.lessonStudentID) != 1 ||
+		referrals.lessonStudentID[0] != 1 || referrals.lessonCodes[0] != code ||
+		referrals.calls != 0 {
+		t.Fatalf("lesson invitation did not use the lesson-specific assignment path: %+v", referrals)
+	}
+	if len(api.messages) != 1 {
+		t.Fatalf("expected one personalized welcome message, got %+v", api.messages)
+	}
+	welcome := api.messages[0]
+	for _, expected := range []string{
+		"Здравствуйте!", "персональному приглашению куратора",
+		"За вами закреплён куратор", "Начало изучения", "Курс о Евангелиях",
+		"Вы будете проходить его с куратором",
+	} {
+		if !strings.Contains(welcome.text, expected) {
+			t.Fatalf("lesson invitation welcome is missing %q: %q", expected, welcome.text)
+		}
+	}
+	if !hasButton(welcome.markup, "lesson:referral:10:100") || learning.startCourseCalls != 0 {
+		t.Fatalf("welcome must offer the selected lesson without starting it automatically: message=%+v starts=%d",
+			welcome, learning.startCourseCalls)
+	}
+
+	bot.handleCallback(context.Background(), testCallback("lesson:referral:10:100", user, welcome.messageID))
+	question := lastEdit(t, api)
+	if !strings.Contains(question.text, "Задание: 1 / 2") {
+		t.Fatalf("selected lesson was not opened after the welcome button: %q", question.text)
+	}
+	active, err := learning.ActiveCourse(context.Background(), students.byID[user.ID].ID)
+	if err != nil || active.Enrollment.CourseID != 10 || active.Enrollment.Mode != "curator" {
+		t.Fatalf("lesson referral must start the selected course in curator mode: run=%+v err=%v", active, err)
+	}
+	if learning.startCourseCalls != 1 {
+		t.Fatalf("selected lesson should start one course run, got %d", learning.startCourseCalls)
 	}
 }

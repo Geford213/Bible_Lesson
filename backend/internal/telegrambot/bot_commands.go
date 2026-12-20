@@ -2,6 +2,7 @@ package telegrambot
 
 import (
 	"context"
+	"strings"
 )
 
 func (b *Bot) handleStaffLinkCommand(ctx context.Context, chatID int64, _ User, _ []string) bool {
@@ -56,6 +57,18 @@ func (b *Bot) handleStart(ctx context.Context, chatID int64, user User, referral
 		b.send(ctx, chatID, "Не удалось завершить регистрацию из-за временной ошибки. Попробуйте ещё раз немного позже.")
 		return !isRetryableUpdateError(err)
 	}
+	if strings.HasPrefix(referralPayload, "l_") {
+		referral, notice, ok := b.applyStudentLessonReferral(ctx, student.ID, referralPayload)
+		if !ok {
+			return false
+		}
+		b.ensureAutomaticCuratorAssignment(ctx, student.ID)
+		if referral.CourseID > 0 && referral.LessonID > 0 {
+			return b.showStudentLessonReferralWelcome(ctx, chatID, student.ID, referral)
+		}
+		return b.showMainMenu(ctx, chatID, student.ID, 0, notice)
+	}
+
 	notice := ""
 	if referralPayload != "" {
 		referralMessage, ok := b.applyStudentReferral(ctx, student.ID, referralPayload)

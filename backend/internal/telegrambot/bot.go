@@ -50,6 +50,10 @@ type StudentReferralAssigner interface {
 	AssignStudentByReferral(context.Context, int64, string) (domain.ReferralAssignmentResult, error)
 }
 
+type StudentLessonReferralAssigner interface {
+	AssignStudentByLessonReferral(context.Context, int64, string) (domain.LessonReferralAssignmentResult, error)
+}
+
 type Bot struct {
 	api                TelegramAPI
 	students           StudentRegistrar

@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -268,5 +270,116 @@ func TestReferralCodesAndAssignmentsRespectCuratorHistory(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM student_curator_assignments WHERE student_id = $1", rollbackStudentID).Scan(&assignmentCount); err != nil || assignmentCount != 0 {
 		t.Fatalf("после rollback сохранилось %d назначений, err=%v", assignmentCount, err)
+	}
+}
+
+
+func TestLessonReferralStoresOnlyHMACAndAssignsInvitingCurator(t *testing.T) {
+	pool := integrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	curatorID := createStaffForCourseTest(t, ctx, pool, "curator")
+	student, err := NewStudentRepository(pool).Create(ctx, CreateStudentParams{
+		TelegramID: time.Now().UnixNano(), DisplayName: "lesson-referral-student-" + suffix,
+	})
+	if err != nil {
+		t.Fatalf("создать ученика для приглашения на урок: %v", err)
+	}
+	courseID, lessonIDs, _ := createCourseForEnrollmentTest(
+		t, ctx, pool, suffix, "Курс для приглашения на урок", 1,
+	)
+
+	var initialCourseModePolicy string
+	if err := pool.QueryRow(ctx,
+		"SELECT course_mode_policy FROM students WHERE id = $1", student.ID,
+	).Scan(&initialCourseModePolicy); err != nil {
+		t.Fatalf("прочитать исходную политику режима курса: %v", err)
+	}
+
+	hmacKey := make([]byte, 32)
+	if _, err := rand.Read(hmacKey); err != nil {
+		t.Fatalf("сгенерировать HMAC-ключ: %v", err)
+	}
+	repository, err := NewStaffManagementRepositoryWithReferralHMACKey(pool, hmacKey)
+	if err != nil {
+		t.Fatalf("создать репозиторий реферальных ссылок: %v", err)
+	}
+	randomToken := make([]byte, 31)
+	if _, err := rand.Read(randomToken); err != nil {
+		t.Fatalf("сгенерировать токен урока: %v", err)
+	}
+	code := "l_" + hex.EncodeToString(randomToken)
+	link, err := repository.CreateLessonReferralCode(ctx, curatorID, courseID, lessonIDs[0], code)
+	if err != nil {
+		t.Fatalf("создать приглашение на конкретный урок: %v", err)
+	}
+	if link.Code != code || link.CourseID != courseID || link.LessonID != lessonIDs[0] ||
+		link.CourseTitle != "Курс для приглашения на урок" ||
+		link.LessonTitle != "Курс для приглашения на урок · урок 1" ||
+		link.CreatedAt.IsZero() {
+		t.Fatalf("неожиданные данные приглашения: %+v", link)
+	}
+
+	var storedDigest []byte
+	if err := pool.QueryRow(ctx, `
+		SELECT code_hmac FROM staff_lesson_referral_codes WHERE staff_id = $1 AND course_id = $2 AND lesson_id = $3
+	`, curatorID, courseID, lessonIDs[0]).Scan(&storedDigest); err != nil {
+		t.Fatalf("прочитать сохранённый HMAC: %v", err)
+	}
+	if expected := staffReferralLegacyCodeHMAC(hmacKey, code); string(storedDigest) != string(expected) {
+		t.Fatal("в БД должен сохраняться только ожидаемый HMAC токена")
+	}
+
+	assignment, err := repository.AssignStudentByLessonReferral(ctx, student.ID, code)
+	if err != nil {
+		t.Fatalf("назначить куратора по приглашению на урок: %v", err)
+	}
+	if !assignment.Assigned || assignment.AlreadyAssigned ||
+		assignment.CuratorStaffID != curatorID || assignment.CourseID != courseID ||
+		assignment.LessonID != lessonIDs[0] {
+		t.Fatalf("неожиданный результат назначения: %+v", assignment)
+	}
+
+	var storedCuratorID int64
+	if err := pool.QueryRow(ctx, `
+		SELECT curator_staff_id
+		FROM student_curator_assignments
+		WHERE student_id = $1 AND status = 'active'
+		ORDER BY assigned_at DESC, id DESC
+		LIMIT 1
+	`, student.ID).Scan(&storedCuratorID); err != nil {
+		t.Fatalf("проверить назначенного куратора: %v", err)
+	}
+	if storedCuratorID != curatorID {
+		t.Fatalf("назначен куратор %d, ожидался %d", storedCuratorID, curatorID)
+	}
+
+	repeated, err := repository.AssignStudentByLessonReferral(ctx, student.ID, code)
+	if err != nil || !repeated.AlreadyAssigned || repeated.Assigned {
+		t.Fatalf("повторное использование своей ссылки должно быть идемпотентным: result=%+v err=%v", repeated, err)
+	}
+	var finalCourseModePolicy string
+	if err := pool.QueryRow(ctx,
+		"SELECT course_mode_policy FROM students WHERE id = $1", student.ID,
+	).Scan(&finalCourseModePolicy); err != nil {
+		t.Fatalf("прочитать политику режима после приглашения: %v", err)
+	}
+	if finalCourseModePolicy != initialCourseModePolicy {
+		t.Fatalf("приглашение на один урок не должно менять глобальную политику курсов: было %q, стало %q",
+			initialCourseModePolicy, finalCourseModePolicy)
+	}
+
+	wrongKey := make([]byte, 32)
+	if _, err := rand.Read(wrongKey); err != nil {
+		t.Fatalf("сгенерировать другой HMAC-ключ: %v", err)
+	}
+	wrongRepository, err := NewStaffManagementRepositoryWithReferralHMACKey(pool, wrongKey)
+	if err != nil {
+		t.Fatalf("создать репозиторий с другим ключом: %v", err)
+	}
+	if _, err := wrongRepository.AssignStudentByLessonReferral(ctx, student.ID, code); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("ссылка не должна распознаваться с другим HMAC-ключом: %v", err)
 	}
 }

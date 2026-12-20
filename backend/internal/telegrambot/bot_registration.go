@@ -39,6 +39,43 @@ func (b *Bot) applyStudentReferral(ctx context.Context, studentID int64, code st
 	return "Не удалось подтвердить назначение координатора. Главное меню открыто.", true
 }
 
+func (b *Bot) applyStudentLessonReferral(
+	ctx context.Context,
+	studentID int64,
+	code string,
+) (domain.LessonReferralAssignmentResult, string, bool) {
+	assigner, ok := b.studentReferrals.(StudentLessonReferralAssigner)
+	if !ok {
+		b.logger.Error("сервис приглашений на урок не подключён", "student_id", studentID)
+		return domain.LessonReferralAssignmentResult{}, "Не удалось применить приглашение на урок. Главное меню открыто.", true
+	}
+
+	result, err := assigner.AssignStudentByLessonReferral(ctx, studentID, code)
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrInvalidInput), errors.Is(err, domain.ErrNotFound):
+			return domain.LessonReferralAssignmentResult{},
+				"Ссылка на урок недействительна или урок больше недоступен. Откройте каталог, чтобы выбрать другой урок.", true
+		case errors.Is(err, domain.ErrConflict):
+			return domain.LessonReferralAssignmentResult{},
+				"За вами уже закреплён другой куратор. Текущее назначение не изменено.", true
+		case errors.Is(err, domain.ErrInvalidState):
+			return domain.LessonReferralAssignmentResult{},
+				"Не удалось применить приглашение: ваш аккаунт или приглашение больше неактивны.", true
+		default:
+			b.logger.Error("не удалось применить приглашение на урок", "student_id", studentID, "error", err)
+			return domain.LessonReferralAssignmentResult{},
+				"Не удалось открыть приглашение из-за временной ошибки. Повторите /start по этой ссылке.", !isRetryableUpdateError(err)
+		}
+	}
+	if !result.Assigned && !result.AlreadyAssigned {
+		b.logger.Warn("приглашение на урок вернуло пустой результат назначения", "student_id", studentID)
+		return domain.LessonReferralAssignmentResult{},
+			"Не удалось подтвердить назначение куратора. Главное меню открыто.", true
+	}
+	return result, "", true
+}
+
 func (b *Bot) ensureStudent(ctx context.Context, user User) (domain.Student, error) {
 	student, err := b.registerStudent(ctx, user)
 	if err != nil {
