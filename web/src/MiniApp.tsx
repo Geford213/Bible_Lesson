@@ -811,6 +811,9 @@ function App() {
   ))
   const completedRunLessons = runLessons.filter((lesson) => lesson.status === 'completed').length
   const remainingRunLessons = runLessons.length - completedRunLessons
+  const firstIncompleteRunLessonIndex = runLessons.findIndex((lesson) => lesson.status !== 'completed')
+  const runIsAwaitingCurator = runProgress?.enrollment.status === 'awaiting_curator'
+  const runIsPaused = runProgress?.enrollment.status === 'paused'
 
   return (
     <main className="mini-app">
@@ -1108,14 +1111,39 @@ function App() {
             <section className="mini-panel">
               <div className="mini-panel-heading"><div><p className="mini-overline">ПОСЛЕДОВАТЕЛЬНОСТЬ</p><h2>Уроки курса</h2></div><span className="mini-count">{runLessons.length}</span></div>
               <div className="mini-run-lessons">
-                {runLessons.filter((lesson) => lesson.status !== 'completed').map((lesson, index) => {
-                  const waiting = lesson.status === 'awaiting_curator'
+                {runLessons.map((lesson, index) => {
+                  const completed = lesson.status === 'completed'
+                  const nextInSequence = index === firstIncompleteRunLessonIndex
+                  const waiting = runIsAwaitingCurator || lesson.status === 'awaiting_curator'
+                  const paused = runIsPaused
+                  const canOpen = !completed && nextInSequence && !waiting && !paused &&
+                    runProgress.enrollment.status === 'in_progress'
+                  const locked = !completed && !canOpen
+                  const stateLabel = completed
+                    ? 'Урок завершён'
+                    : waiting
+                      ? 'Ожидает проверки координатором'
+                      : paused
+                        ? 'Возобновите курс, чтобы продолжить'
+                        : locked
+                          ? 'Сначала завершите предыдущий урок'
+                          : lessonStatus(lesson.status)
+                  const stateIcon = completed ? '✓' : waiting ? '◷' : paused ? 'Ⅱ' : locked ? '🔒' : '→'
                   return (
-                    <button className="mini-run-lesson" type="button" key={lesson.lesson_id}
-                      onClick={() => startLesson(lesson.lesson_id)} disabled={waiting || busy}>
+                    <button
+                      className={'mini-run-lesson' + (completed ? ' is-completed' : '') + (locked ? ' is-locked' : '')}
+                      type="button"
+                      key={lesson.lesson_id}
+                      onClick={() => startLesson(lesson.lesson_id)}
+                      disabled={!canOpen || busy}
+                      aria-label={lesson.title + '. ' + stateLabel}
+                    >
                       <span className="mini-run-number">{String(index + 1).padStart(2, '0')}</span>
-                      <span className="mini-run-copy"><strong>{lesson.title}</strong><small>{lesson.answered_questions} из {lesson.total_questions} вопросов · {lessonStatus(lesson.status)}</small></span>
-                      <span className="mini-run-arrow">{waiting ? '◷' : '→'}</span>
+                      <span className="mini-run-copy">
+                        <strong>{lesson.title}</strong>
+                        <small>{lesson.answered_questions} из {lesson.total_questions} вопросов · {stateLabel}</small>
+                      </span>
+                      <span className="mini-run-arrow" aria-hidden="true">{stateIcon}</span>
                     </button>
                   )
                 })}

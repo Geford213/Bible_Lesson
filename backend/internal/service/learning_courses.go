@@ -175,6 +175,28 @@ func (s *LearningService) StartLessonForCourse(
 	if lesson.CourseID != courseID || lesson.QuestionCount <= 0 {
 		return domain.Progress{}, domain.ErrInvalidState
 	}
+
+	// A course is completed sequentially: every lesson before the requested one
+	// must already be submitted. Checking this in the service also protects direct
+	// Mini App requests, Telegram callbacks and referral links.
+	courseLessons, err := s.courseEnrollments.ListLessons(ctx, studentID, courseEnrollmentID)
+	if err != nil {
+		return domain.Progress{}, err
+	}
+	targetFound := false
+	for _, courseLesson := range courseLessons {
+		if courseLesson.LessonID == lessonID {
+			targetFound = true
+			break
+		}
+		if courseLesson.Status != "completed" {
+			return domain.Progress{}, domain.ErrInvalidState
+		}
+	}
+	if !targetFound {
+		return domain.Progress{}, domain.ErrInvalidState
+	}
+
 	enrollment, err := s.enrollments.Start(ctx, domain.StartEnrollmentParams{
 		StudentID: studentID, LessonID: lesson.ID,
 		LessonVersionID:    lesson.LessonVersionID,

@@ -160,28 +160,51 @@ func (b *Bot) showLessons(ctx context.Context, chatID, studentID, courseID, mess
 		return
 	}
 
+	hasActiveRun := false
+	allRunLessonsCompleted := false
+	runBlockedMessage := ""
 	if navigator, ok := b.learning.(CourseEnrollmentNavigator); ok {
 		active, activeErr := navigator.ActiveCourse(ctx, studentID)
 		if activeErr == nil && active.Enrollment.CourseID == courseID {
+			hasActiveRun = true
 			runLessons, runErr := navigator.CourseLessons(ctx, studentID, active.Enrollment.ID)
 			if runErr != nil {
 				b.logger.Error("не удалось получить статусы уроков активного курса", "student_id", studentID, "course_enrollment_id", active.Enrollment.ID, "error", runErr)
 				b.render(ctx, chatID, messageID, "Не удалось загрузить прогресс курса. Попробуйте позже.", keyboard(button("Продолжить курс", "course:continue")))
 				return
 			}
-			submitted := make(map[int64]struct{}, len(runLessons))
-			for _, runLesson := range runLessons {
-				if runLesson.Status == "completed" {
-					submitted[runLesson.LessonID] = struct{}{}
+			switch active.Enrollment.Status {
+			case "awaiting_curator":
+				lessons = lessons[:0]
+				runBlockedMessage = "Ответы ожидают проверки координатором. Следующие уроки откроются после проверки."
+			case "paused":
+				lessons = lessons[:0]
+				runBlockedMessage = "Курс приостановлен. Нажмите «Продолжить курс», чтобы вернуться к обучению."
+			case "in_progress":
+				nextLessonID := int64(0)
+				for _, runLesson := range runLessons {
+					if runLesson.Status != "completed" {
+						nextLessonID = runLesson.LessonID
+						break
+					}
 				}
-			}
-			available := lessons[:0]
-			for _, lesson := range lessons {
-				if _, sent := submitted[lesson.ID]; !sent {
-					available = append(available, lesson)
+				if nextLessonID == 0 {
+					allRunLessonsCompleted = true
+					lessons = lessons[:0]
+				} else {
+					available := lessons[:0]
+					for _, lesson := range lessons {
+						if lesson.ID == nextLessonID {
+							available = append(available, lesson)
+							break
+						}
+					}
+					lessons = available
 				}
+			default:
+				lessons = lessons[:0]
+				runBlockedMessage = "Сейчас уроки недоступны. Откройте активный курс и продолжите обучение."
 			}
-			lessons = available
 		} else if activeErr != nil && !errors.Is(activeErr, domain.ErrNotFound) {
 			b.logger.Warn("не удалось проверить активный курс перед показом уроков", "student_id", studentID, "course_id", courseID, "error", activeErr)
 			b.render(ctx, chatID, messageID, "Не удалось проверить прогресс курса. Попробуйте позже.", keyboard(button("К курсам", "courses")))
@@ -200,7 +223,16 @@ func (b *Bot) showLessons(ctx context.Context, chatID, studentID, courseID, mess
 	rows = append(rows, []InlineKeyboardButton{button("К курсам", "courses")})
 	text := "Курс: " + truncate(course.Title, 180) + "\n\nВыберите урок."
 	if len(lessons) == 0 {
-		text = "Курс: " + truncate(course.Title, 180) + "\n\nВ этом курсе пока нет опубликованных уроков."
+		switch {
+		case runBlockedMessage != "":
+			text = "Курс: " + truncate(course.Title, 180) + "\n\n" + runBlockedMessage
+		case allRunLessonsCompleted:
+			text = "Курс: " + truncate(course.Title, 180) + "\n\nВы завершили все уроки курса."
+		default:
+			text = "Курс: " + truncate(course.Title, 180) + "\n\nВ этом курсе пока нет опубликованных уроков."
+		}
+	} else if hasActiveRun {
+		text += "\n\nСледующий урок открыт. Остальные откроются после его завершения."
 	}
 	b.render(ctx, chatID, messageID, text, markup(rows))
 }
