@@ -96,8 +96,6 @@ func TestLegacyConfigFacadeCanUseOnlyPlatformConfig(t *testing.T) {
 	}
 }
 
-
-
 func TestValidModuleLayerRejectsUndeclaredLayer(t *testing.T) {
 	for _, layer := range []string{"api", "domain", "application", "ports", "adapters"} {
 		if !validModuleLayer(layer) {
