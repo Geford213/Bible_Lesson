@@ -56,9 +56,12 @@ func TestLegacyDomainDependencyIsExplicit(t *testing.T) {
 	}
 }
 
-func TestLegacyDatabaseFacadeCanUsePlatform(t *testing.T) {
-	if !isAdapterPackage("internal/database", modulePackage{}, false) {
-		t.Fatal("legacy database compatibility facade must be allowed to wrap Platform")
+func TestLegacyDatabaseFacadeCanUseOnlyPostgresPlatform(t *testing.T) {
+	if !mayUsePlatform("internal/database", "internal/platform/postgres", modulePackage{}, false) {
+		t.Fatal("legacy database facade must be allowed to wrap Platform PostgreSQL")
+	}
+	if mayUsePlatform("internal/database", "internal/platform/redis", modulePackage{}, false) {
+		t.Fatal("legacy database facade must not import unrelated Platform adapters")
 	}
 	violations := checkModularBoundary(
 		"example.test/backend",
@@ -73,9 +76,12 @@ func TestLegacyDatabaseFacadeCanUsePlatform(t *testing.T) {
 	}
 }
 
-func TestLegacyConfigFacadeCanUsePlatform(t *testing.T) {
-	if !isAdapterPackage("internal/config", modulePackage{}, false) {
-		t.Fatal("legacy config compatibility facade must be allowed to wrap Platform Config")
+func TestLegacyConfigFacadeCanUseOnlyPlatformConfig(t *testing.T) {
+	if !mayUsePlatform("internal/config", "internal/platform/config", modulePackage{}, false) {
+		t.Fatal("legacy config facade must be allowed to wrap Platform config")
+	}
+	if mayUsePlatform("internal/config", "internal/platform/postgres", modulePackage{}, false) {
+		t.Fatal("legacy config facade must not import unrelated Platform adapters")
 	}
 	violations := checkModularBoundary(
 		"example.test/backend",
@@ -89,6 +95,8 @@ func TestLegacyConfigFacadeCanUsePlatform(t *testing.T) {
 		t.Fatalf("legacy config facade unexpectedly violates Platform boundary: %#v", violations)
 	}
 }
+
+
 
 func TestValidModuleLayerRejectsUndeclaredLayer(t *testing.T) {
 	for _, layer := range []string{"api", "domain", "application", "ports", "adapters"} {

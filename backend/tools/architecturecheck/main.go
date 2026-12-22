@@ -296,8 +296,8 @@ func checkModularBoundary(modulePath, importerRel, targetRel, targetImport, file
 		}
 	}
 
-	if targetIsPlatform && !sourceIsCompositionRoot && !isAdapterPackage(importerRel, sourceModule, sourceIsModule) {
-		add("shared Platform infrastructure may be used only by adapters and the Composition Root")
+	if targetIsPlatform && !sourceIsCompositionRoot && !mayUsePlatform(importerRel, targetRel, sourceModule, sourceIsModule) {
+		add("shared Platform infrastructure may be used only by module adapters, legacy delivery/persistence adapters, and exact compatibility facades")
 	}
 
 	if sourceIsModule && !targetIsModule && !targetIsPlatform && strings.HasPrefix(targetRel, "internal/") {
@@ -359,13 +359,17 @@ func validModuleLayer(layer string) bool {
 	}
 }
 
-func isAdapterPackage(importerRel string, source modulePackage, sourceIsModule bool) bool {
+func mayUsePlatform(importerRel, targetRel string, source modulePackage, sourceIsModule bool) bool {
 	if sourceIsModule {
 		return source.layer == "adapters"
 	}
-	return isWithin(importerRel, "internal/config") ||
-		isWithin(importerRel, "internal/database") ||
-		isWithin(importerRel, "internal/repository") ||
+	if isWithin(importerRel, "internal/database") {
+		return targetRel == "internal/platform/postgres"
+	}
+	if isWithin(importerRel, "internal/config") {
+		return targetRel == "internal/platform/config"
+	}
+	return isWithin(importerRel, "internal/repository") ||
 		isWithin(importerRel, "internal/httpserver") ||
 		isWithin(importerRel, "internal/telegrambot")
 }

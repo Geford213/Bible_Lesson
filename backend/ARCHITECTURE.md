@@ -4,7 +4,7 @@
 
 This document establishes dependency rules for the gradual move toward a Modular Monolith, DDD-lite and Hexagonal Architecture. It does not claim that the current backend already follows that target architecture. Existing packages remain in place; migration is expected to happen one business capability at a time.
 
-The code baseline used for this document is the main branch at commit f0a15d1f80d01b252805f8fb77f8c0d129f0132a. The Go module is github.com/Quantum103/Telegramm-Bot/backend and targets Go 1.27.
+The code baseline used for this document is the main branch at commit b4c146cdf89c4c5e7bc5ac6dbbc3c22b4b18b573. The Go module is github.com/Quantum103/Telegramm-Bot/backend and targets Go 1.27.
 
 ## Current backend shape
 
@@ -15,12 +15,11 @@ The backend is currently a layered monolith with shared technical packages, rath
 - internal/service contains application/business services and store interfaces. For example, LearningService receives store interfaces rather than constructing PostgreSQL repositories itself.
 - internal/repository contains PostgreSQL persistence implementations and query logic.
 - internal/httpserver and internal/telegrambot are inbound adapters for HTTP/Mini App and Telegram updates, respectively.
-- internal/platform/postgres and internal/platform/redis provide low-level PostgreSQL pool and Redis client capabilities without business policies.
-- internal/database currently acts as a compatibility facade over internal/platform/postgres so existing constructors and Composition Root code retain their current API.
-- internal/config is a compatibility facade over internal/platform/config so existing packages can keep importing the legacy configuration API.
+- internal/platform/config, internal/platform/postgres and internal/platform/redis provide process configuration and low-level technical infrastructure without business policies.
+- internal/database and internal/config are compatibility facades over internal/platform/postgres and internal/platform/config, respectively, so existing imports and constructors retain compatibility.
 - internal/auth, internal/bootstrapadmin and internal/docximport provide supporting infrastructure or capabilities.
 
-There are no internal/modules packages yet. The Platform layer has begun to emerge under internal/platform/postgres and internal/platform/redis; internal/database/postgres.go now remains as a compatibility facade over the PostgreSQL Platform adapter. Do not move or rename existing packages as part of this guardrail change.
+There are no internal/modules packages yet. The Platform layer currently contains internal/platform/config, internal/platform/postgres and internal/platform/redis. The legacy internal/config and internal/database packages remain compatibility facades over their corresponding Platform packages. Do not move or rename existing packages as part of this guardrail change.
 
 ## Target module layout
 
@@ -108,8 +107,7 @@ The current structure is not forcibly migrated. The checker nevertheless prevent
 - internal/service cannot import internal/repository, internal/httpserver or internal/telegrambot.
 - internal/repository cannot import internal/service, internal/httpserver or internal/telegrambot.
 - internal/httpserver and internal/telegrambot cannot import one another.
-- internal/database is an explicit compatibility facade and may use internal/platform for technical PostgreSQL pool plumbing; this bridge does not permit Domain or Application packages to depend on Platform.
-- internal/config is an explicit compatibility facade and may use internal/platform/config; new packages should import Platform Config directly rather than adding new dependencies on the facade.
+- internal/database may use only internal/platform/postgres, and internal/config may use only internal/platform/config, as explicit compatibility facades. These narrow bridges do not permit Domain or Application packages to depend on Platform.
 - only cmd packages may import packages under cmd.
 
 HTTP and Telegram adapters may continue using the existing application and persistence packages while they remain in the legacy layout. These are transitional boundaries, not a reason to add new business logic to the adapters.
