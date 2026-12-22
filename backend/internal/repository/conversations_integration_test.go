@@ -33,6 +33,9 @@ func keepOnlyActiveCuratorsForIntegrationTest(
 	keepIDs ...int64,
 ) {
 	t.Helper()
+	if keepIDs == nil {
+		keepIDs = []int64{}
+	}
 
 	rows, err := pool.Query(ctx, `
 		SELECT staff.id
