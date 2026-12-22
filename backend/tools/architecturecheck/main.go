@@ -363,7 +363,8 @@ func isAdapterPackage(importerRel string, source modulePackage, sourceIsModule b
 	if sourceIsModule {
 		return source.layer == "adapters"
 	}
-	return isWithin(importerRel, "internal/database") ||
+	return isWithin(importerRel, "internal/config") ||
+		isWithin(importerRel, "internal/database") ||
 		isWithin(importerRel, "internal/repository") ||
 		isWithin(importerRel, "internal/httpserver") ||
 		isWithin(importerRel, "internal/telegrambot")

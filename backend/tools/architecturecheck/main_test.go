@@ -73,6 +73,23 @@ func TestLegacyDatabaseFacadeCanUsePlatform(t *testing.T) {
 	}
 }
 
+func TestLegacyConfigFacadeCanUsePlatform(t *testing.T) {
+	if !isAdapterPackage("internal/config", modulePackage{}, false) {
+		t.Fatal("legacy config compatibility facade must be allowed to wrap Platform Config")
+	}
+	violations := checkModularBoundary(
+		"example.test/backend",
+		"internal/config",
+		"internal/platform/config",
+		"example.test/backend/internal/platform/config",
+		"internal/config/config.go",
+		5,
+	)
+	if len(violations) != 0 {
+		t.Fatalf("legacy config facade unexpectedly violates Platform boundary: %#v", violations)
+	}
+}
+
 func TestValidModuleLayerRejectsUndeclaredLayer(t *testing.T) {
 	for _, layer := range []string{"api", "domain", "application", "ports", "adapters"} {
 		if !validModuleLayer(layer) {
