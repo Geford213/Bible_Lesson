@@ -101,10 +101,10 @@ func TestLoadRejectsMissingRequiredValues(t *testing.T) {
 
 func TestLoadRejectsInvalidValues(t *testing.T) {
 	tests := []struct {
-		name   string
-		key    string
-		value  string
-		setup  func(map[string]string)
+		name  string
+		key   string
+		value string
+		setup func(map[string]string)
 	}{
 		{name: "listen address", key: "HTTP_ADDR", value: "not-an-address"},
 		{name: "malformed trusted proxy CIDR", key: "TRUSTED_PROXY_CIDRS", value: "not-a-cidr"},

@@ -410,10 +410,10 @@ func detectCycles(graph map[string][]importEdge) []violation {
 				start := stackIndex[edge.to]
 				cycle := append(append([]string{}, stack[start:]...), edge.to)
 				result = append(result, violation{
-					file: edge.file,
-					line: edge.line,
-					from: edge.from,
-					to:   edge.to,
+					file:   edge.file,
+					line:   edge.line,
+					from:   edge.from,
+					to:     edge.to,
 					reason: "cyclic Go package dependency detected: " + strings.Join(cycle, " -> "),
 				})
 			}
