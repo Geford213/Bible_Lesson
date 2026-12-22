@@ -117,7 +117,7 @@ func TestCuratorReviewQueueAggregatesCurrentAttemptsAndScopesAssignments(t *test
 		t, ctx, pool, fmt.Sprintf("%d", time.Now().UnixNano()), "Курс очереди", []int{3, 1},
 	)
 	courseTwoID, courseTwoLessons, _ := createCourseForEnrollmentTest(
-		t, ctx, pool, fmt.Sprintf("%d", time.Now().UnixNano()), "Другой курс очереди", 1,
+		t, ctx, pool, fmt.Sprintf("%d", time.Now().UnixNano()), "Другой курс очереди", 1, true,
 	)
 	courses := NewCourseEnrollmentRepository(pool)
 	runA, err := courses.Start(ctx, studentA.ID, courseOneID, "curator")
@@ -258,13 +258,7 @@ func TestCuratorReviewQueueAggregatesCurrentAttemptsAndScopesAssignments(t *test
 	if err != nil || len(adminQueue) != 1 || adminQueue[0].StudentID != adminReferralStudent.ID {
 		t.Fatalf("администратор должен видеть только собственного приглашённого ученика: queue=%+v err=%v", adminQueue, err)
 	}
-	// Choice questions may legitimately have no textual expected_answer. The
-	// staff review query must expose that as an empty string, not fail scanning NULL.
-	if _, err := pool.Exec(ctx, `
-		UPDATE lesson_questions SET expected_answer = NULL WHERE id = $1
-	`, adminLesson.questionID); err != nil {
-		t.Fatalf("подготовить вопрос без текстового эталонного ответа: %v", err)
-	}
+	// Course fixture creates this question without a textual expected answer before publication.
 	adminAnswers, err := queueRepo.ListLessonAnswers(ctx, adminID, adminReferralStudent.ID, adminRun.Enrollment.ID, courseTwoLessons[0])
 	if err != nil || len(adminAnswers) != 1 || adminAnswers[0].ExpectedAnswer != "" {
 		t.Fatalf("администратор не получил ответы ученика с NULL expected_answer: answers=%+v err=%v", adminAnswers, err)

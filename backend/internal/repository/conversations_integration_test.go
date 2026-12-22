@@ -24,6 +24,72 @@ type conversationFixture struct {
 	curator2ID int64
 }
 
+// keepOnlyActiveCuratorsForIntegrationTest isolates automatic assignment from
+// staff accounts left by earlier tests and restores their previous active state.
+func keepOnlyActiveCuratorsForIntegrationTest(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	keepIDs ...int64,
+) {
+	t.Helper()
+
+	rows, err := pool.Query(ctx, `
+		SELECT staff.id
+		FROM staff_accounts staff
+		WHERE staff.account_status = 'active'
+		  AND EXISTS (
+		      SELECT 1
+		      FROM staff_role_assignments assignment
+		      JOIN staff_roles role ON role.id = assignment.role_id
+		      WHERE assignment.staff_id = staff.id
+		        AND assignment.revoked_at IS NULL
+		        AND role.role_code = 'curator'
+		  )
+		  AND NOT (staff.id = ANY($1::BIGINT[]))
+	`, keepIDs)
+	if err != nil {
+		t.Fatalf("получить посторонних активных кураторов тестовой БД: %v", err)
+	}
+	var isolatedIDs []int64
+	for rows.Next() {
+		var staffID int64
+		if err := rows.Scan(&staffID); err != nil {
+			rows.Close()
+			t.Fatalf("прочитать ID постороннего куратора: %v", err)
+		}
+		isolatedIDs = append(isolatedIDs, staffID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		t.Fatalf("обойти список посторонних кураторов: %v", err)
+	}
+	rows.Close()
+	if len(isolatedIDs) == 0 {
+		return
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE staff_accounts
+		SET account_status = 'inactive'
+		WHERE id = ANY($1::BIGINT[])
+	`, isolatedIDs); err != nil {
+		t.Fatalf("изолировать посторонних кураторов тестовой БД: %v", err)
+	}
+
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(cleanupCtx, `
+			UPDATE staff_accounts
+			SET account_status = 'active'
+			WHERE id = ANY($1::BIGINT[])
+			  AND account_status = 'inactive'
+		`, isolatedIDs); err != nil {
+			t.Errorf("восстановить активность кураторов тестовой БД: %v", err)
+		}
+	})
+}
+
 func createConversationFixture(t *testing.T, pool *pgxpool.Pool, withAssignment bool) conversationFixture {
 	t.Helper()
 	ctx := context.Background()
@@ -60,19 +126,7 @@ func createConversationFixture(t *testing.T, pool *pgxpool.Pool, withAssignment 
 		curator1ID: createStaff("Первый куратор", "curator", "conversation-curator-one"),
 		curator2ID: createStaff("Второй куратор", "curator", "conversation-curator-two"),
 	}
-	if _, err := pool.Exec(ctx, `
-		UPDATE staff_accounts staff
-		SET account_status = 'inactive'
-		WHERE staff.id NOT IN ($1, $2)
-		  AND EXISTS (
-		      SELECT 1
-		      FROM staff_role_assignments assignment
-		      JOIN staff_roles role ON role.id = assignment.role_id
-		      WHERE assignment.staff_id = staff.id AND role.role_code = 'curator'
-		  )
-	`, fixture.curator1ID, fixture.curator2ID); err != nil {
-		t.Fatalf("изолировать координаторов тестовой фикстуры: %v", err)
-	}
+	keepOnlyActiveCuratorsForIntegrationTest(t, ctx, pool, fixture.curator1ID, fixture.curator2ID)
 	if _, err := pool.Exec(ctx, `
 		UPDATE staff_accounts
 		SET account_status = 'active', telegram_id = NULL
@@ -88,6 +142,16 @@ func createConversationFixture(t *testing.T, pool *pgxpool.Pool, withAssignment 
 			t.Fatalf("назначить первого куратора: %v", err)
 		}
 	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		if _, err := pool.Exec(cleanupCtx, `
+			UPDATE staff_accounts SET account_status = 'inactive'
+			WHERE id IN ($1, $2, $3)
+		`, fixture.adminID, fixture.curator1ID, fixture.curator2ID); err != nil {
+			t.Errorf("деактивировать сотрудников тестовой фикстуры: %v", err)
+		}
+	})
 	return fixture
 }
 
@@ -892,6 +956,7 @@ func TestConcurrentSupportRequestsCanShareOnlyAvailableCoordinator(t *testing.T)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	fixture := createConversationFixture(t, pool, false)
+	keepOnlyActiveCuratorsForIntegrationTest(t, ctx, pool, fixture.curator1ID)
 	coordinatorTelegramID := fixture.telegramID + 7000
 	if _, err := pool.Exec(ctx, "UPDATE staff_accounts SET telegram_id = $2 WHERE id = $1", fixture.curator1ID, coordinatorTelegramID); err != nil {
 		t.Fatalf("подключить Telegram единственного координатора: %v", err)
@@ -970,6 +1035,7 @@ func TestStudentMessageWithoutAvailableCoordinatorIsNotPersisted(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	fixture := createConversationFixture(t, pool, false)
+	keepOnlyActiveCuratorsForIntegrationTest(t, ctx, pool)
 	repo := NewConversationRepository(pool)
 
 	_, err := repo.CreateStudentMessage(ctx, domain.CreateStudentConversationMessageParams{

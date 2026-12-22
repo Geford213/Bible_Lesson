@@ -12,7 +12,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func createCourseForEnrollmentTest(t *testing.T, ctx context.Context, pool *pgxpool.Pool, suffix string, title string, lessonCount int) (int64, []int64, []int64) {
+func createCourseForEnrollmentTest(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	suffix string,
+	title string,
+	lessonCount int,
+	nullExpectedAnswer ...bool,
+) (int64, []int64, []int64) {
 	t.Helper()
 	var courseID int64
 	if err := pool.QueryRow(ctx, `
@@ -39,10 +47,14 @@ func createCourseForEnrollmentTest(t *testing.T, ctx context.Context, pool *pgxp
 		`, lessonID, fmt.Sprintf("%s · урок %d", title, i+1)).Scan(&versionID); err != nil {
 			t.Fatalf("создать версию урока: %v", err)
 		}
+		var expectedAnswer any = "Ожидаемый ответ"
+		if len(nullExpectedAnswer) > 0 && nullExpectedAnswer[0] {
+			expectedAnswer = nil
+		}
 		if _, err := pool.Exec(ctx, `
 			INSERT INTO lesson_questions (lesson_version_id, question_number, prompt, expected_answer, answer_type)
-			VALUES ($1, 1, 'Напишите ответ', 'Ожидаемый ответ', 'text')
-		`, versionID); err != nil {
+			VALUES ($1, 1, 'Напишите ответ', $2, 'text')
+		`, versionID, expectedAnswer); err != nil {
 			t.Fatalf("создать вопрос: %v", err)
 		}
 		if _, err := pool.Exec(ctx, `
@@ -72,6 +84,16 @@ func createStaffForCourseTest(t *testing.T, ctx context.Context, pool *pgxpool.P
 	`, staffID, roleCode); err != nil {
 		t.Fatalf("назначить роль сотруднику: %v", err)
 	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(cleanupCtx, `
+			UPDATE staff_accounts SET account_status = 'inactive'
+			WHERE id = $1
+		`, staffID); err != nil {
+			t.Errorf("деактивировать сотрудника тестовой фикстуры %d: %v", staffID, err)
+		}
+	})
 	return staffID
 }
 
@@ -96,6 +118,7 @@ func TestCourseEnrollmentAutoAssignsLeastLoadedCoordinator(t *testing.T) {
 	adminID := createStaffForCourseTest(t, ctx, pool, "administrator")
 	firstCuratorID := createStaffForCourseTest(t, ctx, pool, "curator")
 	secondCuratorID := createStaffForCourseTest(t, ctx, pool, "curator")
+	keepOnlyActiveCuratorsForIntegrationTest(t, ctx, pool, firstCuratorID, secondCuratorID)
 	firstTelegramID := time.Now().UnixNano() + 10
 	if _, err := pool.Exec(ctx, "UPDATE staff_accounts SET telegram_id = $2 WHERE id = $1", firstCuratorID, firstTelegramID); err != nil {
 		t.Fatalf("привязать Telegram первого координатора: %v", err)
@@ -206,6 +229,7 @@ func TestCourseEnrollmentPersistsModeAndRejectsSecondActiveCourse(t *testing.T) 
 	firstCourse, _, _ := createCourseForEnrollmentTest(t, ctx, pool, suffix+"-a", "Первый курс", 1)
 	secondCourse, _, _ := createCourseForEnrollmentTest(t, ctx, pool, suffix+"-b", "Второй курс", 1)
 	courses := NewCourseEnrollmentRepository(pool)
+	keepOnlyActiveCuratorsForIntegrationTest(t, ctx, pool)
 
 	withoutCurator, err := courses.Start(ctx, student.ID, firstCourse, "curator")
 	if !errors.Is(err, domain.ErrNoCurator) || withoutCurator.Enrollment.ID != 0 {

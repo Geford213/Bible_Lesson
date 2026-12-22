@@ -68,7 +68,11 @@ func TestGetStudentCabinetReturnsStudentAndCourseSummary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("создать ученика для режима координатора: %v", err)
 	}
+	adminID := createStaffForCourseTest(t, ctx, pool, "administrator")
 	curatorID := createStaffForCourseTest(t, ctx, pool, "curator")
+	if err := NewStaffManagementRepository(pool).AssignStudentCurator(ctx, adminID, curatorStudent.ID, curatorID); err != nil {
+		t.Fatalf("закрепить тестового ученика за координатором: %v", err)
+	}
 	defer func() {
 		_, _ = pool.Exec(context.Background(), `
 			UPDATE staff_accounts SET account_status = 'inactive', telegram_id = NULL WHERE id = $1

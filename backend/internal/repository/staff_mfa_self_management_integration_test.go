@@ -258,11 +258,15 @@ func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *tes
 	newRecoveryHash := sha256.Sum256([]byte(strings.ToUpper(strings.ReplaceAll(newRecoveryCodes[0], "-", ""))))
 	challengeA := sha256.Sum256([]byte("rotation-recovery-consume-a-" + suffix))
 	challengeB := sha256.Sum256([]byte("rotation-recovery-consume-b-" + suffix))
+	var authVersion int64
+	if err := pool.QueryRow(ctx, "SELECT auth_version FROM staff_accounts WHERE id = $1", staffID).Scan(&authVersion); err != nil {
+		t.Fatalf("получить текущую версию учётной записи после ротации MFA: %v", err)
+	}
 	for _, challengeHash := range [][32]byte{challengeA, challengeB} {
 		if _, err := pool.Exec(ctx, `
-			INSERT INTO staff_mfa_challenges (token_hash, staff_id, challenge_type, expires_at)
-			VALUES ($1, $2, 'login', now() + INTERVAL '2 minutes')
-		`, challengeHash[:], staffID); err != nil {
+			INSERT INTO staff_mfa_challenges (token_hash, staff_id, auth_version, challenge_type, expires_at)
+			VALUES ($1, $2, $3, 'login', now() + INTERVAL '2 minutes')
+		`, challengeHash[:], staffID, authVersion); err != nil {
 			t.Fatal(err)
 		}
 	}
