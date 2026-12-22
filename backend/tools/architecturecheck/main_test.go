@@ -72,3 +72,16 @@ func TestLegacyDatabaseFacadeCanUsePlatform(t *testing.T) {
 		t.Fatalf("legacy database facade unexpectedly violates Platform boundary: %#v", violations)
 	}
 }
+
+func TestValidModuleLayerRejectsUndeclaredLayer(t *testing.T) {
+	for _, layer := range []string{"api", "domain", "application", "ports", "adapters"} {
+		if !validModuleLayer(layer) {
+			t.Errorf("valid module layer %q was rejected", layer)
+		}
+	}
+	for _, layer := range []string{"", "private", "helpers", "shared"} {
+		if validModuleLayer(layer) {
+			t.Errorf("undeclared module layer %q was accepted", layer)
+		}
+	}
+}

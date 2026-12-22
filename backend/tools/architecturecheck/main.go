@@ -116,6 +116,7 @@ func inspect(root, modulePath string, exceptions map[string]exception) ([]violat
 	graph := make(map[string][]importEdge)
 	var violations []violation
 	usedExceptions := make(map[string]bool)
+	seenModuleDirs := make(map[string]bool)
 	filesScanned := 0
 
 	err := filepath.WalkDir(root, func(filename string, entry fs.DirEntry, walkErr error) error {
@@ -146,6 +147,17 @@ func inspect(root, modulePath string, exceptions map[string]exception) ([]violat
 			return fmt.Errorf("parse %s: %w", relFile, err)
 		}
 		filesScanned++
+
+		if moduleInfo, ok := classifyModule(relDir); ok && !validModuleLayer(moduleInfo.layer) && !seenModuleDirs[relDir] {
+			position := fset.Position(parsed.Name.Pos())
+			violations = append(violations, violation{
+				file:   relFile,
+				line:   position.Line,
+				from:   packagePath,
+				reason: "module packages must live under api, domain, application, ports or adapters",
+			})
+			seenModuleDirs[relDir] = true
+		}
 
 		isTest := strings.HasSuffix(filename, "_test.go")
 		graphNode := packagePath
@@ -300,13 +312,6 @@ func checkModularBoundary(modulePath, importerRel, targetRel, targetImport, file
 		} else if targetModule.layer != "api" {
 			add("inbound transport adapters may use only another module's public api package")
 		}
-	}
-
-	if sourceIsModule && !validModuleLayer(sourceModule.layer) {
-		add("module packages must live under api, domain, application, ports or adapters")
-	}
-	if targetIsModule && !validModuleLayer(targetModule.layer) {
-		add("imports must target a declared module layer: api, domain, application, ports or adapters")
 	}
 
 	if sourceIsModule && targetIsModule {
