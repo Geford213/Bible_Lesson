@@ -64,21 +64,29 @@ func TestLoadUsesSafeDefaults(t *testing.T) {
 	}
 }
 
-func TestLoadTrimsOptionalTelegramToken(t *testing.T) {
+func TestLoadTrimsOptionalTelegramTokens(t *testing.T) {
 	values := validEnvironment()
-	values["TELEGRAM_BOT_TOKEN"] = "  test-token-value  "
+	values["TELEGRAM_BOT_TOKEN"] = "  primary-token  "
+	values["NOTIFICATION_TELEGRAM_BOT_TOKEN"] = " notification-token "
 
 	cfg, err := load(lookupFrom(values))
 	if err != nil {
 		t.Fatalf("load returned error: %v", err)
 	}
-	if cfg.TelegramBotToken != "test-token-value" {
-		t.Fatalf("TelegramBotToken = %q, want trimmed token", cfg.TelegramBotToken)
+	if cfg.TelegramBotToken != "primary-token" || cfg.NotificationTelegramBotToken != "notification-token" {
+		t.Fatalf("Telegram tokens were not trimmed")
 	}
 }
 
-func TestLoadRejectsMissingRequiredDatabaseValues(t *testing.T) {
-	tests := []string{"DATABASE_HOST", "DATABASE_NAME", "DATABASE_USER", "DATABASE_PASSWORD", "DATABASE_SYSTEM_PASSWORD", "REDIS_PASSWORD"}
+func TestLoadRejectsMissingRequiredValues(t *testing.T) {
+	tests := []string{
+		"DATABASE_HOST",
+		"DATABASE_NAME",
+		"DATABASE_USER",
+		"DATABASE_PASSWORD",
+		"DATABASE_SYSTEM_PASSWORD",
+		"REDIS_PASSWORD",
+	}
 	for _, key := range tests {
 		t.Run(key, func(t *testing.T) {
 			values := validEnvironment()
@@ -93,9 +101,10 @@ func TestLoadRejectsMissingRequiredDatabaseValues(t *testing.T) {
 
 func TestLoadRejectsInvalidValues(t *testing.T) {
 	tests := []struct {
-		name  string
-		key   string
-		value string
+		name   string
+		key    string
+		value  string
+		setup  func(map[string]string)
 	}{
 		{name: "listen address", key: "HTTP_ADDR", value: "not-an-address"},
 		{name: "malformed trusted proxy CIDR", key: "TRUSTED_PROXY_CIDRS", value: "not-a-cidr"},
@@ -109,7 +118,7 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{name: "one connection cannot serve two role pools", key: "DATABASE_MAX_CONNS", value: "1"},
 		{name: "runtime role must be least-privilege", key: "DATABASE_USER", value: "bible_app"},
 		{name: "system password must be separate", key: "DATABASE_SYSTEM_PASSWORD", value: "test-password"},
-		{name: "min connections", key: "DATABASE_MIN_CONNS", value: "11"},
+		{name: "min connections", key: "DATABASE_MIN_CONNS", value: "11", setup: func(values map[string]string) { values["DATABASE_MAX_CONNS"] = "10" }},
 		{name: "ssl mode", key: "DATABASE_SSLMODE", value: "unsafe"},
 		{name: "Redis address", key: "REDIS_ADDR", value: "not-an-address"},
 		{name: "Redis database", key: "REDIS_DB", value: "16"},
@@ -127,10 +136,10 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			values := validEnvironment()
 			values[tt.key] = tt.value
-			if tt.key == "DATABASE_MIN_CONNS" {
-				values["DATABASE_MAX_CONNS"] = "10"
+			if tt.setup != nil {
+				tt.setup(values)
 			}
-			if tt.name == "Telegram workers exceed database pool" {
+			if tt.key == "TELEGRAM_UPDATE_WORKERS" && tt.name == "Telegram workers exceed database pool" {
 				values["DATABASE_MAX_CONNS"] = "10"
 			}
 			if tt.key == "CURATOR_REMINDER_SECOND_AFTER" {
@@ -216,23 +225,30 @@ func TestLoadParsesTrustedProxyCIDRs(t *testing.T) {
 	}
 }
 
-func TestLoadTrimsNotificationTelegramToken(t *testing.T) {
-	values := validEnvironment()
-	values["NOTIFICATION_TELEGRAM_BOT_TOKEN"] = "  notification-token  "
-	cfg, err := load(lookupFrom(values))
-	if err != nil {
-		t.Fatalf("load returned error: %v", err)
-	}
-	if cfg.NotificationTelegramBotToken != "notification-token" {
-		t.Fatalf("NotificationTelegramBotToken = %q, want trimmed token", cfg.NotificationTelegramBotToken)
-	}
-}
-
 func TestLoadRejectsReusingLearningBotTokenForNotifications(t *testing.T) {
 	values := validEnvironment()
 	values["TELEGRAM_BOT_TOKEN"] = "same-token"
 	values["NOTIFICATION_TELEGRAM_BOT_TOKEN"] = " same-token "
 	if _, err := load(lookupFrom(values)); err == nil {
 		t.Fatal("same token must not be used by both Telegram bots")
+	}
+}
+
+func TestLoadErrorsDoNotExposeSecretValues(t *testing.T) {
+	values := validEnvironment()
+	values["DATABASE_MAX_CONNS"] = "secret-like-invalid-number"
+	_, err := load(lookupFrom(values))
+	if err == nil {
+		t.Fatal("expected invalid database pool setting to be rejected")
+	}
+	for _, secret := range []string{
+		"test-password",
+		"test-system-password",
+		"test-redis-password",
+		"secret-like-invalid-number",
+	} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("configuration error exposed a secret value: %q", secret)
+		}
 	}
 }
