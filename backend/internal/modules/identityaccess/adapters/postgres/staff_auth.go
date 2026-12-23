@@ -2,28 +2,25 @@ package postgres
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
-	legacydomain "github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/ports"
-	legacyrepository "github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// StaffAuth adapts the established transactional staff-authentication
-// repository to the Identity & Access session and MFA ports. The repository
-// continues to own atomic challenge consumption, TOTP replay protection,
-// recovery-code consumption, audit events and session revocation.
+// StaffAuth owns staff-session and MFA persistence directly. Security-sensitive
+// state transitions are implemented in this module adapter and committed in
+// PostgreSQL transactions; no legacy repository is called.
 type StaffAuth struct {
-	legacy *legacyrepository.StaffAuthRepository
+	pool *pgxpool.Pool
 }
 
 func NewStaffAuth(pool *pgxpool.Pool) *StaffAuth {
-	if pool == nil {
-		return &StaffAuth{}
-	}
-	return &StaffAuth{legacy: legacyrepository.NewStaffAuthRepository(pool)}
+	return &StaffAuth{pool: pool}
 }
 
 var (
@@ -31,16 +28,34 @@ var (
 	_ ports.StaffMFARepository     = (*StaffAuth)(nil)
 )
 
-func (r *StaffAuth) available() bool {
-	return r != nil && r.legacy != nil
-}
-
 func (r *StaffAuth) CreateSession(ctx context.Context, session domain.StaffSession) error {
 	if !r.available() {
 		return domain.ErrInvalidState
 	}
-	if err := r.legacy.CreateSession(ctx, toLegacyStaffSession(session)); err != nil {
-		return mapStaffRepositoryError(err)
+	return mapIdentityDBError(insertStaffSession(ctx, r.pool, session))
+}
+
+func insertStaffSession(ctx context.Context, pool *pgxpool.Pool, session domain.StaffSession) error {
+	if !session.StaffID.Valid() || session.AuthVersion <= 0 ||
+		session.ExpiresAt.IsZero() || !session.ExpiresAt.After(time.Now()) ||
+		session.TokenHash == ([32]byte{}) || session.CSRFTokenHash == ([32]byte{}) {
+		return domain.ErrInvalidInput
+	}
+	tag, err := pool.Exec(ctx, `
+		INSERT INTO staff_sessions
+			(staff_id, token_hash, csrf_token_hash, expires_at, mfa_verified_at, user_agent, ip_address)
+		SELECT id, $2, $3, $4, now(), $5, NULLIF($6, '')::inet
+		FROM staff_accounts
+		WHERE id = $1 AND account_status = 'active'
+		  AND mfa_enabled = TRUE AND mfa_secret_ciphertext IS NOT NULL
+		  AND auth_version = $7
+	`, int64(session.StaffID), session.TokenHash[:], session.CSRFTokenHash[:],
+		session.ExpiresAt, session.UserAgent, session.IPAddress, session.AuthVersion)
+	if err != nil {
+		return mapIdentityDBError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrNotFound
 	}
 	return nil
 }
@@ -49,46 +64,86 @@ func (r *StaffAuth) GetActiveSessionByTokenHash(
 	ctx context.Context,
 	tokenHash [32]byte,
 ) (domain.StaffPrincipal, time.Time, time.Time, [32]byte, error) {
-	if !r.available() {
-		return domain.StaffPrincipal{}, time.Time{}, time.Time{}, [32]byte{}, domain.ErrInvalidState
+	if !r.available() || tokenHash == ([32]byte{}) {
+		return domain.StaffPrincipal{}, time.Time{}, time.Time{}, [32]byte{}, domain.ErrInvalidInput
 	}
-	identity, err := r.legacy.GetActiveSessionByTokenHash(ctx, tokenHash)
+	var principal domain.StaffPrincipal
+	var expiresAt, lastSeenAt time.Time
+	var csrfHash []byte
+	err := r.pool.QueryRow(ctx, `
+		SELECT s.staff_id, a.display_name, a.email, s.csrf_token_hash,
+		       s.expires_at, s.last_seen_at, a.must_change_password,
+		       (s.mfa_verified_at IS NOT NULL),
+		       ARRAY(
+		         SELECT DISTINCT role.role_code
+		         FROM staff_role_assignments assignment
+		         JOIN staff_roles role ON role.id = assignment.role_id
+		         WHERE assignment.staff_id = s.staff_id
+		           AND assignment.revoked_at IS NULL
+		         ORDER BY role.role_code
+		       )
+		FROM staff_sessions s
+		JOIN staff_accounts a ON a.id = s.staff_id
+		WHERE s.token_hash = $1
+		  AND s.revoked_at IS NULL
+		  AND s.expires_at > now()
+		  AND s.mfa_verified_at IS NOT NULL
+		  AND a.account_status = 'active'
+		  AND a.email IS NOT NULL
+		  AND length(btrim(a.email)) > 0
+	`, tokenHash[:]).Scan(
+		&principal.ID, &principal.DisplayName, &principal.Email, &csrfHash,
+		&expiresAt, &lastSeenAt, &principal.MustChangePassword, &principal.MFAAuthenticated,
+		&principal.Roles,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.StaffPrincipal{}, time.Time{}, time.Time{}, [32]byte{}, domain.ErrNotFound
+	}
 	if err != nil {
-		return domain.StaffPrincipal{}, time.Time{}, time.Time{}, [32]byte{}, mapStaffRepositoryError(err)
+		return domain.StaffPrincipal{}, time.Time{}, time.Time{}, [32]byte{}, mapIdentityDBError(err)
 	}
-	roles := make([]domain.StaffRole, 0, len(identity.Roles))
-	for _, role := range identity.Roles {
-		roles = append(roles, domain.StaffRole(role))
+	var csrfTokenHash [32]byte
+	if len(csrfHash) != len(csrfTokenHash) {
+		return domain.StaffPrincipal{}, time.Time{}, time.Time{}, [32]byte{}, fmt.Errorf("invalid CSRF digest length")
 	}
-	principal := domain.StaffPrincipal{
-		ID:                 domain.StaffID(identity.StaffID),
-		DisplayName:        identity.DisplayName,
-		Email:              identity.Email,
-		Roles:              roles,
-		MustChangePassword: identity.MustChangePassword,
-		MFAAuthenticated:   identity.MFAAuthenticated,
-	}
-	return principal, identity.ExpiresAt, identity.LastSeenAt, identity.CSRFTokenHash, nil
+	copy(csrfTokenHash[:], csrfHash)
+	return principal, expiresAt, lastSeenAt, csrfTokenHash, nil
 }
 
 func (r *StaffAuth) TouchSessionByTokenHash(ctx context.Context, tokenHash [32]byte, idleTimeout time.Duration) error {
-	if !r.available() {
-		return domain.ErrInvalidState
+	if !r.available() || tokenHash == ([32]byte{}) || idleTimeout <= 0 || idleTimeout > 24*time.Hour {
+		return domain.ErrInvalidInput
 	}
-	if err := r.legacy.TouchSessionByTokenHash(ctx, tokenHash, idleTimeout); err != nil {
-		return mapStaffRepositoryError(err)
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE staff_sessions s
+		SET last_seen_at = now()
+		FROM staff_accounts a
+		WHERE a.id = s.staff_id
+		  AND s.token_hash = $1
+		  AND s.revoked_at IS NULL
+		  AND s.expires_at > now()
+		  AND s.mfa_verified_at IS NOT NULL
+		  AND s.last_seen_at > now() - ($2 * INTERVAL '1 second')
+		  AND a.account_status = 'active'
+	`, tokenHash[:], idleTimeout.Seconds())
+	if err != nil {
+		return mapIdentityDBError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrNotFound
 	}
 	return nil
 }
 
 func (r *StaffAuth) RevokeSessionByTokenHash(ctx context.Context, tokenHash [32]byte) error {
-	if !r.available() {
-		return domain.ErrInvalidState
+	if !r.available() || tokenHash == ([32]byte{}) {
+		return domain.ErrInvalidInput
 	}
-	if err := r.legacy.RevokeSessionByTokenHash(ctx, tokenHash); err != nil {
-		return mapStaffRepositoryError(err)
-	}
-	return nil
+	_, err := r.pool.Exec(ctx, `
+		UPDATE staff_sessions SET revoked_at = now()
+		WHERE token_hash = $1 AND revoked_at IS NULL
+	`, tokenHash[:])
+	return mapIdentityDBError(err)
 }
 
 func (r *StaffAuth) ListActiveSessions(
@@ -97,22 +152,48 @@ func (r *StaffAuth) ListActiveSessions(
 	currentTokenHash [32]byte,
 	idleTimeout time.Duration,
 ) ([]domain.StaffSessionInfo, error) {
-	if !r.available() {
-		return nil, domain.ErrInvalidState
+	if !r.available() || !staffID.Valid() || currentTokenHash == ([32]byte{}) ||
+		idleTimeout <= 0 || idleTimeout > 24*time.Hour {
+		return nil, domain.ErrInvalidInput
 	}
-	sessions, err := r.legacy.ListActiveSessions(ctx, int64(staffID), currentTokenHash, idleTimeout)
+	rows, err := r.pool.Query(ctx, `
+		SELECT s.id, COALESCE(s.user_agent, ''), COALESCE(host(s.ip_address), ''),
+		       s.created_at, s.last_seen_at, s.expires_at,
+		       (s.token_hash = $2) AS is_current
+		FROM staff_sessions s
+		WHERE s.staff_id = $1
+		  AND EXISTS (
+		    SELECT 1 FROM staff_sessions current_session
+		    WHERE current_session.staff_id = $1
+		      AND current_session.token_hash = $2
+		      AND current_session.revoked_at IS NULL
+		      AND current_session.expires_at > now()
+		      AND current_session.mfa_verified_at IS NOT NULL
+		      AND current_session.last_seen_at > now() - ($3 * INTERVAL '1 second')
+		  )
+		  AND s.revoked_at IS NULL
+		  AND s.expires_at > now()
+		  AND s.mfa_verified_at IS NOT NULL
+		  AND s.last_seen_at > now() - ($3 * INTERVAL '1 second')
+		ORDER BY (s.token_hash = $2) DESC, s.last_seen_at DESC, s.id DESC
+	`, int64(staffID), currentTokenHash[:], idleTimeout.Seconds())
 	if err != nil {
-		return nil, mapStaffRepositoryError(err)
+		return nil, mapIdentityDBError(err)
 	}
-	result := make([]domain.StaffSessionInfo, 0, len(sessions))
-	for _, session := range sessions {
-		result = append(result, domain.StaffSessionInfo{
-			ID: session.ID, UserAgent: session.UserAgent, IPAddress: session.IPAddress,
-			CreatedAt: session.CreatedAt, LastSeenAt: session.LastSeenAt,
-			ExpiresAt: session.ExpiresAt, IsCurrent: session.IsCurrent,
-		})
+	defer rows.Close()
+	sessions := make([]domain.StaffSessionInfo, 0)
+	for rows.Next() {
+		var session domain.StaffSessionInfo
+		if err := rows.Scan(&session.ID, &session.UserAgent, &session.IPAddress,
+			&session.CreatedAt, &session.LastSeenAt, &session.ExpiresAt, &session.IsCurrent); err != nil {
+			return nil, mapIdentityDBError(err)
+		}
+		sessions = append(sessions, session)
 	}
-	return result, nil
+	if err := rows.Err(); err != nil {
+		return nil, mapIdentityDBError(err)
+	}
+	return sessions, nil
 }
 
 func (r *StaffAuth) RevokeSessionByID(
@@ -121,256 +202,91 @@ func (r *StaffAuth) RevokeSessionByID(
 	sessionID int64,
 	currentTokenHash [32]byte,
 ) (bool, error) {
-	if !r.available() {
-		return false, domain.ErrInvalidState
+	if !r.available() || !staffID.Valid() || sessionID <= 0 || currentTokenHash == ([32]byte{}) {
+		return false, domain.ErrInvalidInput
 	}
-	wasCurrent, err := r.legacy.RevokeSessionByID(ctx, int64(staffID), sessionID, currentTokenHash)
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return false, mapStaffRepositoryError(err)
+		return false, mapIdentityDBError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var currentSessionID int64
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM staff_sessions
+		WHERE staff_id = $1 AND token_hash = $2
+		  AND revoked_at IS NULL AND expires_at > now() AND mfa_verified_at IS NOT NULL
+		FOR UPDATE
+	`, int64(staffID), currentTokenHash[:]).Scan(&currentSessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, domain.ErrNotFound
+	}
+	if err != nil {
+		return false, mapIdentityDBError(err)
+	}
+	var wasCurrent bool
+	err = tx.QueryRow(ctx, `
+		UPDATE staff_sessions SET revoked_at = now()
+		WHERE id = $1 AND staff_id = $2 AND revoked_at IS NULL AND expires_at > now()
+		RETURNING token_hash = $3
+	`, sessionID, int64(staffID), currentTokenHash[:]).Scan(&wasCurrent)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, domain.ErrNotFound
+	}
+	if err != nil {
+		return false, mapIdentityDBError(err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+		VALUES ($1, 'staff.session.revoke', 'staff_session', $2,
+		        jsonb_build_object('was_current', $3::boolean))
+	`, int64(staffID), sessionID, wasCurrent); err != nil {
+		return false, mapIdentityDBError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, mapIdentityDBError(err)
 	}
 	return wasCurrent, nil
 }
 
-func (r *StaffAuth) RevokeOtherSessions(
-	ctx context.Context,
-	staffID domain.StaffID,
-	currentTokenHash [32]byte,
-) (int64, error) {
-	if !r.available() {
-		return 0, domain.ErrInvalidState
+func (r *StaffAuth) RevokeOtherSessions(ctx context.Context, staffID domain.StaffID, currentTokenHash [32]byte) (int64, error) {
+	if !r.available() || !staffID.Valid() || currentTokenHash == ([32]byte{}) {
+		return 0, domain.ErrInvalidInput
 	}
-	count, err := r.legacy.RevokeOtherSessions(ctx, int64(staffID), currentTokenHash)
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return 0, mapStaffRepositoryError(err)
+		return 0, mapIdentityDBError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var currentSessionID int64
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM staff_sessions
+		WHERE staff_id = $1 AND token_hash = $2
+		  AND revoked_at IS NULL AND expires_at > now() AND mfa_verified_at IS NOT NULL
+		FOR UPDATE
+	`, int64(staffID), currentTokenHash[:]).Scan(&currentSessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, domain.ErrNotFound
+	}
+	if err != nil {
+		return 0, mapIdentityDBError(err)
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE staff_sessions SET revoked_at = now()
+		WHERE staff_id = $1 AND token_hash <> $2 AND revoked_at IS NULL AND expires_at > now()
+	`, int64(staffID), currentTokenHash[:])
+	if err != nil {
+		return 0, mapIdentityDBError(err)
+	}
+	count := tag.RowsAffected()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+		VALUES ($1, 'staff.sessions.revoke_others', 'staff_account', $1,
+		        jsonb_build_object('sessions_revoked', $2::bigint))
+	`, int64(staffID), count); err != nil {
+		return 0, mapIdentityDBError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, mapIdentityDBError(err)
 	}
 	return count, nil
-}
-
-func (r *StaffAuth) CreateMFAChallenge(
-	ctx context.Context,
-	tokenHash [32]byte,
-	challenge domain.StaffMFAChallenge,
-) error {
-	if !r.available() {
-		return domain.ErrInvalidState
-	}
-	err := r.legacy.CreateMFAChallenge(ctx, tokenHash, legacydomain.StaffMFAChallenge{
-		StaffID: int64(challenge.StaffID), AuthVersion: challenge.AuthVersion,
-		Type: string(challenge.Type), PendingSecretCiphertext: challenge.PendingSecretCiphertext,
-		ExpiresAt: challenge.ExpiresAt,
-	})
-	if err != nil {
-		return mapStaffRepositoryError(err)
-	}
-	return nil
-}
-
-func (r *StaffAuth) GetMFAChallenge(ctx context.Context, tokenHash [32]byte) (domain.StaffMFAChallenge, error) {
-	if !r.available() {
-		return domain.StaffMFAChallenge{}, domain.ErrInvalidState
-	}
-	challenge, err := r.legacy.GetMFAChallenge(ctx, tokenHash)
-	if err != nil {
-		return domain.StaffMFAChallenge{}, mapStaffRepositoryError(err)
-	}
-	return domain.StaffMFAChallenge{
-		StaffID: domain.StaffID(challenge.StaffID), AuthVersion: challenge.AuthVersion,
-		Type:                    domain.MFAChallengeType(challenge.Type),
-		PendingSecretCiphertext: challenge.PendingSecretCiphertext, ExpiresAt: challenge.ExpiresAt,
-	}, nil
-}
-
-func (r *StaffAuth) GetMFAChallengeStaffID(ctx context.Context, tokenHash [32]byte) (domain.StaffID, error) {
-	if !r.available() {
-		return 0, domain.ErrInvalidState
-	}
-	staffID, err := r.legacy.GetMFAChallengeStaffID(ctx, tokenHash)
-	if err != nil {
-		return 0, mapStaffRepositoryError(err)
-	}
-	return domain.StaffID(staffID), nil
-}
-
-func (r *StaffAuth) GetMFASecretCiphertext(ctx context.Context, staffID domain.StaffID) ([]byte, error) {
-	if !r.available() {
-		return nil, domain.ErrInvalidState
-	}
-	ciphertext, err := r.legacy.GetMFASecretCiphertext(ctx, int64(staffID))
-	if err != nil {
-		return nil, mapStaffRepositoryError(err)
-	}
-	return ciphertext, nil
-}
-
-func (r *StaffAuth) CompleteMFAEnrollment(
-	ctx context.Context,
-	tokenHash [32]byte,
-	staffID domain.StaffID,
-	secretCiphertext []byte,
-	counter int64,
-	recoveryHashes [][32]byte,
-	session domain.StaffSession,
-) error {
-	if !r.available() {
-		return domain.ErrInvalidState
-	}
-	if err := r.legacy.CompleteMFAEnrollment(
-		ctx, tokenHash, int64(staffID), secretCiphertext, counter, recoveryHashes,
-		toLegacyStaffSession(session),
-	); err != nil {
-		return mapStaffRepositoryError(err)
-	}
-	return nil
-}
-
-func (r *StaffAuth) CompleteMFALogin(
-	ctx context.Context,
-	tokenHash [32]byte,
-	staffID domain.StaffID,
-	counter *int64,
-	recoveryHash *[32]byte,
-	session domain.StaffSession,
-) error {
-	if !r.available() {
-		return domain.ErrInvalidState
-	}
-	if err := r.legacy.CompleteMFALogin(
-		ctx, tokenHash, int64(staffID), counter, recoveryHash, toLegacyStaffSession(session),
-	); err != nil {
-		return mapStaffRepositoryError(err)
-	}
-	return nil
-}
-
-func (r *StaffAuth) RecordStaffMFAReauthentication(
-	ctx context.Context,
-	staffID domain.StaffID,
-	sessionTokenHash [32]byte,
-	expectedAuthVersion, currentCounter int64,
-) error {
-	if !r.available() {
-		return domain.ErrInvalidState
-	}
-	if err := r.legacy.RecordStaffMFAReauthentication(
-		ctx, int64(staffID), sessionTokenHash, expectedAuthVersion, currentCounter,
-	); err != nil {
-		return mapStaffRepositoryError(err)
-	}
-	return nil
-}
-
-func (r *StaffAuth) GetStaffMFAStatus(ctx context.Context, staffID domain.StaffID) (domain.StaffMFAStatus, error) {
-	if !r.available() {
-		return domain.StaffMFAStatus{}, domain.ErrInvalidState
-	}
-	status, err := r.legacy.GetStaffMFAStatus(ctx, int64(staffID))
-	if err != nil {
-		return domain.StaffMFAStatus{}, mapStaffRepositoryError(err)
-	}
-	return domain.StaffMFAStatus{
-		Enabled: status.Enabled, DeviceConnected: status.DeviceConnected,
-		ConfiguredAt: status.ConfiguredAt, RecoveryCodesRemaining: status.RecoveryCodesRemaining,
-		RecoveryCodesLastRotatedAt: status.RecoveryCodesLastRotatedAt,
-		DeviceRotationPending:      status.DeviceRotationPending, DeviceRotationID: status.DeviceRotationID,
-		DeviceRotationExpiresAt: status.DeviceRotationExpiresAt,
-	}, nil
-}
-
-func (r *StaffAuth) StartStaffMFADeviceRotation(
-	ctx context.Context,
-	staffID domain.StaffID,
-	sessionTokenHash [32]byte,
-	currentCounter int64,
-	pendingCiphertext []byte,
-	expiresAt time.Time,
-) (int64, error) {
-	if !r.available() {
-		return 0, domain.ErrInvalidState
-	}
-	id, err := r.legacy.StartStaffMFADeviceRotation(
-		ctx, int64(staffID), sessionTokenHash, currentCounter, pendingCiphertext, expiresAt,
-	)
-	if err != nil {
-		return 0, mapStaffRepositoryError(err)
-	}
-	return id, nil
-}
-
-func (r *StaffAuth) GetStaffMFADeviceRotation(
-	ctx context.Context,
-	staffID domain.StaffID,
-	rotationID int64,
-) (domain.StaffMFADeviceRotation, error) {
-	if !r.available() {
-		return domain.StaffMFADeviceRotation{}, domain.ErrInvalidState
-	}
-	rotation, err := r.legacy.GetStaffMFADeviceRotation(ctx, int64(staffID), rotationID)
-	if err != nil {
-		return domain.StaffMFADeviceRotation{}, mapStaffRepositoryError(err)
-	}
-	return domain.StaffMFADeviceRotation{
-		ID: rotation.ID, StaffID: domain.StaffID(rotation.StaffID),
-		PendingSecretCiphertext: rotation.PendingSecretCiphertext,
-		ExpiresAt:               rotation.ExpiresAt, Attempts: rotation.Attempts,
-	}, nil
-}
-
-func (r *StaffAuth) CompleteStaffMFADeviceRotation(
-	ctx context.Context,
-	staffID domain.StaffID,
-	rotationID int64,
-	sessionTokenHash [32]byte,
-	newCounter int64,
-	recoveryHashes [][32]byte,
-) error {
-	if !r.available() {
-		return domain.ErrInvalidState
-	}
-	if err := r.legacy.CompleteStaffMFADeviceRotation(
-		ctx, int64(staffID), rotationID, sessionTokenHash, newCounter, recoveryHashes,
-	); err != nil {
-		return mapStaffRepositoryError(err)
-	}
-	return nil
-}
-
-func (r *StaffAuth) CancelStaffMFADeviceRotation(
-	ctx context.Context,
-	staffID domain.StaffID,
-	rotationID int64,
-	sessionTokenHash [32]byte,
-) error {
-	if !r.available() {
-		return domain.ErrInvalidState
-	}
-	if err := r.legacy.CancelStaffMFADeviceRotation(ctx, int64(staffID), rotationID, sessionTokenHash); err != nil {
-		return mapStaffRepositoryError(err)
-	}
-	return nil
-}
-
-func (r *StaffAuth) RotateStaffMFARecoveryCodes(
-	ctx context.Context,
-	staffID domain.StaffID,
-	currentCounter int64,
-	sessionTokenHash [32]byte,
-	recoveryHashes [][32]byte,
-) error {
-	if !r.available() {
-		return domain.ErrInvalidState
-	}
-	if err := r.legacy.RotateStaffMFARecoveryCodes(
-		ctx, int64(staffID), currentCounter, sessionTokenHash, recoveryHashes,
-	); err != nil {
-		return mapStaffRepositoryError(err)
-	}
-	return nil
-}
-
-func toLegacyStaffSession(session domain.StaffSession) legacydomain.StaffSession {
-	return legacydomain.StaffSession{
-		StaffID: int64(session.StaffID), AuthVersion: session.AuthVersion,
-		TokenHash: session.TokenHash, CSRFTokenHash: session.CSRFTokenHash,
-		ExpiresAt: session.ExpiresAt, UserAgent: session.UserAgent, IPAddress: session.IPAddress,
-	}
 }
