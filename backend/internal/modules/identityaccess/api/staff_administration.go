@@ -110,6 +110,7 @@ type StaffMFAAdministration interface {
 // facades into inbound adapters. Implementations remain private to the module.
 type Services struct {
 	StaffAuthentication StaffAuthentication
+	StaffPasswords      StaffPasswordChange
 	StudentIdentity     StudentIdentityService
 	StudentSessions     StudentSessionService
 	StaffAccounts       StaffAccountAdministration
