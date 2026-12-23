@@ -33,8 +33,8 @@ type booksResponse struct {
 }
 
 type book struct {
-	ID    int `json:"id"`
-	Slug  struct {
+	ID   int `json:"id"`
+	Slug struct {
 		English string `json:"en"`
 	} `json:"slug"`
 	Name struct {
@@ -88,7 +88,13 @@ func (c *Client) FetchChapter(ctx context.Context, reference domain.ChapterRefer
 	if err != nil {
 		return domain.Chapter{}, err
 	}
-	endpoint, err := url.JoinPath(c.baseURL, "v1", "synodal", selectedBook.Slug.English, strconv.Itoa(reference.ChapterNumber))
+	endpoint, err := url.JoinPath(
+		c.baseURL,
+		"v1",
+		"synodal",
+		selectedBook.Slug.English,
+		strconv.Itoa(reference.ChapterNumber),
+	)
 	if err != nil {
 		return domain.Chapter{}, fmt.Errorf("midvash: build chapter URL: %w", err)
 	}
@@ -101,7 +107,8 @@ func (c *Client) FetchChapter(ctx context.Context, reference domain.ChapterRefer
 	if data.Version != string(domain.SynodalTranslationCode) {
 		return domain.Chapter{}, fmt.Errorf("midvash: API returned translation %q instead of synodal", data.Version)
 	}
-	if data.Book != selectedBook.Slug.English || !strings.EqualFold(strings.TrimSpace(data.BookName), selectedBook.Name.English) {
+	if data.Book != selectedBook.Slug.English ||
+		!strings.EqualFold(strings.TrimSpace(data.BookName), selectedBook.Name.English) {
 		return domain.Chapter{}, fmt.Errorf("midvash: API returned a different book")
 	}
 	if data.Chapter != reference.ChapterNumber || data.Verse != 1 || data.VerseEnd != len(data.Verses) {
