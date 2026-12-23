@@ -102,6 +102,14 @@ func TestAdapterExtractsTextAndMapsLessonContent(t *testing.T) {
 	}
 }
 
+func TestAdapterClassifiesMalformedLessonAsInvalidContent(t *testing.T) {
+	adapter := NewAdapter()
+	_, err := adapter.ParseLessonDocument(bytes.NewReader(makeDOCX(t, "Это не структурированный урок")))
+	if !errors.Is(err, domain.ErrInvalidContent) {
+		t.Fatalf("ParseLessonDocument() error = %v, want domain.ErrInvalidContent", err)
+	}
+}
+
 func TestAdapterPreservesDOCXSafetyErrors(t *testing.T) {
 	adapter := NewAdapter()
 	_, err := adapter.ExtractText(bytes.NewReader([]byte("not a DOCX")))

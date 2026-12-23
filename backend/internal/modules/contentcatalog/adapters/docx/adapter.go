@@ -1,6 +1,7 @@
 package docx
 
 import (
+	"fmt"
 	"io"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/docximport"
@@ -31,7 +32,7 @@ func (a *Adapter) ParseLessonDocument(input io.Reader) (domain.ImportedLessonCon
 	}
 	parsed, err := docximport.ParseLesson(text)
 	if err != nil {
-		return domain.ImportedLessonContent{}, err
+		return domain.ImportedLessonContent{}, fmt.Errorf("%w: %w", domain.ErrInvalidContent, err)
 	}
 
 	content := domain.ImportedLessonContent{
