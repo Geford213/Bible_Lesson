@@ -226,9 +226,9 @@ func (h *identityStaffAccountsRepositoryHarness) ListStaffAccounts(ctx context.C
 			ID: int64(account.ID), DisplayName: account.DisplayName, Email: account.Email,
 			AccountStatus: string(account.Status), Roles: roles,
 			MustChangePassword: account.MustChangePassword, MFAEnabled: account.MFAEnabled,
-			MFALastResetAt: account.MFALastResetAt,
+			MFALastResetAt:            account.MFALastResetAt,
 			MFALastResetByDisplayName: account.MFALastResetByDisplayName,
-			CreatedAt: account.CreatedAt,
+			CreatedAt:                 account.CreatedAt,
 		})
 	}
 	return result, nil
