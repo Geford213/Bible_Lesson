@@ -74,7 +74,7 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 	}
 
 	replaySession := newSession("replay")
-	err := repo.CompleteMFALogin(ctx, challengeHashes[1], staffID, &counter, nil, replaySession)
+	err = repo.CompleteMFALogin(ctx, challengeHashes[1], staffID, &counter, nil, replaySession)
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("reusing TOTP counter %d returned %v, want ErrNotFound", counter, err)
 	}
