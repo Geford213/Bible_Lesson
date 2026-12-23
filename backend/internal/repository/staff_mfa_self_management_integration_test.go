@@ -139,7 +139,7 @@ func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *tes
 	newRecoveryCodes := make([]string, 10)
 	newRecoveryHashes := make([][32]byte, 10)
 	for i := range newRecoveryCodes {
-		raw := []byte(fmt.Sprintf("rotation-recovery-%d-%d-%s", staffID, i, suffix))
+		raw := []byte(fmt.Sprintf("%010d%010d", i, staffID))
 		encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)
 		normalized := strings.ToUpper(encoded[:16])
 		newRecoveryCodes[i] = normalized[:4] + "-" + normalized[4:8] + "-" + normalized[8:12] + "-" + normalized[12:]
@@ -496,7 +496,7 @@ func TestConcurrentStaffMFADeviceRotationCompletionOnlyCommitsOnce(t *testing.T)
 	}
 	recoveryHashes := make([][32]byte, 10)
 	for i := range recoveryHashes {
-		raw := []byte(fmt.Sprintf("parallel-rotation-%d-%d-%s", staffID, i, suffix))
+		raw := []byte(fmt.Sprintf("%010d%010d", i, staffID))
 		encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)
 		recoveryHashes[i] = sha256.Sum256([]byte(strings.ToUpper(encoded[:16])))
 	}
