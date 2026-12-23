@@ -159,7 +159,7 @@ func TestCompleteMFALoginConsumesChallengeExactlyOnce(t *testing.T) {
 		t.Fatalf("persisted MFA session device metadata = %q/%q", savedUserAgent, savedIPAddress)
 	}
 	nextCounter := counter + 1
-	err := repo.CompleteMFALogin(ctx, challengeHash, staffID, &nextCounter, nil, makeSession("replay"))
+	err = repo.CompleteMFALogin(ctx, challengeHash, staffID, &nextCounter, nil, makeSession("replay"))
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second use of the same challenge returned %v, want ErrNotFound", err)
 	}
