@@ -20,7 +20,7 @@ func (r *CatalogRepository) AssignStaffRole(ctx context.Context, actorStaffID, t
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var administratorRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&administratorRoleID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator' FOR UPDATE").Scan(&administratorRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidState
 		}
@@ -66,6 +66,15 @@ func (r *CatalogRepository) AssignStaffRole(ctx context.Context, actorStaffID, t
 	if _, err := tx.Exec(ctx, "INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details) VALUES ($1, 'staff.role.assign', 'staff_account', $2, jsonb_build_object('role_code', $3::text))", actorStaffID, targetStaffID, roleCode); err != nil {
 		return mapDatabaseError("записать аудит назначения роли сотруднику", err)
 	}
+	if _, err := tx.Exec(ctx,
+		"UPDATE staff_accounts SET auth_version = auth_version + 1, mfa_challenge_last_issued_at = NULL, updated_at = now() WHERE id = $1 AND account_status = 'active'",
+		targetStaffID,
+	); err != nil {
+		return mapDatabaseError("инвалидировать версию авторизации после изменения роли", err)
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM staff_mfa_challenges WHERE staff_id = $1", targetStaffID); err != nil {
+		return mapDatabaseError("инвалидировать MFA challenges после изменения роли", err)
+	}
 	if _, err := tx.Exec(ctx, "UPDATE staff_sessions SET revoked_at = now() WHERE staff_id = $1 AND revoked_at IS NULL", targetStaffID); err != nil {
 		return mapDatabaseError("отозвать сессии после изменения роли сотрудника", err)
 	}
@@ -87,7 +96,7 @@ func (r *CatalogRepository) RevokeStaffRole(ctx context.Context, actorStaffID, t
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var administratorRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&administratorRoleID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator' FOR UPDATE").Scan(&administratorRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidState
 		}
@@ -148,6 +157,15 @@ func (r *CatalogRepository) RevokeStaffRole(ctx context.Context, actorStaffID, t
 	}
 	if _, err := tx.Exec(ctx, "INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details) VALUES ($1, 'staff.role.revoke', 'staff_account', $2, jsonb_build_object('role_code', $3::text))", actorStaffID, targetStaffID, roleCode); err != nil {
 		return mapDatabaseError("записать аудит отзыва роли сотрудника", err)
+	}
+	if _, err := tx.Exec(ctx,
+		"UPDATE staff_accounts SET auth_version = auth_version + 1, mfa_challenge_last_issued_at = NULL, updated_at = now() WHERE id = $1 AND account_status = 'active'",
+		targetStaffID,
+	); err != nil {
+		return mapDatabaseError("инвалидировать версию авторизации после изменения роли", err)
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM staff_mfa_challenges WHERE staff_id = $1", targetStaffID); err != nil {
+		return mapDatabaseError("инвалидировать MFA challenges после изменения роли", err)
 	}
 	if _, err := tx.Exec(ctx, "UPDATE staff_sessions SET revoked_at = now() WHERE staff_id = $1 AND revoked_at IS NULL", targetStaffID); err != nil {
 		return mapDatabaseError("отозвать сессии после отзыва роли сотрудника", err)

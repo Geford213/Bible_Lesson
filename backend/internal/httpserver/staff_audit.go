@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -24,6 +25,10 @@ type staffAuditExec interface {
 
 type staffAuditQueryer interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+type staffAuditModuleReader interface {
+	ListStaffAuditEvents(context.Context, identityapi.ListStaffAuditEventsCommand) (identityapi.StaffAuditPage, error)
 }
 
 // staffAuditResponseWriter records the final status and preserves optional
@@ -247,8 +252,9 @@ func (h handlers) staffListAuditEvents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
 		return
 	}
-	reader, ok := h.database.(staffAuditQueryer)
-	if !ok {
+	moduleReader, hasModuleReader := h.database.(staffAuditModuleReader)
+	reader, hasLegacyReader := h.database.(staffAuditQueryer)
+	if !hasModuleReader && !hasLegacyReader {
 		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
 		return
 	}
@@ -262,23 +268,51 @@ func (h handlers) staffListAuditEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
-	var beforeID any
+	var beforeID *int64
 	if raw := strings.TrimSpace(r.URL.Query().Get("before_id")); raw != "" {
 		parsed, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || parsed <= 0 {
 			writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_before_id"})
 			return
 		}
-		beforeID = parsed
+		beforeID = &parsed
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
+	if hasModuleReader {
+		page, err := moduleReader.ListStaffAuditEvents(ctx, identityapi.ListStaffAuditEventsCommand{
+			ActorID: identity.StaffID, Limit: limit, BeforeID: beforeID,
+		})
+		if err != nil {
+			if errors.Is(err, identityapi.ErrInvalidState) || errors.Is(err, identityapi.ErrUnauthenticated) {
+				writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "insufficient_permissions"})
+				return
+			}
+			h.writeAuditReadUnavailable(w, err)
+			return
+		}
+		events := make([]staffAuditEventResponse, 0, len(page.Events))
+		for _, event := range page.Events {
+			events = append(events, staffAuditEventResponse{
+				ID: event.ID, OccurredAt: event.OccurredAt, ActorStaffID: event.ActorStaffID,
+				Action: event.Action, Outcome: event.Outcome, Method: event.Method,
+				Path: event.Path, StatusCode: event.StatusCode,
+				SourceIP: event.SourceIP, UserAgent: event.UserAgent,
+			})
+		}
+		writeJSON(w, http.StatusOK, staffAuditEventsResponse{Events: events, NextBeforeID: page.NextBeforeID})
+		return
+	}
 	const query = "SELECT id, occurred_at, COALESCE(actor_staff_id, 0), action, outcome, " +
 		"http_method, request_path, status_code, COALESCE(host(source_ip), ''), user_agent " +
 		"FROM public.staff_audit_events WHERE ($1::bigint IS NULL OR id < $1) " +
 		"ORDER BY id DESC LIMIT $2"
-	rows, err := reader.Query(ctx, query, beforeID, limit)
+	var beforeIDArg any
+	if beforeID != nil {
+		beforeIDArg = *beforeID
+	}
+	rows, err := reader.Query(ctx, query, beforeIDArg, limit)
 	if err != nil {
 		h.writeAuditReadUnavailable(w, err)
 		return

@@ -50,6 +50,11 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
+	services.identityAccess, err = newIdentityAccessServices(cfg, pools, redisClient, keys.mfaEncryption)
+	if err != nil {
+		return err
+	}
+
 	server := newHTTPServer(cfg, logger, pools, redisClient, services, telegram.botUsernameProvider, limiters)
 	return runApplication(server, cfg, logger, pools, services, telegram)
 }
