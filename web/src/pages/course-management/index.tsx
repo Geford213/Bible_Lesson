@@ -3,7 +3,6 @@ import { createStaffCourseCategory, createStaffDraftCourse, publishStaffCourse }
 import { importDOCXToDraft } from '@/features/docx-import'
 import { listStaffCourseCategories, listStaffCourses, listStaffLessonsForCourse, type Course, type CourseCategory, type StaffLesson } from '@/entities/course'
 import type { StaffIdentity } from '@/entities/staff'
-import '@/docx-import.css'
 
 type RequestState = 'idle' | 'loading' | 'loaded' | 'error'
 const maxDOCXBytes = 8 * 1024 * 1024

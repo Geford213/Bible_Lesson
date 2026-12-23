@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { StaffLoginChallenge } from '@/entities/staff'
-import '@/auth.css'
+import './auth.css'
 
 export default function LoginPage({
   error, email, password, busy, onEmailChange, onPasswordChange, onSubmit,

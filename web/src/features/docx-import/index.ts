@@ -1,3 +1,4 @@
+import './docx-import.css'
 import { readJSONResponse, csrfHeaders } from '@/shared/api'
 
 export type DOCXPreview = {

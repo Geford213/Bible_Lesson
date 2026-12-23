@@ -12,7 +12,7 @@ import { useStaffAccess } from '@/features/staff-access'
 import { StaffLayout } from '@/widgets/staff-layout'
 import { Icon } from '@/shared/ui/icon'
 import { adminPageTitles, getInitialAdminLocation, getVisibleAdminNavigation, syncAdminLocation, type AdminPage } from './navigation'
-import '@/catalog.css'
+import './catalog.css'
 
 function AdminApp() {
   const {

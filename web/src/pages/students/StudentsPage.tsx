@@ -12,7 +12,7 @@ import type {
   AnswerAttempt, CourseEnrollmentLesson, CuratorAnswer, CuratorCourseAccess, CuratorReviewQueueItem,
 } from '@/entities/learning'
 import type { StaffAccount, StaffIdentity } from '@/entities/staff'
-import '@/shared/styles/management.css'
+import '@/shared/styles'
 
 const messageOf = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback
 const dateText = (value?: string) => value ? new Date(value).toLocaleString('ru-RU') : 'Пока нет активности'

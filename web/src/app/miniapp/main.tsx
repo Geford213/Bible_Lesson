@@ -1,8 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import App from '@/app/admin/App'
-import './styles.css'
-import './design-system.css'
+import MiniApp from './MiniApp'
 
 const rootElement = document.getElementById('root')
 
@@ -12,7 +10,6 @@ if (!rootElement) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <App />
+    <MiniApp />
   </StrictMode>,
 )
-

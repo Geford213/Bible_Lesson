@@ -12,7 +12,9 @@ Allowed dependency direction: `app -> pages -> widgets -> features -> entities -
 src/
   app/
     admin/
+      main.tsx
     miniapp/
+      main.tsx
   pages/
     access/
     dashboard/
@@ -53,6 +55,10 @@ src/
       telegram-web-app/
       idempotency-key/
     styles/
+      index.ts
+      management.css
+    types/
+      vite-env.d.ts
 ```
 
 This is a destination map, not a requirement to create every listed slice. Prefer one slice for closely related operations (for example, course authoring) over a separate slice for every button.
@@ -66,12 +72,21 @@ This is a destination map, not a requirement to create every listed slice. Prefe
 - `shared` contains reusable technical/UI code, not staff/student/course business rules.
 - Keep the two HTML entrypoints and their launch-specific behavior independent.
 
-## Migration compatibility
+## Entry points and styles
 
-The remaining root-level files in `src/` are limited to technical entrypoints, stylesheets and declaration files awaiting the final audit. `MiniApp.tsx` and its stylesheet live in `app/miniapp` and `pages/miniapp`; the boundary checker does not permit new application modules at the `src/` root.
-
-API URLs, HTTP methods, payloads, response shapes, staff auth, CSRF, Telegram `initData`, and Mini App session behavior are outside the scope of this architectural foundation and must remain unchanged.
+- `index.html` boots `app/admin/main.tsx`; `miniapp.html` boots `app/miniapp/main.tsx`.
+- Each application owns its bootstrap file and global styles inside its own `app` slice.
+- Page and feature styles stay with the slice that owns them. Shared management styles are exposed through `shared/styles/index.ts`.
+- All application source files and stylesheets belong to an FSD layer. The `src/` root contains no legacy modules.
 
 ## Verification
 
-Run `npm run check:architecture` in `web/`. The same check is part of frontend CI. Run `npm run typecheck` and `npm run build` after source changes.
+Run the following commands in `web/`:
+
+- `npm ci`
+- `npm run check:architecture` - layer boundaries, public APIs, app isolation, import resolution, cycles, and entrypoint reachability.
+- `npm run typecheck`
+- `npm run build`
+- `npm run test:e2e` for the separately configured Playwright Mini App and Admin end-to-end suite.
+
+The dependency, architecture, TypeScript, production build, and Docker Compose checks run in GitHub Actions. Playwright E2E remains a separate manual workflow and is not part of the fast CI run.

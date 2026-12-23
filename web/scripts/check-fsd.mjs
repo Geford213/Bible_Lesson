@@ -7,18 +7,12 @@ const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const sourceRoot = path.join(webRoot, 'src')
 const layers = ['app', 'pages', 'widgets', 'features', 'entities', 'shared']
 const rank = new Map(layers.map((name, index) => [name, index]))
-const sourceExts = ['.ts', '.tsx', '.js', '.jsx', '.mjs']
-const resolvableExts = [...sourceExts, '.css']
+const sourceExts = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.css']
 const indexNames = ['index.ts', 'index.tsx', 'index.js', 'index.jsx']
-
-// Existing root-level files are temporary migration exceptions.
-// New application modules must be created inside an FSD layer.
-const legacyRootFiles = new Set([
-  'api.ts',
-  'auth.css', 'catalog.css', 'design-system.css',
-  'docx-import.css',
-  'styles.css', 'main.tsx', 'miniapp-main.tsx', 'vite-env.d.ts',
-])
+const appEntrypoints = [
+  path.join(sourceRoot, 'app', 'admin', 'main.tsx'),
+  path.join(sourceRoot, 'app', 'miniapp', 'main.tsx'),
+]
 
 async function walk(dir) {
   const entries = await readdir(dir, { withFileTypes: true })
@@ -39,20 +33,20 @@ async function resolveImport(fromFile, specifier) {
 
   const candidates = [base]
   if (!path.extname(base)) {
-    for (const ext of resolvableExts) candidates.push(base + ext)
+    for (const ext of sourceExts) candidates.push(base + ext)
     for (const name of indexNames) candidates.push(path.join(base, name))
   }
   for (const candidate of candidates) {
     try {
       if ((await stat(candidate)).isFile()) return path.resolve(candidate)
     } catch {
-      // Continue with the next TypeScript/Vite resolution candidate.
+      // Continue with the next TypeScript, JavaScript, or CSS resolution candidate.
     }
   }
   return null
 }
 
-function importsOf(source) {
+function importsOf(source, file) {
   const result = new Set()
   const patterns = [
     /\bimport\s*(?:[^'";]*?\sfrom\s*)?['"]([^'"]+)['"]/g,
@@ -62,12 +56,18 @@ function importsOf(source) {
   for (const pattern of patterns) {
     for (const match of source.matchAll(pattern)) result.add(match[1])
   }
+
+  if (path.extname(file) === '.css') {
+    for (const match of source.matchAll(/@import\s+(?:url\(\s*)?['"]([^'"]+)['"]\s*\)?/g)) {
+      result.add(match[1])
+    }
+  }
   return [...result]
 }
 
 const partsOf = file => path.relative(sourceRoot, file).split(path.sep)
-const layerOf = file => partsOf(file).length > 1 ? partsOf(file)[0] : null
-const sliceOf = (file, layer) => layer === 'shared' ? 'shared' : (partsOf(file)[1] ?? '')
+const layerOf = file => partsOf(file)[0]
+const sliceOf = file => partsOf(file)[1] ?? ''
 
 function appContextOf(file) {
   const parts = partsOf(file)
@@ -87,10 +87,66 @@ function isPublicApi(file, layer) {
   return path.dirname(file) === sliceRoot && indexNames.includes(path.basename(file))
 }
 
+function relativePath(file) {
+  return path.relative(webRoot, file).split(path.sep).join('/')
+}
+
+function collectCycles(files, graph) {
+  const state = new Map()
+  const stack = []
+  const reported = new Set()
+  const cycles = []
+
+  function visit(file) {
+    state.set(file, 1)
+    stack.push(file)
+    for (const dependency of graph.get(file) ?? []) {
+      if (!graph.has(dependency)) continue
+      const dependencyState = state.get(dependency) ?? 0
+      if (dependencyState === 1) {
+        const start = stack.indexOf(dependency)
+        const cycle = [...stack.slice(start), dependency]
+        const signature = cycle.slice(0, -1).map(relativePath).sort().join('|')
+        if (!reported.has(signature)) {
+          reported.add(signature)
+          cycles.push(cycle.map(relativePath).join(' -> '))
+        }
+      } else if (dependencyState === 0) {
+        visit(dependency)
+      }
+    }
+    stack.pop()
+    state.set(file, 2)
+  }
+
+  for (const file of files) {
+    if ((state.get(file) ?? 0) === 0) visit(file)
+  }
+  return cycles
+}
+
+function collectReachable(entrypoints, graph, errors) {
+  const reachable = new Set()
+  const visit = file => {
+    if (reachable.has(file)) return
+    reachable.add(file)
+    for (const dependency of graph.get(file) ?? []) visit(dependency)
+  }
+
+  for (const entrypoint of entrypoints) {
+    if (!graph.has(entrypoint)) {
+      errors.push(relativePath(entrypoint) + ': configured application entrypoint does not exist')
+      continue
+    }
+    visit(entrypoint)
+  }
+  return reachable
+}
+
 async function main() {
   let files
   try {
-    files = await walk(sourceRoot)
+    files = (await walk(sourceRoot)).map(file => path.resolve(file))
   } catch (error) {
     console.error('FSD check failed: cannot read source directory: ' + error.message)
     process.exitCode = 1
@@ -98,79 +154,94 @@ async function main() {
   }
 
   const errors = []
+  const graph = new Map(files.map(file => [file, new Set()]))
   let checked = 0
-  let legacy = 0
-  let legacyImports = 0
 
   for (const file of files) {
     const parts = partsOf(file)
     if (parts.length === 1) {
-      if (legacyRootFiles.has(parts[0])) legacy++
-      else errors.push(path.relative(webRoot, file) + ': source file is outside an FSD layer')
+      errors.push(relativePath(file) + ': source file is outside an FSD layer')
       continue
     }
 
     const layer = parts[0]
     if (!rank.has(layer)) {
-      errors.push(path.relative(webRoot, file) + ': unknown layer "' + layer + '"')
+      errors.push(relativePath(file) + ': unknown layer "' + layer + '"')
       continue
     }
     if (parts.length < 3) {
-      errors.push(path.relative(webRoot, file) + ': put source inside a slice/segment directory, not directly in ' + layer)
+      errors.push(relativePath(file) + ': put source inside a slice/segment directory, not directly in ' + layer)
       continue
     }
 
     checked++
     const content = await readFile(file, 'utf8')
-    for (const specifier of importsOf(content)) {
+    for (const specifier of importsOf(content, file)) {
+      const isLocalImport = specifier.startsWith('@/') || specifier.startsWith('.')
+      if (!isLocalImport) continue
+
       const target = await resolveImport(file, specifier)
-      if (!target) continue
+      if (!target) {
+        errors.push(relativePath(file) + ': cannot resolve local import "' + specifier + '"')
+        continue
+      }
+      graph.get(file).add(target)
+
+      const targetParts = partsOf(target)
+      if (targetParts.length === 1) {
+        errors.push(relativePath(file) + ': import points outside an FSD layer (' + specifier + ')')
+        continue
+      }
+
       const targetLayer = layerOf(target)
-      if (!targetLayer) {
-        if (partsOf(target).length === 1) legacyImports++
-        continue
-      }
       if (!rank.has(targetLayer)) {
-        errors.push(path.relative(webRoot, file) + ': import from unknown layer "' + targetLayer + '" (' + specifier + ')')
+        errors.push(relativePath(file) + ': import from unknown layer "' + targetLayer + '" (' + specifier + ')')
         continue
       }
-      if (partsOf(target).length < 3) {
-        errors.push(path.relative(webRoot, file) + ': imported module is not inside a slice/segment (' + specifier + ')')
+      if (targetParts.length < 3) {
+        errors.push(relativePath(file) + ': imported module is not inside a slice/segment (' + specifier + ')')
         continue
       }
       if (rank.get(targetLayer) < rank.get(layer)) {
-        errors.push(path.relative(webRoot, file) + ': ' + layer + ' must not depend on upper layer ' + targetLayer + ' (' + specifier + ')')
+        errors.push(relativePath(file) + ': ' + layer + ' must not depend on upper layer ' + targetLayer + ' (' + specifier + ')')
         continue
       }
 
       const sourceContext = appContextOf(file)
       const targetContext = appContextOf(target)
       if (sourceContext && targetContext && sourceContext !== targetContext) {
-        errors.push(path.relative(webRoot, file) + ': ' + sourceContext + ' app must not depend on ' + targetContext + ' app slice (' + specifier + ')')
+        errors.push(relativePath(file) + ': ' + sourceContext + ' app must not depend on ' + targetContext + ' app slice (' + specifier + ')')
         continue
       }
 
-      const sameSlice = layer === targetLayer && sliceOf(file, layer) === sliceOf(target, targetLayer)
-      if (layer === 'app' && targetLayer === 'app' && !sameSlice) {
-        errors.push(path.relative(webRoot, file) + ': Admin and Mini App app layers must remain independent (' + specifier + ')')
-        continue
-      }
-      if (!sameSlice && targetLayer !== 'shared' && !isPublicApi(target, targetLayer)) {
-        errors.push(path.relative(webRoot, file) + ': cross-slice import must use ' + targetLayer + '/' + sliceOf(target, targetLayer) + '/index.ts (' + specifier + ')')
+      const sameSlice = layer === targetLayer && sliceOf(file) === sliceOf(target)
+      if (!sameSlice && !isPublicApi(target, targetLayer)) {
+        errors.push(relativePath(file) + ': cross-slice import must use ' + targetLayer + '/' + sliceOf(target) + '/index.ts (' + specifier + ')')
       }
     }
   }
 
+  for (const cycle of collectCycles(files, graph)) {
+    errors.push('cyclic dependency detected: ' + cycle)
+  }
+
+  const reachable = collectReachable(appEntrypoints, graph, errors)
+  for (const file of files) {
+    if (file.endsWith('.d.ts')) continue
+    if (!reachable.has(file)) {
+      errors.push(relativePath(file) + ': source file is not reachable from either HTML application entrypoint')
+    }
+  }
+
   if (errors.length) {
-    console.error('FSD boundary check failed with ' + errors.length + ' violation(s):')
+    console.error('FSD audit failed with ' + errors.length + ' violation(s):')
     for (const error of errors) console.error('- ' + error)
     process.exitCode = 1
     return
   }
 
-  console.log('FSD boundary check passed: ' + checked + ' layered source file(s) checked.')
-  console.log('Temporary legacy root files allowed: ' + legacy + '; imports into legacy root files: ' + legacyImports + '.')
-  if (checked === 0) console.log('No FSD slices migrated yet; existing root-level files remain temporarily allowed.')
+  console.log('FSD audit passed: ' + checked + ' source and stylesheet file(s) checked.')
+  console.log('Verified: layer direction, public slice APIs, Admin/Mini App isolation, local import resolution, dependency cycles, and entrypoint reachability.')
 }
 
 await main()
