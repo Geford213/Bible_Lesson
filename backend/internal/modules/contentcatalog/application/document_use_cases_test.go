@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/domain"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/ports"
 )
 
 type lessonDocumentParserStub struct {
@@ -33,8 +34,16 @@ func (s *lessonDocumentTextExtractorStub) ExtractText(_ io.Reader) (string, erro
 }
 
 func documentAuthoringService(stub *authoringPortsStub, parser *lessonDocumentParserStub, extractor *lessonDocumentTextExtractorStub) *AuthoringService {
+	var parserPort ports.LessonDocumentParser
+	if parser != nil {
+		parserPort = parser
+	}
+	var textExtractorPort ports.LessonDocumentTextExtractor
+	if extractor != nil {
+		textExtractorPort = extractor
+	}
 	return NewAuthoringService(AuthoringDependencies{
-		Lessons: stub, DocumentParser: parser, DocumentTextExtractor: extractor,
+		Lessons: stub, DocumentParser: parserPort, DocumentTextExtractor: textExtractorPort,
 	})
 }
 
