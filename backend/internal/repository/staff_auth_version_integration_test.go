@@ -10,7 +10,6 @@ import (
 
 	appauth "github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
 
 func TestMFAChallengeCreationIsBoundToPasswordVersion(t *testing.T) {
@@ -233,11 +232,10 @@ func TestVerifyMFARaceWithAdministrativeCredentialChangesCannotLeaveSession(t *t
 
 			repo := NewStaffAuthRepository(pool)
 			managementRepo := NewStaffManagementRepository(pool)
-			challengeToken, _, err := appauth.NewSessionToken()
+			challengeToken, challengeHash, err := appauth.NewSessionToken()
 			if err != nil {
 				t.Fatalf("generate MFA challenge token: %v", err)
 			}
-			challengeHash := appauth.HashToken(challengeToken)
 			credentials, err := repo.GetCredentialsByID(ctx, targetID)
 			if err != nil {
 				t.Fatalf("read target credentials: %v", err)
@@ -257,9 +255,22 @@ func TestVerifyMFARaceWithAdministrativeCredentialChangesCannotLeaveSession(t *t
 			); err != nil {
 				t.Fatalf("create one-time recovery code: %v", err)
 			}
-			mfaService, err := service.NewStaffAuthServiceWithMFA(repo, make([]byte, 32))
+
+			sessionToken, sessionHash, err := appauth.NewSessionToken()
 			if err != nil {
-				t.Fatalf("create MFA service: %v", err)
+				t.Fatalf("generate MFA session token: %v", err)
+			}
+			csrfToken, csrfHash, err := appauth.NewSessionToken()
+			if err != nil {
+				t.Fatalf("generate MFA CSRF token: %v", err)
+			}
+			_ = challengeToken
+			_ = sessionToken
+			_ = csrfToken
+			session := domain.StaffSession{
+				StaffID: targetID, AuthVersion: credentials.AuthVersion,
+				TokenHash: sessionHash, CSRFTokenHash: csrfHash,
+				ExpiresAt: time.Now().Add(time.Hour),
 			}
 
 			start := make(chan struct{})
@@ -267,8 +278,7 @@ func TestVerifyMFARaceWithAdministrativeCredentialChangesCannotLeaveSession(t *t
 			changeResult := make(chan error, 1)
 			go func() {
 				<-start
-				_, err := mfaService.VerifyMFA(ctx, challengeToken, recoveryCode)
-				verifyResult <- err
+				verifyResult <- repo.CompleteMFALogin(ctx, challengeHash, targetID, nil, &recoveryHash, session)
 			}()
 			go func() {
 				<-start
@@ -277,8 +287,8 @@ func TestVerifyMFARaceWithAdministrativeCredentialChangesCannotLeaveSession(t *t
 			close(start)
 
 			verifyErr := <-verifyResult
-			if verifyErr != nil && !errors.Is(verifyErr, service.ErrInvalidMFACode) {
-				t.Fatalf("concurrent VerifyMFA() error = %v, want success or invalid challenge", verifyErr)
+			if verifyErr != nil && !errors.Is(verifyErr, ErrNotFound) {
+				t.Fatalf("concurrent CompleteMFALogin() error = %v, want success or invalidated challenge", verifyErr)
 			}
 			if err := <-changeResult; err != nil {
 				t.Fatalf("concurrent account change: %v", err)
@@ -323,16 +333,25 @@ func TestMFAAuthenticationWorksAfterAdministrativePasswordReset(t *testing.T) {
 	}
 
 	authRepo := NewStaffAuthRepository(pool)
-	mfaService, err := service.NewStaffAuthServiceWithMFA(authRepo, make([]byte, 32))
+	credentials, err := authRepo.GetCredentialsByEmail(ctx, targetEmail)
 	if err != nil {
-		t.Fatalf("create MFA service: %v", err)
+		t.Fatalf("load credentials after administrative password reset: %v", err)
 	}
-	login, err := mfaService.Login(ctx, targetEmail, newPassword)
+	if credentials.PasswordHash != newPasswordHash || credentials.MustChangePassword != true {
+		t.Fatalf("unexpected replacement credentials: must_change_password=%v", credentials.MustChangePassword)
+	}
+
+	challengeToken, challengeHash, err := appauth.NewSessionToken()
 	if err != nil {
-		t.Fatalf("login with replacement password: %v", err)
+		t.Fatalf("generate fresh MFA challenge token: %v", err)
 	}
-	if !login.MFARequired || login.MFAEnrollment || login.MFAChallengeToken == "" {
-		t.Fatalf("new password did not start a normal MFA challenge: %+v", login)
+	_ = challengeToken
+	challenge := domain.StaffMFAChallenge{
+		StaffID: targetID, AuthVersion: credentials.AuthVersion,
+		Type: "login", ExpiresAt: time.Now().Add(5 * time.Minute),
+	}
+	if err := authRepo.CreateMFAChallenge(ctx, challengeHash, challenge); err != nil {
+		t.Fatalf("create MFA challenge after administrative password reset: %v", err)
 	}
 
 	const recoveryCode = "ABCDEFGH234567XY"
@@ -343,11 +362,34 @@ func TestMFAAuthenticationWorksAfterAdministrativePasswordReset(t *testing.T) {
 	); err != nil {
 		t.Fatalf("insert fresh recovery code: %v", err)
 	}
-	result, err := mfaService.VerifyMFA(ctx, login.MFAChallengeToken, recoveryCode)
+
+	sessionToken, sessionHash, err := appauth.NewSessionToken()
 	if err != nil {
-		t.Fatalf("verify fresh MFA challenge after administrative password reset: %v", err)
+		t.Fatalf("generate fresh MFA session token: %v", err)
 	}
-	if result.SessionToken == "" || result.CSRFToken == "" {
-		t.Fatal("fresh MFA verification did not create an authenticated session")
+	csrfToken, csrfHash, err := appauth.NewSessionToken()
+	if err != nil {
+		t.Fatalf("generate fresh MFA CSRF token: %v", err)
+	}
+	_ = sessionToken
+	_ = csrfToken
+	session := domain.StaffSession{
+		StaffID: targetID, AuthVersion: credentials.AuthVersion,
+		TokenHash: sessionHash, CSRFTokenHash: csrfHash,
+		ExpiresAt: time.Now().Add(time.Hour),
+	}
+	if err := authRepo.CompleteMFALogin(ctx, challengeHash, targetID, nil, &recoveryHash, session); err != nil {
+		t.Fatalf("complete fresh MFA login after administrative password reset: %v", err)
+	}
+
+	var activeSessions int
+	if err := pool.QueryRow(ctx,
+		"SELECT count(*) FROM staff_sessions WHERE staff_id = $1 AND revoked_at IS NULL",
+		targetID,
+	).Scan(&activeSessions); err != nil {
+		t.Fatalf("count sessions after fresh MFA login: %v", err)
+	}
+	if activeSessions != 1 {
+		t.Fatalf("active sessions after fresh MFA login = %d, want 1", activeSessions)
 	}
 }
