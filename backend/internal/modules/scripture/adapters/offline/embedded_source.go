@@ -23,10 +23,10 @@ type EmbeddedSource struct {
 }
 
 type chapterFile struct {
-	Book        string       `json:"book"`
-	Chapter     int          `json:"chapter"`
-	Translation string       `json:"translation"`
-	Verses      []verseFile  `json:"verses"`
+	Book        string      `json:"book"`
+	Chapter     int         `json:"chapter"`
+	Translation string      `json:"translation"`
+	Verses      []verseFile `json:"verses"`
 }
 
 type verseFile struct {
