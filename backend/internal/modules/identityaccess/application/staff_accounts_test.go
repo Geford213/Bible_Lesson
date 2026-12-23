@@ -9,18 +9,18 @@ import (
 )
 
 type staffAccountRepositoryStub struct {
-	listed      []domain.StaffAccount
-	created     domain.NewStaffAccount
-	createdBy   domain.StaffID
-	createdAcct domain.StaffAccount
-	listErr     error
-	createErr   error
-	statusErr   error
-	resetErr    error
-	statusActor domain.StaffID
+	listed       []domain.StaffAccount
+	created      domain.NewStaffAccount
+	createdBy    domain.StaffID
+	createdAcct  domain.StaffAccount
+	listErr      error
+	createErr    error
+	statusErr    error
+	resetErr     error
+	statusActor  domain.StaffID
 	statusTarget domain.StaffID
-	status      domain.AccountStatus
-	resetHash   string
+	status       domain.AccountStatus
+	resetHash    string
 }
 
 func (s *staffAccountRepositoryStub) ListStaffAccounts(context.Context, domain.StaffID) ([]domain.StaffAccount, error) {
@@ -131,11 +131,11 @@ func TestCreateStaffAccountRejectsInvalidInputBeforeGeneratingPassword(t *testin
 	service := NewStaffAccountService(repository, hasher, staffTokenStub{token: "temporary-secret"})
 
 	testCases := []struct {
-		name  string
-		actor domain.StaffID
+		name      string
+		actor     domain.StaffID
 		nameValue string
-		email string
-		role domain.StaffRole
+		email     string
+		role      domain.StaffRole
 	}{
 		{name: "invalid actor", actor: 0, nameValue: "Ada", email: "ada@example.com", role: domain.StaffRoleCurator},
 		{name: "invalid email", actor: 7, nameValue: "Ada", email: "not-an-email", role: domain.StaffRoleCurator},
