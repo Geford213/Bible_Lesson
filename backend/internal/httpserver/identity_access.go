@@ -4,12 +4,51 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
+
+type staffLoginResult struct {
+	MFARequired bool
+	MFAEnrollment bool
+	MFAChallengeToken string
+	TOTPSecret string
+	TOTPUri string
+	RecoveryCodes []string
+	StaffID int64
+	DisplayName string
+	Email string
+	Roles []string
+	MustChangePassword bool
+	SessionToken string
+	CSRFToken string
+	ExpiresAt time.Time
+	TrustedDeviceToken string
+	TrustedDeviceExpiresAt time.Time
+}
+type staffMFADeviceRotationStart struct {
+	RotationID int64
+	TOTPSecret string
+	TOTPUri string
+	ExpiresAt time.Time
+}
+var (
+	errInvalidStaffCredentials = errors.New("invalid staff credentials")
+	errInvalidStaffSession = errors.New("invalid staff session")
+	errInvalidMFACode = errors.New("invalid or expired staff MFA challenge")
+	errInvalidMFAReauthentication = errors.New("invalid staff MFA reauthentication")
+)
+func isStaffMFARecoveryCode(code string) bool {
+	normalized := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))
+	if len(normalized) != 16 { return false }
+	for _, r := range normalized {
+		if !((r >= 'A' && r <= 'Z') || (r >= '2' && r <= '7')) { return false }
+	}
+	return true
+}
 
 type identityAccessStaffAdapter struct {
 	authentication identityapi.StaffAuthentication
@@ -38,43 +77,43 @@ func NewIdentityAccessStaffAdapter(
 	return &identityAccessStaffAdapter{authentication: authentication, passwords: passwords, mfa: mfa}
 }
 
-func (a *identityAccessStaffAdapter) Login(ctx context.Context, email, password string) (service.StaffLoginResult, error) {
+func (a *identityAccessStaffAdapter) Login(ctx context.Context, email, password string) (staffLoginResult, error) {
 	return a.LoginWithTrustedDevice(ctx, email, password, "", "", "")
 }
 
 func (a *identityAccessStaffAdapter) LoginWithTrustedDevice(
 	ctx context.Context,
 	email, password, trustedDeviceToken, userAgent, ipAddress string,
-) (service.StaffLoginResult, error) {
+) (staffLoginResult, error) {
 	if a == nil || a.authentication == nil {
-		return service.StaffLoginResult{}, domain.ErrInvalidState
+		return staffLoginResult{}, domain.ErrInvalidState
 	}
 	grant, err := a.authentication.Login(ctx, identityapi.StaffLoginCommand{
 		Email: email, Password: password, TrustedDeviceToken: trustedDeviceToken,
 		UserAgent: userAgent, IPAddress: ipAddress,
 	})
 	if err != nil {
-		return service.StaffLoginResult{}, mapIdentityAccessError(err)
+		return staffLoginResult{}, mapIdentityAccessError(err)
 	}
 	return mapIdentityAccessLoginResult(grant), nil
 }
 
-func (a *identityAccessStaffAdapter) VerifyMFA(ctx context.Context, challengeToken, code string) (service.StaffLoginResult, error) {
+func (a *identityAccessStaffAdapter) VerifyMFA(ctx context.Context, challengeToken, code string) (staffLoginResult, error) {
 	return a.VerifyMFAWithDevice(ctx, challengeToken, code, "", "")
 }
 
 func (a *identityAccessStaffAdapter) VerifyMFAWithDevice(
 	ctx context.Context,
 	challengeToken, code, userAgent, ipAddress string,
-) (service.StaffLoginResult, error) {
+) (staffLoginResult, error) {
 	if a == nil || a.authentication == nil {
-		return service.StaffLoginResult{}, domain.ErrInvalidState
+		return staffLoginResult{}, domain.ErrInvalidState
 	}
 	grant, err := a.authentication.VerifyMFA(ctx, identityapi.StaffMFAVerifyCommand{
 		ChallengeToken: challengeToken, Code: code, UserAgent: userAgent, IPAddress: ipAddress,
 	})
 	if err != nil {
-		return service.StaffLoginResult{}, mapIdentityAccessError(err)
+		return staffLoginResult{}, mapIdentityAccessError(err)
 	}
 	return mapIdentityAccessLoginResult(grant), nil
 }
@@ -213,17 +252,17 @@ func (a *identityAccessStaffAdapter) GetStaffMFAStatus(ctx context.Context, staf
 
 func (a *identityAccessStaffAdapter) StartStaffMFADeviceRotation(
 	ctx context.Context, staffID int64, sessionToken, currentPassword, currentTOTP string,
-) (service.StaffMFADeviceRotationStart, error) {
+) (staffMFADeviceRotationStart, error) {
 	if a == nil || a.mfa == nil {
-		return service.StaffMFADeviceRotationStart{}, domain.ErrInvalidState
+		return staffMFADeviceRotationStart{}, domain.ErrInvalidState
 	}
 	rotation, err := a.mfa.StartDeviceRotation(ctx, identityapi.StartStaffMFADeviceRotationCommand{
 		StaffID: staffID, SessionToken: sessionToken, CurrentPassword: currentPassword, CurrentTOTP: currentTOTP,
 	})
 	if err != nil {
-		return service.StaffMFADeviceRotationStart{}, mapIdentityAccessReauthenticationError(err)
+		return staffMFADeviceRotationStart{}, mapIdentityAccessReauthenticationError(err)
 	}
-	return service.StaffMFADeviceRotationStart{
+	return staffMFADeviceRotationStart{
 		RotationID: rotation.RotationID, TOTPSecret: rotation.TOTPSecret,
 		TOTPUri: rotation.TOTPUri, ExpiresAt: rotation.ExpiresAt,
 	}, nil
@@ -271,8 +310,8 @@ func (a *identityAccessStaffAdapter) RotateStaffMFARecoveryCodes(
 	return codes, nil
 }
 
-func mapIdentityAccessLoginResult(grant identityapi.StaffLoginResult) service.StaffLoginResult {
-	return service.StaffLoginResult{
+func mapIdentityAccessLoginResult(grant identityapi.StaffLoginResult) staffLoginResult {
+	return staffLoginResult{
 		MFARequired: grant.MFARequired, MFAEnrollment: grant.MFAEnrollment,
 		MFAChallengeToken: grant.MFAChallengeToken, TOTPSecret: grant.TOTPSecret,
 		TOTPUri: grant.TOTPUri, RecoveryCodes: append([]string(nil), grant.RecoveryCodes...),
@@ -290,11 +329,11 @@ func mapIdentityAccessError(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, identityapi.ErrInvalidCredentials), errors.Is(err, identityapi.ErrUnauthenticated):
-		return service.ErrInvalidStaffCredentials
+		return errInvalidStaffCredentials
 	case errors.Is(err, identityapi.ErrInvalidSession), errors.Is(err, identityapi.ErrInvalidMiniAppSession):
-		return service.ErrInvalidStaffSession
+		return errInvalidStaffSession
 	case errors.Is(err, identityapi.ErrInvalidMFACode):
-		return service.ErrInvalidMFACode
+		return errInvalidMFACode
 	case errors.Is(err, identityapi.ErrNotFound):
 		return domain.ErrNotFound
 	case errors.Is(err, identityapi.ErrConflict):
@@ -312,7 +351,7 @@ func mapIdentityAccessError(err error) error {
 
 func mapIdentityAccessReauthenticationError(err error) error {
 	if errors.Is(err, identityapi.ErrInvalidCredentials) || errors.Is(err, identityapi.ErrInvalidMFACode) {
-		return service.ErrInvalidMFAReauthentication
+		return errInvalidMFAReauthentication
 	}
 	return mapIdentityAccessError(err)
 }
@@ -393,14 +432,6 @@ func (a *identityAccessStaffManagementAdapter) SetStudentLabel(
 		return domain.ErrInvalidState
 	}
 	return a.staffStudentManagementAPI.SetStudentLabel(ctx, actorID, studentID, label)
-}
-
-// ResetStaffMFA is intentionally disabled: the HTTP delivery adapter must use
-// ResetStaffMFAWithToken so Identity & Access can validate the original session token.
-func (a *identityAccessStaffManagementAdapter) ResetStaffMFA(
-	context.Context, int64, int64, [32]byte, string, string, string, string,
-) error {
-	return domain.ErrInvalidState
 }
 
 func (a *identityAccessStaffManagementAdapter) ResetPassword(

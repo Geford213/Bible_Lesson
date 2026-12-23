@@ -7,9 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
 
 // StaffManagementAPI exposes only the operations needed by the staff/admin UI.
@@ -21,15 +19,11 @@ type StaffManagementAPI interface {
 	EndCuratorAssignment(context.Context, int64, int64) error
 	SetAccountStatus(context.Context, int64, int64, string) error
 	ResetPassword(context.Context, int64, int64) (string, error)
-	ResetStaffMFA(context.Context, int64, int64, [32]byte, string, string, string, string) error
+	ResetStaffMFAWithToken(context.Context, int64, int64, string, string, string, string, string) error
 }
 
 type staffPasswordAPI interface {
 	ChangePassword(context.Context, int64, string, string) error
-}
-
-type staffMFATokenResetAPI interface {
-	ResetStaffMFAWithToken(context.Context, int64, int64, string, string, string, string, string) error
 }
 
 type staffCreateAccountRequest struct {
@@ -106,7 +100,7 @@ func (h handlers) staffChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := api.ChangePassword(r.Context(), identity.StaffID, input.CurrentPassword, input.NewPassword); err != nil {
-		if errors.Is(err, service.ErrInvalidStaffCredentials) {
+		if errors.Is(err, errInvalidStaffCredentials) {
 			writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "invalid_current_password"})
 			return
 		}
@@ -267,18 +261,11 @@ func (h handlers) staffResetMFA(w http.ResponseWriter, r *http.Request) {
 	if !allowed {
 		return
 	}
-	if api, ok := h.management.(staffMFATokenResetAPI); ok {
-		err = api.ResetStaffMFAWithToken(
-			r.Context(), identity.StaffID, targetID, sessionCookie.Value,
-			input.CurrentPassword, input.TOTPCode, input.ConfirmationEmail, input.Reason,
-		)
-	} else {
-		err = h.management.ResetStaffMFA(
-			r.Context(), identity.StaffID, targetID, auth.HashToken(sessionCookie.Value),
-			input.CurrentPassword, input.TOTPCode, input.ConfirmationEmail, input.Reason,
-		)
-	}
-	if errors.Is(err, service.ErrInvalidMFAReauthentication) {
+	err = h.management.ResetStaffMFAWithToken(
+		r.Context(), identity.StaffID, targetID, sessionCookie.Value,
+		input.CurrentPassword, input.TOTPCode, input.ConfirmationEmail, input.Reason,
+	)
+	if errors.Is(err, errInvalidMFAReauthentication) {
 		finish(LoginOutcomeFailure)
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "invalid_mfa_reauthentication"})
 		return

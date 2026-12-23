@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
 
 const (
@@ -36,18 +35,18 @@ type CatalogAPI interface {
 }
 
 type StaffAuthAPI interface {
-	Login(context.Context, string, string) (service.StaffLoginResult, error)
+	Login(context.Context, string, string) (staffLoginResult, error)
 	AuthenticateSession(context.Context, string) (domain.StaffSessionIdentity, error)
 	Logout(context.Context, string) error
 }
 
 type staffTrustedDeviceAuthAPI interface {
-	LoginWithTrustedDevice(context.Context, string, string, string, string, string) (service.StaffLoginResult, error)
+	LoginWithTrustedDevice(context.Context, string, string, string, string, string) (staffLoginResult, error)
 }
 
 type StaffMFAAuthAPI interface {
 	MFAChallengeEmail(context.Context, string) (string, error)
-	VerifyMFA(context.Context, string, string) (service.StaffLoginResult, error)
+	VerifyMFA(context.Context, string, string) (staffLoginResult, error)
 }
 
 type staffSessionManagementAPI interface {
@@ -56,19 +55,9 @@ type staffSessionManagementAPI interface {
 	RevokeOtherSessions(context.Context, int64, string) (int64, error)
 }
 
-type StaffMFASelfManagementAPI interface {
-	GetStaffMFAStatus(context.Context, int64) (domain.StaffMFAStatus, error)
-	StartStaffMFADeviceRotation(context.Context, int64, [32]byte, string, string) (service.StaffMFADeviceRotationStart, error)
-	CompleteStaffMFADeviceRotation(context.Context, int64, int64, [32]byte, string) ([]string, error)
-	CancelStaffMFADeviceRotation(context.Context, int64, int64, [32]byte) error
-	RotateStaffMFARecoveryCodes(context.Context, int64, [32]byte, string, string) ([]string, error)
-}
-
-// staffMFATokenSelfManagementAPI is the module-facing variant. Raw tokens are
-// passed only in-memory so the Application layer can derive and validate digests.
 type staffMFATokenSelfManagementAPI interface {
 	GetStaffMFAStatus(context.Context, int64) (domain.StaffMFAStatus, error)
-	StartStaffMFADeviceRotation(context.Context, int64, string, string, string) (service.StaffMFADeviceRotationStart, error)
+	StartStaffMFADeviceRotation(context.Context, int64, string, string, string) (staffMFADeviceRotationStart, error)
 	CompleteStaffMFADeviceRotation(context.Context, int64, int64, string, string) ([]string, error)
 	CancelStaffMFADeviceRotation(context.Context, int64, int64, string) error
 	RotateStaffMFARecoveryCodes(context.Context, int64, string, string, string) ([]string, error)

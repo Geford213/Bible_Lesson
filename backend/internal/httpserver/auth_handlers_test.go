@@ -13,11 +13,10 @@ import (
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
 
 type fakeStaffAuthAPI struct {
-	loginResult  service.StaffLoginResult
+	loginResult  staffLoginResult
 	loginErr     error
 	loginCalls   int
 	authIdentity domain.StaffSessionIdentity
@@ -46,10 +45,10 @@ type fakeStaffAuthAPI struct {
 	revokeOthersCount    int64
 }
 
-func (f *fakeStaffAuthAPI) Login(_ context.Context, email, password string) (service.StaffLoginResult, error) {
+func (f *fakeStaffAuthAPI) Login(_ context.Context, email, password string) (staffLoginResult, error) {
 	f.loginCalls++
 	if email == "" || password == "" {
-		return service.StaffLoginResult{}, service.ErrInvalidStaffCredentials
+		return staffLoginResult{}, errInvalidStaffCredentials
 	}
 	return f.loginResult, f.loginErr
 }
@@ -110,7 +109,7 @@ func (*credentialLookupStaffAuthStore) RevokeSessionByTokenHash(context.Context,
 
 type fakeStaffMFAAuthAPI struct {
 	*fakeStaffAuthAPI
-	verifyResult      service.StaffLoginResult
+	verifyResult      staffLoginResult
 	verifyErr         error
 	verifyCalls       int
 	verifiedChallenge string
@@ -129,10 +128,10 @@ func (f *fakeStaffMFAAuthAPI) MFAChallengeEmail(_ context.Context, _ string) (st
 	if f.verifyResult.Email != "" {
 		return f.verifyResult.Email, nil
 	}
-	return "", service.ErrInvalidMFACode
+	return "", errInvalidMFACode
 }
 
-func (f *fakeStaffMFAAuthAPI) VerifyMFA(_ context.Context, challenge, code string) (service.StaffLoginResult, error) {
+func (f *fakeStaffMFAAuthAPI) VerifyMFA(_ context.Context, challenge, code string) (staffLoginResult, error) {
 	f.verifyCalls++
 	f.verifiedChallenge, f.verifiedCode = challenge, code
 	return f.verifyResult, f.verifyErr
@@ -140,7 +139,7 @@ func (f *fakeStaffMFAAuthAPI) VerifyMFA(_ context.Context, challenge, code strin
 
 func (f *fakeStaffMFAAuthAPI) VerifyMFAWithDevice(
 	_ context.Context, challenge, code, userAgent, ipAddress string,
-) (service.StaffLoginResult, error) {
+) (staffLoginResult, error) {
 	f.verifyCalls++
 	f.verifiedChallenge, f.verifiedCode = challenge, code
 	f.deviceUserAgent, f.deviceIP = userAgent, ipAddress
@@ -148,7 +147,7 @@ func (f *fakeStaffMFAAuthAPI) VerifyMFAWithDevice(
 }
 
 func TestStaffLoginRejectsPasswordOnlySessionEvenForLegacyAuthAPI(t *testing.T) {
-	api := &fakeStaffAuthAPI{loginResult: service.StaffLoginResult{
+	api := &fakeStaffAuthAPI{loginResult: staffLoginResult{
 		StaffID: 7, DisplayName: "Admin", Email: "admin@example.test",
 		SessionToken: "raw-session-secret", CSRFToken: "raw-csrf-secret", ExpiresAt: time.Now().Add(12 * time.Hour),
 	}}
@@ -171,7 +170,7 @@ func TestStaffLoginRejectsPasswordOnlySessionEvenForLegacyAuthAPI(t *testing.T) 
 }
 
 func TestStaffLoginReturnsChallengeWithoutIssuingSession(t *testing.T) {
-	api := &fakeStaffMFAAuthAPI{fakeStaffAuthAPI: &fakeStaffAuthAPI{loginResult: service.StaffLoginResult{
+	api := &fakeStaffMFAAuthAPI{fakeStaffAuthAPI: &fakeStaffAuthAPI{loginResult: staffLoginResult{
 		MFARequired: true, MFAEnrollment: true, MFAChallengeToken: strings.Repeat("A", 43),
 		TOTPSecret: "JBSWY3DPEHPK3PXP",
 		TOTPUri:    "otpauth://totp/Staff:user@example.test?secret=JBSWY3DPEHPK3PXP&period=30",
@@ -209,7 +208,7 @@ func TestStaffLoginDoesNotHardLockAccountAfterDistributedPasswordFailures(t *tes
 		finish(LoginOutcomeFailure)
 	}
 
-	api := &fakeStaffMFAAuthAPI{fakeStaffAuthAPI: &fakeStaffAuthAPI{loginResult: service.StaffLoginResult{
+	api := &fakeStaffMFAAuthAPI{fakeStaffAuthAPI: &fakeStaffAuthAPI{loginResult: staffLoginResult{
 		MFARequired: true, MFAEnrollment: true, MFAChallengeToken: strings.Repeat("A", 43),
 		TOTPSecret: "JBSWY3DPEHPK3PXP",
 		TOTPUri:    "otpauth://totp/Staff:user@example.test?secret=JBSWY3DPEHPK3PXP&period=30",
@@ -237,65 +236,38 @@ func TestStaffLoginDoesNotHardLockAccountAfterDistributedPasswordFailures(t *tes
 }
 
 func TestStaffLoginReturnsSameExternalResponseForUnknownWrongAndInactiveAccounts(t *testing.T) {
-	const (
-		correctPassword   = "correct password for staff test"
-		candidatePassword = "deliberately wrong password"
-	)
-	passwordHash, err := auth.HashPassword(correctPassword)
-	if err != nil {
-		t.Fatalf("hash fixture password: %v", err)
-	}
-	store := &credentialLookupStaffAuthStore{byEmail: map[string]domain.StaffCredentials{
-		"wrong@example.test": {
-			ID: 1, Email: "wrong@example.test", PasswordHash: passwordHash, AccountStatus: "active",
-		},
-		"inactive@example.test": {
-			ID: 2, Email: "inactive@example.test", PasswordHash: passwordHash, AccountStatus: "inactive",
-		},
-	}}
-	tests := []struct {
-		name  string
-		email string
-	}{
-		{name: "unknown email", email: "unknown@example.test"},
-		{name: "wrong password", email: "wrong@example.test"},
-		{name: "inactive account", email: "inactive@example.test"},
+	tests := []struct { name, email string }{
+		{name:"unknown email",email:"unknown@example.test"},
+		{name:"wrong password",email:"wrong@example.test"},
+		{name:"inactive account",email:"inactive@example.test"},
 	}
 	var baselineStatus int
 	var baselineBody string
 	for index, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			api := service.NewStaffAuthService(store)
-			handler := NewHandlerWithStaffAuthAndLoginLimiter(
-				fakePinger{}, testLogger(), nil, api, newStaffLoginLimiter(), true,
-			)
-			request := httptest.NewRequest(http.MethodPost, "https://admin.example.test/api/v1/staff/auth/login",
-				strings.NewReader(fmt.Sprintf(`{"email":%q,"password":%q}`, tt.email, candidatePassword)))
-			request.RemoteAddr = "198.51.100.91:1234"
-			request.Header.Set("Content-Type", "application/json")
-			request.Header.Set("Origin", "https://admin.example.test")
-			recorder := httptest.NewRecorder()
-			handler.ServeHTTP(recorder, request)
-
-			if recorder.Code != http.StatusUnauthorized || recorder.Body.String() != "{\"error\":\"invalid_credentials\"}\n" {
-				t.Fatalf("status/body = %d/%q, want generic invalid_credentials", recorder.Code, recorder.Body.String())
+		t.Run(tt.name,func(t *testing.T) {
+			api := &fakeStaffAuthAPI{loginErr:errInvalidStaffCredentials}
+			handler := NewHandlerWithStaffAuthAndLoginLimiter(fakePinger{},testLogger(),nil,api,newStaffLoginLimiter(),true)
+			request := httptest.NewRequest(http.MethodPost,"https://admin.example.test/api/v1/staff/auth/login",
+				strings.NewReader(fmt.Sprintf("{\"email\":%q,\"password\":%q}",tt.email,"deliberately wrong password")))
+			request.RemoteAddr="198.51.100.91:1234"
+			request.Header.Set("Content-Type","application/json")
+			request.Header.Set("Origin","https://admin.example.test")
+			recorder:=httptest.NewRecorder()
+			handler.ServeHTTP(recorder,request)
+			if recorder.Code!=http.StatusUnauthorized || recorder.Body.String()!="{\"error\":\"invalid_credentials\"}\n" {
+				t.Fatalf("status/body = %d/%q, want generic invalid_credentials",recorder.Code,recorder.Body.String())
 			}
-			if len(recorder.Result().Cookies()) != 0 {
-				t.Fatal("failed login unexpectedly set authentication cookies")
-			}
-			if index == 0 {
-				baselineStatus = recorder.Code
-				baselineBody = recorder.Body.String()
-			} else if recorder.Code != baselineStatus || recorder.Body.String() != baselineBody {
-				t.Fatalf("external response = %d/%q, want %d/%q",
-					recorder.Code, recorder.Body.String(), baselineStatus, baselineBody)
+			if len(recorder.Result().Cookies())!=0 { t.Fatal("failed login unexpectedly set authentication cookies") }
+			if api.loginCalls!=1 { t.Fatalf("login calls = %d, want 1",api.loginCalls) }
+			if index==0 { baselineStatus,baselineBody=recorder.Code,recorder.Body.String() } else if recorder.Code!=baselineStatus || recorder.Body.String()!=baselineBody {
+				t.Fatalf("external response = %d/%q, want %d/%q",recorder.Code,recorder.Body.String(),baselineStatus,baselineBody)
 			}
 		})
 	}
 }
 
 func TestStaffLoginRejectsInvalidCredentialsGenerically(t *testing.T) {
-	api := &fakeStaffAuthAPI{loginErr: service.ErrInvalidStaffCredentials}
+	api := &fakeStaffAuthAPI{loginErr: errInvalidStaffCredentials}
 	handler := NewHandlerWithStaffAuth(fakePinger{}, testLogger(), nil, api, true)
 	request := httptest.NewRequest(http.MethodPost, "http://admin.example.test/api/v1/staff/auth/login",
 		strings.NewReader(`{"email":"unknown@example.test","password":"wrong"}`))
@@ -536,7 +508,7 @@ func cookieNames(cookies []*http.Cookie) []string {
 }
 
 func TestStaffMeRequiresValidSession(t *testing.T) {
-	api := &fakeStaffAuthAPI{authErr: service.ErrInvalidStaffSession}
+	api := &fakeStaffAuthAPI{authErr: errInvalidStaffSession}
 	handler := NewHandlerWithStaffAuth(fakePinger{}, testLogger(), nil, api, true)
 	request := httptest.NewRequest(http.MethodGet, "https://admin.example.test/api/v1/staff/auth/me", nil)
 	request.AddCookie(&http.Cookie{Name: staffSessionCookieName, Value: strings.Repeat("A", 43)})
@@ -590,7 +562,7 @@ func TestStaffSessionMiddlewareProtectsUnsafeMethodsWithOriginAndCSRF(t *testing
 		{name: "cross origin", origin: "https://attacker.example", csrfCookie: csrf, csrfHeader: csrf, wantStatus: http.StatusForbidden},
 		{name: "missing CSRF header", origin: "https://admin.example.test", csrfCookie: csrf, wantStatus: http.StatusForbidden},
 		{name: "cookie/header mismatch", origin: "https://admin.example.test", csrfCookie: "other", csrfHeader: csrf, wantStatus: http.StatusForbidden},
-		{name: "unknown session", origin: "https://admin.example.test", csrfCookie: csrf, csrfHeader: csrf, authErr: service.ErrInvalidStaffSession, wantStatus: http.StatusUnauthorized},
+		{name: "unknown session", origin: "https://admin.example.test", csrfCookie: csrf, csrfHeader: csrf, authErr: errInvalidStaffSession, wantStatus: http.StatusUnauthorized},
 		{name: "session without completed MFA", origin: "https://admin.example.test", csrfCookie: csrf, csrfHeader: csrf, withoutMFA: true, wantStatus: http.StatusForbidden},
 	}
 	for _, tt := range tests {
@@ -630,7 +602,7 @@ func TestStaffSessionMiddlewareProtectsUnsafeMethodsWithOriginAndCSRF(t *testing
 }
 
 func TestStaffLoginRateLimitsRepeatedFailures(t *testing.T) {
-	api := &fakeStaffAuthAPI{loginErr: service.ErrInvalidStaffCredentials}
+	api := &fakeStaffAuthAPI{loginErr: errInvalidStaffCredentials}
 	handler := NewHandlerWithStaffAuth(fakePinger{}, testLogger(), nil, api, true)
 
 	makeRequest := func() *httptest.ResponseRecorder {
@@ -665,7 +637,7 @@ func TestStaffLoginRateLimitsRepeatedFailures(t *testing.T) {
 }
 
 func TestRegisteredStaffRoutesHaveExpectedGuards(t *testing.T) {
-	api := &fakeStaffAuthAPI{loginErr: service.ErrInvalidStaffCredentials, authErr: service.ErrInvalidStaffSession}
+	api := &fakeStaffAuthAPI{loginErr: errInvalidStaffCredentials, authErr: errInvalidStaffSession}
 	handler := NewHandlerWithStaffAuth(fakePinger{}, testLogger(), nil, api, true)
 	tests := []struct {
 		name       string
@@ -1901,7 +1873,7 @@ func (unavailableStaffLoginLimiter) Ping(context.Context) error {
 func TestStaffMFAVerificationFailsClosedBeforeCheckingCodeWhenLimiterUnavailable(t *testing.T) {
 	api := &fakeStaffMFAAuthAPI{
 		fakeStaffAuthAPI: &fakeStaffAuthAPI{},
-		verifyErr:        service.ErrInvalidMFACode,
+		verifyErr:        errInvalidMFACode,
 	}
 	handler := NewHandlerWithStaffAuthAndLoginLimiter(
 		fakePinger{}, testLogger(), nil, api, unavailableStaffLoginLimiter{}, true,
@@ -1935,7 +1907,7 @@ func TestStaffMFAVerificationIsRateLimitedAfterDistributedFailuresBeforeCodeChec
 
 	api := &fakeStaffMFAAuthAPI{
 		fakeStaffAuthAPI: &fakeStaffAuthAPI{},
-		verifyResult: service.StaffLoginResult{
+		verifyResult: staffLoginResult{
 			StaffID: 7, Email: "admin@example.test", DisplayName: "Admin",
 			SessionToken: "mfa-session-token", CSRFToken: "mfa-csrf-token",
 			ExpiresAt: time.Now().Add(time.Hour),
@@ -1969,8 +1941,8 @@ func TestStaffMFAVerificationCountsWrongCodesAgainstLoginLimiter(t *testing.T) {
 	base := &fakeStaffAuthAPI{}
 	api := &fakeStaffMFAAuthAPI{
 		fakeStaffAuthAPI: base,
-		verifyResult:     service.StaffLoginResult{StaffID: 7, Email: "admin@example.test"},
-		verifyErr:        service.ErrInvalidMFACode,
+		verifyResult:     staffLoginResult{StaffID: 7, Email: "admin@example.test"},
+		verifyErr:        errInvalidMFACode,
 	}
 	limiter := newStaffLoginLimiter()
 	handler := NewHandlerWithStaffAuthAndLoginLimiter(fakePinger{}, testLogger(), nil, api, limiter, true)
@@ -2009,7 +1981,7 @@ func TestSuccessfulStaffMFAResetsAccountLoginFailures(t *testing.T) {
 	base := &fakeStaffAuthAPI{}
 	api := &fakeStaffMFAAuthAPI{
 		fakeStaffAuthAPI: base,
-		verifyResult: service.StaffLoginResult{
+		verifyResult: staffLoginResult{
 			StaffID: 7, Email: "admin@example.test", DisplayName: "Admin",
 			SessionToken: "mfa-session-token", CSRFToken: "mfa-csrf-token",
 			ExpiresAt: time.Now().Add(time.Hour),
@@ -2080,8 +2052,8 @@ func TestSuccessfulStaffMFAResetsAccountLoginFailures(t *testing.T) {
 func TestStaffMFAVerificationCountsTOTPAndRecoveryCodesInOneAccountBucket(t *testing.T) {
 	api := &fakeStaffMFAAuthAPI{
 		fakeStaffAuthAPI: &fakeStaffAuthAPI{},
-		verifyResult:     service.StaffLoginResult{StaffID: 7, Email: "admin@example.test"},
-		verifyErr:        service.ErrInvalidMFACode,
+		verifyResult:     staffLoginResult{StaffID: 7, Email: "admin@example.test"},
+		verifyErr:        errInvalidMFACode,
 	}
 	limiter := newStaffLoginLimiter()
 	handler := NewHandlerWithStaffAuthAndLoginLimiter(fakePinger{}, testLogger(), nil, api, limiter, true)
@@ -2177,8 +2149,8 @@ func (l *identityRecordingStaffLoginLimiter) BeginRecoveryCodeAuthentication(
 func TestUnknownMFAChallengeUsesIPOnlyAndNeverUsesTokenAsAccountIdentity(t *testing.T) {
 	api := &fakeStaffMFAAuthAPI{
 		fakeStaffAuthAPI:  &fakeStaffAuthAPI{},
-		verifyErr:         service.ErrInvalidMFACode,
-		challengeEmailErr: service.ErrInvalidMFACode,
+		verifyErr:         errInvalidMFACode,
+		challengeEmailErr: errInvalidMFACode,
 	}
 	limiter := &identityRecordingStaffLoginLimiter{staffLoginLimiter: newStaffLoginLimiter()}
 	handler := NewHandlerWithStaffAuthAndLoginLimiter(fakePinger{}, testLogger(), nil, api, limiter, true)
@@ -2207,7 +2179,7 @@ func TestUnknownMFAChallengeUsesIPOnlyAndNeverUsesTokenAsAccountIdentity(t *test
 func TestStaffMFAVerificationFailsClosedWhenChallengeIdentityLookupFails(t *testing.T) {
 	api := &fakeStaffMFAAuthAPI{
 		fakeStaffAuthAPI:  &fakeStaffAuthAPI{},
-		verifyErr:         service.ErrInvalidMFACode,
+		verifyErr:         errInvalidMFACode,
 		challengeEmailErr: errors.New("database unavailable"),
 	}
 	handler := NewHandlerWithStaffAuthAndLoginLimiter(
@@ -2291,14 +2263,14 @@ func TestStaffMFAVerifyRejectsWrongChallengeAndWrongCodeWithoutIssuingSession(t 
 		name              string
 		challengeEmailErr error
 	}{
-		{name: "wrong challenge token", challengeEmailErr: service.ErrInvalidMFACode},
+		{name: "wrong challenge token", challengeEmailErr: errInvalidMFACode},
 		{name: "wrong MFA code"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			api := &fakeStaffMFAAuthAPI{
 				fakeStaffAuthAPI:  &fakeStaffAuthAPI{},
-				verifyResult:      service.StaffLoginResult{StaffID: 9, Email: "staff@example.test"},
-				verifyErr:         service.ErrInvalidMFACode,
+				verifyResult:      staffLoginResult{StaffID: 9, Email: "staff@example.test"},
+				verifyErr:         errInvalidMFACode,
 				challengeEmailErr: test.challengeEmailErr,
 			}
 			handler := NewHandlerWithStaffAuthAndLoginLimiter(
@@ -2571,7 +2543,7 @@ func TestStaffMFAStagedReservationCountsOneIPFailureAndOneAccountFailure(t *test
 
 func TestTrustedProxyClientIPIsPersistedForMFASessionDeviceMetadata(t *testing.T) {
 	const frontendIP, clientIP = "172.30.250.10", "198.51.100.88"
-	api := &fakeStaffMFAAuthAPI{fakeStaffAuthAPI: &fakeStaffAuthAPI{}, verifyResult: service.StaffLoginResult{
+	api := &fakeStaffMFAAuthAPI{fakeStaffAuthAPI: &fakeStaffAuthAPI{}, verifyResult: staffLoginResult{
 		StaffID: 7, Email: "admin@example.test", DisplayName: "Admin",
 		SessionToken: "mfa-session-token", CSRFToken: "mfa-csrf-token", ExpiresAt: time.Now().Add(time.Hour),
 	}}

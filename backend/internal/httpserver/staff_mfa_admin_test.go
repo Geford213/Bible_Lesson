@@ -11,14 +11,13 @@ import (
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
 
 type fakeStaffMFAResetManagementAPI struct {
 	calls           int
 	actorID         int64
 	targetID        int64
-	sessionHash     [32]byte
+	sessionToken    string
 	currentPassword string
 	totpCode        string
 	email           string
@@ -47,12 +46,12 @@ func (f *fakeStaffMFAResetManagementAPI) SetAccountStatus(context.Context, int64
 func (f *fakeStaffMFAResetManagementAPI) ResetPassword(context.Context, int64, int64) (string, error) {
 	return "", nil
 }
-func (f *fakeStaffMFAResetManagementAPI) ResetStaffMFA(
-	_ context.Context, actorID, targetID int64, sessionHash [32]byte,
+func (f *fakeStaffMFAResetManagementAPI) ResetStaffMFAWithToken(
+	_ context.Context, actorID, targetID int64, sessionToken string,
 	currentPassword, totpCode, email, reason string,
 ) error {
 	f.calls++
-	f.actorID, f.targetID, f.sessionHash = actorID, targetID, sessionHash
+	f.actorID, f.targetID, f.sessionToken = actorID, targetID, sessionToken
 	f.currentPassword, f.totpCode = currentPassword, totpCode
 	f.email, f.reason = email, reason
 	return f.err
@@ -115,7 +114,7 @@ func TestStaffMFARestEndpointRequiresAdminMFAAndCSRF(t *testing.T) {
 			}
 			if tt.wantCallCount == 1 {
 				if management.actorID != 1 || management.targetID != 2 ||
-					management.sessionHash != auth.HashToken("test-session-token") ||
+					management.sessionToken != auth.HashToken("test-session-token") ||
 					management.currentPassword != "Correct admin password for reset" ||
 					management.totpCode != "123456" ||
 					management.email != "target@example.test" ||
@@ -133,7 +132,7 @@ func TestStaffMFARestEndpointRejectsInvalidReauthentication(t *testing.T) {
 		CSRFTokenHash: auth.HashToken("test-csrf-token"),
 		ExpiresAt:     time.Now().Add(time.Hour), MFAAuthenticated: true,
 	}}
-	management := &fakeStaffMFAResetManagementAPI{err: service.ErrInvalidMFAReauthentication}
+	management := &fakeStaffMFAResetManagementAPI{err: errInvalidMFAReauthentication}
 	handler := newHandlerWithManagement(fakePinger{}, testLogger(), nil, authAPI, nil, management, true, newStaffLoginLimiter())
 	body := `{"current_password":"wrong password","totp_code":"000000","confirmation_email":"target@example.test","reason":"Устройство сотрудника утеряно"}`
 	recorder := newStaffMFAResetRequest(handler, 2, body, "test-csrf-token")
@@ -179,7 +178,7 @@ func TestStaffMFARestEndpointRejectsInvalidSessionAndConfirmationBody(t *testing
 			CSRFTokenHash: auth.HashToken("test-csrf-token"),
 			ExpiresAt:     time.Now().Add(time.Hour), MFAAuthenticated: true,
 		},
-		authErr: service.ErrInvalidStaffSession,
+		authErr: errInvalidStaffSession,
 	}
 	management := &fakeStaffMFAResetManagementAPI{}
 	handler := newHandlerWithManagement(fakePinger{}, testLogger(), nil, authAPI, nil, management, true, newStaffLoginLimiter())
