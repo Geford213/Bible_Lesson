@@ -12,11 +12,11 @@ import (
 )
 
 type fakeTelegraphLinks struct {
-	mu    sync.Mutex
-	links map[string]domain.TelegraphLink
-	getErr error
+	mu      sync.Mutex
+	links   map[string]domain.TelegraphLink
+	getErr  error
 	saveErr error
-	saves int
+	saves   int
 }
 
 func newFakeTelegraphLinks() *fakeTelegraphLinks {
