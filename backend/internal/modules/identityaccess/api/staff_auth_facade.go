@@ -143,7 +143,7 @@ func mapStaffLoginGrant(grant application.StaffLoginGrant) StaffLoginResult {
 		TOTPUri: grant.TOTPUri, RecoveryCodes: append([]string(nil), grant.RecoveryCodes...),
 		Staff: mapStaffPrincipal(grant.Principal), SessionToken: grant.SessionToken,
 		CSRFToken: grant.CSRFToken, ExpiresAt: grant.ExpiresAt,
-		TrustedDeviceToken: grant.TrustedDeviceToken,
+		TrustedDeviceToken:     grant.TrustedDeviceToken,
 		TrustedDeviceExpiresAt: grant.TrustedDeviceExpiresAt,
 	}
 }

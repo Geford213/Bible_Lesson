@@ -25,10 +25,10 @@ const (
 	staffSessionTTL               = 12 * time.Hour
 	staffAdministratorIdleTimeout = 15 * time.Minute
 	staffDefaultIdleTimeout       = 60 * time.Minute
-	staffMFAChallengeTTL           = 5 * time.Minute
-	staffMFARecoveryCodeCount      = 10
-	staffMFATOTPPeriod             = 30 * time.Second
-	staffDummyPassword             = "internal-only-dummy-staff-password-v1"
+	staffMFAChallengeTTL          = 5 * time.Minute
+	staffMFARecoveryCodeCount     = 10
+	staffMFATOTPPeriod            = 30 * time.Second
+	staffDummyPassword            = "internal-only-dummy-staff-password-v1"
 )
 
 // StaffLoginGrant contains one-time secrets for the inbound adapter. It must
@@ -389,9 +389,9 @@ func (s *StaffAuthenticationService) createSessionGrant(
 func staffPrincipal(credentials domain.StaffCredentials) domain.StaffPrincipal {
 	return domain.StaffPrincipal{
 		ID: credentials.ID, DisplayName: credentials.DisplayName, Email: credentials.Email,
-		Roles: append([]domain.StaffRole(nil), credentials.Roles...),
+		Roles:              append([]domain.StaffRole(nil), credentials.Roles...),
 		MustChangePassword: credentials.MustChangePassword,
-		MFAAuthenticated: true,
+		MFAAuthenticated:   true,
 	}
 }
 

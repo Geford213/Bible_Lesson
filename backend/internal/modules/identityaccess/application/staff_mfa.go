@@ -238,8 +238,8 @@ func (s *StaffMFAService) ResetStaffMFA(
 	return s.accounts.ResetStaffMFA(ctx, domain.StaffMFAReset{
 		ActorID: actorID, TargetID: targetID, ActorSessionTokenHash: sessionHash,
 		ExpectedActorAuthVersion: authVersion,
-		ConfirmationEmail: strings.ToLower(strings.TrimSpace(confirmationEmail)),
-		Reason: strings.TrimSpace(reason),
+		ConfirmationEmail:        strings.ToLower(strings.TrimSpace(confirmationEmail)),
+		Reason:                   strings.TrimSpace(reason),
 	})
 }
 

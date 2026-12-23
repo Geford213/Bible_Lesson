@@ -29,9 +29,9 @@ func (f *staffMFAFacade) GetStatus(ctx context.Context, staffID int64) (StaffMFA
 		Enabled: status.Enabled, DeviceConnected: status.DeviceConnected,
 		ConfiguredAt: status.ConfiguredAt, RecoveryCodesRemaining: status.RecoveryCodesRemaining,
 		RecoveryCodesLastRotatedAt: status.RecoveryCodesLastRotatedAt,
-		DeviceRotationPending: status.DeviceRotationPending,
-		DeviceRotationID: status.DeviceRotationID,
-		DeviceRotationExpiresAt: status.DeviceRotationExpiresAt,
+		DeviceRotationPending:      status.DeviceRotationPending,
+		DeviceRotationID:           status.DeviceRotationID,
+		DeviceRotationExpiresAt:    status.DeviceRotationExpiresAt,
 	}, nil
 }
 

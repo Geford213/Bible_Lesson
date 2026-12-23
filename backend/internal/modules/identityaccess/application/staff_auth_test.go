@@ -50,11 +50,11 @@ func (r *staffCredentialsRepositoryStub) UpdatePasswordAndRevokeSessions(context
 }
 
 type staffSessionsRepositoryStub struct {
-	created []domain.StaffSession
-	principal domain.StaffPrincipal
-	expiresAt time.Time
+	created    []domain.StaffSession
+	principal  domain.StaffPrincipal
+	expiresAt  time.Time
 	lastSeenAt time.Time
-	csrfHash [32]byte
+	csrfHash   [32]byte
 }
 
 func (r *staffSessionsRepositoryStub) CreateSession(_ context.Context, session domain.StaffSession) error {
@@ -81,7 +81,7 @@ func (r *staffSessionsRepositoryStub) RevokeOtherSessions(context.Context, domai
 }
 
 type staffMFARepositoryStub struct {
-	challenge domain.StaffMFAChallenge
+	challenge     domain.StaffMFAChallenge
 	challengeHash [32]byte
 }
 

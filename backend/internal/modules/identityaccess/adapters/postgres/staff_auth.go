@@ -175,7 +175,7 @@ func (r *StaffAuth) GetMFAChallenge(ctx context.Context, tokenHash [32]byte) (do
 	}
 	return domain.StaffMFAChallenge{
 		StaffID: domain.StaffID(challenge.StaffID), AuthVersion: challenge.AuthVersion,
-		Type: domain.MFAChallengeType(challenge.Type),
+		Type:                    domain.MFAChallengeType(challenge.Type),
 		PendingSecretCiphertext: challenge.PendingSecretCiphertext, ExpiresAt: challenge.ExpiresAt,
 	}, nil
 }
@@ -271,7 +271,7 @@ func (r *StaffAuth) GetStaffMFAStatus(ctx context.Context, staffID domain.StaffI
 		Enabled: status.Enabled, DeviceConnected: status.DeviceConnected,
 		ConfiguredAt: status.ConfiguredAt, RecoveryCodesRemaining: status.RecoveryCodesRemaining,
 		RecoveryCodesLastRotatedAt: status.RecoveryCodesLastRotatedAt,
-		DeviceRotationPending: status.DeviceRotationPending, DeviceRotationID: status.DeviceRotationID,
+		DeviceRotationPending:      status.DeviceRotationPending, DeviceRotationID: status.DeviceRotationID,
 		DeviceRotationExpiresAt: status.DeviceRotationExpiresAt,
 	}, nil
 }
@@ -311,7 +311,7 @@ func (r *StaffAuth) GetStaffMFADeviceRotation(
 	return domain.StaffMFADeviceRotation{
 		ID: rotation.ID, StaffID: domain.StaffID(rotation.StaffID),
 		PendingSecretCiphertext: rotation.PendingSecretCiphertext,
-		ExpiresAt: rotation.ExpiresAt, Attempts: rotation.Attempts,
+		ExpiresAt:               rotation.ExpiresAt, Attempts: rotation.Attempts,
 	}, nil
 }
 
