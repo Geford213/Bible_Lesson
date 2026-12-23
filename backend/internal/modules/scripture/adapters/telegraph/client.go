@@ -88,12 +88,15 @@ func (c *Client) CreatePage(ctx context.Context, title string, content []byte) (
 		return "", errors.New("Telegraph page content is empty, oversized, or invalid JSON")
 	}
 
+	requestCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+
 	form := url.Values{}
 	form.Set("access_token", c.accessToken)
 	form.Set("title", title)
 	form.Set("content", string(content))
 	request, err := http.NewRequestWithContext(
-		ctx,
+		requestCtx,
 		http.MethodPost,
 		c.apiURL+"/createPage",
 		strings.NewReader(form.Encode()),
