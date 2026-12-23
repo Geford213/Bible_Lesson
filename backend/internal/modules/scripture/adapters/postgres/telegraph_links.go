@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/ports"
@@ -49,7 +50,7 @@ func (s *TelegraphLinkStore) GetTelegraphLink(
 	var translation string
 	var bookID, chapterNumber int16
 	var storedChecksum, pageURL string
-	var createdAtTime pgtypeTimestamp
+	var createdAt time.Time
 	err := s.db.QueryRow(
 		ctx,
 		query,
@@ -57,7 +58,7 @@ func (s *TelegraphLinkStore) GetTelegraphLink(
 		int(reference.BookID),
 		reference.ChapterNumber,
 		string(checksum),
-	).Scan(&translation, &bookID, &chapterNumber, &storedChecksum, &pageURL, &createdAtTime)
+	).Scan(&translation, &bookID, &chapterNumber, &storedChecksum, &pageURL, &createdAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.TelegraphLink{}, domain.ErrTelegraphLinkNotFound
@@ -77,7 +78,7 @@ func (s *TelegraphLinkStore) GetTelegraphLink(
 		},
 		PageContentChecksum: parsedChecksum,
 		PageURL:             pageURL,
-		CreatedAt:           createdAtTime.Time,
+		CreatedAt:           createdAt.UTC(),
 	}
 	if err := link.Validate(); err != nil {
 		return domain.TelegraphLink{}, fmt.Errorf("validate stored Telegraph link: %w", err)
