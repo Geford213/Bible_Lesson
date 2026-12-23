@@ -39,7 +39,7 @@ func TestClientCreatePageSendsFormAndReturnsCanonicalURL(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"ok": true,
+			"ok":     true,
 			"result": map[string]string{"url": "https://telegra.ph/John-3-01-01"},
 		})
 	}))
