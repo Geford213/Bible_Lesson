@@ -389,10 +389,10 @@ func legacyCatalogLessonQuestion(source contentdomain.LessonQuestion) legacy.Les
 		ExpectedExplanation: cloneLegacyString(source.ExpectedExplanation),
 		Note:                cloneLegacyString(source.Note),
 		CreatedAt:           source.CreatedAt, UpdatedAt: source.UpdatedAt,
-		Options:              make([]legacy.QuestionOption, 0, len(source.Options)),
-		Criteria:             make([]legacy.QuestionCriterion, 0, len(source.Criteria)),
-		CommonMistakes:       make([]legacy.CommonMistake, 0, len(source.CommonMistakes)),
-		BiblePassages:        make([]legacy.BiblePassage, 0, len(source.BiblePassages)),
+		Options:        make([]legacy.QuestionOption, 0, len(source.Options)),
+		Criteria:       make([]legacy.QuestionCriterion, 0, len(source.Criteria)),
+		CommonMistakes: make([]legacy.CommonMistake, 0, len(source.CommonMistakes)),
+		BiblePassages:  make([]legacy.BiblePassage, 0, len(source.BiblePassages)),
 	}
 	for _, option := range source.Options {
 		result.Options = append(result.Options, legacy.QuestionOption{
@@ -462,10 +462,10 @@ func contentCreateQuestion(source legacy.CreateQuestionParams) contentdomain.Cre
 		Prompt: source.Prompt, ExpectedAnswer: source.ExpectedAnswer, AnswerType: source.AnswerType,
 		ExpectedExplanation: cloneLegacyString(source.ExpectedExplanation),
 		Note:                cloneLegacyString(source.Note), CreatedByStaffID: source.CreatedByStaffID,
-		Options:              make([]contentdomain.QuestionOptionInput, 0, len(source.Options)),
-		Criteria:             make([]contentdomain.QuestionCriterionInput, 0, len(source.Criteria)),
-		CommonMistakes:       make([]contentdomain.CommonMistake, 0, len(source.CommonMistakes)),
-		BiblePassages:        make([]contentdomain.BiblePassageInput, 0, len(source.BiblePassages)),
+		Options:        make([]contentdomain.QuestionOptionInput, 0, len(source.Options)),
+		Criteria:       make([]contentdomain.QuestionCriterionInput, 0, len(source.Criteria)),
+		CommonMistakes: make([]contentdomain.CommonMistake, 0, len(source.CommonMistakes)),
+		BiblePassages:  make([]contentdomain.BiblePassageInput, 0, len(source.BiblePassages)),
 	}
 	for _, option := range source.Options {
 		result.Options = append(result.Options, contentdomain.QuestionOptionInput{
