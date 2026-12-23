@@ -114,7 +114,7 @@ func TestStaffMFARestEndpointRequiresAdminMFAAndCSRF(t *testing.T) {
 			}
 			if tt.wantCallCount == 1 {
 				if management.actorID != 1 || management.targetID != 2 ||
-					management.sessionToken != auth.HashToken("test-session-token") ||
+					management.sessionToken != "test-session-token" ||
 					management.currentPassword != "Correct admin password for reset" ||
 					management.totpCode != "123456" ||
 					management.email != "target@example.test" ||

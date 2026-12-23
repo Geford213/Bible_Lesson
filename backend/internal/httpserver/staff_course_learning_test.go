@@ -95,7 +95,7 @@ func (f *fakeCourseLearningStaffManagement) SetAccountStatus(context.Context, in
 func (f *fakeCourseLearningStaffManagement) ResetPassword(context.Context, int64, int64) (string, error) {
 	return "", nil
 }
-func (f *fakeCourseLearningStaffManagement) ResetStaffMFA(context.Context, int64, int64, [32]byte, string, string, string, string) error {
+func (f *fakeCourseLearningStaffManagement) ResetStaffMFAWithToken(context.Context, int64, int64, string, string, string, string, string) error {
 	return nil
 }
 

@@ -83,30 +83,6 @@ func (f *fakeStaffAuthAPI) RevokeOtherSessions(_ context.Context, staffID int64,
 	return f.revokeOthersCount, f.revokeOthersErr
 }
 
-type credentialLookupStaffAuthStore struct {
-	byEmail map[string]domain.StaffCredentials
-}
-
-func (s *credentialLookupStaffAuthStore) GetCredentialsByEmail(_ context.Context, email string) (domain.StaffCredentials, error) {
-	credentials, ok := s.byEmail[email]
-	if !ok {
-		return domain.StaffCredentials{}, domain.ErrNotFound
-	}
-	return credentials, nil
-}
-
-func (*credentialLookupStaffAuthStore) CreateSession(context.Context, domain.StaffSession) error {
-	return errors.New("unexpected session creation during invalid login")
-}
-
-func (*credentialLookupStaffAuthStore) GetActiveSessionByTokenHash(context.Context, [32]byte) (domain.StaffSessionIdentity, error) {
-	return domain.StaffSessionIdentity{}, domain.ErrNotFound
-}
-
-func (*credentialLookupStaffAuthStore) RevokeSessionByTokenHash(context.Context, [32]byte) error {
-	return nil
-}
-
 type fakeStaffMFAAuthAPI struct {
 	*fakeStaffAuthAPI
 	verifyResult      staffLoginResult
