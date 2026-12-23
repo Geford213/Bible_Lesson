@@ -57,7 +57,7 @@ func TestStaffRoleAssignmentsAreAuditedAndDuplicateGrantConflicts(t *testing.T) 
 		t.Fatalf("assign administrator role to test actor: %v", err)
 	}
 
-	repo := NewCatalogRepository(pool)
+	repo := newIdentityStaffRolesRepository(pool)
 	if err := repo.AssignStaffRole(ctx, actorID, targetID, "curator"); err != nil {
 		t.Fatalf("assign curator role: %v", err)
 	}
