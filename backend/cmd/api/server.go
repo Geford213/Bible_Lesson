@@ -21,26 +21,47 @@ func newHTTPServer(
 	botUsernameProvider httpserver.TelegramBotUsernameProvider,
 	limiters applicationLimiters,
 ) *http.Server {
+	staffAuth := httpserver.NewIdentityAccessStaffAdapter(
+		services.identityAccess.StaffAuthentication,
+		services.identityAccess.StaffPasswords,
+		services.identityAccess.StaffMFA,
+	)
+	staffAuthoring := httpserver.NewIdentityAccessStaffAuthoringAdapter(
+		services.authoring, services.identityAccess.StaffRoles,
+	)
+	staffManagement := httpserver.NewIdentityAccessStaffManagementAdapter(
+		services.staffManagement, services.identityAccess.StaffAccounts, services.identityAccess.StaffMFA,
+	)
+	auditDatabase := &identityAccessAuditDatabase{
+		Pool: pools.System, audit: services.identityAccess.StaffAudit,
+	}
+	miniAppStudents := httpserver.NewIdentityAccessMiniAppStudents(
+		services.identityAccess.StudentIdentity, services.student,
+	)
+	miniAppSessions := httpserver.NewIdentityAccessMiniAppSessionStore(
+		services.identityAccess.StudentSessions,
+	)
+
 	return &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: httpserver.WithTrustedProxyCIDRs(
 			httpserver.NewHandlerWithTelegramMiniApp(
 				httpserver.NewHandlerWithStaffAuthAndAuthoringAndManagementAndLoginLimiterAndConversationsAndTelegramAndCourseLearningAndReferralLinks(
-					pools.System, logger, services.catalog,
-					services.staffAuth,
-					services.authoring,
-					services.staffManagement,
+					auditDatabase, logger, services.catalog,
+					staffAuth,
+					staffAuthoring,
+					staffManagement,
 					services.conversations, services.staffTelegram, services.curatorLearning,
 					services.staffReferral, botUsernameProvider, limiters.login, true, limiters.staffAction,
 				),
 				httpserver.MiniAppDependencies{
 					BotToken:      cfg.TelegramBotToken,
-					Students:      services.student,
+					Students:      miniAppStudents,
 					Cabinet:       services.learning,
 					Catalog:       services.catalog,
 					Learning:      services.learning,
 					Conversations: services.conversations,
-					Sessions:      httpserver.NewRedisMiniAppSessionStore(redisClient),
+					Sessions:      miniAppSessions,
 					RateLimiter:   limiters.miniApp,
 					CookieSecure:  true,
 				},

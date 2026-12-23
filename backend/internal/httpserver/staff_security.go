@@ -184,6 +184,26 @@ func (h handlers) staffAdminMiddleware(next http.Handler) http.Handler {
 	return h.staffSessionMiddleware(roleChecked)
 }
 
+func (h handlers) csrfMatchesSession(r *http.Request, identity domain.StaffSessionIdentity, sessionToken string) bool {
+	validator, hasModuleValidator := h.staffAuth.(staffSessionCSRFTokenValidator)
+	if !hasModuleValidator {
+		return csrfMatches(r, identity)
+	}
+	headerToken := r.Header.Get("X-CSRF-Token")
+	if headerToken == "" || len(headerToken) > 128 {
+		return false
+	}
+	cookieMatches := false
+	for _, cookie := range r.Cookies() {
+		if cookie.Name == staffCSRFCookieName && len(cookie.Value) <= 128 &&
+			subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(headerToken)) == 1 {
+			cookieMatches = true
+			break
+		}
+	}
+	return cookieMatches && validator.ValidateCSRFToken(r.Context(), sessionToken, headerToken) == nil
+}
+
 func (h handlers) staffSessionMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auditWriter := &staffAuditResponseWriter{ResponseWriter: w}
@@ -226,7 +246,7 @@ func (h handlers) staffSessionMiddleware(next http.Handler) http.Handler {
 				writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "origin_not_allowed"})
 				return
 			}
-			if !csrfMatches(r, identity) {
+			if !h.csrfMatchesSession(r, identity, sessionCookie.Value) {
 				writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "csrf_token_invalid"})
 				return
 			}

@@ -399,7 +399,7 @@ func (h handlers) staffLogout(w http.ResponseWriter, r *http.Request) {
 		h.writeInternalError(w, err, "ошибка проверки сессии при выходе сотрудника")
 		return
 	}
-	if !csrfMatches(r, identity) {
+	if !h.csrfMatchesSession(r, identity, sessionCookie.Value) {
 		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "csrf_token_invalid"})
 		return
 	}

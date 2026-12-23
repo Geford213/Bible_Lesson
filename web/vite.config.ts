@@ -99,6 +99,11 @@ export default defineConfig(({ mode }) => {
   const localMiniAppEnabled = mode === 'miniapp' && Boolean(env.DEV_TELEGRAM_BOT_TOKEN)
 
   return {
+    resolve: {
+      alias: {
+        '@': resolve(webRoot, 'src'),
+      },
+    },
     plugins: [
       react(),
       ...(localMiniAppEnabled
