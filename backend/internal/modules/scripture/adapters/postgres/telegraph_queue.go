@@ -57,7 +57,6 @@ func (q *TelegraphQueue) Enqueue(ctx context.Context, reference domain.ChapterRe
 	return nil
 }
 
-
 // EnqueueIfMissing adds a backfill candidate only when no queue row exists.
 // Unlike Enqueue, it never reopens a completed item.
 func (q *TelegraphQueue) EnqueueIfMissing(ctx context.Context, reference domain.ChapterReference) error {
