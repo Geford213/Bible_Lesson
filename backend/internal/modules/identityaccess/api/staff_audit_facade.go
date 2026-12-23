@@ -31,7 +31,7 @@ func (f *staffAuditFacade) ListStaffAuditEvents(
 		return StaffAuditPage{}, err
 	}
 	result := StaffAuditPage{
-		Events: make([]StaffAuditEvent, 0, len(page.Events)),
+		Events:       make([]StaffAuditEvent, 0, len(page.Events)),
 		NextBeforeID: page.NextBeforeID,
 	}
 	for _, event := range page.Events {

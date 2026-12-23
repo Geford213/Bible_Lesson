@@ -9,10 +9,10 @@ import (
 )
 
 type staffRoleRepositoryStub struct {
-	assigned domain.StaffRoleChange
-	revoked domain.StaffRoleChange
-	assignErr error
-	revokeErr error
+	assigned    domain.StaffRoleChange
+	revoked     domain.StaffRoleChange
+	assignErr   error
+	revokeErr   error
 	assignCalls int
 	revokeCalls int
 }

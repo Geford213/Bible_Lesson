@@ -177,7 +177,6 @@ func TestInactiveAdministratorCannotChangeStaffRoles(t *testing.T) {
 	}
 }
 
-
 func TestRoleChangesInvalidateStaffSessionsAndAuthVersion(t *testing.T) {
 	pool := integrationPool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -284,7 +283,6 @@ func TestRoleChangesInvalidateStaffSessionsAndAuthVersion(t *testing.T) {
 	}
 }
 
-
 func TestConcurrentAdministratorRevocationPreservesLastAdmin(t *testing.T) {
 	pool := integrationPool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -353,9 +351,9 @@ func TestConcurrentAdministratorRevocationPreservesLastAdmin(t *testing.T) {
 
 	var activeAdministrators int
 	if err := pool.QueryRow(ctx,
-		"SELECT count(*) FROM staff_role_assignments assignment " +
-			"JOIN staff_accounts account ON account.id = assignment.staff_id " +
-			"WHERE assignment.role_id = $1 AND assignment.revoked_at IS NULL " +
+		"SELECT count(*) FROM staff_role_assignments assignment "+
+			"JOIN staff_accounts account ON account.id = assignment.staff_id "+
+			"WHERE assignment.role_id = $1 AND assignment.revoked_at IS NULL "+
 			"AND account.account_status = 'active'",
 		administratorRoleID,
 	).Scan(&activeAdministrators); err != nil {

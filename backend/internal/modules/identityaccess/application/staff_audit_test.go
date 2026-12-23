@@ -9,12 +9,12 @@ import (
 )
 
 type staffAuditRepositoryStub struct {
-	actorID domain.StaffID
-	limit int
+	actorID  domain.StaffID
+	limit    int
 	beforeID *int64
-	page domain.StaffAuditPage
-	err error
-	calls int
+	page     domain.StaffAuditPage
+	err      error
+	calls    int
 }
 
 func (r *staffAuditRepositoryStub) ListStaffAuditEvents(
@@ -64,8 +64,8 @@ func TestStaffAuditServiceRejectsInvalidQuery(t *testing.T) {
 	service := NewStaffAuditService(repository)
 	invalidCursor := int64(0)
 	cases := []struct {
-		actor domain.StaffID
-		limit int
+		actor  domain.StaffID
+		limit  int
 		cursor *int64
 	}{
 		{actor: 0, limit: 50},
