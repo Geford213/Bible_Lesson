@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   listStaffConversations, listStaffConversationMessages, markStaffConversationRead, sendStaffConversationMessage,
-  staffConversationEventsURL, type StaffConversationMessage, type StaffConversationSummary, type StaffIdentity,
-} from './api'
+  staffConversationEventsURL,
+} from '@/features/conversations'
+import type { StaffConversationMessage, StaffConversationSummary } from '@/entities/conversation'
+import type { StaffIdentity } from '@/entities/staff'
 import './communications.css'
 
 const messageOf = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback

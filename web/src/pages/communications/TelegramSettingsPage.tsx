@@ -2,9 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react'
 import {
   createStaffTelegramLinkToken, getStaffTelegramBindingStatus, getStaffNotificationPreferences,
   listCuratorTelegramNotifications, updateStaffNotificationPreferences,
-  type CuratorNotification, type StaffIdentity, type StaffNotificationPreferences,
-  type StaffTelegramBindingStatus, type StaffTelegramLinkToken,
-} from './api'
+} from '@/features/telegram-settings'
+import type {
+  CuratorNotification, StaffIdentity, StaffNotificationPreferences,
+  StaffTelegramBindingStatus, StaffTelegramLinkToken,
+} from '@/entities/staff'
 import './communications.css'
 
 const messageOf = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback
