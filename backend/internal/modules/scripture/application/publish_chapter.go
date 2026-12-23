@@ -83,7 +83,7 @@ func (p *ChapterPublisher) PublishChapter(ctx context.Context, reference domain.
 	link := domain.TelegraphLink{
 		Reference:           reference,
 		PageContentChecksum: checksum,
-		PageURL:              pageURL,
+		PageURL:             pageURL,
 	}
 	if err := link.Validate(); err != nil {
 		return "", err
