@@ -41,8 +41,8 @@ type TrustedDeviceTokenManager interface {
 	Validate(token string, staffID domain.StaffID, authVersion int64, userAgent string) bool
 }
 
-// TelegramWebAppVerifier validates Telegram's signed initData and its
-// freshness. The returned user must be derived only from the verified payload.
+// TelegramWebAppVerifier validates Telegram's signed initData. It returns
+// only fields covered by the HMAC and a digest used for replay prevention.
 type TelegramWebAppVerifier interface {
-	Verify(context.Context, string) (domain.TelegramUser, time.Time, error)
+	Verify(context.Context, string) (domain.VerifiedTelegramInitData, error)
 }

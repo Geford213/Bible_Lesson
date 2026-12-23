@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/domain"
 )
@@ -23,6 +24,7 @@ type MiniAppSessionRepository interface {
 		[32]byte, // token digest
 		[32]byte, // signed initData digest
 		domain.TelegramUser,
+		time.Time, // expiry
 	) (domain.StudentSession, error)
 	GetByTokenHash(context.Context, [32]byte) (domain.StudentSession, error)
 	RevokeByTokenHash(context.Context, [32]byte) error

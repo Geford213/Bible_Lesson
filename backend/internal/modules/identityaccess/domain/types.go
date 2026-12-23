@@ -16,10 +16,11 @@ type AccountStatus string
 const (
 	AccountStatusActive   AccountStatus = "active"
 	AccountStatusInactive AccountStatus = "inactive"
+	AccountStatusBlocked  AccountStatus = "blocked"
 )
 
 func (s AccountStatus) Valid() bool {
-	return s == AccountStatusActive || s == AccountStatusInactive
+	return s == AccountStatusActive || s == AccountStatusInactive || s == AccountStatusBlocked
 }
 
 type StaffRole string
