@@ -54,9 +54,13 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 	)
 	courseEnrollmentRepository := repository.NewCourseEnrollmentRepositoryWithPools(runtimePool, systemPool)
 	curatorLearningService := service.NewCuratorLearningService(repository.NewCuratorLearningRepository(systemPool))
-	// Learning keeps ownership of course-run snapshots and progress, but obtains
-	// immutable question content through the Content & Catalog module contract.
-	learningContentReader := newLearningContentAdapter(contentCatalogStore)
+	// Learning owns snapshots and progress; it receives immutable content only
+	// through Content & Catalog's public API and keeps its compatibility mapping
+	// isolated in the Composition Root adapter.
+	learningContentAPI := contentcatalogapi.NewLearningContent(
+		contentcatalogapplication.NewLearningContentService(contentCatalogStore),
+	)
+	learningContentReader := newLearningContentAdapter(learningContentAPI)
 	learningService := service.NewLearningServiceWithContentReader(
 		studentService,
 		catalogRepository,

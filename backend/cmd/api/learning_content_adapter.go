@@ -6,18 +6,18 @@ import (
 	"fmt"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	contentdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/ports"
+	contentcatalogapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
 
 // learningContentAdapter is the Composition Root compatibility bridge between
-// Content & Catalog's public port and the existing Learning application service.
+// Content Catalog's public API and the existing Learning application service.
+// It is the only layer translating module DTOs into Learning's legacy model.
 type learningContentAdapter struct {
-	reader ports.LearningContentReader
+	reader contentcatalogapi.LearningContent
 }
 
-func newLearningContentAdapter(reader ports.LearningContentReader) *learningContentAdapter {
+func newLearningContentAdapter(reader contentcatalogapi.LearningContent) *learningContentAdapter {
 	return &learningContentAdapter{reader: reader}
 }
 
@@ -25,6 +25,9 @@ func (a *learningContentAdapter) GetLessonVersionByID(
 	ctx context.Context,
 	lessonID, versionID int64,
 ) (service.LearningContentVersion, error) {
+	if a == nil || a.reader == nil {
+		return service.LearningContentVersion{}, domain.ErrInvalidState
+	}
 	version, err := a.reader.GetLessonVersionByID(ctx, lessonID, versionID)
 	if err != nil {
 		return service.LearningContentVersion{}, mapLearningContentError(err)
@@ -38,6 +41,9 @@ func (a *learningContentAdapter) ListQuestionsForVersion(
 	ctx context.Context,
 	versionID int64,
 ) ([]domain.LessonQuestion, error) {
+	if a == nil || a.reader == nil {
+		return nil, domain.ErrInvalidState
+	}
 	questions, err := a.reader.ListQuestionsForVersion(ctx, versionID)
 	if err != nil {
 		return nil, mapLearningContentError(err)
@@ -49,7 +55,7 @@ func (a *learningContentAdapter) ListQuestionsForVersion(
 	return result, nil
 }
 
-func legacyLessonQuestion(source contentdomain.LessonQuestion) domain.LessonQuestion {
+func legacyLessonQuestion(source contentcatalogapi.LearningQuestion) domain.LessonQuestion {
 	result := domain.LessonQuestion{
 		ID: source.ID, LessonVersionID: source.LessonVersionID,
 		QuestionNumber: source.QuestionNumber, Prompt: source.Prompt,
@@ -100,13 +106,15 @@ func cloneContentString(value *string) *string {
 
 func mapLearningContentError(err error) error {
 	switch {
-	case errors.Is(err, contentdomain.ErrNotFound):
+	case err == nil:
+		return nil
+	case errors.Is(err, contentcatalogapi.ErrNotFound):
 		return fmt.Errorf("%w: %w", domain.ErrNotFound, err)
-	case errors.Is(err, contentdomain.ErrConflict):
+	case errors.Is(err, contentcatalogapi.ErrConflict):
 		return fmt.Errorf("%w: %w", domain.ErrConflict, err)
-	case errors.Is(err, contentdomain.ErrInvalidContent):
+	case errors.Is(err, contentcatalogapi.ErrInvalidInput):
 		return fmt.Errorf("%w: %w", domain.ErrInvalidInput, err)
-	case errors.Is(err, contentdomain.ErrInvalidState):
+	case errors.Is(err, contentcatalogapi.ErrInvalidState):
 		return fmt.Errorf("%w: %w", domain.ErrInvalidState, err)
 	default:
 		return err

@@ -32,9 +32,9 @@ type CourseRunLearningStore interface {
 	ListLessons(context.Context, int64, int64) ([]domain.CourseEnrollmentLesson, error)
 }
 
-// LearningContentStore is the compatibility contract consumed by the
-// existing Learning service. The Composition Root adapts Content & Catalog's
-// public LearningContentReader port to these legacy domain projections.
+// LearningContentStore is Learning's compatibility contract for immutable
+// question content. The Composition Root adapts Content Catalog's public API
+// to these Learning-owned legacy projections.
 type LearningContentVersion struct {
 	ID       int64
 	LessonID int64
