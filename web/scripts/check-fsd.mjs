@@ -15,7 +15,7 @@ const indexNames = ['index.ts', 'index.tsx', 'index.js', 'index.jsx']
 // New application modules must be created inside an FSD layer.
 const legacyRootFiles = new Set([
   'MiniApp.tsx', 'StudentsPage.tsx', 'ConversationsPage.tsx',
-  'DocxImportPage.tsx', 'StaffManagementPage.tsx',
+  'StaffManagementPage.tsx',
   'StaffSecurityPage.tsx', 'TelegramSettingsPage.tsx', 'api.ts',
   'auth.css', 'catalog.css', 'communications.css', 'design-system.css',
   'docx-import.css', 'management.css', 'miniapp.css', 'security.css',

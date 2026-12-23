@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import {
-  createStaffCourseCategory, createStaffDraftCourse, importDOCXToDraft,
-  listStaffCourseCategories, listStaffCourses, listStaffLessonsForCourse,
-  publishStaffCourse,
-  type Course, type CourseCategory, type StaffIdentity, type StaffLesson,
-} from './api'
-import './docx-import.css'
+import { createStaffCourseCategory, createStaffDraftCourse, publishStaffCourse } from '@/features/course-authoring'
+import { importDOCXToDraft } from '@/features/docx-import'
+import { listStaffCourseCategories, listStaffCourses, listStaffLessonsForCourse, type Course, type CourseCategory, type StaffLesson } from '@/entities/course'
+import type { StaffIdentity } from '@/entities/staff'
+import '@/docx-import.css'
 
 type RequestState = 'idle' | 'loading' | 'loaded' | 'error'
 const maxDOCXBytes = 8 * 1024 * 1024
 const errorText = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback
 
-export default function DocxImportPage({ staff, onSessionExpired }: { staff: StaffIdentity; onSessionExpired: () => void }) {
+export default function CourseManagementPage({ staff, onSessionExpired }: { staff: StaffIdentity; onSessionExpired: () => void }) {
   const [categories, setCategories] = useState<CourseCategory[]>([])
   const [courses, setCourses] = useState<Course[]>([])
   const [selectedCategoryID, setSelectedCategoryID] = useState<number | null>(null)
