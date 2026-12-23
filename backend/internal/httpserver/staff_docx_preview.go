@@ -71,7 +71,7 @@ func (h handlers) staffPreviewDOCX(w http.ResponseWriter, r *http.Request) {
 // staffImportDOCX delegates parsing, validation and draft creation to one application use case.
 func (h handlers) staffImportDOCX(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 type staffMFASecurityStatusResponse struct {
@@ -51,8 +51,8 @@ type staffMFARecoveryCodesResponse struct {
 	RecoveryCodes []string `json:"recovery_codes"`
 }
 
-func staffMFAIdentityFromRequest(r *http.Request) (domain.StaffSessionIdentity, bool) {
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+func staffMFAIdentityFromRequest(r *http.Request) (staffSessionIdentity, bool) {
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	return identity, ok && identity.StaffID > 0
 }
 
@@ -67,7 +67,7 @@ func staffMFASessionToken(r *http.Request) (string, bool) {
 func (h handlers) beginStaffMFASecurityAttempt(
 	w http.ResponseWriter,
 	r *http.Request,
-	identity domain.StaffSessionIdentity,
+	identity staffSessionIdentity,
 ) (func(StaffLoginAttemptOutcome), bool) {
 	if h.loginLimiter == nil {
 		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
@@ -121,20 +121,20 @@ func (h handlers) staffMFASecurityStatus(w http.ResponseWriter, r *http.Request)
 func (h handlers) staffMFASecurityAPIForRequest(
 	w http.ResponseWriter,
 	r *http.Request,
-) (staffMFATokenSelfManagementAPI, domain.StaffSessionIdentity, bool) {
+) (staffMFATokenSelfManagementAPI, staffSessionIdentity, bool) {
 	identity, ok := staffMFAIdentityFromRequest(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
-		return nil, domain.StaffSessionIdentity{}, false
+		return nil, staffSessionIdentity{}, false
 	}
 	if !identity.MFAAuthenticated {
 		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "mfa_session_required"})
-		return nil, domain.StaffSessionIdentity{}, false
+		return nil, staffSessionIdentity{}, false
 	}
 	api, ok := h.staffAuth.(staffMFATokenSelfManagementAPI)
 	if !ok {
 		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
-		return nil, domain.StaffSessionIdentity{}, false
+		return nil, staffSessionIdentity{}, false
 	}
 	return api, identity, true
 }

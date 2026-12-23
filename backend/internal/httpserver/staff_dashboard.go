@@ -15,7 +15,7 @@ type staffDashboardStatisticsAPI interface {
 func (h handlers) staffDashboardStatistics(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
 
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return

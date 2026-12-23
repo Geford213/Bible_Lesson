@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 const (
@@ -36,7 +37,7 @@ type CatalogAPI interface {
 
 type StaffAuthAPI interface {
 	Login(context.Context, string, string) (staffLoginResult, error)
-	AuthenticateSession(context.Context, string) (domain.StaffSessionIdentity, error)
+	AuthenticateSession(context.Context, string) (staffSessionIdentity, error)
 	Logout(context.Context, string) error
 }
 
@@ -50,13 +51,13 @@ type StaffMFAAuthAPI interface {
 }
 
 type staffSessionManagementAPI interface {
-	ListSessions(context.Context, domain.StaffSessionIdentity, string) ([]domain.StaffSessionInfo, error)
+	ListSessions(context.Context, staffSessionIdentity, string) ([]staffSessionInfo, error)
 	RevokeSession(context.Context, int64, int64, string) (bool, error)
 	RevokeOtherSessions(context.Context, int64, string) (int64, error)
 }
 
 type staffMFATokenSelfManagementAPI interface {
-	GetStaffMFAStatus(context.Context, int64) (domain.StaffMFAStatus, error)
+	GetStaffMFAStatus(context.Context, int64) (identityapi.StaffMFAStatus, error)
 	StartStaffMFADeviceRotation(context.Context, int64, string, string, string) (staffMFADeviceRotationStart, error)
 	CompleteStaffMFADeviceRotation(context.Context, int64, int64, string, string) ([]string, error)
 	CancelStaffMFADeviceRotation(context.Context, int64, int64, string) error
@@ -64,7 +65,7 @@ type staffMFATokenSelfManagementAPI interface {
 }
 
 type staffSessionTouchWithIdentity interface {
-	TouchSession(context.Context, string, domain.StaffSessionIdentity) error
+	TouchSession(context.Context, string) error
 }
 
 type staffSessionCSRFTokenValidator interface {

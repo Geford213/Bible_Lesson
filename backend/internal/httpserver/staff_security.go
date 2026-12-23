@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
 func sameOrigin(r *http.Request) bool {
@@ -125,32 +123,11 @@ func sameOriginOrNoOrigin(r *http.Request) bool {
 	return len(r.Header.Values("Origin")) == 0 || sameOrigin(r)
 }
 
-func csrfMatches(r *http.Request, identity domain.StaffSessionIdentity) bool {
-	headerToken := r.Header.Get("X-CSRF-Token")
-	if headerToken == "" || len(headerToken) > 128 {
-		return false
-	}
-	digest := auth.HashToken(headerToken)
-	if subtle.ConstantTimeCompare(digest[:], identity.CSRFTokenHash[:]) != 1 {
-		return false
-	}
-	// Browsers can send both the legacy API-scoped cookie and the new root-scoped
-	// cookie during migration. Accept only the cookie that matches this session
-	// and the request header, regardless of duplicate-cookie ordering.
-	for _, cookie := range r.Cookies() {
-		if cookie.Name == staffCSRFCookieName && len(cookie.Value) <= 128 &&
-			subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(headerToken)) == 1 {
-			return true
-		}
-	}
-	return false
-}
-
 func isUnsafeMethod(method string) bool {
 	return method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
 }
 
-func staffHasRole(identity domain.StaffSessionIdentity, roleCode string) bool {
+func staffHasRole(identity staffSessionIdentity, roleCode string) bool {
 	for _, role := range identity.Roles {
 		if role == roleCode {
 			return true
@@ -164,7 +141,7 @@ func staffHasRole(identity domain.StaffSessionIdentity, roleCode string) bool {
 // default-deny for unassigned staff and administrator-only access for mutations.
 func (h handlers) staffAdminMiddleware(next http.Handler) http.Handler {
 	roleChecked := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+		identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 		if !ok || identity.StaffID <= 0 {
 			writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 			return
@@ -183,10 +160,10 @@ func (h handlers) staffAdminMiddleware(next http.Handler) http.Handler {
 	return h.staffSessionMiddleware(roleChecked)
 }
 
-func (h handlers) csrfMatchesSession(r *http.Request, identity domain.StaffSessionIdentity, sessionToken string) bool {
+func (h handlers) csrfMatchesSession(r *http.Request, identity staffSessionIdentity, sessionToken string) bool {
 	validator, hasModuleValidator := h.staffAuth.(staffSessionCSRFTokenValidator)
 	if !hasModuleValidator {
-		return csrfMatches(r, identity)
+		return false
 	}
 	headerToken := r.Header.Get("X-CSRF-Token")
 	if headerToken == "" || len(headerToken) > 128 {
@@ -207,7 +184,7 @@ func (h handlers) staffSessionMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auditWriter := &staffAuditResponseWriter{ResponseWriter: w}
 		w = auditWriter
-		var auditIdentity *domain.StaffSessionIdentity
+		var auditIdentity *staffSessionIdentity
 		defer func() {
 			if shouldAuditStaffRequest(r) {
 				h.recordStaffAudit(r, auditIdentity, staffAuditActionFromRequest(r), auditWriter.statusCode())
@@ -257,9 +234,9 @@ func (h handlers) staffSessionMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		if toucher, ok := h.staffAuth.(interface {
-			TouchSession(context.Context, string, domain.StaffSessionIdentity) error
+			TouchSession(context.Context, string) error
 		}); ok {
-			if err := toucher.TouchSession(r.Context(), sessionCookie.Value, identity); err != nil {
+			if err := toucher.TouchSession(r.Context(), sessionCookie.Value); err != nil {
 				if errors.Is(err, errInvalidStaffSession) {
 					writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 					return
@@ -346,16 +323,20 @@ func clearLegacyStaffCSRFCookie(w http.ResponseWriter, secure bool) {
 func refreshStaffCSRFCookieForSPA(
 	w http.ResponseWriter,
 	r *http.Request,
-	identity domain.StaffSessionIdentity,
+	identity staffSessionIdentity,
+	sessionToken string,
+	validator staffSessionCSRFTokenValidator,
 	secure bool,
 ) {
+	if validator == nil || sessionToken == "" {
+		return
+	}
 	var token string
 	for _, cookie := range r.Cookies() {
 		if cookie.Name != staffCSRFCookieName || cookie.Value == "" || len(cookie.Value) > 128 {
 			continue
 		}
-		digest := auth.HashToken(cookie.Value)
-		if subtle.ConstantTimeCompare(digest[:], identity.CSRFTokenHash[:]) == 1 {
+		if validator.ValidateCSRFToken(r.Context(), sessionToken, cookie.Value) == nil {
 			token = cookie.Value
 			break
 		}

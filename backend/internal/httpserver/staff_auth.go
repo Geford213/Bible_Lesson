@@ -8,8 +8,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
+
+func isStaffMFARecoveryCode(code string) bool {
+	normalized := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))
+	if len(normalized) != 16 {
+		return false
+	}
+	for _, r := range normalized {
+		if !((r >= 'A' && r <= 'Z') || (r >= '2' && r <= '7')) {
+			return false
+		}
+	}
+	return true
+}
 
 func (h handlers) staffLogin(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
@@ -99,7 +112,7 @@ func (h handlers) staffLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "invalid_credentials"})
 		return
 	}
-	if errors.Is(err, domain.ErrConflict) {
+	if errors.Is(err, identityapi.ErrConflict) {
 		if !complete(LoginOutcomeNeutral) {
 			return
 		}

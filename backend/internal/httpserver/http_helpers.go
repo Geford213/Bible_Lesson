@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, destination any) error {
@@ -46,11 +47,11 @@ func parsePositiveID(w http.ResponseWriter, raw string) (int64, bool) {
 
 func (h handlers) writeAPIError(w http.ResponseWriter, err error, operation string) {
 	switch {
-	case errors.Is(err, domain.ErrInvalidInput):
+	case errors.Is(err, domain.ErrInvalidInput), errors.Is(err, identityapi.ErrInvalidInput):
 		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_input"})
-	case errors.Is(err, domain.ErrNotFound):
+	case errors.Is(err, domain.ErrNotFound), errors.Is(err, identityapi.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, apiErrorResponse{Error: "not_found"})
-	case errors.Is(err, domain.ErrConflict):
+	case errors.Is(err, domain.ErrConflict), errors.Is(err, identityapi.ErrConflict):
 		writeJSON(w, http.StatusConflict, apiErrorResponse{Error: "conflict"})
 	case errors.Is(err, domain.ErrActiveCourse):
 		writeJSON(w, http.StatusConflict, apiErrorResponse{Error: "active_course_exists"})
@@ -58,10 +59,10 @@ func (h handlers) writeAPIError(w http.ResponseWriter, err error, operation stri
 		writeJSON(w, http.StatusConflict, apiErrorResponse{Error: "curator_not_assigned"})
 	case errors.Is(err, domain.ErrLegacyProgress):
 		writeJSON(w, http.StatusConflict, apiErrorResponse{Error: "legacy_progress_requires_review"})
-	case errors.Is(err, domain.ErrRateLimited):
+	case errors.Is(err, domain.ErrRateLimited), errors.Is(err, identityapi.ErrRateLimited):
 		w.Header().Set("Retry-After", "60")
 		writeJSON(w, http.StatusTooManyRequests, apiErrorResponse{Error: "rate_limited"})
-	case errors.Is(err, domain.ErrInvalidState):
+	case errors.Is(err, domain.ErrInvalidState), errors.Is(err, identityapi.ErrInvalidState):
 		writeJSON(w, http.StatusConflict, apiErrorResponse{Error: "invalid_state"})
 	case isDatabaseUnavailable(err):
 		h.logger.Warn("PostgreSQL временно недоступен", "operation", operation, "error", err)

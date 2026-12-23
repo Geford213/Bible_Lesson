@@ -6,14 +6,16 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 // StaffManagementAPI exposes only the operations needed by the staff/admin UI.
 type StaffManagementAPI interface {
-	ListStaffAccounts(context.Context, int64) ([]domain.StaffAccountSummary, error)
-	CreateStaffAccount(context.Context, int64, string, string, string) (domain.CreatedStaffAccount, error)
+	ListStaffAccounts(context.Context, int64) ([]identityapi.StaffAccount, error)
+	CreateStaffAccount(context.Context, int64, string, string, string) (identityapi.CreatedStaffAccount, error)
 	ListStudents(context.Context, int64) ([]domain.AdminStudent, error)
 	AssignCurator(context.Context, int64, int64, int64) error
 	EndCuratorAssignment(context.Context, int64, int64) error
@@ -32,13 +34,37 @@ type staffCreateAccountRequest struct {
 	RoleCode    string `json:"role_code"`
 }
 
+type staffAccountResponse struct {
+	ID                        int64      `json:"id"`
+	DisplayName               string     `json:"display_name"`
+	Email                     string     `json:"email"`
+	AccountStatus             string     `json:"account_status"`
+	Roles                     []string   `json:"roles"`
+	MustChangePassword        bool       `json:"must_change_password"`
+	MFAEnabled                bool       `json:"mfa_enabled"`
+	MFALastResetAt            *time.Time `json:"mfa_last_reset_at,omitempty"`
+	MFALastResetByDisplayName *string    `json:"mfa_last_reset_by,omitempty"`
+	CreatedAt                 time.Time  `json:"created_at"`
+}
+
 type staffCreateAccountResponse struct {
-	Account           domain.StaffAccountSummary `json:"account"`
-	TemporaryPassword string                     `json:"temporary_password"`
+	Account           staffAccountResponse `json:"account"`
+	TemporaryPassword string               `json:"temporary_password"`
 }
 
 type staffAccountsResponse struct {
-	Accounts []domain.StaffAccountSummary `json:"accounts"`
+	Accounts []staffAccountResponse `json:"accounts"`
+}
+
+func mapStaffAccountResponse(account identityapi.StaffAccount) staffAccountResponse {
+	return staffAccountResponse{
+		ID: account.ID, DisplayName: account.DisplayName, Email: account.Email,
+		AccountStatus: account.AccountStatus, Roles: append([]string(nil), account.Roles...),
+		MustChangePassword: account.MustChangePassword, MFAEnabled: account.MFAEnabled,
+		MFALastResetAt: account.MFALastResetAt,
+		MFALastResetByDisplayName: account.MFALastResetByDisplayName,
+		CreatedAt: account.CreatedAt,
+	}
 }
 
 type adminStudentsResponse struct {
@@ -79,7 +105,7 @@ type resetStaffMFARequest struct {
 
 func (h handlers) staffChangePassword(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -112,7 +138,7 @@ func (h handlers) staffChangePassword(w http.ResponseWriter, r *http.Request) {
 
 func (h handlers) staffListAccounts(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -126,15 +152,16 @@ func (h handlers) staffListAccounts(w http.ResponseWriter, r *http.Request) {
 		h.writeAPIError(w, err, "получить список сотрудников")
 		return
 	}
-	if accounts == nil {
-		accounts = []domain.StaffAccountSummary{}
+	responses := make([]staffAccountResponse, 0, len(accounts))
+	for _, account := range accounts {
+		responses = append(responses, mapStaffAccountResponse(account))
 	}
-	writeJSON(w, http.StatusOK, staffAccountsResponse{Accounts: accounts})
+	writeJSON(w, http.StatusOK, staffAccountsResponse{Accounts: responses})
 }
 
 func (h handlers) staffCreateAccount(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -159,13 +186,13 @@ func (h handlers) staffCreateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	// Временный пароль возвращается только этому администратору и только в ответе создания.
 	writeJSON(w, http.StatusCreated, staffCreateAccountResponse{
-		Account: created.Account, TemporaryPassword: created.TemporaryPassword,
+		Account: mapStaffAccountResponse(created.Account), TemporaryPassword: created.TemporaryPassword,
 	})
 }
 
 func (h handlers) staffSetAccountStatus(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -197,7 +224,7 @@ func (h handlers) staffSetAccountStatus(w http.ResponseWriter, r *http.Request) 
 
 func (h handlers) staffResetPassword(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -216,7 +243,7 @@ func (h handlers) staffResetPassword(w http.ResponseWriter, r *http.Request) {
 
 func (h handlers) staffResetMFA(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -281,7 +308,7 @@ func (h handlers) staffResetMFA(w http.ResponseWriter, r *http.Request) {
 
 func (h handlers) staffListStudents(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -299,7 +326,7 @@ func (h handlers) staffListStudents(w http.ResponseWriter, r *http.Request) {
 
 func (h handlers) staffAssignStudentCurator(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -331,7 +358,7 @@ func (h handlers) staffAssignStudentCurator(w http.ResponseWriter, r *http.Reque
 
 func (h handlers) staffEndStudentCuratorAssignment(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
