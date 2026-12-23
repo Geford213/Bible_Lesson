@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
-import { changeStaffPassword, type StaffIdentity } from './api'
-import './management.css'
+import { changeStaffPassword } from '@/features/staff-security'
+import type { StaffIdentity } from '@/entities/staff'
+import '@/management.css'
 
 export default function PasswordChangePage({ staff, onComplete }: { staff: StaffIdentity; onComplete: () => void }) {
   const [currentPassword, setCurrentPassword] = useState('')

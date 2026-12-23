@@ -1,53 +1,20 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { QRCodeSVG } from 'qrcode.react'
+import { useEffect, useMemo, useState } from 'react'
 import {
-  getDashboardStatistics, getStaffSession, listCourseLessons, listCuratorBrowseCourseLessons, listCuratorBrowseCourses, listStaffCourses, loginStaff, logoutStaff,
-  type Course, type DashboardStatistics, type Lesson, type StaffIdentity, type StaffLesson, type StaffLoginChallenge,
-  verifyStaffMFA,
-} from './api'
-import DocxImportPage from './DocxImportPage'
-import StudentsPage from './StudentsPage'
-import StaffManagementPage from './StaffManagementPage'
-import ConversationsPage from './ConversationsPage'
-import TelegramSettingsPage from './TelegramSettingsPage'
-import PasswordChangePage from './PasswordChangePage'
-import StaffSecurityPage from './StaffSecurityPage'
-import './catalog.css'
-import './auth.css'
-
-type Page = 'overview' | 'courses' | 'lessons' | 'docx-import' | 'students' | 'staff' | 'dialogs' | 'telegram' | 'security'
-type AuthState = 'checking' | 'signed-out' | 'signed-in'
-type IconName = 'grid' | 'book' | 'layers' | 'file-up' | 'chevron' | 'menu' | 'x' | 'logout' | 'search' | 'refresh' | 'users' | 'staff' | 'messages' | 'telegram' | 'shield'
-const iconPaths: Record<IconName, string> = {
-  grid: 'M3 3h7v7H3z M14 3h7v4h-7z M14 10h7v11h-7z M3 13h7v8H3z',
-  book: 'M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z M4 4.5v17 M8 6h8 M8 10h7',
-  layers: 'm12 3 9 5-9 5-9-5 9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',
-  'file-up': 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M12 18v-7 M9 14l3-3 3 3',
-  chevron: 'm9 18 6-6-6-6', menu: 'M4 6h16 M4 12h16 M4 18h16',
-  x: 'M18 6 6 18 M6 6l12 12', logout: 'M10 17l5-5-5-5 M15 12H3 M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6',
-  search: 'm20 20-4.5-4.5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0z',
-  refresh: 'M20 7v5h-5 M4 17v-5h5 M5.6 9a7 7 0 0 1 12-2L20 12 M4 12l2.4 5a7 7 0 0 0 12-2',
-  users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75',
-  staff: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21v-2a8 8 0 0 1 16 0v2 M19 8h3 M20.5 6.5v3',
-  messages: 'M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a9 9 0 0 1-.9-4A8.5 8.5 0 0 1 12.5 3H13a8.5 8.5 0 0 1 8 8v.5z M8 10h8 M8 14h5',
-  telegram: 'M21.8 3.2 18.6 20c-.2 1.2-.9 1.5-1.8.9l-5-3.7-2.4 2.3c-.3-.3-.3-.5-.8-.5l.4-5.1 9.3-8.4c.4-.4-.1-.6-.6-.2L6 13.7l-4.8-1.5c-1-.3-1-1 .2-1.5L20 3.1c.9-.3 1.9.2 1.8.1z',
-  shield: 'M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z M9 12l2 2 4-4',
-}
-const navigation: { id: Page; label: string; icon: IconName }[] = [
-  { id: 'overview', label: 'Обзор', icon: 'grid' },
-  { id: 'courses', label: 'Курсы', icon: 'book' },
-  { id: 'lessons', label: 'Уроки', icon: 'layers' },
-  { id: 'docx-import', label: 'Управление курсами', icon: 'book' },
-  { id: 'students', label: 'Ученики', icon: 'users' },
-  { id: 'dialogs', label: 'Диалоги', icon: 'messages' },
-  { id: 'telegram', label: 'Уведомления', icon: 'telegram' },
-  { id: 'security', label: 'Безопасность', icon: 'shield' },
-  { id: 'staff', label: 'Сотрудники', icon: 'staff' },
-]
-const pageTitles: Record<Page, string> = {
-  overview: 'Обзор', courses: 'Курсы', lessons: 'Уроки', 'docx-import': 'Управление курсами',
-  students: 'Ученики', staff: 'Сотрудники', dialogs: 'Диалоги', telegram: 'Уведомления', security: 'Безопасность',
-}
+  getDashboardStatistics, listCourseLessons, listCuratorBrowseCourseLessons, listCuratorBrowseCourses, listStaffCourses,
+  type Course, type DashboardStatistics, type Lesson, type StaffLesson,
+} from '@/api'
+import DocxImportPage from '@/DocxImportPage'
+import StudentsPage from '@/StudentsPage'
+import StaffManagementPage from '@/StaffManagementPage'
+import ConversationsPage from '@/ConversationsPage'
+import TelegramSettingsPage from '@/TelegramSettingsPage'
+import StaffSecurityPage from '@/StaffSecurityPage'
+import { LoginPage, PasswordChangePage } from '@/pages/access'
+import { useStaffAccess } from '@/features/staff-access'
+import { StaffLayout } from '@/widgets/staff-layout'
+import { Icon } from '@/shared/ui/icon'
+import { adminPageTitles, getInitialAdminLocation, getVisibleAdminNavigation, syncAdminLocation, type AdminPage } from './navigation'
+import '@/catalog.css'
 
 type RegistrationPeriod = 'day' | 'week' | 'month' | 'year'
 type CuratorPerformancePeriodDays = 7 | 30 | 90
@@ -103,125 +70,14 @@ function DashboardRing({
   </div>
 }
 
-function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
-  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={iconPaths[name]} /></svg>
-}
-
-function LoginPage({
-  error, email, password, busy, onEmailChange, onPasswordChange, onSubmit,
-  mfaChallenge, mfaCode, recoveryCodes, onMfaCodeChange, onCancelMFA, onContinue,
-}: {
-  error: string
-  email: string
-  password: string
-  busy: boolean
-  onEmailChange: (value: string) => void
-  onPasswordChange: (value: string) => void
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void
-  mfaChallenge: StaffLoginChallenge | null
-  mfaCode: string
-  recoveryCodes: string[]
-  onMfaCodeChange: (value: string) => void
-  onCancelMFA: () => void
-  onContinue: () => void
-}) {
-  const [totpCopied, setTotpCopied] = useState(false)
-  const [totpCopyError, setTotpCopyError] = useState('')
-
-  useEffect(() => {
-    setTotpCopied(false)
-    setTotpCopyError('')
-  }, [mfaChallenge?.totp_secret])
-
-  async function copyTOTPSecret() {
-    if (!mfaChallenge?.totp_secret) return
-    try {
-      await navigator.clipboard.writeText(mfaChallenge.totp_secret)
-      setTotpCopied(true)
-      setTotpCopyError('')
-    } catch {
-      setTotpCopied(false)
-      setTotpCopyError('Не удалось скопировать автоматически. Выделите ключ и скопируйте его вручную.')
-    }
-  }
-
-  return <main className="auth-shell">
-    <section className="auth-card" aria-labelledby="auth-heading">
-      <div className="auth-brand">
-        <div className="auth-brand-mark" aria-hidden="true"><span /><span /><span /></div>
-        <div><strong>Слово</strong><span>ОБУЧАЮЩАЯ ПЛАТФОРМА</span></div>
-      </div>
-      <p className="eyebrow">ЗАКРЫТАЯ РАБОЧАЯ ОБЛАСТЬ</p>
-      <h1 id="auth-heading">{recoveryCodes.length ? 'Сохраните резервные коды' : mfaChallenge ? (mfaChallenge.mfa_enrollment ? 'Настройка защиты' : 'Подтверждение входа') : 'Вход в платформу'}</h1>
-      {error && <p className="auth-error" role="alert">{error}</p>}
-      {recoveryCodes.length > 0 ? <>
-        <p className="auth-subtitle">MFA включена. Сохраните эти одноразовые резервные коды в менеджере паролей или другом безопасном месте. Повторно они показаны не будут.</p>
-        <ol className="auth-recovery-codes">{recoveryCodes.map((code) => <li key={code}><code>{code}</code></li>)}</ol>
-        <button className="primary-button auth-submit" type="button" onClick={onContinue}>Я сохранил коды, открыть панель</button>
-      </> : mfaChallenge ? <>
-        {mfaChallenge.mfa_enrollment ? <>
-          <p className="auth-subtitle">Для всех сотрудников обязательна двухфакторная защита. Добавьте новую запись в Aegis, 2FAS или Google Authenticator. Можно открыть URI в совместимом приложении или ввести ключ вручную.</p>
-          <div className="auth-totp-setup">
-            {mfaChallenge.totp_uri && <div className="auth-totp-qr">
-              <QRCodeSVG value={mfaChallenge.totp_uri} size={136} level="M" includeMargin
-                title="QR-код для подключения Google Authenticator" />
-              <span>Отсканируйте камерой приложения</span>
-            </div>}
-            <div className="auth-totp-manual">
-              <div className="auth-totp-secret">
-                <span>Или введите ключ вручную</span>
-                <code>{mfaChallenge.totp_secret}</code>
-              </div>
-              <button className="secondary-button auth-totp-copy" type="button" onClick={() => void copyTOTPSecret()}>
-                {totpCopied ? 'Ключ скопирован' : 'Скопировать ключ'}
-              </button>
-              {totpCopyError && <p className="auth-copy-error" role="alert">{totpCopyError}</p>}
-              {mfaChallenge.totp_uri && <a className="auth-totp-link" href={mfaChallenge.totp_uri}>Открыть в приложении-аутентификаторе</a>}
-            </div>
-          </div>
-          <p className="auth-footnote auth-totp-warning">QR-код и ключ содержат один и тот же секрет. Не показывайте их посторонним и не отправляйте в чаты.</p>
-        </> : <p className="auth-subtitle">Введите шестизначный код из приложения-аутентификатора. Также можно использовать один из неиспользованных резервных кодов.</p>}
-        <form className="auth-form" onSubmit={onSubmit}>
-          <label className="docx-field"><span>{mfaChallenge.mfa_enrollment ? 'Код из приложения для подтверждения настройки' : 'Код приложения или резервный код'}</span>
-            <input className="docx-input" type="text" inputMode="text" autoComplete="one-time-code" autoFocus required maxLength={64} value={mfaCode} onChange={(event) => onMfaCodeChange(event.target.value)} />
-          </label>
-          <button className="primary-button auth-submit" type="submit" disabled={busy}>{busy ? 'Проверяем…' : 'Подтвердить'}</button>
-          <button className="secondary-button auth-submit" type="button" onClick={onCancelMFA} disabled={busy}>Вернуться ко входу</button>
-        </form>
-        <p className="auth-footnote">Код действует ограниченное время. Challenge истекает через 5 минут и блокируется после 5 попыток.</p>
-      </> : <>
-        <p className="auth-subtitle">Войдите под учётной записью администратора или сотрудника, чтобы открыть панель управления.</p>
-        <form className="auth-form" onSubmit={onSubmit}>
-          <label className="docx-field"><span>Email</span><input className="docx-input" type="email" autoComplete="username" required maxLength={254} value={email} onChange={(event) => onEmailChange(event.target.value)} /></label>
-          <label className="docx-field"><span>Пароль</span><input className="docx-input" type="password" autoComplete="current-password" required maxLength={1024} value={password} onChange={(event) => onPasswordChange(event.target.value)} /></label>
-          <button className="primary-button auth-submit" type="submit" disabled={busy}>{busy ? 'Входим…' : 'Войти'}</button>
-        </form>
-        <p className="auth-footnote">Новая учётная запись создаётся при первом запуске backend, если активного администратора ещё нет. Публичной регистрации нет.</p>
-      </>}
-    </section>
-  </main>
-}
-function App() {
-  const [authState, setAuthState] = useState<AuthState>('checking')
-  const [staff, setStaff] = useState<StaffIdentity | null>(null)
-  const [authError, setAuthError] = useState('')
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [loginBusy, setLoginBusy] = useState(false)
-  const [mfaChallenge, setMfaChallenge] = useState<StaffLoginChallenge | null>(null)
-  const [mfaCode, setMfaCode] = useState('')
-  const [mfaRecoveryCodes, setMfaRecoveryCodes] = useState<string[]>([])
-  const [mfaPendingStaff, setMfaPendingStaff] = useState<StaffIdentity | null>(null)
-  const [logoutBusy, setLogoutBusy] = useState(false)
-  const [logoutError, setLogoutError] = useState('')
-  const [activePage, setActivePage] = useState<Page>(() => {
-    const page = new URLSearchParams(window.location.search).get('page')
-    return page === 'dialogs' || page === 'telegram' || page === 'security' ? page : 'overview'
-  })
-  const [initialConversationID, setInitialConversationID] = useState<number | null>(() => {
-    const value = Number(new URLSearchParams(window.location.search).get('conversation_id'))
-    return Number.isSafeInteger(value) && value > 0 ? value : null
-  })
+function AdminApp() {
+  const {
+    authState, staff, authError, email, password, loginBusy, mfaChallenge, mfaCode, mfaRecoveryCodes,
+    logoutBusy, logoutError, onSessionExpired, handleLogin, cancelMFA, completeMFAEnrollment,
+    handleLogout: logout, completePasswordChange, setEmail, setPassword, setMfaCode,
+  } = useStaffAccess()
+  const [activePage, setActivePage] = useState<AdminPage>(() => getInitialAdminLocation().page)
+  const [initialConversationID, setInitialConversationID] = useState<number | null>(() => getInitialAdminLocation().conversationID)
   const [conversationDraft, setConversationDraft] = useState('')
   const [searchTerm, setSearchTerm] = useState('')
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -245,30 +101,6 @@ function App() {
   const [lessonsState, setLessonsState] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle')
   const [lessonsError, setLessonsError] = useState('')
 
-  const onSessionExpired = useCallback(() => {
-    setStaff(null)
-    setAuthError('Сессия завершена. Войдите в систему ещё раз.')
-    setAuthState('signed-out')
-  }, [])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    void getStaffSession(controller.signal).then((session) => {
-      if (controller.signal.aborted) return
-      if (session) {
-        setStaff(session.staff)
-        setAuthState('signed-in')
-      } else {
-        setAuthState('signed-out')
-      }
-    }).catch((error: unknown) => {
-      if (controller.signal.aborted) return
-      setAuthError(error instanceof Error ? error.message : 'Не удалось проверить сессию.')
-      setAuthState('signed-out')
-    })
-    return () => controller.abort()
-  }, [])
-
   useEffect(() => {
     if (authState !== 'signed-in' || !staff || staff.must_change_password) return
     const controller = new AbortController()
@@ -286,11 +118,7 @@ function App() {
       const message = error instanceof Error ? error.message : 'Не удалось загрузить курсы.'
       setCoursesError(message)
       setCoursesState('error')
-      if (message.includes('Сессия завершена')) {
-        setStaff(null)
-        setAuthError(message)
-        setAuthState('signed-out')
-      }
+      if (message.includes('Сессия завершена')) onSessionExpired(message)
     })
     return () => controller.abort()
   }, [authState, staff, coursesRevision])
@@ -389,76 +217,11 @@ function App() {
     return () => controller.abort()
   }, [authState, activePage, staff, expandedCourseID, curatorLessonsRevision, courses, onSessionExpired])
 
-  async function handleLogin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setAuthError('')
-    setLoginBusy(true)
-    try {
-      if (mfaChallenge) {
-        const verified = await verifyStaffMFA(mfaChallenge.challenge_token, mfaCode)
-        setMfaChallenge(null)
-        setMfaCode('')
-        setPassword('')
-        if (verified.recovery_codes && verified.recovery_codes.length > 0) {
-          setMfaPendingStaff(verified.staff)
-          setMfaRecoveryCodes(verified.recovery_codes)
-          return
-        }
-        setStaff(verified.staff)
-        setAuthState('signed-in')
-      } else {
-        const result = await loginStaff(email, password)
-        setPassword('')
-        if (!('staff' in result)) {
-          setMfaChallenge(result)
-          setMfaCode('')
-          return
-        }
-        setStaff(result.staff)
-        setAuthState('signed-in')
-      }
-    } catch (error: unknown) {
-      setAuthError(error instanceof Error ? error.message : 'Не удалось войти в систему.')
-    } finally {
-      setLoginBusy(false)
-    }
-  }
-
-  function cancelMFA() {
-    setMfaChallenge(null)
-    setMfaCode('')
-    setAuthError('')
-  }
-
-  function completeMFAEnrollment() {
-    if (!mfaPendingStaff) return
-    setStaff(mfaPendingStaff)
-    setMfaPendingStaff(null)
-    setMfaRecoveryCodes([])
-    setAuthState('signed-in')
-  }
-
   async function handleLogout() {
-    setLogoutError('')
-    setLogoutBusy(true)
-    try {
-      await logoutStaff()
-      setStaff(null)
-      setPassword('')
-      setMfaChallenge(null)
-      setMfaCode('')
-      setMfaPendingStaff(null)
-      setMfaRecoveryCodes([])
-      setAuthError('')
-      setLogoutError('')
-      setAuthState('signed-out')
+    if (await logout()) {
       setCourses([])
       setLessons([])
       setActivePage('overview')
-    } catch (error: unknown) {
-      setLogoutError(error instanceof Error ? error.message : 'Не удалось завершить сессию.')
-    } finally {
-      setLogoutBusy(false)
     }
   }
 
@@ -531,38 +294,20 @@ function App() {
     }
   }
 
-  const navigate = (page: Page, conversationID?: number | null) => {
-    const url = new URL(window.location.href)
-    if (page === 'dialogs') {
-      url.searchParams.set('page', 'dialogs')
-      if (conversationID && conversationID > 0) {
-        url.searchParams.set('conversation_id', String(conversationID))
-        setInitialConversationID(conversationID)
-      } else if (conversationID === null) {
-        url.searchParams.delete('conversation_id')
-        setInitialConversationID(null)
-      }
-    } else {
-      if (page === 'security' || page === 'telegram') url.searchParams.set('page', page)
-      else url.searchParams.delete('page')
-      url.searchParams.delete('conversation_id')
-      setInitialConversationID(null)
-      setConversationDraft('')
-    }
-    window.history.replaceState({}, '', url.toString())
-    setActivePage(page); setSidebarOpen(false); setSearchTerm('')
+  const navigate = (page: AdminPage, conversationID?: number | null) => {
+    const locationUpdate = syncAdminLocation(page, conversationID)
+    if (locationUpdate.initialConversationID !== undefined) setInitialConversationID(locationUpdate.initialConversationID)
+    if (locationUpdate.clearConversationDraft) setConversationDraft('')
+    setActivePage(page)
+    setSidebarOpen(false)
+    setSearchTerm('')
   }
 
   if (authState === 'checking') {
     return <main className="auth-shell"><div className="auth-loading" role="status">Проверяем сессию…</div></main>
   }
   if (authState === 'signed-in' && staff?.must_change_password) {
-    return <PasswordChangePage staff={staff} onComplete={() => {
-      setStaff(null)
-      setPassword('')
-      setAuthError('Пароль изменён. Войдите с новым паролем.')
-      setAuthState('signed-out')
-    }} />
+    return <PasswordChangePage staff={staff} onComplete={completePasswordChange} />
   }
   if (authState === 'signed-out' || !staff) {
     return <LoginPage error={authError} email={email} password={password} busy={loginBusy}
@@ -571,34 +316,21 @@ function App() {
       onMfaCodeChange={setMfaCode} onCancelMFA={cancelMFA} onContinue={completeMFAEnrollment} />
   }
 
-  return <div className="app-shell">
-    {sidebarOpen && <button className="sidebar-backdrop" aria-label="Закрыть меню" onClick={() => setSidebarOpen(false)} />}
-    <aside className={'sidebar' + (sidebarOpen ? ' sidebar--open' : '')}>
-      <div className="brand"><div className="brand-mark" aria-hidden="true"><span /><span /><span /></div><div className="brand-copy"><strong>Слово</strong><span>ОБУЧАЮЩАЯ ПЛАТФОРМА</span></div><button className="icon-button sidebar-close" aria-label="Закрыть меню" onClick={() => setSidebarOpen(false)}><Icon name="x" /></button></div>
-      <div className="workspace-switcher"><div className="workspace-avatar">С</div><div className="workspace-copy"><span>Рабочее пространство</span><strong>Библейская платформа</strong></div><span className="workspace-chevron"><Icon name="chevron" size={15} /></span></div>
-      <nav className="primary-nav" aria-label="Основная навигация"><p className="nav-caption">МЕНЮ</p>{navigation.filter((item) => {
-            if (item.id === 'staff') return staff.roles.includes('administrator')
-            if (item.id === 'lessons' || item.id === 'docx-import') return staff.roles.includes('administrator')
-            if (item.id === 'dialogs') return staff.roles.includes('curator') || staff.roles.includes('administrator')
-            if (item.id === 'telegram') return staff.roles.includes('curator') || staff.roles.includes('administrator')
-            if (item.id === 'security') return true
-            return true
-          }).map((item) => <button key={item.id} className={'nav-item' + (activePage === item.id ? ' nav-item--active' : '')} aria-current={activePage === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}><Icon name={item.icon} /><span>{item.label}</span></button>)}</nav>
-      <div className="sidebar-spacer" />
-      {isAdministrator && <div className="help-card"><strong>Работа с курсами</strong><p>Создайте категорию и курс, добавьте уроки и опубликуйте их одной кнопкой.</p><button onClick={() => navigate('docx-import')}>Управление курсами <Icon name="chevron" size={14} /></button></div>}
-      <div className="sidebar-user"><div className="avatar avatar--dark">{(staff.display_name || staff.email).trim().slice(0, 1).toLocaleUpperCase('ru-RU')}</div><div className="sidebar-user-copy"><strong>{staff.display_name || staff.email}</strong><span>{staff.email}</span></div></div>
-    </aside>
-
-    <main className="main-area">
-      <header className="topbar">
-        <div className="topbar-left"><button className="icon-button mobile-menu" aria-label="Открыть меню" onClick={() => setSidebarOpen(true)}><Icon name="menu" /></button><div className="breadcrumbs"><span>Рабочее пространство</span><Icon name="chevron" size={14} /><strong>{pageTitles[activePage]}</strong></div></div>
-        <div className="topbar-actions">
-          <label className="search-box"><Icon name="search" size={17} /><input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder={isAdministrator ? "Поиск по курсам и урокам" : "Поиск по курсам"} aria-label={isAdministrator ? "Поиск по курсам и урокам" : "Поиск по курсам"} /></label>
-          <span className="topbar-divider" />
-          <div className="topbar-user"><div className="avatar avatar--dark">{(staff.display_name || staff.email).trim().slice(0, 1).toLocaleUpperCase('ru-RU')}</div><div><strong>{staff.display_name || staff.email}</strong><span>{staff.email}</span></div></div>
-          <button className="secondary-button auth-logout" type="button" onClick={() => void handleLogout()} disabled={logoutBusy}><Icon name="logout" size={15} />{logoutBusy ? 'Выходим…' : 'Выйти'}</button>
-        </div>
-      </header>
+  return <StaffLayout
+    staff={staff}
+    activePage={activePage}
+    pageTitles={adminPageTitles}
+    navigation={getVisibleAdminNavigation(staff.roles)}
+    isAdministrator={isAdministrator}
+    sidebarOpen={sidebarOpen}
+    searchTerm={searchTerm}
+    logoutBusy={logoutBusy}
+    onCloseSidebar={() => setSidebarOpen(false)}
+    onOpenSidebar={() => setSidebarOpen(true)}
+    onNavigate={(page) => navigate(page as AdminPage)}
+    onSearchTermChange={setSearchTerm}
+    onLogout={() => { void handleLogout() }}
+  >
       <div className="page-content">
         {logoutError && <p className="auth-inline-error" role="alert">{logoutError}</p>}
         {coursesState === 'error' && <div className="health-notice health-notice--error" role="alert"><span className="health-dot" />{coursesError}<button onClick={() => setCoursesRevision((revision) => revision + 1)}><Icon name="refresh" size={14} /> Повторить</button></div>}
@@ -1034,20 +766,7 @@ function App() {
 
         <footer className="page-footer"><span>© 2026 Слово · Обучающая платформа</span><span>Вход выполнен: {staff.email}</span></footer>
       </div>
-    </main>
-    <nav className="mobile-nav" aria-label="Быстрая навигация">
-      {navigation.filter((item) => item.id === 'overview' || item.id === 'courses' || item.id === 'students').map((item) => (
-        <button key={item.id} className={'mobile-nav-item' + (activePage === item.id ? ' mobile-nav-item--active' : '')}
-          aria-current={activePage === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}>
-          <Icon name={item.icon} size={19} /><span>{item.label}</span>
-        </button>
-      ))}
-      <button className={'mobile-nav-item' + ((['overview', 'courses', 'students'] as Page[]).includes(activePage) ? '' : ' mobile-nav-item--active')}
-        type="button" aria-label="Открыть все разделы" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(true)}>
-        <Icon name="menu" size={19} /><span>Ещё</span>
-      </button>
-    </nav>
-  </div>
+  </StaffLayout>
 }
 
-export default App
+export default AdminApp

@@ -14,8 +14,8 @@ const indexNames = ['index.ts', 'index.tsx', 'index.js', 'index.jsx']
 // Existing root-level files are temporary migration exceptions.
 // New application modules must be created inside an FSD layer.
 const legacyRootFiles = new Set([
-  'App.tsx', 'MiniApp.tsx', 'StudentsPage.tsx', 'ConversationsPage.tsx',
-  'DocxImportPage.tsx', 'PasswordChangePage.tsx', 'StaffManagementPage.tsx',
+  'MiniApp.tsx', 'StudentsPage.tsx', 'ConversationsPage.tsx',
+  'DocxImportPage.tsx', 'StaffManagementPage.tsx',
   'StaffSecurityPage.tsx', 'TelegramSettingsPage.tsx', 'api.ts',
   'auth.css', 'catalog.css', 'communications.css', 'design-system.css',
   'docx-import.css', 'management.css', 'miniapp.css', 'security.css',
