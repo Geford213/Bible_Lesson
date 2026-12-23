@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 	"github.com/coder/websocket"
 )
 
@@ -49,8 +48,8 @@ type realtimeStaffSessionAuthAPI struct {
 	err      error
 }
 
-func (f *realtimeStaffSessionAuthAPI) Login(context.Context, string, string) (service.StaffLoginResult, error) {
-	return service.StaffLoginResult{}, nil
+func (f *realtimeStaffSessionAuthAPI) Login(context.Context, string, string) (staffLoginResult, error) {
+	return staffLoginResult{}, nil
 }
 
 func (f *realtimeStaffSessionAuthAPI) AuthenticateSession(context.Context, string) (domain.StaffSessionIdentity, error) {
@@ -61,7 +60,7 @@ func (f *realtimeStaffSessionAuthAPI) AuthenticateSession(context.Context, strin
 	}
 	if !f.identity.ExpiresAt.After(time.Now()) ||
 		f.identity.LastSeenAt.IsZero() || time.Since(f.identity.LastSeenAt) >= time.Hour {
-		return domain.StaffSessionIdentity{}, service.ErrInvalidStaffSession
+		return domain.StaffSessionIdentity{}, errInvalidStaffSession
 	}
 	return f.identity, nil
 }
@@ -72,7 +71,7 @@ func (f *realtimeStaffSessionAuthAPI) Logout(context.Context, string) error {
 
 func (f *realtimeStaffSessionAuthAPI) invalidateSession() {
 	f.mu.Lock()
-	f.err = service.ErrInvalidStaffSession
+	f.err = errInvalidStaffSession
 	f.mu.Unlock()
 }
 

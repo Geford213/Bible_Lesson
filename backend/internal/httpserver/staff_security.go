@@ -12,7 +12,6 @@ import (
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
 
 func sameOrigin(r *http.Request) bool {
@@ -223,7 +222,7 @@ func (h handlers) staffSessionMiddleware(next http.Handler) http.Handler {
 		}
 
 		identity, err := h.staffAuth.AuthenticateSession(r.Context(), sessionCookie.Value)
-		if errors.Is(err, service.ErrInvalidStaffSession) {
+		if errors.Is(err, errInvalidStaffSession) {
 			writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 			return
 		}
@@ -261,7 +260,7 @@ func (h handlers) staffSessionMiddleware(next http.Handler) http.Handler {
 			TouchSession(context.Context, string, domain.StaffSessionIdentity) error
 		}); ok {
 			if err := toucher.TouchSession(r.Context(), sessionCookie.Value, identity); err != nil {
-				if errors.Is(err, service.ErrInvalidStaffSession) {
+				if errors.Is(err, errInvalidStaffSession) {
 					writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 					return
 				}
