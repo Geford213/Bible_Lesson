@@ -124,7 +124,7 @@ func TestAuthenticateSessionRejectsMalformedTokenAndExpiredSession(t *testing.T)
 	digest[0] = 1
 	store := &miniAppSessionStoreStub{
 		session: domain.StudentSession{
-			User: domain.TelegramUser{ID: 123},
+			User:      domain.TelegramUser{ID: 123},
 			ExpiresAt: now.Add(-time.Second),
 		},
 	}

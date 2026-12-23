@@ -99,10 +99,10 @@ func mapStudent(student legacydomain.Student) domain.Student {
 		DisplayName:      student.DisplayName,
 		TelegramUsername: student.TelegramUsername,
 		PreferredName:    student.PreferredName,
-		Status:            domain.AccountStatus(student.AccountStatus),
-		RegisteredAt:      student.RegisteredAt,
-		LastActiveAt:      student.LastActiveAt,
-		UpdatedAt:         student.UpdatedAt,
+		Status:           domain.AccountStatus(student.AccountStatus),
+		RegisteredAt:     student.RegisteredAt,
+		LastActiveAt:     student.LastActiveAt,
+		UpdatedAt:        student.UpdatedAt,
 	}
 }
 

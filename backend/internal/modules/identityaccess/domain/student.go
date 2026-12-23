@@ -35,11 +35,11 @@ type UpdateStudentProfile struct {
 // identity. Its ID is the stable key; optional names and username are profile data.
 type TelegramUser struct {
 	ID           TelegramUserID `json:"id"`
-	FirstName    string          `json:"first_name"`
-	LastName     string          `json:"last_name"`
-	Username     string          `json:"username"`
-	PhotoURL     string          `json:"photo_url,omitempty"`
-	LanguageCode string          `json:"language_code,omitempty"`
+	FirstName    string         `json:"first_name"`
+	LastName     string         `json:"last_name"`
+	Username     string         `json:"username"`
+	PhotoURL     string         `json:"photo_url,omitempty"`
+	LanguageCode string         `json:"language_code,omitempty"`
 }
 
 // VerifiedTelegramInitData is produced only after signature verification.

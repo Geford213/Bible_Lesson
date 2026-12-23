@@ -48,7 +48,7 @@ func TestEnsureByTelegramIDNormalizesDisplayName(t *testing.T) {
 	service := NewStudentIdentityService(store)
 
 	student, err := service.EnsureByTelegramID(context.Background(), domain.EnsureStudent{
-		TelegramID: 42,
+		TelegramID:  42,
 		DisplayName: "  Ada  ",
 	})
 	if err != nil {
