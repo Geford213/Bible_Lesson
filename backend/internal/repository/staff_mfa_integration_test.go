@@ -16,7 +16,7 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-mfa-replay-test-%d-", time.Now().UnixNano())
 
 	var staffID int64
@@ -95,7 +95,7 @@ func TestCompleteMFALoginConsumesChallengeExactlyOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-mfa-challenge-replay-%d-", time.Now().UnixNano())
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
@@ -165,7 +165,7 @@ func TestGetMFAChallengeStaffIDDoesNotConsumeVerificationAttempt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-mfa-identity-lookup-%d-", time.Now().UnixNano())
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
@@ -241,7 +241,7 @@ func TestGetMFAChallengeRejectsExpiredChallenge(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-mfa-expired-challenge-%d-", time.Now().UnixNano())
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
@@ -282,7 +282,7 @@ func TestGetMFAChallengeEnforcesFiveAttemptLimit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-mfa-attempt-limit-%d-", time.Now().UnixNano())
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
