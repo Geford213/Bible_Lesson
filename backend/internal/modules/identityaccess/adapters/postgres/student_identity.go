@@ -77,7 +77,7 @@ func scanIdentityStudent(row pgx.Row) (domain.Student, error) {
 	return student, nil
 }
 
-func identityOptional(value *string) any {
+func identityOptional(value *string) *string {
 	if value == nil {
 		return nil
 	}
@@ -85,7 +85,7 @@ func identityOptional(value *string) any {
 	if normalized == "" {
 		return nil
 	}
-	return normalized
+	return &normalized
 }
 
 func sameIdentityOptional(left, right *string) bool {
@@ -152,7 +152,7 @@ func (r *StudentIdentityRepository) EnsureByTelegramID(
 		return domain.Student{}, domain.ErrInvalidState
 	}
 	profileChanged := student.DisplayName != displayName ||
-		!sameIdentityOptional(student.TelegramUsername, params.TelegramUsername) ||
+		!sameIdentityOptional(student.TelegramUsername, username) ||
 		(student.PreferredName == nil && preferredName != nil)
 	needsUpdate := profileChanged || student.Status == domain.AccountStatusInactive || activityDue
 	if !needsUpdate {
