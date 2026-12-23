@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
@@ -31,6 +32,20 @@ type CourseRunLearningStore interface {
 	ListLessons(context.Context, int64, int64) ([]domain.CourseEnrollmentLesson, error)
 }
 
+// LearningContentStore is the compatibility contract consumed by the
+// existing Learning service. The Composition Root adapts Content & Catalog's
+// public LearningContentReader port to these legacy domain projections.
+type LearningContentVersion struct {
+	ID       int64
+	LessonID int64
+	Status   string
+}
+
+type LearningContentStore interface {
+	GetLessonVersionByID(context.Context, int64, int64) (LearningContentVersion, error)
+	ListQuestionsForVersion(context.Context, int64) ([]domain.LessonQuestion, error)
+}
+
 type LearningService struct {
 	students          StudentStore
 	courses           CatalogStore
@@ -38,6 +53,7 @@ type LearningService struct {
 	enrollments       EnrollmentStore
 	answers           AnswerStore
 	courseEnrollments CourseRunLearningStore
+	contentCatalog    LearningContentStore
 }
 
 func NewLearningService(
@@ -55,5 +71,22 @@ func NewLearningService(
 	if len(courseRuns) > 0 {
 		service.courseEnrollments = courseRuns[0]
 	}
+	return service
+}
+
+// NewLearningServiceWithContentReader keeps Learning's progress/attempt
+// persistence in its own stores while obtaining immutable lesson content
+// through the Content & Catalog module's public contract.
+func NewLearningServiceWithContentReader(
+	students StudentStore,
+	courses CatalogStore,
+	questions QuestionStore,
+	enrollments EnrollmentStore,
+	answers AnswerStore,
+	courseRuns CourseRunLearningStore,
+	contentReader LearningContentStore,
+) *LearningService {
+	service := NewLearningService(students, courses, questions, enrollments, answers, courseRuns)
+	service.contentCatalog = contentReader
 	return service
 }

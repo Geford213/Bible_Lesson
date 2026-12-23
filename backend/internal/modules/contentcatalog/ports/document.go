@@ -8,8 +8,13 @@ import (
 
 // LessonDocumentParser converts an uploaded lesson document into validated
 // in-memory content. It must not persist, publish, or enqueue external work.
-// Implementations are responsible for the current bounded DOCX/OOXML safety
-// policy and the existing lesson document format.
+// Implementations preserve the bounded DOCX/OOXML safety policy and lesson format.
 type LessonDocumentParser interface {
 	ParseLessonDocument(io.Reader) (domain.ImportedLessonContent, error)
+}
+
+// LessonDocumentTextExtractor extracts preview text from a supported lesson
+// document without creating or publishing content.
+type LessonDocumentTextExtractor interface {
+	ExtractText(io.Reader) (string, error)
 }

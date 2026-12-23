@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"io"
 	"strings"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/domain"
@@ -11,29 +12,34 @@ import (
 // AuthoringDependencies keeps each persistence capability behind its own port.
 // This avoids coupling application use cases to a concrete aggregate repository.
 type AuthoringDependencies struct {
-	Catalog     ports.StaffCatalogReader
-	Categories  ports.CategoryWriter
-	Courses     ports.CourseWriter
-	Lessons     ports.LessonWriter
-	Questions   ports.QuestionWriter
-	Publication ports.PublicationWriter
+	Catalog               ports.StaffCatalogReader
+	Categories            ports.CategoryWriter
+	Courses               ports.CourseWriter
+	Lessons               ports.LessonWriter
+	Questions             ports.QuestionWriter
+	Publication           ports.PublicationWriter
+	DocumentParser        ports.LessonDocumentParser
+	DocumentTextExtractor ports.LessonDocumentTextExtractor
 }
 
 // AuthoringService contains staff-only content management use cases. Staff
 // authorization is performed by the inbound adapter before calling this layer.
 type AuthoringService struct {
-	catalog     ports.StaffCatalogReader
-	categories  ports.CategoryWriter
-	courses     ports.CourseWriter
-	lessons     ports.LessonWriter
-	questions   ports.QuestionWriter
-	publication ports.PublicationWriter
+	catalog               ports.StaffCatalogReader
+	categories            ports.CategoryWriter
+	courses               ports.CourseWriter
+	lessons               ports.LessonWriter
+	questions             ports.QuestionWriter
+	publication           ports.PublicationWriter
+	documentParser        ports.LessonDocumentParser
+	documentTextExtractor ports.LessonDocumentTextExtractor
 }
 
 func NewAuthoringService(deps AuthoringDependencies) *AuthoringService {
 	return &AuthoringService{
 		catalog: deps.Catalog, categories: deps.Categories, courses: deps.Courses,
 		lessons: deps.Lessons, questions: deps.Questions, publication: deps.Publication,
+		documentParser: deps.DocumentParser, documentTextExtractor: deps.DocumentTextExtractor,
 	}
 }
 
@@ -140,6 +146,43 @@ func (s *AuthoringService) ImportDraftLesson(ctx context.Context, params domain.
 		return domain.Lesson{}, err
 	}
 	return s.lessons.ImportDraftLesson(ctx, params)
+}
+
+// ExtractLessonDocumentText returns the bounded text representation used by the
+// staff preview endpoint. It never writes or publishes content.
+func (s *AuthoringService) ExtractLessonDocumentText(input io.Reader) (string, error) {
+	if s.documentTextExtractor == nil {
+		return "", domain.ErrInvalidState
+	}
+	return s.documentTextExtractor.ExtractText(input)
+}
+
+// ImportLessonDocument parses and validates an uploaded lesson before delegating
+// to the same atomic draft persistence use case used by non-DOCX authoring.
+func (s *AuthoringService) ImportLessonDocument(
+	ctx context.Context,
+	courseID int64,
+	input io.Reader,
+	createdByStaffID int64,
+) (domain.Lesson, error) {
+	if courseID <= 0 || createdByStaffID <= 0 {
+		return domain.Lesson{}, domain.ErrInvalidContent
+	}
+	if s.documentParser == nil {
+		return domain.Lesson{}, domain.ErrInvalidState
+	}
+	parsed, err := s.documentParser.ParseLessonDocument(input)
+	if err != nil {
+		return domain.Lesson{}, err
+	}
+	if err := parsed.Validate(); err != nil {
+		return domain.Lesson{}, err
+	}
+	params := domain.ImportDraftLessonParams{
+		CourseID: courseID, Title: parsed.Title, Description: parsed.Description,
+		Questions: parsed.Questions, CreatedByStaffID: createdByStaffID,
+	}
+	return s.ImportDraftLesson(ctx, params)
 }
 
 func (s *AuthoringService) CreateQuestion(ctx context.Context, params domain.CreateQuestionParams) (domain.LessonQuestion, error) {

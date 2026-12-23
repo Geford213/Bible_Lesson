@@ -6,6 +6,7 @@ import (
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
+	contentcatalogpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/adapters/postgres"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
@@ -36,13 +37,17 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 	authoringService := service.NewAuthoringService(catalogRepository)
 	courseEnrollmentRepository := repository.NewCourseEnrollmentRepositoryWithPools(runtimePool, systemPool)
 	curatorLearningService := service.NewCuratorLearningService(repository.NewCuratorLearningRepository(systemPool))
-	learningService := service.NewLearningService(
+	// Learning keeps ownership of course-run snapshots and progress, but obtains
+	// immutable question content through the Content & Catalog module contract.
+	learningContentReader := newLearningContentAdapter(contentcatalogpostgres.NewStore(systemPool, nil))
+	learningService := service.NewLearningServiceWithContentReader(
 		studentService,
 		catalogRepository,
 		contentRepository,
 		repository.NewEnrollmentRepositoryWithPools(runtimePool, systemPool),
 		repository.NewAnswerRepositoryWithPools(runtimePool, systemPool),
 		courseEnrollmentRepository,
+		learningContentReader,
 	)
 	conversationService := service.NewConversationServiceWithPolicy(
 		repository.NewConversationRepositoryWithPools(runtimePool, systemPool),

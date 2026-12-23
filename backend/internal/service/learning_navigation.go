@@ -93,7 +93,7 @@ func (s *LearningService) OpenQuestion(ctx context.Context, studentID, enrollmen
 	if err := s.ensureCourseRunActive(ctx, enrollment); err != nil {
 		return NavigationState{}, err
 	}
-	questions, err := s.questions.ListQuestionsForVersion(ctx, enrollment.LessonVersionID)
+	questions, err := s.listQuestionsForVersion(ctx, enrollment.LessonID, enrollment.LessonVersionID)
 	if err != nil {
 		return NavigationState{}, err
 	}
@@ -135,7 +135,7 @@ func (s *LearningService) loadNavigationStateForProgress(
 	studentID, enrollmentID, questionID int64,
 	progress domain.Progress,
 ) (NavigationState, error) {
-	questions, err := s.questions.ListQuestionsForVersion(ctx, progress.Enrollment.LessonVersionID)
+	questions, err := s.listQuestionsForVersion(ctx, progress.Enrollment.LessonID, progress.Enrollment.LessonVersionID)
 	if err != nil {
 		return NavigationState{}, err
 	}
@@ -217,7 +217,7 @@ func (s *LearningService) NavigateQuestion(
 		return s.OpenQuestion(ctx, studentID, enrollmentID, *progress.Enrollment.CurrentQuestionID)
 	}
 
-	questions, err := s.questions.ListQuestionsForVersion(ctx, progress.Enrollment.LessonVersionID)
+	questions, err := s.listQuestionsForVersion(ctx, progress.Enrollment.LessonID, progress.Enrollment.LessonVersionID)
 	if err != nil {
 		return NavigationState{}, err
 	}
@@ -318,7 +318,7 @@ func (s *LearningService) ListLessonQuestions(
 		}
 		lessonDescription = lesson.Description
 	}
-	questions, err := s.questions.ListQuestionsForVersion(ctx, progress.Enrollment.LessonVersionID)
+	questions, err := s.listQuestionsForVersion(ctx, progress.Enrollment.LessonID, progress.Enrollment.LessonVersionID)
 	if err != nil {
 		return LessonQuestionsState{}, err
 	}
