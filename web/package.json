@@ -10,7 +10,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0",
     "test:e2e": "node ./e2e/run.mjs",
-    "test:e2e:install": "playwright install chromium"
+    "test:e2e:install": "playwright install chromium",
+    "check:architecture": "node ./scripts/check-fsd.mjs"
   },
   "dependencies": {
     "react": "19.3.0",

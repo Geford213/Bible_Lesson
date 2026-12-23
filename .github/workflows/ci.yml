@@ -629,6 +629,10 @@ jobs:
         working-directory: web
         run: npm audit --audit-level=low
 
+      - name: Check FSD architecture boundaries
+        working-directory: web
+        run: npm run check:architecture
+
       - name: Check TypeScript
         working-directory: web
         run: npm run typecheck
