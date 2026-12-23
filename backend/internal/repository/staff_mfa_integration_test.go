@@ -74,7 +74,7 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 	}
 
 	replaySession := newSession("replay")
-	err = repo.CompleteMFALogin(ctx, challengeHashes[1], staffID, &counter, nil, replaySession)
+	err := repo.CompleteMFALogin(ctx, challengeHashes[1], staffID, &counter, nil, replaySession)
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("reusing TOTP counter %d returned %v, want ErrNotFound", counter, err)
 	}
@@ -159,7 +159,7 @@ func TestCompleteMFALoginConsumesChallengeExactlyOnce(t *testing.T) {
 		t.Fatalf("persisted MFA session device metadata = %q/%q", savedUserAgent, savedIPAddress)
 	}
 	nextCounter := counter + 1
-	err = repo.CompleteMFALogin(ctx, challengeHash, staffID, &nextCounter, nil, makeSession("replay"))
+	err := repo.CompleteMFALogin(ctx, challengeHash, staffID, &nextCounter, nil, makeSession("replay"))
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second use of the same challenge returned %v, want ErrNotFound", err)
 	}
