@@ -54,7 +54,7 @@ func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *tes
 		t.Fatalf("store old recovery code hash: %v", err)
 	}
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	currentCounter := time.Now().Unix() / 30
 	newSecret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("ABCDEFGHIJKLMNOPQRST"))
 	newCiphertext := encryptMFAResetTestSecret(t, key, newSecret)
@@ -299,7 +299,7 @@ func TestStaffMFADeviceRotationExpiresAndCanBeCancelledWithAudit(t *testing.T) {
 	key := bytes.Repeat([]byte{0x31}, 32)
 	pendingSecret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("abcdefghijklmnopqrst"))
 	pendingCiphertext := encryptMFAResetTestSecret(t, key, pendingSecret)
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 
 	rotationID, err := repo.StartStaffMFADeviceRotation(ctx, staffID, sessionHash, 101, pendingCiphertext, time.Now().Add(10*time.Minute))
 	if err != nil {
@@ -407,7 +407,7 @@ func TestConcurrentStaffMFARecoveryCodeRotationsOnlyCommitOnce(t *testing.T) {
 	staffID := createMFAResetStaff(t, ctx, pool, "MFA concurrent recovery rotation", "mfa-parallel-recovery-"+suffix+"@example.test", "", true)
 	sessionHash := createMFAResetSession(t, ctx, pool, staffID, "mfa-parallel-recovery-"+suffix, time.Now().Add(time.Hour), true, false)
 	cleanupMFAResetStaff(t, pool, staffID)
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 
 	makeHashes := func(seed byte) [][32]byte {
 		hashes := make([][32]byte, 10)
@@ -479,7 +479,7 @@ func TestConcurrentStaffMFADeviceRotationCompletionOnlyCommitsOnce(t *testing.T)
 	if _, err := pool.Exec(ctx, "UPDATE staff_accounts SET mfa_secret_ciphertext = $2 WHERE id = $1", staffID, oldCiphertext); err != nil {
 		t.Fatal(err)
 	}
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	counter := time.Now().Unix() / 30
 	newSecret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("QRSTUVWXYZABCDEFGHIJ"))
 	pendingCiphertext := encryptMFAResetTestSecret(t, key, newSecret)
