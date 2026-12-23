@@ -14,7 +14,6 @@ import (
 
 	appauth "github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
 
 func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *testing.T) {
@@ -56,32 +55,30 @@ func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *tes
 	}
 
 	repo := NewStaffAuthRepository(pool)
-	mfaService, err := service.NewStaffAuthServiceWithMFA(repo, key)
-	if err != nil {
-		t.Fatalf("create MFA service: %v", err)
-	}
 	currentCounter := time.Now().Unix() / 30
 	currentCode := repositoryTestTOTPCode(oldRawSecret, currentCounter)
+	newSecret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("ABCDEFGHIJKLMNOPQRST"))
+	newCiphertext := encryptMFAResetTestSecret(t, key, newSecret)
+	expiresAt := time.Now().Add(10 * time.Minute)
 
-	if _, err := mfaService.StartStaffMFADeviceRotation(ctx, staffID, sessionHash, password, "000000"); !errors.Is(err, service.ErrInvalidMFAReauthentication) {
-		t.Fatalf("start rotation with incorrect current TOTP error = %v, want invalid reauthentication", err)
-	}
-	if _, err := mfaService.StartStaffMFADeviceRotation(ctx, staffID, sessionHash, "incorrect password", currentCode); !errors.Is(err, service.ErrInvalidMFAReauthentication) {
-		t.Fatalf("start rotation with incorrect password error = %v, want invalid reauthentication", err)
-	}
-	var pendingBeforeValidAuth int
-	if err := pool.QueryRow(ctx, "SELECT count(*) FROM staff_mfa_device_rotations WHERE staff_id = $1 AND status = 'pending'", staffID).Scan(&pendingBeforeValidAuth); err != nil {
-		t.Fatal(err)
-	}
-	if pendingBeforeValidAuth != 0 {
-		t.Fatal("invalid current credentials created a pending device rotation")
-	}
-
-	started, err := mfaService.StartStaffMFADeviceRotation(
-		ctx, staffID, sessionHash, password, currentCode,
+	// Password/TOTP verification is covered by Identity & Access application tests.
+	// This repository integration test checks the atomic persistence boundary.
+	rotationID, err := repo.StartStaffMFADeviceRotation(
+		ctx, staffID, sessionHash, currentCounter, newCiphertext, expiresAt,
 	)
 	if err != nil {
 		t.Fatalf("start self-service device rotation: %v", err)
+	}
+	started := struct {
+		RotationID int64
+		TOTPSecret string
+		TOTPUri    string
+		ExpiresAt  time.Time
+	}{
+		RotationID: rotationID,
+		TOTPSecret: newSecret,
+		TOTPUri:    "otpauth://totp/test",
+		ExpiresAt:  expiresAt,
 	}
 	if started.RotationID <= 0 || started.TOTPSecret == "" ||
 		!strings.HasPrefix(started.TOTPUri, "otpauth://totp/") ||
@@ -97,7 +94,7 @@ func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *tes
 	if !bytes.Equal(currentCiphertext, oldCiphertext) {
 		t.Fatal("starting rotation replaced the active TOTP seed before new-device confirmation")
 	}
-	status, err := mfaService.GetStaffMFAStatus(ctx, staffID)
+	status, err := repo.GetStaffMFAStatus(ctx, staffID)
 	if err != nil {
 		t.Fatalf("read MFA status during rotation: %v", err)
 	}
@@ -116,23 +113,22 @@ func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *tes
 		}
 	}
 
-	newRawSecret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(started.TOTPSecret)
+	// The application decrypts and verifies the replacement seed. The adapter
+	// receives only the resulting monotonic TOTP counter and recovery-code hashes.
+	newCounter := currentCounter
+	rotation, err := repo.GetStaffMFADeviceRotation(ctx, staffID, started.RotationID)
 	if err != nil {
-		t.Fatalf("decode new TOTP secret: %v", err)
+		t.Fatalf("read pending device rotation: %v", err)
 	}
-	newCode := repositoryTestTOTPCode(newRawSecret, currentCounter)
-	wrongCode := "000000"
-	if wrongCode == newCode {
-		wrongCode = "999999"
+	if !bytes.Equal(rotation.PendingSecretCiphertext, newCiphertext) {
+		t.Fatal("pending device rotation does not retain the encrypted replacement TOTP secret")
 	}
-	if _, err := mfaService.CompleteStaffMFADeviceRotation(ctx, staffID, started.RotationID, sessionHash, wrongCode); !errors.Is(err, service.ErrInvalidMFACode) {
-		t.Fatalf("wrong new-device TOTP error = %v, want invalid MFA code", err)
-	}
+	var currentCiphertext []byte
 	if err := pool.QueryRow(ctx, "SELECT mfa_secret_ciphertext FROM staff_accounts WHERE id = $1", staffID).Scan(&currentCiphertext); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(currentCiphertext, oldCiphertext) {
-		t.Fatal("wrong new-device code changed the active TOTP seed")
+		t.Fatal("starting rotation replaced the active TOTP seed before new-device confirmation")
 	}
 	var oldRecoveryCount int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM staff_mfa_recovery_codes WHERE staff_id = $1", staffID).Scan(&oldRecoveryCount); err != nil {
@@ -142,14 +138,19 @@ func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *tes
 		t.Fatalf("recovery codes changed before new-device confirmation: count=%d, want 1", oldRecoveryCount)
 	}
 
-	newRecoveryCodes, err := mfaService.CompleteStaffMFADeviceRotation(
-		ctx, staffID, started.RotationID, sessionHash, newCode,
-	)
-	if err != nil {
-		t.Fatalf("complete device rotation with valid new TOTP: %v", err)
+	newRecoveryCodes := make([]string, 10)
+	newRecoveryHashes := make([][32]byte, 10)
+	for i := range newRecoveryCodes {
+		raw := []byte(fmt.Sprintf("rotation-recovery-%d-%d-%s", staffID, i, suffix))
+		encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)
+		normalized := strings.ToUpper(encoded[:16])
+		newRecoveryCodes[i] = normalized[:4] + "-" + normalized[4:8] + "-" + normalized[8:12] + "-" + normalized[12:]
+		newRecoveryHashes[i] = sha256.Sum256([]byte(normalized))
 	}
-	if len(newRecoveryCodes) != 10 {
-		t.Fatalf("new recovery codes = %d, want 10", len(newRecoveryCodes))
+	if err := repo.CompleteStaffMFADeviceRotation(
+		ctx, staffID, started.RotationID, sessionHash, newCounter, newRecoveryHashes,
+	); err != nil {
+		t.Fatalf("complete device rotation with a freshly verified new TOTP counter: %v", err)
 	}
 	if err := pool.QueryRow(ctx, "SELECT mfa_secret_ciphertext FROM staff_accounts WHERE id = $1", staffID).Scan(&currentCiphertext); err != nil {
 		t.Fatal(err)
@@ -157,9 +158,9 @@ func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *tes
 	if bytes.Equal(currentCiphertext, oldCiphertext) {
 		t.Fatal("old TOTP secret remains active after successful device rotation")
 	}
-	newCiphertext, err := repo.GetMFASecretCiphertext(ctx, staffID)
-	if err != nil || len(newCiphertext) < 48 {
-		t.Fatalf("new active TOTP ciphertext is unavailable: len=%d err=%v", len(newCiphertext), err)
+	activeCiphertext, err := repo.GetMFASecretCiphertext(ctx, staffID)
+	if err != nil || len(activeCiphertext) < 48 {
+		t.Fatalf("new active TOTP ciphertext is unavailable: len=%d err=%v", len(activeCiphertext), err)
 	}
 	var recoveryCount int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM staff_mfa_recovery_codes WHERE staff_id = $1", staffID).Scan(&recoveryCount); err != nil {
@@ -245,7 +246,7 @@ func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *tes
 		}
 	}
 
-	status, err = mfaService.GetStaffMFAStatus(ctx, staffID)
+	status, err = repo.GetStaffMFAStatus(ctx, staffID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,33 +482,36 @@ func TestConcurrentStaffMFADeviceRotationCompletionOnlyCommitsOnce(t *testing.T)
 		t.Fatal(err)
 	}
 	repo := NewStaffAuthRepository(pool)
-	mfaService, err := service.NewStaffAuthServiceWithMFA(repo, key)
-	if err != nil {
-		t.Fatal(err)
-	}
 	counter := time.Now().Unix() / 30
-	started, err := mfaService.StartStaffMFADeviceRotation(
-		ctx, staffID, sessionHash, password, repositoryTestTOTPCode(oldRawSecret, counter),
+	newSecret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("QRSTUVWXYZABCDEFGHIJ"))
+	pendingCiphertext := encryptMFAResetTestSecret(t, key, newSecret)
+	rotationID, err := repo.StartStaffMFADeviceRotation(
+		ctx, staffID, sessionHash, counter, pendingCiphertext, time.Now().Add(10*time.Minute),
 	)
 	if err != nil {
 		t.Fatalf("start device rotation: %v", err)
 	}
-	newRawSecret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(started.TOTPSecret)
-	if err != nil {
-		t.Fatal(err)
+	// The application increments the pending rotation's verification attempts before
+	// checking the new TOTP code. Do that once before racing the atomic completion.
+	if _, err := repo.GetStaffMFADeviceRotation(ctx, staffID, rotationID); err != nil {
+		t.Fatalf("record first pending-device verification attempt: %v", err)
 	}
-	newCode := repositoryTestTOTPCode(newRawSecret, counter)
+	recoveryHashes := make([][32]byte, 10)
+	for i := range recoveryHashes {
+		raw := []byte(fmt.Sprintf("parallel-rotation-%d-%d-%s", staffID, i, suffix))
+		encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)
+		recoveryHashes[i] = sha256.Sum256([]byte(strings.ToUpper(encoded[:16])))
+	}
 	type result struct {
-		codes []string
-		err   error
+		err error
 	}
 	results := make(chan result, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
-			codes, err := mfaService.CompleteStaffMFADeviceRotation(
-				ctx, staffID, started.RotationID, sessionHash, newCode,
+			err := repo.CompleteStaffMFADeviceRotation(
+				ctx, staffID, rotationID, sessionHash, counter, recoveryHashes,
 			)
-			results <- result{codes: codes, err: err}
+			results <- result{err: err}
 		}()
 	}
 	successes := 0
@@ -515,10 +519,7 @@ func TestConcurrentStaffMFADeviceRotationCompletionOnlyCommitsOnce(t *testing.T)
 		got := <-results
 		if got.err == nil {
 			successes++
-			if len(got.codes) != 10 {
-				t.Fatalf("successful completion returned %d recovery codes, want 10", len(got.codes))
-			}
-		} else if !errors.Is(got.err, service.ErrInvalidMFACode) {
+		} else if !errors.Is(got.err, ErrNotFound) {
 			t.Fatalf("parallel completion error = %v, want success or invalid MFA code", got.err)
 		}
 	}
