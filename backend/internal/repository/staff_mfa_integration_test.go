@@ -22,9 +22,9 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO staff_accounts (
-			display_name, email, account_status, mfa_enabled, mfa_secret_ciphertext
+			display_name, email, password_hash, account_status, mfa_enabled, mfa_secret_ciphertext
 		)
-		VALUES ($1, $2, 'active', TRUE, $3)
+		VALUES ($1, $2, 'test-password-hash', 'active', TRUE, $3)
 		RETURNING id
 	`, "MFA replay test", prefix+"@example.test", make([]byte, 48)).Scan(&staffID); err != nil {
 		t.Fatalf("create MFA-enabled staff account: %v", err)
@@ -106,9 +106,9 @@ func TestCompleteMFALoginConsumesChallengeExactlyOnce(t *testing.T) {
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO staff_accounts (
-			display_name, email, account_status, mfa_enabled, mfa_secret_ciphertext
+			display_name, email, password_hash, account_status, mfa_enabled, mfa_secret_ciphertext
 		)
-		VALUES ($1, $2, 'active', TRUE, $3)
+		VALUES ($1, $2, 'test-password-hash', 'active', TRUE, $3)
 		RETURNING id
 	`, "MFA challenge replay test", prefix+"@example.test", make([]byte, 48)).Scan(&staffID); err != nil {
 		t.Fatalf("create MFA-enabled test account: %v", err)
