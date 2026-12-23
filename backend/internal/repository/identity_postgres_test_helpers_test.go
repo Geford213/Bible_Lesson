@@ -21,7 +21,7 @@ type identityStaffAuthRepositoryHarness struct {
 
 func newIdentityStaffAuthRepository(pool *pgxpool.Pool) *identityStaffAuthRepositoryHarness {
 	return &identityStaffAuthRepositoryHarness{
-		auth: identitypostgres.NewStaffAuth(pool),
+		auth:        identitypostgres.NewStaffAuth(pool),
 		credentials: identitypostgres.NewStaffCredentials(pool),
 	}
 }
@@ -133,9 +133,11 @@ func (h *identityStaffAuthRepositoryHarness) RevokeOtherSessions(ctx context.Con
 }
 func (h *identityStaffAuthRepositoryHarness) CreateMFAChallenge(ctx context.Context, hash [32]byte, challenge legacydomain.StaffMFAChallenge) error {
 	return identityRepositoryError(h.auth.CreateMFAChallenge(ctx, hash, identitydomain.StaffMFAChallenge{
-		StaffID: identitydomain.StaffID(challenge.StaffID), AuthVersion: challenge.AuthVersion,
-		Type: identitydomain.MFAChallengeType(challenge.Type),
-		PendingSecretCiphertext: challenge.PendingSecretCiphertext, ExpiresAt: challenge.ExpiresAt,
+		StaffID:                 identitydomain.StaffID(challenge.StaffID),
+		AuthVersion:             challenge.AuthVersion,
+		Type:                    identitydomain.MFAChallengeType(challenge.Type),
+		PendingSecretCiphertext: challenge.PendingSecretCiphertext,
+		ExpiresAt:               challenge.ExpiresAt,
 	}))
 }
 func (h *identityStaffAuthRepositoryHarness) GetMFAChallenge(ctx context.Context, hash [32]byte) (legacydomain.StaffMFAChallenge, error) {
@@ -205,6 +207,7 @@ func (h *identityStaffAuthRepositoryHarness) RotateStaffMFARecoveryCodes(ctx con
 type identityStaffAccountsRepositoryHarness struct {
 	accounts *identitypostgres.StaffAccounts
 }
+
 func newIdentityStaffAccountsRepository(pool *pgxpool.Pool) *identityStaffAccountsRepositoryHarness {
 	return &identityStaffAccountsRepositoryHarness{accounts: identitypostgres.NewStaffAccounts(pool)}
 }
@@ -225,6 +228,7 @@ func (h *identityStaffAccountsRepositoryHarness) ResetStaffMFA(ctx context.Conte
 type identityStaffRolesRepositoryHarness struct {
 	roles *identitypostgres.StaffRoles
 }
+
 func newIdentityStaffRolesRepository(pool *pgxpool.Pool) *identityStaffRolesRepositoryHarness {
 	return &identityStaffRolesRepositoryHarness{roles: identitypostgres.NewStaffRoles(pool)}
 }
