@@ -116,4 +116,5 @@ type Services struct {
 	StaffAccounts       StaffAccountAdministration
 	StaffRoles          StaffRoleAdministration
 	StaffMFA            StaffMFAAdministration
+	StaffAudit          StaffAuditAdministration
 }
