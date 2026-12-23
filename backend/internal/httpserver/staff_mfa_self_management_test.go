@@ -11,11 +11,12 @@ import (
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 type fakeStaffMFASelfManagementAPI struct {
 	*fakeStaffAuthAPI
-	status               domain.StaffMFAStatus
+	status               identityapi.StaffMFAStatus
 	statusCalls          int
 	statusStaffID        int64
 	startResult          staffMFADeviceRotationStart
@@ -46,7 +47,7 @@ type fakeStaffMFASelfManagementAPI struct {
 	rotateTOTP           string
 }
 
-func (f *fakeStaffMFASelfManagementAPI) GetStaffMFAStatus(_ context.Context, staffID int64) (domain.StaffMFAStatus, error) {
+func (f *fakeStaffMFASelfManagementAPI) GetStaffMFAStatus(_ context.Context, staffID int64) (identityapi.StaffMFAStatus, error) {
 	f.statusCalls++
 	f.statusStaffID = staffID
 	return f.status, nil
@@ -128,7 +129,7 @@ func newSelfMFARequest(handler http.Handler, method, path, body, session, csrf s
 func TestStaffMFASelfManagementStatusNeverExposesSecretMaterial(t *testing.T) {
 	api := &fakeStaffMFASelfManagementAPI{
 		fakeStaffAuthAPI: &fakeStaffAuthAPI{},
-		status: domain.StaffMFAStatus{
+		status: identityapi.StaffMFAStatus{
 			Enabled: true, DeviceConnected: true, RecoveryCodesRemaining: 7,
 			DeviceRotationPending: true,
 		},

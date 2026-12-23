@@ -11,6 +11,7 @@ import (
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 type fakeStaffMFAResetManagementAPI struct {
@@ -25,11 +26,11 @@ type fakeStaffMFAResetManagementAPI struct {
 	err             error
 }
 
-func (f *fakeStaffMFAResetManagementAPI) ListStaffAccounts(context.Context, int64) ([]domain.StaffAccountSummary, error) {
-	return []domain.StaffAccountSummary{}, nil
+func (f *fakeStaffMFAResetManagementAPI) ListStaffAccounts(context.Context, int64) ([]identityapi.StaffAccount, error) {
+	return []identityapi.StaffAccount{}, nil
 }
-func (f *fakeStaffMFAResetManagementAPI) CreateStaffAccount(context.Context, int64, string, string, string) (domain.CreatedStaffAccount, error) {
-	return domain.CreatedStaffAccount{}, nil
+func (f *fakeStaffMFAResetManagementAPI) CreateStaffAccount(context.Context, int64, string, string, string) (identityapi.CreatedStaffAccount, error) {
+	return identityapi.CreatedStaffAccount{}, nil
 }
 func (f *fakeStaffMFAResetManagementAPI) ListStudents(context.Context, int64) ([]domain.AdminStudent, error) {
 	return []domain.AdminStudent{}, nil

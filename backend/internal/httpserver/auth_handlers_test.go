@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,10 +54,26 @@ func (f *fakeStaffAuthAPI) Login(_ context.Context, email, password string) (sta
 	return f.loginResult, f.loginErr
 }
 
-func (f *fakeStaffAuthAPI) AuthenticateSession(_ context.Context, token string) (domain.StaffSessionIdentity, error) {
+func (f *fakeStaffAuthAPI) AuthenticateSession(_ context.Context, token string) (staffSessionIdentity, error) {
 	f.authCalls++
 	f.authToken = token
-	return f.authIdentity, f.authErr
+	if f.authErr != nil {
+		return staffSessionIdentity{}, f.authErr
+	}
+	return staffSessionIdentity{
+		StaffID: f.authIdentity.StaffID, DisplayName: f.authIdentity.DisplayName,
+		Email: f.authIdentity.Email, Roles: append([]string(nil), f.authIdentity.Roles...),
+		ExpiresAt: f.authIdentity.ExpiresAt, LastSeenAt: f.authIdentity.LastSeenAt,
+		MustChangePassword: f.authIdentity.MustChangePassword, MFAAuthenticated: f.authIdentity.MFAAuthenticated,
+	}, nil
+}
+
+func (f *fakeStaffAuthAPI) ValidateCSRFToken(_ context.Context, _ string, token string) error {
+	digest := auth.HashToken(token)
+	if subtle.ConstantTimeCompare(digest[:], f.authIdentity.CSRFTokenHash[:]) != 1 {
+		return errors.New("invalid CSRF token")
+	}
+	return nil
 }
 
 func (f *fakeStaffAuthAPI) Logout(_ context.Context, token string) error {
@@ -65,10 +82,18 @@ func (f *fakeStaffAuthAPI) Logout(_ context.Context, token string) error {
 	return f.logoutErr
 }
 
-func (f *fakeStaffAuthAPI) ListSessions(_ context.Context, identity domain.StaffSessionIdentity, token string) ([]domain.StaffSessionInfo, error) {
+func (f *fakeStaffAuthAPI) ListSessions(_ context.Context, identity staffSessionIdentity, token string) ([]staffSessionInfo, error) {
 	f.listSessionsCalls++
 	f.listSessionsStaffID, f.listSessionsToken = identity.StaffID, token
-	return f.sessions, f.listSessionsErr
+	result := make([]staffSessionInfo, 0, len(f.sessions))
+	for _, session := range f.sessions {
+		result = append(result, staffSessionInfo{
+			ID: session.ID, UserAgent: session.UserAgent, IPAddress: session.IPAddress,
+			CreatedAt: session.CreatedAt, LastSeenAt: session.LastSeenAt,
+			ExpiresAt: session.ExpiresAt, IsCurrent: session.IsCurrent,
+		})
+	}
+	return result, f.listSessionsErr
 }
 
 func (f *fakeStaffAuthAPI) RevokeSession(_ context.Context, staffID, sessionID int64, token string) (bool, error) {
@@ -2459,15 +2484,21 @@ func TestStaffMeMigratesLegacyCSRFCookieToSPARootPath(t *testing.T) {
 }
 
 func TestCSRFMatchesCurrentTokenWhenLegacyAndRootCookiesCoexist(t *testing.T) {
-	const currentToken = "current-root-csrf-token"
+	const (
+		currentToken = "current-root-csrf-token"
+		sessionToken = "active-session-cookie"
+	)
 	request := httptest.NewRequest(http.MethodPost, "https://staff.example.test/api/v1/staff/protected", nil)
 	request.AddCookie(&http.Cookie{Name: staffCSRFCookieName, Value: "stale-legacy-csrf-token"})
 	request.AddCookie(&http.Cookie{Name: staffCSRFCookieName, Value: currentToken})
 	request.Header.Set("X-CSRF-Token", currentToken)
-	identity := domain.StaffSessionIdentity{CSRFTokenHash: auth.HashToken(currentToken)}
+	api := &fakeStaffAuthAPI{authIdentity: domain.StaffSessionIdentity{
+		CSRFTokenHash: auth.HashToken(currentToken),
+	}}
+	h := handlers{staffAuth: api}
 
-	if !csrfMatches(request, identity) {
-		t.Fatal("matching CSRF cookie was not found after a stale same-name cookie")
+	if !h.csrfMatchesSession(request, staffSessionIdentity{}, sessionToken) {
+		t.Fatal("matching CSRF cookie was not validated after a stale same-name cookie")
 	}
 }
 
