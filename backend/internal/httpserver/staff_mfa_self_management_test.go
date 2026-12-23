@@ -15,35 +15,35 @@ import (
 
 type fakeStaffMFASelfManagementAPI struct {
 	*fakeStaffAuthAPI
-	status              domain.StaffMFAStatus
-	statusCalls         int
-	statusStaffID       int64
-	startResult         staffMFADeviceRotationStart
-	startErr            error
-	startCalls          int
-	startStaffID        int64
-	startSessionToken   string
-	startPassword       string
-	startTOTP           string
-	completeCodes       []string
-	completeErr         error
-	completeCalls       int
-	completeStaffID     int64
-	completeRotationID  int64
+	status               domain.StaffMFAStatus
+	statusCalls          int
+	statusStaffID        int64
+	startResult          staffMFADeviceRotationStart
+	startErr             error
+	startCalls           int
+	startStaffID         int64
+	startSessionToken    string
+	startPassword        string
+	startTOTP            string
+	completeCodes        []string
+	completeErr          error
+	completeCalls        int
+	completeStaffID      int64
+	completeRotationID   int64
 	completeSessionToken string
-	completeTOTP        string
-	cancelErr           error
-	cancelCalls         int
-	cancelStaffID       int64
-	cancelRotationID    int64
-	cancelSessionToken  string
-	rotateCodes         []string
-	rotateErr           error
-	rotateCalls         int
-	rotateStaffID       int64
-	rotateSessionToken  string
-	rotatePassword      string
-	rotateTOTP          string
+	completeTOTP         string
+	cancelErr            error
+	cancelCalls          int
+	cancelStaffID        int64
+	cancelRotationID     int64
+	cancelSessionToken   string
+	rotateCodes          []string
+	rotateErr            error
+	rotateCalls          int
+	rotateStaffID        int64
+	rotateSessionToken   string
+	rotatePassword       string
+	rotateTOTP           string
 }
 
 func (f *fakeStaffMFASelfManagementAPI) GetStaffMFAStatus(_ context.Context, staffID int64) (domain.StaffMFAStatus, error) {

@@ -12,35 +12,38 @@ import (
 )
 
 type staffLoginResult struct {
-	MFARequired bool
-	MFAEnrollment bool
-	MFAChallengeToken string
-	TOTPSecret string
-	TOTPUri string
-	RecoveryCodes []string
-	StaffID int64
-	DisplayName string
-	Email string
-	Roles []string
-	MustChangePassword bool
-	SessionToken string
-	CSRFToken string
-	ExpiresAt time.Time
-	TrustedDeviceToken string
+	MFARequired            bool
+	MFAEnrollment          bool
+	MFAChallengeToken      string
+	TOTPSecret             string
+	TOTPUri                string
+	RecoveryCodes          []string
+	StaffID                int64
+	DisplayName            string
+	Email                  string
+	Roles                  []string
+	MustChangePassword     bool
+	SessionToken           string
+	CSRFToken              string
+	ExpiresAt              time.Time
+	TrustedDeviceToken     string
 	TrustedDeviceExpiresAt time.Time
 }
+
 type staffMFADeviceRotationStart struct {
 	RotationID int64
 	TOTPSecret string
-	TOTPUri string
-	ExpiresAt time.Time
+	TOTPUri    string
+	ExpiresAt  time.Time
 }
+
 var (
-	errInvalidStaffCredentials = errors.New("invalid staff credentials")
-	errInvalidStaffSession = errors.New("invalid staff session")
-	errInvalidMFACode = errors.New("invalid or expired staff MFA challenge")
+	errInvalidStaffCredentials    = errors.New("invalid staff credentials")
+	errInvalidStaffSession        = errors.New("invalid staff session")
+	errInvalidMFACode             = errors.New("invalid or expired staff MFA challenge")
 	errInvalidMFAReauthentication = errors.New("invalid staff MFA reauthentication")
 )
+
 func isStaffMFARecoveryCode(code string) bool {
 	normalized := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))
 	if len(normalized) != 16 { return false }

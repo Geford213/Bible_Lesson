@@ -212,31 +212,42 @@ func TestStaffLoginDoesNotHardLockAccountAfterDistributedPasswordFailures(t *tes
 }
 
 func TestStaffLoginReturnsSameExternalResponseForUnknownWrongAndInactiveAccounts(t *testing.T) {
-	tests := []struct { name, email string }{
-		{name:"unknown email",email:"unknown@example.test"},
-		{name:"wrong password",email:"wrong@example.test"},
-		{name:"inactive account",email:"inactive@example.test"},
+	tests := []struct {
+		name, email string
+	}{
+		{name: "unknown email", email: "unknown@example.test"},
+		{name: "wrong password", email: "wrong@example.test"},
+		{name: "inactive account", email: "inactive@example.test"},
 	}
 	var baselineStatus int
 	var baselineBody string
 	for index, tt := range tests {
-		t.Run(tt.name,func(t *testing.T) {
-			api := &fakeStaffAuthAPI{loginErr:errInvalidStaffCredentials}
-			handler := NewHandlerWithStaffAuthAndLoginLimiter(fakePinger{},testLogger(),nil,api,newStaffLoginLimiter(),true)
-			request := httptest.NewRequest(http.MethodPost,"https://admin.example.test/api/v1/staff/auth/login",
-				strings.NewReader(fmt.Sprintf("{\"email\":%q,\"password\":%q}",tt.email,"deliberately wrong password")))
-			request.RemoteAddr="198.51.100.91:1234"
-			request.Header.Set("Content-Type","application/json")
-			request.Header.Set("Origin","https://admin.example.test")
-			recorder:=httptest.NewRecorder()
-			handler.ServeHTTP(recorder,request)
-			if recorder.Code!=http.StatusUnauthorized || recorder.Body.String()!="{\"error\":\"invalid_credentials\"}\n" {
-				t.Fatalf("status/body = %d/%q, want generic invalid_credentials",recorder.Code,recorder.Body.String())
+		t.Run(tt.name, func(t *testing.T) {
+			api := &fakeStaffAuthAPI{loginErr: errInvalidStaffCredentials}
+			handler := NewHandlerWithStaffAuthAndLoginLimiter(
+				fakePinger{}, testLogger(), nil, api, newStaffLoginLimiter(), true,
+			)
+			request := httptest.NewRequest(http.MethodPost, "https://admin.example.test/api/v1/staff/auth/login",
+				strings.NewReader(fmt.Sprintf("{\"email\":%q,\"password\":%q}", tt.email, "deliberately wrong password")))
+			request.RemoteAddr = "198.51.100.91:1234"
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Origin", "https://admin.example.test")
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusUnauthorized || recorder.Body.String() != "{\"error\":\"invalid_credentials\"}\n" {
+				t.Fatalf("status/body = %d/%q, want generic invalid_credentials", recorder.Code, recorder.Body.String())
 			}
-			if len(recorder.Result().Cookies())!=0 { t.Fatal("failed login unexpectedly set authentication cookies") }
-			if api.loginCalls!=1 { t.Fatalf("login calls = %d, want 1",api.loginCalls) }
-			if index==0 { baselineStatus,baselineBody=recorder.Code,recorder.Body.String() } else if recorder.Code!=baselineStatus || recorder.Body.String()!=baselineBody {
-				t.Fatalf("external response = %d/%q, want %d/%q",recorder.Code,recorder.Body.String(),baselineStatus,baselineBody)
+			if len(recorder.Result().Cookies()) != 0 {
+				t.Fatal("failed login unexpectedly set authentication cookies")
+			}
+			if api.loginCalls != 1 {
+				t.Fatalf("login calls = %d, want 1", api.loginCalls)
+			}
+			if index == 0 {
+				baselineStatus, baselineBody = recorder.Code, recorder.Body.String()
+			} else if recorder.Code != baselineStatus || recorder.Body.String() != baselineBody {
+				t.Fatalf("external response = %d/%q, want %d/%q",
+					recorder.Code, recorder.Body.String(), baselineStatus, baselineBody)
 			}
 		})
 	}
