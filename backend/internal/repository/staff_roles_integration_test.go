@@ -156,7 +156,7 @@ func TestInactiveAdministratorCannotChangeStaffRoles(t *testing.T) {
 		t.Fatalf("deactivate role administrator: %v", err)
 	}
 
-	repo := NewCatalogRepository(pool)
+	repo := newIdentityStaffRolesRepository(pool)
 	if err := repo.AssignStaffRole(ctx, actorID, targetID, "administrator"); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("inactive administrator role grant error = %v, want ErrInvalidState", err)
 	}
@@ -240,7 +240,7 @@ func TestRoleChangesInvalidateStaffSessionsAndAuthVersion(t *testing.T) {
 		t.Fatalf("create session before role assignment: %v", err)
 	}
 
-	repo := NewCatalogRepository(pool)
+	repo := newIdentityStaffRolesRepository(pool)
 	if err := repo.AssignStaffRole(ctx, actorID, targetID, "administrator"); err != nil {
 		t.Fatalf("assign administrator role: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestConcurrentAdministratorRevocationPreservesLastAdmin(t *testing.T) {
 		}
 	}
 
-	repo := NewCatalogRepository(pool)
+	repo := newIdentityStaffRolesRepository(pool)
 	results := make(chan error, 2)
 	go func() {
 		results <- repo.RevokeStaffRole(ctx, firstID, secondID, "administrator")
