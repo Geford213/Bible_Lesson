@@ -46,9 +46,13 @@ var (
 
 func isStaffMFARecoveryCode(code string) bool {
 	normalized := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))
-	if len(normalized) != 16 { return false }
+	if len(normalized) != 16 {
+		return false
+	}
 	for _, r := range normalized {
-		if !((r >= 'A' && r <= 'Z') || (r >= '2' && r <= '7')) { return false }
+		if !((r >= 'A' && r <= 'Z') || (r >= '2' && r <= '7')) {
+			return false
+		}
 	}
 	return true
 }
