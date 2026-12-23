@@ -58,7 +58,7 @@ func TestTrustedDeviceTokenRequiresUserAgentAndValidKey(t *testing.T) {
 	if token, expiry, err := manager.Issue(domain.StaffID(1), 1, "   "); err != nil || token != "" || !expiry.IsZero() {
 		t.Fatalf("empty user-agent should not issue a reusable cookie: token=%q expiry=%s err=%v", token, expiry, err)
 	}
-	if _, _, err := NewTrustedDeviceTokens([]byte("invalid"), clock); err == nil {
+	if _, err := NewTrustedDeviceTokens([]byte("invalid"), clock); err == nil {
 		t.Fatal("constructor must reject a non-32-byte key")
 	}
 }
