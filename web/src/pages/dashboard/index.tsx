@@ -65,7 +65,6 @@ export function DashboardPage({ stats, statsState: dashboardStatsState, statsErr
   const registeredStudentCount = dashboardStats?.participants.total ?? 0
   const learningStudentCount = dashboardStats?.learning.active_participants ?? 0
   const completedStudentCount = dashboardStats?.learning.completed_course_participants ?? 0
-  const isAdministrator = staff?.roles.includes('administrator') ?? false
   const activeCuratorCount = dashboardStats?.curators?.active ?? 0
   const newRegistrationsCount = dashboardStats
     ? dashboardStats.registrations[registrationPeriod === 'day' ? 'today' : registrationPeriod]
