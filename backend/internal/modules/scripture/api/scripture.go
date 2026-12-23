@@ -10,9 +10,9 @@ import (
 )
 
 var (
-	ErrNotConfigured        = errors.New("scripture API capability is not configured")
-	ErrInvalidReference     = errors.New("invalid Scripture chapter reference")
-	ErrChapterNotFound      = errors.New("Scripture chapter not found")
+	ErrNotConfigured         = errors.New("scripture API capability is not configured")
+	ErrInvalidReference      = errors.New("invalid Scripture chapter reference")
+	ErrChapterNotFound       = errors.New("Scripture chapter not found")
 	ErrTelegraphLinkNotFound = errors.New("Scripture Telegraph link not found")
 )
 

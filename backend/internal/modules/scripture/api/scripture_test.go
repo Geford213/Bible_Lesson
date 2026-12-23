@@ -151,7 +151,6 @@ func TestPublicAPIRejectsNilContext(t *testing.T) {
 	}
 }
 
-
 func TestPublicAPIMapsModuleNotFoundErrors(t *testing.T) {
 	reader := &fakeChapterQuery{err: domain.ErrChapterNotFound}
 	scripture := NewScripture(reader, nil, nil)
