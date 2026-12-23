@@ -241,4 +241,3 @@ func waitForTelegraphWorker(ctx context.Context, duration time.Duration) bool {
 		return true
 	}
 }
-
