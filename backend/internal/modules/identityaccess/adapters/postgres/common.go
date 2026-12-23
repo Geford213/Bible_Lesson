@@ -1,12 +1,14 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/domain"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func mapIdentityDBError(err error) error {
@@ -27,10 +29,6 @@ func mapIdentityDBError(err error) error {
 	return err
 }
 
-func (r *StaffAuth) available() bool {
-	return r != nil && r.pool != nil
-}
-
 func insertStaffSessionTx(ctx context.Context, tx pgx.Tx, session domain.StaffSession) error {
 	if !session.StaffID.Valid() || session.AuthVersion <= 0 ||
 		session.ExpiresAt.IsZero() || !session.ExpiresAt.After(time.Now()) ||
@@ -42,9 +40,9 @@ func insertStaffSessionTx(ctx context.Context, tx pgx.Tx, session domain.StaffSe
 			(staff_id, token_hash, csrf_token_hash, expires_at, mfa_verified_at, user_agent, ip_address)
 		SELECT id, $2, $3, $4, now(), $5, NULLIF($6, '')::inet
 		FROM staff_accounts
-		WHERE id = $1 AND account_status = 'active'
+		WHERE id = $1 AND account_status = 'active' AND auth_version = $7
 	`, int64(session.StaffID), session.TokenHash[:], session.CSRFTokenHash[:],
-		session.ExpiresAt, session.UserAgent, session.IPAddress)
+		session.ExpiresAt, session.UserAgent, session.IPAddress, session.AuthVersion)
 	if err != nil {
 		return mapIdentityDBError(err)
 	}
