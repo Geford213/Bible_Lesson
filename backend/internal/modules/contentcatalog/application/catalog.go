@@ -66,4 +66,3 @@ func (s *CatalogService) GetLessonDetail(ctx context.Context, lessonID int64) (d
 	}
 	return domain.LessonDetail{Lesson: lesson, Questions: questions}, nil
 }
-

@@ -9,13 +9,13 @@ import (
 )
 
 type catalogReaderStub struct {
-	course       domain.Course
-	lesson       domain.Lesson
-	categories   []domain.CourseCategory
-	questions    []domain.LessonQuestion
-	questionVer  int64
-	lessonErr    error
-	questionErr  error
+	course      domain.Course
+	lesson      domain.Lesson
+	categories  []domain.CourseCategory
+	questions   []domain.LessonQuestion
+	questionVer int64
+	lessonErr   error
+	questionErr error
 }
 
 func (s *catalogReaderStub) ListPublishedCourseCategories(context.Context) ([]domain.CourseCategory, error) {
@@ -43,7 +43,7 @@ func (s *catalogReaderStub) ListQuestionsForVersion(_ context.Context, versionID
 
 func TestCatalogServiceLoadsQuestionsFromResolvedPublishedVersion(t *testing.T) {
 	reader := &catalogReaderStub{
-		lesson: domain.Lesson{ID: 8, LessonVersionID: 31},
+		lesson:    domain.Lesson{ID: 8, LessonVersionID: 31},
 		questions: []domain.LessonQuestion{{ID: 99, LessonVersionID: 31}},
 	}
 	service := NewCatalogService(reader)

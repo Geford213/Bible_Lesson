@@ -180,4 +180,3 @@ func (s *AuthoringService) PublishCourse(ctx context.Context, courseID, publishe
 	}
 	return s.publication.PublishCourse(ctx, courseID, publishedByStaffID)
 }
-

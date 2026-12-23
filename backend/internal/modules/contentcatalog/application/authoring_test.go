@@ -9,26 +9,26 @@ import (
 )
 
 type authoringPortsStub struct {
-	courses []domain.Course
-	lessons []domain.StaffLesson
-	questions []domain.LessonQuestion
-	categories []domain.CourseCategory
-	createdCourse domain.CreateCourseParams
-	createdLesson domain.CreateLessonParams
-	imported domain.ImportDraftLessonParams
-	createdQuestion domain.CreateQuestionParams
-	updatedQuestion domain.CreateQuestionParams
-	createdCategory string
-	publishedVersionID int64
-	publishedCourseID int64
-	courseCalls int
-	lessonCalls int
-	importCalls int
-	questionCalls int
+	courses             []domain.Course
+	lessons             []domain.StaffLesson
+	questions           []domain.LessonQuestion
+	categories          []domain.CourseCategory
+	createdCourse       domain.CreateCourseParams
+	createdLesson       domain.CreateLessonParams
+	imported            domain.ImportDraftLessonParams
+	createdQuestion     domain.CreateQuestionParams
+	updatedQuestion     domain.CreateQuestionParams
+	createdCategory     string
+	publishedVersionID  int64
+	publishedCourseID   int64
+	courseCalls         int
+	lessonCalls         int
+	importCalls         int
+	questionCalls       int
 	updateQuestionCalls int
-	publishLessonCalls int
-	publishCourseCalls int
-	err error
+	publishLessonCalls  int
+	publishCourseCalls  int
+	err                 error
 }
 
 func (s *authoringPortsStub) ListCoursesForStaff(context.Context) ([]domain.Course, error) {
@@ -174,7 +174,7 @@ func TestAuthoringServiceValidatesQuestionsBeforeCallingWriter(t *testing.T) {
 	_, err := testAuthoringService(stub).CreateQuestion(context.Background(), domain.CreateQuestionParams{
 		LessonVersionID: 4, QuestionNumber: 1, Prompt: "Вопрос?",
 		AnswerType: domain.AnswerTypeSingleChoice,
-		Options: []domain.QuestionOptionInput{{Key: "A", Text: "A"}, {Key: "B", Text: "B"}},
+		Options:    []domain.QuestionOptionInput{{Key: "A", Text: "A"}, {Key: "B", Text: "B"}},
 	})
 	if !errors.Is(err, domain.ErrInvalidContent) {
 		t.Fatalf("error=%v, want ErrInvalidContent", err)
