@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	legacydomain "github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
@@ -31,7 +32,7 @@ func identityRepositoryError(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, identitydomain.ErrNotFound):
-		return legacydomain.ErrNotFound
+		return fmt.Errorf("%v: %w", err, legacydomain.ErrNotFound)
 	case errors.Is(err, identitydomain.ErrConflict):
 		return legacydomain.ErrConflict
 	case errors.Is(err, identitydomain.ErrInvalidInput):

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/domain"
@@ -237,13 +238,13 @@ func (r *StaffAuth) CompleteMFALogin(
 		FOR UPDATE
 	`, int64(staffID)).Scan(&authVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.ErrNotFound
+		return fmt.Errorf("complete MFA login: active MFA account missing: %w", domain.ErrNotFound)
 	}
 	if err != nil {
 		return mapIdentityDBError(err)
 	}
 	if session.AuthVersion != authVersion {
-		return domain.ErrNotFound
+		return fmt.Errorf("complete MFA login: session auth_version mismatch (session=%d account=%d): %w", session.AuthVersion, authVersion, domain.ErrNotFound)
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE staff_mfa_challenges
@@ -256,7 +257,7 @@ func (r *StaffAuth) CompleteMFALogin(
 		return mapIdentityDBError(err)
 	}
 	if tag.RowsAffected() != 1 {
-		return domain.ErrNotFound
+		return fmt.Errorf("complete MFA login: challenge missing, expired, consumed or stale auth_version: %w", domain.ErrNotFound)
 	}
 	if recoveryHash != nil {
 		tag, err = tx.Exec(ctx, `
@@ -266,7 +267,7 @@ func (r *StaffAuth) CompleteMFALogin(
 			return mapIdentityDBError(err)
 		}
 		if tag.RowsAffected() != 1 {
-			return domain.ErrNotFound
+			return fmt.Errorf("complete MFA login: recovery code hash not found or already consumed: %w", domain.ErrNotFound)
 		}
 	} else {
 		tag, err = tx.Exec(ctx, `
@@ -279,11 +280,11 @@ func (r *StaffAuth) CompleteMFALogin(
 			return mapIdentityDBError(err)
 		}
 		if tag.RowsAffected() != 1 {
-			return domain.ErrNotFound
+			return fmt.Errorf("complete MFA login: TOTP counter already consumed or account changed: %w", domain.ErrNotFound)
 		}
 	}
 	if err := insertStaffSessionTx(ctx, tx, session); err != nil {
-		return err
+		return fmt.Errorf("complete MFA login: insert authenticated session: %w", err)
 	}
 	return mapIdentityDBError(tx.Commit(ctx))
 }
