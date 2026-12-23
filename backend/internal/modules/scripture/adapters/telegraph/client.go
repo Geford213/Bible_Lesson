@@ -16,10 +16,10 @@ import (
 )
 
 const (
-	defaultAPIURL     = "https://api.telegra.ph"
-	requestTimeout    = 20 * time.Second
-	maxResponseBytes  = 1 << 20
-	maxContentBytes   = 64 << 10
+	defaultAPIURL    = "https://api.telegra.ph"
+	requestTimeout   = 20 * time.Second
+	maxResponseBytes = 1 << 20
+	maxContentBytes  = 64 << 10
 )
 
 type Client struct {
