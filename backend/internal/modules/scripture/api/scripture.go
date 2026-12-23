@@ -1,0 +1,204 @@
+// Package api exposes Scripture contracts without leaking domain, port or adapter types.
+package api
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/domain"
+)
+
+var ErrNotConfigured = errors.New("scripture API capability is not configured")
+
+// ChapterReference identifies one chapter in a supported translation.
+// An empty TranslationCode keeps the historical default of the Synodal translation.
+type ChapterReference struct {
+	TranslationCode string `json:"translation_code,omitempty"`
+	BookID          int    `json:"book_id"`
+	ChapterNumber   int    `json:"chapter_number"`
+}
+
+// Validate reports whether the reference belongs to the supported Scripture catalog.
+func (reference ChapterReference) Validate() error {
+	_, err := reference.toDomain()
+	return err
+}
+
+func (reference ChapterReference) toDomain() (domain.ChapterReference, error) {
+	return domain.NewChapterReference(reference.BookID, reference.ChapterNumber, reference.TranslationCode)
+}
+
+func referenceFromDomain(reference domain.ChapterReference) ChapterReference {
+	return ChapterReference{
+		TranslationCode: reference.TranslationCode.String(),
+		BookID:          int(reference.BookID),
+		ChapterNumber:   reference.ChapterNumber,
+	}
+}
+
+// Verse is a transport-neutral verse in the public Scripture contract.
+type Verse struct {
+	Number int    `json:"number"`
+	Text   string `json:"text"`
+}
+
+// SourceMetadata describes the provider that supplied a persisted chapter.
+// Offline fallback chapters may have empty provider metadata.
+type SourceMetadata struct {
+	Provider  string  `json:"provider,omitempty"`
+	Version   string  `json:"version,omitempty"`
+	Copyright *string `json:"copyright,omitempty"`
+}
+
+// Chapter is a stable read model. It deliberately contains no persistence or
+// provider-specific implementation types.
+type Chapter struct {
+	Reference       ChapterReference `json:"reference"`
+	BookName        string            `json:"book_name"`
+	Verses          []Verse           `json:"verses"`
+	Source          SourceMetadata    `json:"source"`
+	ContentChecksum string            `json:"content_checksum,omitempty"`
+	FetchedAt       time.Time         `json:"fetched_at,omitempty"`
+	CreatedAt       time.Time         `json:"created_at,omitempty"`
+	UpdatedAt       time.Time         `json:"updated_at,omitempty"`
+}
+
+// ChapterReader is the public read contract for other modules and inbound adapters.
+type ChapterReader interface {
+	ReadChapter(context.Context, ChapterReference) (Chapter, error)
+}
+
+// ChapterPagePublisher publishes a chapter and returns its canonical Telegraph URL.
+type ChapterPagePublisher interface {
+	PublishChapterPage(context.Context, ChapterReference) (string, error)
+}
+
+// CachedChapterLinkReader reads a prepared page URL without contacting Telegraph.
+type CachedChapterLinkReader interface {
+	ReadCachedChapterURL(context.Context, ChapterReference) (string, error)
+}
+
+// TelegraphWorker is the public lifecycle contract for the chapter publication worker.
+type TelegraphWorker interface {
+	RunTelegraphWorker(context.Context) error
+}
+
+type chapterQuery interface {
+	GetChapter(context.Context, domain.ChapterReference) (domain.Chapter, error)
+}
+
+type telegraphUseCase interface {
+	PublishChapter(context.Context, domain.ChapterReference) (string, error)
+	CachedChapterURL(context.Context, domain.ChapterReference) (string, error)
+}
+
+type telegraphWorker interface {
+	Run(context.Context) error
+}
+
+// Scripture is a small public facade over the module's application use cases.
+// Its constructor accepts application capabilities structurally; consumers never
+// need to import the module's Domain, Ports or Adapters.
+type Scripture struct {
+	chapters  chapterQuery
+	telegraph telegraphUseCase
+	worker    telegraphWorker
+}
+
+// NewScripture builds the public facade. Capabilities may be nil when an
+// application does not enable chapter reads or Telegraph publication.
+func NewScripture(chapters chapterQuery, telegraph telegraphUseCase, worker telegraphWorker) *Scripture {
+	return &Scripture{chapters: chapters, telegraph: telegraph, worker: worker}
+}
+
+// ReadChapter returns the chapter read model for a validated public reference.
+func (s *Scripture) ReadChapter(ctx context.Context, reference ChapterReference) (Chapter, error) {
+	if ctx == nil {
+		return Chapter{}, errors.New("scripture API context is nil")
+	}
+	if s == nil || s.chapters == nil {
+		return Chapter{}, ErrNotConfigured
+	}
+	domainReference, err := reference.toDomain()
+	if err != nil {
+		return Chapter{}, err
+	}
+	chapter, err := s.chapters.GetChapter(ctx, domainReference)
+	if err != nil {
+		return Chapter{}, err
+	}
+	return chapterFromDomain(chapter), nil
+}
+
+// PublishChapterPage delegates page creation to the application use case.
+func (s *Scripture) PublishChapterPage(ctx context.Context, reference ChapterReference) (string, error) {
+	if ctx == nil {
+		return "", errors.New("scripture API context is nil")
+	}
+	if s == nil || s.telegraph == nil {
+		return "", ErrNotConfigured
+	}
+	domainReference, err := reference.toDomain()
+	if err != nil {
+		return "", err
+	}
+	return s.telegraph.PublishChapter(ctx, domainReference)
+}
+
+// ReadCachedChapterURL returns a previously prepared URL using database reads only.
+func (s *Scripture) ReadCachedChapterURL(ctx context.Context, reference ChapterReference) (string, error) {
+	if ctx == nil {
+		return "", errors.New("scripture API context is nil")
+	}
+	if s == nil || s.telegraph == nil {
+		return "", ErrNotConfigured
+	}
+	domainReference, err := reference.toDomain()
+	if err != nil {
+		return "", err
+	}
+	return s.telegraph.CachedChapterURL(ctx, domainReference)
+}
+
+// RunTelegraphWorker runs the configured background worker.
+func (s *Scripture) RunTelegraphWorker(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("scripture API context is nil")
+	}
+	if s == nil || s.worker == nil {
+		return ErrNotConfigured
+	}
+	return s.worker.Run(ctx)
+}
+
+func chapterFromDomain(chapter domain.Chapter) Chapter {
+	result := Chapter{
+		Reference: referenceFromDomain(chapter.Reference),
+		BookName:  chapter.BookName,
+		Verses:    make([]Verse, len(chapter.Verses)),
+		Source: SourceMetadata{
+			Provider: chapter.Source.Provider,
+			Version:  chapter.Source.Version,
+		},
+		ContentChecksum: string(chapter.ContentChecksum),
+		FetchedAt:       chapter.FetchedAt,
+		CreatedAt:       chapter.CreatedAt,
+		UpdatedAt:       chapter.UpdatedAt,
+	}
+	if chapter.Source.Copyright != nil {
+		copyright := *chapter.Source.Copyright
+		result.Source.Copyright = &copyright
+	}
+	for index, verse := range chapter.Verses {
+		result.Verses[index] = Verse{Number: verse.Number, Text: verse.Text}
+	}
+	return result
+}
+
+var (
+	_ ChapterReader             = (*Scripture)(nil)
+	_ ChapterPagePublisher      = (*Scripture)(nil)
+	_ CachedChapterLinkReader   = (*Scripture)(nil)
+	_ TelegraphWorker           = (*Scripture)(nil)
+)

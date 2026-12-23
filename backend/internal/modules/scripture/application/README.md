@@ -40,3 +40,24 @@ The worker backfills references from published and archived lesson versions thro
 a read-only `PublishedChapterReader`. Backfill uses `EnqueueIfMissing`, which never
 reopens completed jobs; explicit `Enqueue` reopens a completed row for a newly
 published reference. The reader does not mutate Content & Catalog tables.
+
+
+## Compatibility and rollout state
+
+The `api` layer exposes the stable public chapter and Telegraph contracts. The
+Telegram package has compatibility adapters that translate this API into the
+existing bot publisher and worker lifecycle interfaces. Existing Telegram
+constructors therefore remain source-compatible.
+
+The current `cmd/api/workers.go` Composition Root still constructs the legacy
+`service.BibleChapterService`, `repository.BibleChapterRepository` and
+`telegrambot.TelegraphPreparationWorker`. They remain the live compatibility
+path until a separate wiring change replaces them with the complete Scripture
+application and PostgreSQL adapter graph. That wiring file, the transaction-bound
+enqueue helper in `repository/lesson_publication.go`, and Content & Catalog are
+intentionally unchanged in this stage. No schema migration was added.
+
+The offline source adapter is implemented, but the bundled chapters directory
+currently contains only its README and no chapter data files. Therefore the
+offline fallback is not populated in this repository yet; remote-source failure
+will still result in `ErrChapterUnavailable` until data is supplied.
