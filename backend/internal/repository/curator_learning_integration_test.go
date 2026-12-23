@@ -60,16 +60,32 @@ func startCuratorTestLesson(
 		t.Fatalf("начать урок курса: %v", err)
 	}
 	var questionID int64
+	var answerType string
 	if err := pool.QueryRow(ctx,
-		"SELECT id FROM lesson_questions WHERE lesson_version_id = $1 ORDER BY question_number LIMIT 1",
+		"SELECT id, answer_type FROM lesson_questions WHERE lesson_version_id = $1 ORDER BY question_number LIMIT 1",
 		lesson.LessonVersionID,
-	).Scan(&questionID); err != nil {
+	).Scan(&questionID, &answerType); err != nil {
 		t.Fatalf("получить вопрос урока: %v", err)
 	}
-	answer, err := NewAnswerRepository(pool).Submit(ctx, AnswerSubmission{
+	submission := AnswerSubmission{
 		StudentID: studentID, EnrollmentID: enrollment.ID,
-		QuestionID: questionID, AnswerText: answerText,
-	})
+		QuestionID: questionID,
+	}
+	switch answerType {
+	case "text":
+		submission.AnswerText = answerText
+	case "single_choice", "multiple_choice":
+		if err := pool.QueryRow(ctx, `
+			SELECT COALESCE(array_agg(id ORDER BY sort_order), ARRAY[]::BIGINT[])
+			FROM question_options
+			WHERE question_id = $1 AND is_correct
+		`, questionID).Scan(&submission.SelectedOptionIDs); err != nil {
+			t.Fatalf("получить правильные варианты вопроса: %v", err)
+		}
+	default:
+		t.Fatalf("неподдерживаемый тип вопроса в тестовой фикстуре: %q", answerType)
+	}
+	answer, err := NewAnswerRepository(pool).Submit(ctx, submission)
 	if err != nil {
 		t.Fatalf("отправить ответ: %v", err)
 	}

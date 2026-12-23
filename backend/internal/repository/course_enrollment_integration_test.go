@@ -19,7 +19,7 @@ func createCourseForEnrollmentTest(
 	suffix string,
 	title string,
 	lessonCount int,
-	nullExpectedAnswer ...bool,
+	choiceQuestion ...bool,
 ) (int64, []int64, []int64) {
 	t.Helper()
 	var courseID int64
@@ -48,14 +48,26 @@ func createCourseForEnrollmentTest(
 			t.Fatalf("создать версию урока: %v", err)
 		}
 		var expectedAnswer any = "Ожидаемый ответ"
-		if len(nullExpectedAnswer) > 0 && nullExpectedAnswer[0] {
+		answerType := "text"
+		if len(choiceQuestion) > 0 && choiceQuestion[0] {
 			expectedAnswer = nil
+			answerType = "single_choice"
 		}
-		if _, err := pool.Exec(ctx, `
+		var questionID int64
+		if err := pool.QueryRow(ctx, `
 			INSERT INTO lesson_questions (lesson_version_id, question_number, prompt, expected_answer, answer_type)
-			VALUES ($1, 1, 'Напишите ответ', $2, 'text')
-		`, versionID, expectedAnswer); err != nil {
+			VALUES ($1, 1, 'Напишите ответ', $2, $3)
+			RETURNING id
+		`, versionID, expectedAnswer, answerType).Scan(&questionID); err != nil {
 			t.Fatalf("создать вопрос: %v", err)
+		}
+		if answerType == "single_choice" {
+			if _, err := pool.Exec(ctx, `
+				INSERT INTO question_options (question_id, option_key, option_text, sort_order, is_correct)
+				VALUES ($1, 'a', 'Вариант A', 1, FALSE), ($1, 'b', 'Вариант B', 2, TRUE)
+			`, questionID); err != nil {
+				t.Fatalf("создать варианты ответа: %v", err)
+			}
 		}
 		if _, err := pool.Exec(ctx, `
 			UPDATE lesson_versions SET status = 'published', published_at = now() WHERE id = $1
