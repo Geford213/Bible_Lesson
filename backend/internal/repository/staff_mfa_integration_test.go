@@ -48,9 +48,9 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 	}
 	for i, challengeHash := range challengeHashes {
 		if _, err := pool.Exec(ctx, `
-			INSERT INTO staff_mfa_challenges (token_hash, staff_id, challenge_type, expires_at)
-			VALUES ($1, $2, 'login', now() + INTERVAL '1 minute')
-		`, challengeHash[:], staffID); err != nil {
+			INSERT INTO staff_mfa_challenges (token_hash, staff_id, auth_version, challenge_type, expires_at)
+			VALUES ($1, $2, $3, 'login', now() + INTERVAL '1 minute')
+		`, challengeHash[:], staffID, credentials.AuthVersion); err != nil {
 			t.Fatalf("create login challenge %d: %v", i+1, err)
 		}
 	}
@@ -128,9 +128,9 @@ func TestCompleteMFALoginConsumesChallengeExactlyOnce(t *testing.T) {
 
 	challengeHash := sha256.Sum256([]byte(prefix + "single-use-challenge"))
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO staff_mfa_challenges (token_hash, staff_id, challenge_type, expires_at)
-		VALUES ($1, $2, 'login', now() + INTERVAL '1 minute')
-	`, challengeHash[:], staffID); err != nil {
+		INSERT INTO staff_mfa_challenges (token_hash, staff_id, auth_version, challenge_type, expires_at)
+		VALUES ($1, $2, $3, 'login', now() + INTERVAL '1 minute')
+	`, challengeHash[:], staffID, credentials.AuthVersion); err != nil {
 		t.Fatalf("create one-time login challenge: %v", err)
 	}
 	makeSession := func(label string) domain.StaffSession {
