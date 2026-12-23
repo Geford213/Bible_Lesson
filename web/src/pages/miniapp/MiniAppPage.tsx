@@ -4,9 +4,10 @@ import type {
   MiniAppCourseDetails as CourseDetails,
   MiniAppCourseRun as CourseRun,
   MiniAppLessonQuestionsState as LessonQuestionsState,
+  MiniAppQuestion as Question,
   MiniAppRunLesson as RunLesson,
 } from '@/entities/learning'
-import type { MiniAppConversationMessage as ConversationMessage } from '@/entities/conversation'
+import { mergeMiniAppConversationMessages, type MiniAppConversationMessage as ConversationMessage } from '@/entities/conversation'
 import {
   ensureMiniAppSession, logoutMiniAppSession, registerMiniAppStudent, requestMiniAppJSON,
 } from '@/features/miniapp-session'
@@ -19,7 +20,6 @@ import {
   getOlderMiniAppConversationMessages, markMiniAppConversationRead,
   sendMiniAppConversationMessage,
 } from '@/features/miniapp-conversation'
-import type { MiniAppRequest } from '@/shared/api'
 import { makeIdempotencyKey } from '@/shared/lib/idempotency-key'
 import { getTelegramWebApp } from '@/shared/lib/telegram-web-app'
 import './miniapp.css'
