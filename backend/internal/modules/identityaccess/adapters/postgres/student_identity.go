@@ -25,7 +25,7 @@ func NewStudentIdentityRepository(runtimePool, _ *pgxpool.Pool) *StudentIdentity
 
 var _ ports.StudentIdentityRepository = (*StudentIdentityRepository)(nil)
 
-func (r *StudentIdentityRepository) beginScoped(ctx context.Context, studentID, telegramID domain.TelegramUserID) (pgx.Tx, error) {
+func (r *StudentIdentityRepository) beginScoped(ctx context.Context, studentID domain.StudentID, telegramID domain.TelegramUserID) (pgx.Tx, error) {
 	if r == nil || r.runtimePool == nil {
 		return nil, domain.ErrInvalidState
 	}
