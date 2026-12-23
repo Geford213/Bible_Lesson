@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"errors"
 	"mime"
 	"net/http"
@@ -66,6 +67,69 @@ func staffMFASessionHash(r *http.Request) ([32]byte, bool) {
 	return auth.HashToken(cookie.Value), true
 }
 
+func staffMFASessionToken(r *http.Request) (string, bool) {
+	cookie, err := r.Cookie(staffSessionCookieName)
+	if err != nil || len(cookie.Value) != 43 {
+		return "", false
+	}
+	return cookie.Value, true
+}
+
+type legacyStaffMFATokenAdapter struct {
+	legacy StaffMFASelfManagementAPI
+}
+
+func (a legacyStaffMFATokenAdapter) GetStaffMFAStatus(
+	ctx context.Context,
+	staffID int64,
+) (domain.StaffMFAStatus, error) {
+	return a.legacy.GetStaffMFAStatus(ctx, staffID)
+}
+
+func (a legacyStaffMFATokenAdapter) StartStaffMFADeviceRotation(
+	ctx context.Context,
+	staffID int64,
+	token, password, totp string,
+) (service.StaffMFADeviceRotationStart, error) {
+	if token == "" {
+		return service.StaffMFADeviceRotationStart{}, domain.ErrInvalidInput
+	}
+	return a.legacy.StartStaffMFADeviceRotation(ctx, staffID, auth.HashToken(token), password, totp)
+}
+
+func (a legacyStaffMFATokenAdapter) CompleteStaffMFADeviceRotation(
+	ctx context.Context,
+	staffID, rotationID int64,
+	token, totp string,
+) ([]string, error) {
+	if token == "" {
+		return nil, domain.ErrInvalidInput
+	}
+	return a.legacy.CompleteStaffMFADeviceRotation(ctx, staffID, rotationID, auth.HashToken(token), totp)
+}
+
+func (a legacyStaffMFATokenAdapter) CancelStaffMFADeviceRotation(
+	ctx context.Context,
+	staffID, rotationID int64,
+	token string,
+) error {
+	if token == "" {
+		return domain.ErrInvalidInput
+	}
+	return a.legacy.CancelStaffMFADeviceRotation(ctx, staffID, rotationID, auth.HashToken(token))
+}
+
+func (a legacyStaffMFATokenAdapter) RotateStaffMFARecoveryCodes(
+	ctx context.Context,
+	staffID int64,
+	token, password, totp string,
+) ([]string, error) {
+	if token == "" {
+		return nil, domain.ErrInvalidInput
+	}
+	return a.legacy.RotateStaffMFARecoveryCodes(ctx, staffID, auth.HashToken(token), password, totp)
+}
+
 func (h handlers) beginStaffMFASecurityAttempt(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -123,7 +187,7 @@ func (h handlers) staffMFASecurityStatus(w http.ResponseWriter, r *http.Request)
 func (h handlers) staffMFASecurityAPIForRequest(
 	w http.ResponseWriter,
 	r *http.Request,
-) (StaffMFASelfManagementAPI, domain.StaffSessionIdentity, bool) {
+) (staffMFATokenSelfManagementAPI, domain.StaffSessionIdentity, bool) {
 	identity, ok := staffMFAIdentityFromRequest(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
@@ -133,12 +197,14 @@ func (h handlers) staffMFASecurityAPIForRequest(
 		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "mfa_session_required"})
 		return nil, domain.StaffSessionIdentity{}, false
 	}
-	api, ok := h.staffAuth.(StaffMFASelfManagementAPI)
-	if !ok {
-		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
-		return nil, domain.StaffSessionIdentity{}, false
+	if api, ok := h.staffAuth.(staffMFATokenSelfManagementAPI); ok {
+		return api, identity, true
 	}
-	return api, identity, true
+	if legacy, ok := h.staffAuth.(StaffMFASelfManagementAPI); ok {
+		return legacyStaffMFATokenAdapter{legacy: legacy}, identity, true
+	}
+	writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
+	return nil, domain.StaffSessionIdentity{}, false
 }
 
 func decodeStaffMFASecurityJSON(w http.ResponseWriter, r *http.Request, destination any) bool {
@@ -169,7 +235,7 @@ func (h handlers) staffMFADeviceRotationStart(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_request"})
 		return
 	}
-	sessionHash, ok := staffMFASessionHash(r)
+	sessionToken, ok := staffMFASessionToken(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -179,7 +245,7 @@ func (h handlers) staffMFADeviceRotationStart(w http.ResponseWriter, r *http.Req
 		return
 	}
 	result, err := api.StartStaffMFADeviceRotation(
-		r.Context(), identity.StaffID, sessionHash, input.CurrentPassword, input.CurrentTOTP,
+		r.Context(), identity.StaffID, sessionToken, input.CurrentPassword, input.CurrentTOTP,
 	)
 	if errors.Is(err, service.ErrInvalidMFAReauthentication) {
 		finish(LoginOutcomeFailure)
@@ -215,7 +281,7 @@ func (h handlers) staffMFADeviceRotationComplete(w http.ResponseWriter, r *http.
 		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_request"})
 		return
 	}
-	sessionHash, ok := staffMFASessionHash(r)
+	sessionToken, ok := staffMFASessionToken(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -225,7 +291,7 @@ func (h handlers) staffMFADeviceRotationComplete(w http.ResponseWriter, r *http.
 		return
 	}
 	codes, err := api.CompleteStaffMFADeviceRotation(
-		r.Context(), identity.StaffID, input.RotationID, sessionHash, input.NewTOTP,
+		r.Context(), identity.StaffID, input.RotationID, sessionToken, input.NewTOTP,
 	)
 	if errors.Is(err, service.ErrInvalidMFACode) {
 		finish(LoginOutcomeFailure)
@@ -251,7 +317,7 @@ func (h handlers) staffMFADeviceRotationCancel(w http.ResponseWriter, r *http.Re
 	if !decodeStaffMFASecurityJSON(w, r, &input) {
 		return
 	}
-	sessionHash, ok := staffMFASessionHash(r)
+	sessionToken, ok := staffMFASessionToken(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -260,7 +326,7 @@ func (h handlers) staffMFADeviceRotationCancel(w http.ResponseWriter, r *http.Re
 	if !allowed {
 		return
 	}
-	if err := api.CancelStaffMFADeviceRotation(r.Context(), identity.StaffID, input.RotationID, sessionHash); err != nil {
+	if err := api.CancelStaffMFADeviceRotation(r.Context(), identity.StaffID, input.RotationID, sessionToken); err != nil {
 		finish(LoginOutcomeNeutral)
 		h.writeAPIError(w, err, "отменить замену MFA-устройства")
 		return
@@ -284,7 +350,7 @@ func (h handlers) staffMFARecoveryCodesRotate(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_request"})
 		return
 	}
-	sessionHash, ok := staffMFASessionHash(r)
+	sessionToken, ok := staffMFASessionToken(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -294,7 +360,7 @@ func (h handlers) staffMFARecoveryCodesRotate(w http.ResponseWriter, r *http.Req
 		return
 	}
 	codes, err := api.RotateStaffMFARecoveryCodes(
-		r.Context(), identity.StaffID, sessionHash, input.CurrentPassword, input.CurrentTOTP,
+		r.Context(), identity.StaffID, sessionToken, input.CurrentPassword, input.CurrentTOTP,
 	)
 	if errors.Is(err, service.ErrInvalidMFAReauthentication) {
 		finish(LoginOutcomeFailure)

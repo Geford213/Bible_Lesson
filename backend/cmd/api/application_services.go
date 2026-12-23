@@ -6,6 +6,7 @@ import (
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
@@ -22,6 +23,7 @@ type applicationServices struct {
 	staffManagementStore service.StaffManagementStore
 	staffAuth            *service.StaffAuthService
 	staffManagement      *service.StaffManagementService
+	identityAccess       *identityapi.Services
 }
 
 func newApplicationServices(cfg config.Config, pools *database.Pools, staffReferralHMACKey []byte) (*applicationServices, error) {

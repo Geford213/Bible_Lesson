@@ -64,6 +64,24 @@ type StaffMFASelfManagementAPI interface {
 	RotateStaffMFARecoveryCodes(context.Context, int64, [32]byte, string, string) ([]string, error)
 }
 
+// staffMFATokenSelfManagementAPI is the module-facing variant. Raw tokens are
+// passed only in-memory so the Application layer can derive and validate digests.
+type staffMFATokenSelfManagementAPI interface {
+	GetStaffMFAStatus(context.Context, int64) (domain.StaffMFAStatus, error)
+	StartStaffMFADeviceRotation(context.Context, int64, string, string, string) (service.StaffMFADeviceRotationStart, error)
+	CompleteStaffMFADeviceRotation(context.Context, int64, int64, string, string) ([]string, error)
+	CancelStaffMFADeviceRotation(context.Context, int64, int64, string) error
+	RotateStaffMFARecoveryCodes(context.Context, int64, string, string, string) ([]string, error)
+}
+
+type staffSessionTouchWithIdentity interface {
+	TouchSession(context.Context, string, domain.StaffSessionIdentity) error
+}
+
+type staffSessionCSRFTokenValidator interface {
+	ValidateCSRFToken(context.Context, string, string) error
+}
+
 type StaffReferralAPI interface {
 	GetReferralCode(context.Context, int64) (domain.StaffReferralCode, error)
 	GetOrCreateReferralCode(context.Context, int64) (domain.StaffReferralCode, error)

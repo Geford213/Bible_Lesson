@@ -28,6 +28,10 @@ type staffPasswordAPI interface {
 	ChangePassword(context.Context, int64, string, string) error
 }
 
+type staffMFATokenResetAPI interface {
+	ResetStaffMFAWithToken(context.Context, int64, int64, string, string, string, string, string) error
+}
+
 type staffCreateAccountRequest struct {
 	DisplayName string `json:"display_name"`
 	Email       string `json:"email"`
@@ -263,10 +267,17 @@ func (h handlers) staffResetMFA(w http.ResponseWriter, r *http.Request) {
 	if !allowed {
 		return
 	}
-	err = h.management.ResetStaffMFA(
-		r.Context(), identity.StaffID, targetID, auth.HashToken(sessionCookie.Value),
-		input.CurrentPassword, input.TOTPCode, input.ConfirmationEmail, input.Reason,
-	)
+	if api, ok := h.management.(staffMFATokenResetAPI); ok {
+		err = api.ResetStaffMFAWithToken(
+			r.Context(), identity.StaffID, targetID, sessionCookie.Value,
+			input.CurrentPassword, input.TOTPCode, input.ConfirmationEmail, input.Reason,
+		)
+	} else {
+		err = h.management.ResetStaffMFA(
+			r.Context(), identity.StaffID, targetID, auth.HashToken(sessionCookie.Value),
+			input.CurrentPassword, input.TOTPCode, input.ConfirmationEmail, input.Reason,
+		)
+	}
 	if errors.Is(err, service.ErrInvalidMFAReauthentication) {
 		finish(LoginOutcomeFailure)
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "invalid_mfa_reauthentication"})
