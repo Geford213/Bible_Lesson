@@ -384,7 +384,7 @@ func TestTelegraphRetryDelayUsesCappedExponentialBackoff(t *testing.T) {
 		{attempt: 1, want: 5 * time.Second},
 		{attempt: 2, want: 10 * time.Second},
 		{attempt: 3, want: 20 * time.Second},
-		{attempt: 4, want: 30 * time.Second},
+		{attempt: 4, want: 40 * time.Second},
 		{attempt: 20, want: 30 * time.Minute},
 	}
 	for _, test := range tests {
