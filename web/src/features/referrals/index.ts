@@ -1,4 +1,4 @@
-import { getJSON, readJSONResponse, csrfHeaders } from '@/shared/api'
+import { readJSONResponse, csrfHeaders } from '@/shared/api'
 import type { StaffLessonReferralLink, StaffReferralLink } from '@/entities/staff'
 
 function validateStaffReferralLink(body: StaffReferralLink): StaffReferralLink {

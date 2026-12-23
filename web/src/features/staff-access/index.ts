@@ -1,5 +1,5 @@
-import { readJSONResponse, csrfHeaders } from '@/shared/api'
-import type { StaffIdentity, StaffLoginChallenge, StaffLoginResult, StaffSession } from '@/entities/staff'
+import { readJSONResponse, csrfHeaders, errorMessage, asAPIErrorBody } from '@/shared/api'
+import type { StaffIdentity, StaffLoginResult, StaffSession } from '@/entities/staff'
 
 export async function getStaffSession(signal?: AbortSignal): Promise<StaffSession | null> {
   const response = await fetch('/api/v1/staff/auth/me', {

@@ -11,7 +11,7 @@ export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T>
   return readJSONResponse<T>(response)
 }
 
-function asAPIErrorBody(value: unknown): APIErrorBody {
+export function asAPIErrorBody(value: unknown): APIErrorBody {
   if (typeof value !== 'object' || value === null) return {}
   const candidate = value as Record<string, unknown>
   return {
@@ -20,7 +20,7 @@ function asAPIErrorBody(value: unknown): APIErrorBody {
   }
 }
 
-function errorMessage(status: number, body: APIErrorBody): string {
+export function errorMessage(status: number, body: APIErrorBody): string {
   if (body.error === 'invalid_lesson_document' && body.detail) {
     return `Структура DOCX не прошла проверку: ${body.detail}`
   }

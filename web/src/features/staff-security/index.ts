@@ -1,4 +1,4 @@
-import { readJSONResponse, csrfHeaders } from '@/shared/api'
+import { readJSONResponse, csrfHeaders, errorMessage, asAPIErrorBody } from '@/shared/api'
 import type { StaffMFASecurityStatus, StaffMFADeviceRotationStart } from '@/entities/staff'
 
 export async function getStaffMFASecurityStatus(signal?: AbortSignal): Promise<StaffMFASecurityStatus> {
