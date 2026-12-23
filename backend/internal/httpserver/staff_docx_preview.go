@@ -1,6 +1,8 @@
 package httpserver
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io"
 	"mime"
@@ -9,7 +11,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/docximport"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
@@ -18,6 +19,19 @@ const (
 	maxDOCXMultipartOverhead = 64 << 10
 	maxDOCXImportErrorRunes  = 300
 )
+
+var (
+	// These transport-level markers let the Composition Root classify document
+	// adapter failures without making HTTP depend on the DOCX implementation.
+	ErrDOCXUploadTooLarge    = errors.New("DOCX upload exceeds the size limit")
+	ErrInvalidDOCX           = errors.New("uploaded file is not a valid DOCX document")
+	ErrInvalidLessonDocument = errors.New("DOCX does not contain a valid lesson")
+)
+
+type staffDocumentAuthoringAPI interface {
+	ExtractLessonDocumentText(io.Reader) (string, error)
+	ImportLessonDocument(context.Context, int64, io.Reader, int64) (domain.Lesson, error)
+}
 
 type staffDOCXPreviewResponse struct {
 	Text       string `json:"text"`
@@ -29,19 +43,32 @@ type staffDOCXImportErrorResponse struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// staffPreviewDOCX returns extracted text only and never persists or publishes the upload.
+// staffPreviewDOCX delegates OOXML parsing to the Content & Catalog document adapter.
 func (h handlers) staffPreviewDOCX(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
 	document, ok := readStaffDOCXUpload(w, r)
 	if !ok {
 		return
 	}
+	documentAPI, ok := h.authoring.(staffDocumentAuthoringAPI)
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "docx_import_unavailable"})
+		return
+	}
+	text, err := documentAPI.ExtractLessonDocumentText(bytes.NewReader(document))
+	if err != nil {
+		if writeDOCXApplicationError(w, err) {
+			return
+		}
+		h.writeAPIError(w, err, "прочитать DOCX для предварительного просмотра")
+		return
+	}
 	writeJSON(w, http.StatusOK, staffDOCXPreviewResponse{
-		Text: document.Text, Characters: utf8.RuneCountInString(document.Text),
+		Text: text, Characters: utf8.RuneCountInString(text),
 	})
 }
 
-// staffImportDOCX validates a Bible lesson and saves it as a draft in one transaction.
+// staffImportDOCX delegates parsing, validation and draft creation to one application use case.
 func (h handlers) staffImportDOCX(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
 	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
@@ -57,97 +84,68 @@ func (h handlers) staffImportDOCX(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	parsed, err := docximport.ParseLesson(document.Text)
-	if err != nil {
-		detail := []rune(err.Error())
-		if len(detail) > maxDOCXImportErrorRunes {
-			detail = detail[:maxDOCXImportErrorRunes]
-		}
-		writeJSON(w, http.StatusBadRequest, staffDOCXImportErrorResponse{
-			Error: "invalid_lesson_document", Detail: string(detail),
-		})
+	documentAPI, ok := h.authoring.(staffDocumentAuthoringAPI)
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "docx_import_unavailable"})
 		return
 	}
-
-	params := domain.ImportDraftLessonParams{
-		CourseID: courseID, Title: parsed.Title, Description: parsed.Description,
-		CreatedByStaffID: identity.StaffID,
-		Questions:        make([]domain.ImportDraftQuestionParams, 0, len(parsed.Questions)),
-	}
-	for _, imported := range parsed.Questions {
-		question := domain.ImportDraftQuestionParams{
-			Number: imported.Number, Prompt: imported.Prompt, AnswerType: imported.AnswerType,
-			ExpectedAnswer: imported.ExpectedAnswer, ExpectedExplanation: imported.ExpectedExplanation,
-			Note: imported.Note, Options: make([]domain.ImportDraftOptionInput, 0, len(imported.Options)),
-			BiblePassages: make([]domain.BiblePassageInput, 0, len(imported.BiblePassages)),
-		}
-		for _, option := range imported.Options {
-			question.Options = append(question.Options, domain.ImportDraftOptionInput{
-				Text: option.Text, IsCorrect: option.IsCorrect,
-			})
-		}
-		for _, passage := range imported.BiblePassages {
-			question.BiblePassages = append(question.BiblePassages, domain.BiblePassageInput{
-				BookName: passage.BookName, Chapter: passage.Chapter,
-				StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
-				PassageText: passage.PassageText,
-			})
-		}
-		params.Questions = append(params.Questions, question)
-	}
-
-	lesson, err := h.authoring.ImportDraftLesson(r.Context(), params)
+	lesson, err := documentAPI.ImportLessonDocument(
+		r.Context(), courseID, bytes.NewReader(document), identity.StaffID,
+	)
 	if err != nil {
+		if writeDOCXApplicationError(w, err) {
+			return
+		}
 		h.writeAPIError(w, err, "импортировать черновик урока")
 		return
 	}
 	writeJSON(w, http.StatusCreated, toLessonResponse(lesson))
 }
 
-// readStaffDOCXUpload applies the bounded, single-file upload policy to preview and import.
-// Parsing directly from the multipart part avoids retaining a second 8 MiB copy in memory.
-func readStaffDOCXUpload(w http.ResponseWriter, r *http.Request) (docximport.Document, bool) {
+// readStaffDOCXUpload applies the bounded, single-file multipart policy. The
+// application adapter remains solely responsible for ZIP/OOXML parsing and limits.
+func readStaffDOCXUpload(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
 		writeJSON(w, http.StatusUnsupportedMediaType, apiErrorResponse{Error: "content_type_must_be_multipart"})
-		return docximport.Document{}, false
+		return nil, false
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxDOCXUploadBytes+maxDOCXMultipartOverhead)
 	reader, err := r.MultipartReader()
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_multipart"})
-		return docximport.Document{}, false
+		return nil, false
 	}
 	part, err := reader.NextRawPart()
 	if err != nil {
 		writeDOCXUploadError(w, err)
-		return docximport.Document{}, false
+		return nil, false
 	}
 	if part.FormName() != "document" || part.FileName() == "" || !strings.EqualFold(filepath.Ext(part.FileName()), ".docx") {
 		_ = part.Close()
 		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "docx_file_required"})
-		return docximport.Document{}, false
+		return nil, false
 	}
 	if strings.TrimSpace(part.Header.Get("Content-Transfer-Encoding")) != "" {
 		_ = part.Close()
 		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "unsupported_file_transfer_encoding"})
-		return docximport.Document{}, false
+		return nil, false
 	}
 
-	document, parseErr := docximport.Parse(part)
+	document, readErr := io.ReadAll(io.LimitReader(part, maxDOCXUploadBytes+1))
 	closeErr := part.Close()
 	if closeErr != nil {
 		writeDOCXUploadError(w, closeErr)
-		return docximport.Document{}, false
+		return nil, false
 	}
-	if parseErr != nil {
-		if errors.Is(parseErr, docximport.ErrTooLarge) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, apiErrorResponse{Error: "file_too_large"})
-		} else {
-			writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_docx"})
-		}
-		return docximport.Document{}, false
+	if readErr != nil {
+		writeDOCXUploadError(w, readErr)
+		return nil, false
+	}
+	if len(document) > maxDOCXUploadBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, apiErrorResponse{Error: "file_too_large"})
+		return nil, false
 	}
 	if _, err := reader.NextRawPart(); err != io.EOF {
 		if err != nil {
@@ -155,9 +153,29 @@ func readStaffDOCXUpload(w http.ResponseWriter, r *http.Request) (docximport.Doc
 		} else {
 			writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "exactly_one_file_required"})
 		}
-		return docximport.Document{}, false
+		return nil, false
 	}
 	return document, true
+}
+
+func writeDOCXApplicationError(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, ErrDOCXUploadTooLarge):
+		writeJSON(w, http.StatusRequestEntityTooLarge, apiErrorResponse{Error: "file_too_large"})
+	case errors.Is(err, ErrInvalidDOCX):
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_docx"})
+	case errors.Is(err, ErrInvalidLessonDocument):
+		detail := []rune(err.Error())
+		if len(detail) > maxDOCXImportErrorRunes {
+			detail = detail[:maxDOCXImportErrorRunes]
+		}
+		writeJSON(w, http.StatusBadRequest, staffDOCXImportErrorResponse{
+			Error: "invalid_lesson_document", Detail: string(detail),
+		})
+	default:
+		return false
+	}
+	return true
 }
 
 func writeDOCXUploadError(w http.ResponseWriter, err error) {

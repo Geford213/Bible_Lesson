@@ -32,7 +32,7 @@ func (s *LearningService) SubmitAnswer(ctx context.Context, params domain.Answer
 	if err := s.ensureCourseRunActive(ctx, enrollment); err != nil {
 		return SubmissionResult{}, err
 	}
-	questions, err := s.questions.ListQuestionsForVersion(ctx, enrollment.LessonVersionID)
+	questions, err := s.listQuestionsForVersion(ctx, enrollment.LessonID, enrollment.LessonVersionID)
 	if err != nil {
 		return SubmissionResult{}, err
 	}

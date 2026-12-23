@@ -6,6 +6,9 @@ import (
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
+	contentcatalogdocx "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/adapters/docx"
+	contentcatalogpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/adapters/postgres"
+	contentcatalogapplication "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/application"
 	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
@@ -13,8 +16,8 @@ import (
 
 type applicationServices struct {
 	student              *service.StudentService
-	catalog              *service.CatalogService
-	authoring            *service.AuthoringService
+	catalog              *contentCatalogHTTPAdapter
+	authoring            *contentCatalogHTTPAdapter
 	learning             *service.LearningService
 	curatorLearning      *service.CuratorLearningService
 	conversations        *service.ConversationService
@@ -32,19 +35,33 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 
 	studentRepository := repository.NewStudentRepositoryWithPools(runtimePool, systemPool)
 	studentService := service.NewStudentService(studentRepository)
+	// Content & Catalog now owns the learner catalogue, staff authoring and DOCX
+	// use cases. The HTTP adapter below preserves the existing legacy transport DTOs.
 	catalogRepository := repository.NewCatalogRepository(systemPool)
 	contentRepository := repository.NewContentRepository(systemPool)
-	catalogService := service.NewCatalogService(catalogRepository, contentRepository)
-	authoringService := service.NewAuthoringService(catalogRepository)
+	contentCatalogStore := contentcatalogpostgres.NewStore(systemPool, newBibleChapterReferenceResolver())
+	catalogUseCases := contentcatalogapplication.NewCatalogService(contentCatalogStore)
+	documentAdapter := contentcatalogdocx.NewAdapter()
+	authoringUseCases := contentcatalogapplication.NewAuthoringService(contentcatalogapplication.AuthoringDependencies{
+		Catalog: contentCatalogStore, Categories: contentCatalogStore,
+		Courses: contentCatalogStore, Lessons: contentCatalogStore,
+		Questions: contentCatalogStore, Publication: contentCatalogStore,
+		DocumentParser: documentAdapter, DocumentTextExtractor: documentAdapter,
+	})
+	contentCatalogAPI := newContentCatalogHTTPAdapter(catalogUseCases, authoringUseCases)
 	courseEnrollmentRepository := repository.NewCourseEnrollmentRepositoryWithPools(runtimePool, systemPool)
 	curatorLearningService := service.NewCuratorLearningService(repository.NewCuratorLearningRepository(systemPool))
-	learningService := service.NewLearningService(
+	// Learning keeps ownership of course-run snapshots and progress, but obtains
+	// immutable question content through the Content & Catalog module contract.
+	learningContentReader := newLearningContentAdapter(contentCatalogStore)
+	learningService := service.NewLearningServiceWithContentReader(
 		studentService,
 		catalogRepository,
 		contentRepository,
 		repository.NewEnrollmentRepositoryWithPools(runtimePool, systemPool),
 		repository.NewAnswerRepositoryWithPools(runtimePool, systemPool),
 		courseEnrollmentRepository,
+		learningContentReader,
 	)
 	conversationService := service.NewConversationServiceWithPolicy(
 		repository.NewConversationRepositoryWithPools(runtimePool, systemPool),
@@ -69,8 +86,8 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 
 	return &applicationServices{
 		student:              studentService,
-		catalog:              catalogService,
-		authoring:            authoringService,
+		catalog:              contentCatalogAPI,
+		authoring:            contentCatalogAPI,
 		learning:             learningService,
 		curatorLearning:      curatorLearningService,
 		conversations:        conversationService,
