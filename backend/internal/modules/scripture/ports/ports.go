@@ -36,7 +36,6 @@ type TelegraphPublisher interface {
 	PublishChapter(ctx context.Context, reference domain.ChapterReference) (string, error)
 }
 
-
 // TelegraphPageCreator is the outbound boundary for creating a page through
 // Telegraph's HTTP API. The content is pre-serialized Telegraph JSON nodes.
 type TelegraphPageCreator interface {
