@@ -122,7 +122,6 @@ func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *tes
 	if !bytes.Equal(rotation.PendingSecretCiphertext, newCiphertext) {
 		t.Fatal("pending device rotation does not retain the encrypted replacement TOTP secret")
 	}
-	var currentCiphertext []byte
 	if err := pool.QueryRow(ctx, "SELECT mfa_secret_ciphertext FROM staff_accounts WHERE id = $1", staffID).Scan(&currentCiphertext); err != nil {
 		t.Fatal(err)
 	}
