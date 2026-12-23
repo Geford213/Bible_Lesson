@@ -56,7 +56,6 @@ func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *tes
 
 	repo := NewStaffAuthRepository(pool)
 	currentCounter := time.Now().Unix() / 30
-	currentCode := repositoryTestTOTPCode(oldRawSecret, currentCounter)
 	newSecret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("ABCDEFGHIJKLMNOPQRST"))
 	newCiphertext := encryptMFAResetTestSecret(t, key, newSecret)
 	expiresAt := time.Now().Add(10 * time.Minute)
