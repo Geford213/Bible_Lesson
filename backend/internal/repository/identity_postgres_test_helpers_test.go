@@ -6,8 +6,8 @@ import (
 	"time"
 
 	legacydomain "github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	identitydomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/domain"
 	identitypostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/adapters/postgres"
+	identitydomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/domain"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
