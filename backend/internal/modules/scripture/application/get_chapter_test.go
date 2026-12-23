@@ -14,11 +14,11 @@ import (
 )
 
 type fakeStore struct {
-	mu      sync.Mutex
+	mu       sync.Mutex
 	chapters map[domain.ChapterReference]domain.Chapter
-	getErr  error
-	saveErr error
-	saves   int
+	getErr   error
+	saveErr  error
+	saves    int
 }
 
 func newFakeStore() *fakeStore {
