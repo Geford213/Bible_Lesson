@@ -120,8 +120,20 @@ func TestStudentCuratorAssignmentScopesStudentsAndTransfersAtomically(t *testing
 	if _, err := staffAccounts.ListStaffAccounts(ctx, firstCuratorID); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("куратор получил доступ к списку учётных записей сотрудников: %v", err)
 	}
-	if accounts, err := staffAccounts.ListStaffAccounts(ctx, adminID); err != nil || len(accounts) != 3 {
-		t.Fatalf("администратор не получил полный список сотрудников: count=%d err=%v", len(accounts), err)
+	accounts, err := staffAccounts.ListStaffAccounts(ctx, adminID)
+	if err != nil {
+		t.Fatalf("администратор не получил полный список сотрудников: %v", err)
+	}
+	found := map[int64]bool{adminID: false, firstCuratorID: false, secondCuratorID: false}
+	for _, account := range accounts {
+		if _, expected := found[account.ID]; expected {
+			found[account.ID] = true
+		}
+	}
+	for staffID, exists := range found {
+		if !exists {
+			t.Fatalf("список Identity & Access не содержит тестовую учётную запись %d: %+v", staffID, accounts)
+		}
 	}
 	if err := repo.AssignStudentCurator(ctx, adminID, studentID, firstCuratorID); err != nil {
 		t.Fatalf("первое назначение куратора: %v", err)
