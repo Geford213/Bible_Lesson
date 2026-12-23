@@ -309,3 +309,26 @@ func TestStaffMFARecoveryCodesAreReturnedOnlyAfterSuccessfulAtomicRotation(t *te
 		t.Fatalf("unexpected recovery-code rotation response: %s", recorder.Body.String())
 	}
 }
+
+func TestIsStaffMFARecoveryCode(t *testing.T) {
+	tests := []struct {
+		name  string
+		code  string
+		valid bool
+	}{
+		{name: "canonical", code: "ABCDEFGH234567XY", valid: true},
+		{name: "lowercase with separators", code: "abcd-efgh-2345-67xy", valid: true},
+		{name: "surrounding whitespace", code: " ABCDEFGH234567XY ", valid: true},
+		{name: "wrong length", code: "ABCDEFGH234567X", valid: false},
+		{name: "invalid base32 digit", code: "ABCDEFGH234567X8", valid: false},
+		{name: "punctuation", code: "ABCDEFGH234567X!", valid: false},
+		{name: "embedded whitespace", code: "ABCD EFGH234567XY", valid: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isStaffMFARecoveryCode(tt.code); got != tt.valid {
+				t.Fatalf("isStaffMFARecoveryCode(%q) = %v, want %v", tt.code, got, tt.valid)
+			}
+		})
+	}
+}
