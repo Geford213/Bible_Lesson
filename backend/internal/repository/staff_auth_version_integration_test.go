@@ -21,7 +21,7 @@ func TestMFAChallengeCreationIsBoundToPasswordVersion(t *testing.T) {
 	staffID := createMFAResetStaff(t, ctx, pool, "MFA auth version target", suffix+"@example.test", "old-password-hash", true)
 	cleanupMFAResetStaff(t, pool, staffID)
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	credentials, err := repo.GetCredentialsByID(ctx, staffID)
 	if err != nil {
 		t.Fatalf("read initial credentials: %v", err)
@@ -109,8 +109,8 @@ func TestMFAChallengeCannotBecomeValidAgainAfterDeactivationAndReactivation(t *t
 	targetID := createMFAResetStaff(t, ctx, pool, "MFA status target", suffix+"@example.test", "target-password-hash", true)
 	cleanupMFAResetStaff(t, pool, adminID, targetID)
 
-	authRepo := NewStaffAuthRepository(pool)
-	adminRepo := NewStaffManagementRepository(pool)
+	authRepo := newIdentityStaffAuthRepository(pool)
+	adminRepo := newIdentityStaffAccountsRepository(pool)
 	initial, err := authRepo.GetCredentialsByID(ctx, targetID)
 	if err != nil {
 		t.Fatalf("read initial target credentials: %v", err)
@@ -161,7 +161,7 @@ func TestGetMFAChallengeRejectsExpiredAndConsumedChallenges(t *testing.T) {
 	suffix := fmt.Sprintf("mfa-expired-consumed-%d", time.Now().UnixNano())
 	staffID := createMFAResetStaff(t, ctx, pool, "MFA expiry target", suffix+"@example.test", "password-hash", true)
 	cleanupMFAResetStaff(t, pool, staffID)
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 
 	expiredHash := sha256.Sum256([]byte(suffix + "-expired"))
 	if _, err := pool.Exec(ctx, `
@@ -230,8 +230,8 @@ func TestVerifyMFARaceWithAdministrativeCredentialChangesCannotLeaveSession(t *t
 			targetID := createMFAResetStaff(t, ctx, pool, "MFA race target", suffix+"@example.test", "old-password-hash", true)
 			cleanupMFAResetStaff(t, pool, adminID, targetID)
 
-			repo := NewStaffAuthRepository(pool)
-			managementRepo := NewStaffManagementRepository(pool)
+			repo := newIdentityStaffAuthRepository(pool)
+			managementRepo := newIdentityStaffAccountsRepository(pool)
 			challengeToken, challengeHash, err := appauth.NewSessionToken()
 			if err != nil {
 				t.Fatalf("generate MFA challenge token: %v", err)
@@ -327,12 +327,12 @@ func TestMFAAuthenticationWorksAfterAdministrativePasswordReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hash replacement password: %v", err)
 	}
-	managementRepo := NewStaffManagementRepository(pool)
+	managementRepo := newIdentityStaffAccountsRepository(pool)
 	if err := managementRepo.ResetStaffPassword(ctx, adminID, targetID, newPasswordHash); err != nil {
 		t.Fatalf("administratively reset password: %v", err)
 	}
 
-	authRepo := NewStaffAuthRepository(pool)
+	authRepo := newIdentityStaffAuthRepository(pool)
 	credentials, err := authRepo.GetCredentialsByEmail(ctx, targetEmail)
 	if err != nil {
 		t.Fatalf("load credentials after administrative password reset: %v", err)
