@@ -34,11 +34,8 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 
 	studentRepository := repository.NewStudentRepositoryWithPools(runtimePool, systemPool)
 	studentService := service.NewStudentService(studentRepository)
-	// Content & Catalog owns learner catalog and staff authoring use cases.
-	// The module API keeps its DTOs and error vocabulary independent from both
-	// internal Domain and the legacy HTTP transport contract.
-	catalogRepository := repository.NewCatalogRepository(systemPool)
-	contentRepository := repository.NewContentRepository(systemPool)
+	// Content & Catalog owns published content and staff authoring. Its public
+	// APIs back both HTTP and Learning; Learning keeps snapshots and progress.
 	contentCatalogStore := contentcatalogpostgres.NewStore(systemPool, newBibleChapterReferenceResolver())
 	catalogUseCases := contentcatalogapplication.NewCatalogService(contentCatalogStore)
 	documentAdapter := contentcatalogdocx.NewAdapter()
@@ -48,27 +45,24 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 		Questions: contentCatalogStore, Publication: contentCatalogStore,
 		DocumentParser: documentAdapter, DocumentTextExtractor: documentAdapter,
 	})
-	contentCatalogAPI := newContentCatalogHTTPAdapter(
-		contentcatalogapi.NewCatalog(catalogUseCases),
-		contentcatalogapi.NewAuthoring(authoringUseCases),
-	)
+	catalogAPI := contentcatalogapi.NewCatalog(catalogUseCases)
+	authoringAPI := contentcatalogapi.NewAuthoring(authoringUseCases)
+	contentCatalogHTTP := newContentCatalogHTTPAdapter(catalogAPI, authoringAPI)
+
 	courseEnrollmentRepository := repository.NewCourseEnrollmentRepositoryWithPools(runtimePool, systemPool)
 	curatorLearningService := service.NewCuratorLearningService(repository.NewCuratorLearningRepository(systemPool))
-	// Learning owns snapshots and progress; it receives immutable content only
-	// through Content & Catalog's public API and keeps its compatibility mapping
-	// isolated in the Composition Root adapter.
 	learningContentAPI := contentcatalogapi.NewLearningContent(
 		contentcatalogapplication.NewLearningContentService(contentCatalogStore),
 	)
-	learningContentReader := newLearningContentAdapter(learningContentAPI)
+	learningContentAdapter := newLearningContentAdapter(catalogAPI, learningContentAPI)
 	learningService := service.NewLearningServiceWithContentReader(
 		studentService,
-		catalogRepository,
-		contentRepository,
+		learningContentAdapter,
+		learningContentAdapter,
 		repository.NewEnrollmentRepositoryWithPools(runtimePool, systemPool),
 		repository.NewAnswerRepositoryWithPools(runtimePool, systemPool),
 		courseEnrollmentRepository,
-		learningContentReader,
+		learningContentAdapter,
 	)
 	conversationService := service.NewConversationServiceWithPolicy(
 		repository.NewConversationRepositoryWithPools(runtimePool, systemPool),
@@ -93,8 +87,8 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 
 	return &applicationServices{
 		student:         studentService,
-		catalog:         contentCatalogAPI,
-		authoring:       contentCatalogAPI,
+		catalog:         contentCatalogHTTP,
+		authoring:       contentCatalogHTTP,
 		learning:        learningService,
 		curatorLearning: curatorLearningService,
 		conversations:   conversationService,

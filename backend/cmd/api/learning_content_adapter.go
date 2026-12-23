@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	contentcatalogapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/api"
@@ -12,13 +13,110 @@ import (
 
 // learningContentAdapter is the Composition Root compatibility bridge between
 // Content Catalog's public API and the existing Learning application service.
-// It is the only layer translating module DTOs into Learning's legacy model.
+// It adapts both published catalog metadata and trusted immutable question
+// content; Course Runs and student progress remain owned by Learning.
 type learningContentAdapter struct {
-	reader contentcatalogapi.LearningContent
+	catalog contentcatalogapi.Catalog
+	reader  contentcatalogapi.LearningContent
 }
 
-func newLearningContentAdapter(reader contentcatalogapi.LearningContent) *learningContentAdapter {
-	return &learningContentAdapter{reader: reader}
+func newLearningContentAdapter(
+	catalog contentcatalogapi.Catalog,
+	reader contentcatalogapi.LearningContent,
+) *learningContentAdapter {
+	return &learningContentAdapter{catalog: catalog, reader: reader}
+}
+
+func (a *learningContentAdapter) ListPublishedCourses(ctx context.Context) ([]domain.Course, error) {
+	if a == nil || a.catalog == nil {
+		return nil, domain.ErrInvalidState
+	}
+	values, err := a.catalog.ListCourses(ctx)
+	if err != nil {
+		return nil, mapLearningContentError(err)
+	}
+	result := make([]domain.Course, 0, len(values))
+	for _, value := range values {
+		result = append(result, legacyCatalogCourse(value))
+	}
+	return result, nil
+}
+
+func (a *learningContentAdapter) ListPublishedCourseCategories(ctx context.Context) ([]domain.CourseCategory, error) {
+	if a == nil || a.catalog == nil {
+		return nil, domain.ErrInvalidState
+	}
+	values, err := a.catalog.ListCourseCategories(ctx)
+	if err != nil {
+		return nil, mapLearningContentError(err)
+	}
+	result := make([]domain.CourseCategory, 0, len(values))
+	for _, value := range values {
+		result = append(result, domain.CourseCategory{
+			ID: value.ID, Title: value.Title, SortOrder: value.SortOrder, CourseCount: value.CourseCount,
+		})
+	}
+	return result, nil
+}
+
+func (a *learningContentAdapter) GetPublishedCourseByID(
+	ctx context.Context,
+	courseID int64,
+) (domain.Course, error) {
+	if a == nil || a.catalog == nil {
+		return domain.Course{}, domain.ErrInvalidState
+	}
+	value, err := a.catalog.GetCourse(ctx, courseID)
+	if err != nil {
+		return domain.Course{}, mapLearningContentError(err)
+	}
+	return legacyCatalogCourse(value), nil
+}
+
+func (a *learningContentAdapter) ListPublishedLessonsByCourseID(
+	ctx context.Context,
+	courseID int64,
+) ([]domain.Lesson, error) {
+	if a == nil || a.catalog == nil {
+		return nil, domain.ErrInvalidState
+	}
+	values, err := a.catalog.ListCourseLessons(ctx, courseID)
+	if err != nil {
+		return nil, mapLearningContentError(err)
+	}
+	result := make([]domain.Lesson, 0, len(values))
+	for _, value := range values {
+		result = append(result, legacyCatalogLesson(value))
+	}
+	return result, nil
+}
+
+func (a *learningContentAdapter) GetPublishedLessonByID(
+	ctx context.Context,
+	lessonID int64,
+) (domain.Lesson, error) {
+	if a == nil || a.catalog == nil {
+		return domain.Lesson{}, domain.ErrInvalidState
+	}
+	value, err := a.catalog.GetLesson(ctx, lessonID)
+	if err != nil {
+		return domain.Lesson{}, mapLearningContentError(err)
+	}
+	return legacyCatalogLesson(value), nil
+}
+
+func (a *learningContentAdapter) GetPublishedLessonInCourse(
+	ctx context.Context,
+	courseID, lessonID int64,
+) (domain.Lesson, error) {
+	if a == nil || a.catalog == nil {
+		return domain.Lesson{}, domain.ErrInvalidState
+	}
+	value, err := a.catalog.GetLessonInCourse(ctx, courseID, lessonID)
+	if err != nil {
+		return domain.Lesson{}, mapLearningContentError(err)
+	}
+	return legacyCatalogLesson(value), nil
 }
 
 func (a *learningContentAdapter) GetLessonVersionByID(
@@ -53,6 +151,25 @@ func (a *learningContentAdapter) ListQuestionsForVersion(
 		result = append(result, legacyLessonQuestion(question))
 	}
 	return result, nil
+}
+
+func legacyCatalogCourse(source contentcatalogapi.Course) domain.Course {
+	return domain.Course{
+		ID: source.ID, CategoryID: source.CategoryID, CategoryTitle: source.CategoryTitle,
+		Slug: source.Slug, Title: source.Title, Description: cloneContentString(source.Description),
+		Status: source.Status, PublishedAt: cloneContentTime(source.PublishedAt),
+		CreatedAt: source.CreatedAt, UpdatedAt: source.UpdatedAt, LessonCount: source.LessonCount,
+	}
+}
+
+func legacyCatalogLesson(source contentcatalogapi.Lesson) domain.Lesson {
+	return domain.Lesson{
+		ID: source.ID, CourseID: source.CourseID, CourseTitle: source.CourseTitle,
+		Position: source.Position, LessonVersionID: source.LessonVersionID,
+		VersionNumber: source.VersionNumber, Title: source.Title,
+		Description: cloneContentString(source.Description), PublishedAt: cloneContentTime(source.PublishedAt),
+		QuestionCount: source.QuestionCount,
+	}
 }
 
 func legacyLessonQuestion(source contentcatalogapi.LearningQuestion) domain.LessonQuestion {
@@ -104,6 +221,14 @@ func cloneContentString(value *string) *string {
 	return &copyValue
 }
 
+func cloneContentTime(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	copyValue := *value
+	return &copyValue
+}
+
 func mapLearningContentError(err error) error {
 	switch {
 	case err == nil:
@@ -121,4 +246,8 @@ func mapLearningContentError(err error) error {
 	}
 }
 
-var _ service.LearningContentStore = (*learningContentAdapter)(nil)
+var (
+	_ service.CatalogStore         = (*learningContentAdapter)(nil)
+	_ service.QuestionStore        = (*learningContentAdapter)(nil)
+	_ service.LearningContentStore = (*learningContentAdapter)(nil)
+)

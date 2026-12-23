@@ -963,6 +963,34 @@ func TestPublishedCourseExtensionAppliesToNewRunsWithoutChangingExistingProgress
 	if existingRun.TotalLessons != 1 {
 		t.Fatalf("первоначальное прохождение должно содержать 1 урок, получено %d", existingRun.TotalLessons)
 	}
+	var originalVersionID int64
+	if err := pool.QueryRow(ctx, `
+		SELECT lesson_version_id
+		FROM course_enrollment_lessons
+		WHERE course_enrollment_id = $1 AND lesson_id = $2
+	`, existingRun.Enrollment.ID, originalLessonIDs[0]).Scan(&originalVersionID); err != nil {
+		t.Fatalf("получить версию, зафиксированную в запуске: %v", err)
+	}
+
+	// Сначала выпускается новая версия уже существующего урока. Старый запуск
+	// обязан продолжить ссылаться на архивную версию, зафиксированную при старте.
+	var revisedVersionID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO lesson_versions (lesson_id, version_number, title, status)
+		VALUES ($1, 2, 'Обновлённая версия существующего урока', 'draft')
+		RETURNING id
+	`, originalLessonIDs[0]).Scan(&revisedVersionID); err != nil {
+		t.Fatalf("создать новую версию существующего урока: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO lesson_questions (lesson_version_id, question_number, prompt, expected_answer, answer_type)
+		VALUES ($1, 1, 'Вопрос новой версии', 'Новый ожидаемый ответ', 'text')
+	`, revisedVersionID); err != nil {
+		t.Fatalf("добавить вопрос в новую версию урока: %v", err)
+	}
+	if err := NewCatalogRepository(pool).PublishLessonVersion(ctx, revisedVersionID, 0); err != nil {
+		t.Fatalf("опубликовать новую версию существующего урока: %v", err)
+	}
 
 	// Через некоторое время автор добавляет следующий урок в уже опубликованный курс.
 	var addedLessonID, addedVersionID int64
@@ -1002,9 +1030,16 @@ func TestPublishedCourseExtensionAppliesToNewRunsWithoutChangingExistingProgress
 		t.Fatalf("получить уроки уже начатого курса: %v", err)
 	}
 	if existingProgress.TotalLessons != 1 || len(existingLessons) != 1 ||
-		existingLessons[0].LessonID != originalLessonIDs[0] {
-		t.Fatalf("публикация дополнения изменила уже начатое прохождение: progress=%+v lessons=%+v",
-			existingProgress, existingLessons)
+		existingLessons[0].LessonID != originalLessonIDs[0] ||
+		existingLessons[0].LessonVersionID != originalVersionID ||
+		existingLessons[0].LessonVersionID == revisedVersionID {
+		t.Fatalf("публикация новой версии или дополнения изменила снимок уже начатого прохождения: progress=%+v lessons=%+v original_version=%d revised_version=%d",
+			existingProgress, existingLessons, originalVersionID, revisedVersionID)
+	}
+	archivedQuestions, err := NewContentRepository(pool).ListQuestionsForVersion(ctx, originalVersionID)
+	if err != nil || len(archivedQuestions) == 0 {
+		t.Fatalf("архивная версия, закреплённая за старым запуском, больше не читается: questions=%+v err=%v",
+			archivedQuestions, err)
 	}
 
 	// Новый ученик получает актуальную программу из двух уроков.
@@ -1023,8 +1058,11 @@ func TestPublishedCourseExtensionAppliesToNewRunsWithoutChangingExistingProgress
 		t.Fatalf("получить уроки нового прохождения: %v", err)
 	}
 	if newRun.TotalLessons != 2 || len(newLessons) != 2 ||
-		newLessons[1].LessonID != addedLessonID || newLessons[1].Position != 2 {
-		t.Fatalf("новое прохождение не получило полный обновлённый курс: progress=%+v lessons=%+v",
-			newRun, newLessons)
+		newLessons[0].LessonID != originalLessonIDs[0] ||
+		newLessons[0].LessonVersionID != revisedVersionID ||
+		newLessons[1].LessonID != addedLessonID ||
+		newLessons[1].LessonVersionID != addedVersionID || newLessons[1].Position != 2 {
+		t.Fatalf("новое прохождение не получило актуальные версии и полный обновлённый курс: progress=%+v lessons=%+v revised_version=%d added_version=%d",
+			newRun, newLessons, revisedVersionID, addedVersionID)
 	}
 }
