@@ -18,9 +18,9 @@ type scriptureChapterPublisherAdapter struct {
 }
 
 var (
-	_ ChapterPagePublisher   = (*scriptureChapterPublisherAdapter)(nil)
+	_ ChapterPagePublisher    = (*scriptureChapterPublisherAdapter)(nil)
 	_ cachedChapterLinkReader = (*scriptureChapterPublisherAdapter)(nil)
-	_ TelegraphWorkerRunner  = (*scriptureWorkerRunnerAdapter)(nil)
+	_ TelegraphWorkerRunner   = (*scriptureWorkerRunnerAdapter)(nil)
 )
 
 // NewScriptureChapterPublisher adapts the module API to the existing Telegram

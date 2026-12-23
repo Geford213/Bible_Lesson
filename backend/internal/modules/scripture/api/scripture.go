@@ -55,13 +55,13 @@ type SourceMetadata struct {
 // provider-specific implementation types.
 type Chapter struct {
 	Reference       ChapterReference `json:"reference"`
-	BookName        string            `json:"book_name"`
-	Verses          []Verse           `json:"verses"`
-	Source          SourceMetadata    `json:"source"`
-	ContentChecksum string            `json:"content_checksum,omitempty"`
-	FetchedAt       time.Time         `json:"fetched_at,omitempty"`
-	CreatedAt       time.Time         `json:"created_at,omitempty"`
-	UpdatedAt       time.Time         `json:"updated_at,omitempty"`
+	BookName        string           `json:"book_name"`
+	Verses          []Verse          `json:"verses"`
+	Source          SourceMetadata   `json:"source"`
+	ContentChecksum string           `json:"content_checksum,omitempty"`
+	FetchedAt       time.Time        `json:"fetched_at,omitempty"`
+	CreatedAt       time.Time        `json:"created_at,omitempty"`
+	UpdatedAt       time.Time        `json:"updated_at,omitempty"`
 }
 
 // ChapterReader is the public read contract for other modules and inbound adapters.
@@ -197,8 +197,8 @@ func chapterFromDomain(chapter domain.Chapter) Chapter {
 }
 
 var (
-	_ ChapterReader             = (*Scripture)(nil)
-	_ ChapterPagePublisher      = (*Scripture)(nil)
-	_ CachedChapterLinkReader   = (*Scripture)(nil)
-	_ TelegraphWorker           = (*Scripture)(nil)
+	_ ChapterReader           = (*Scripture)(nil)
+	_ ChapterPagePublisher    = (*Scripture)(nil)
+	_ CachedChapterLinkReader = (*Scripture)(nil)
+	_ TelegraphWorker         = (*Scripture)(nil)
 )
