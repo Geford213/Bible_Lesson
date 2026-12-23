@@ -9,6 +9,7 @@ import (
 	contentcatalogdocx "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/adapters/docx"
 	contentcatalogpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/adapters/postgres"
 	contentcatalogapplication "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/application"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
@@ -25,6 +26,7 @@ type applicationServices struct {
 	staffManagementStore service.StaffManagementStore
 	staffAuth            *service.StaffAuthService
 	staffManagement      *service.StaffManagementService
+	identityAccess       *identityapi.Services
 }
 
 func newApplicationServices(cfg config.Config, pools *database.Pools, staffReferralHMACKey []byte) (*applicationServices, error) {
