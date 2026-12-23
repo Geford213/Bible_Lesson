@@ -11,6 +11,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+func (r *StaffAuth) available() bool {
+	return r != nil && r.pool != nil
+}
+
 func mapIdentityDBError(err error) error {
 	if err == nil {
 		return nil
