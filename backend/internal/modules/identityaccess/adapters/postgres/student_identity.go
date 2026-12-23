@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/domain"
@@ -35,18 +36,18 @@ func (r *StudentIdentityRepository) beginScoped(ctx context.Context, studentID, 
 	if _, err := tx.Exec(ctx, `
 		SELECT set_config('app.rls_student_id', $1, true),
 		       set_config('app.rls_telegram_id', $2, true)
-	`, scopeIdentityID(studentID), scopeIdentityID(telegramID)); err != nil {
+	`, scopeIdentityID(int64(studentID)), scopeIdentityID(int64(telegramID))); err != nil {
 		_ = tx.Rollback(ctx)
 		return nil, mapIdentityDBError(err)
 	}
 	return tx, nil
 }
 
-func scopeIdentityID(id interface{ ~int64 }) string {
+func scopeIdentityID(id int64) string {
 	if id <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("%d", id)
+	return strconv.FormatInt(id, 10)
 }
 
 func scanIdentityStudent(row pgx.Row) (domain.Student, error) {
