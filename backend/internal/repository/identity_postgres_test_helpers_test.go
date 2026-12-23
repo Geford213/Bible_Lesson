@@ -211,6 +211,29 @@ type identityStaffAccountsRepositoryHarness struct {
 func newIdentityStaffAccountsRepository(pool *pgxpool.Pool) *identityStaffAccountsRepositoryHarness {
 	return &identityStaffAccountsRepositoryHarness{accounts: identitypostgres.NewStaffAccounts(pool)}
 }
+func (h *identityStaffAccountsRepositoryHarness) ListStaffAccounts(ctx context.Context, actorID int64) ([]legacydomain.StaffAccountSummary, error) {
+	accounts, err := h.accounts.ListStaffAccounts(ctx, identitydomain.StaffID(actorID))
+	if err != nil {
+		return nil, identityRepositoryError(err)
+	}
+	result := make([]legacydomain.StaffAccountSummary, 0, len(accounts))
+	for _, account := range accounts {
+		roles := make([]string, 0, len(account.Roles))
+		for _, role := range account.Roles {
+			roles = append(roles, string(role))
+		}
+		result = append(result, legacydomain.StaffAccountSummary{
+			ID: int64(account.ID), DisplayName: account.DisplayName, Email: account.Email,
+			AccountStatus: string(account.Status), Roles: roles,
+			MustChangePassword: account.MustChangePassword, MFAEnabled: account.MFAEnabled,
+			MFALastResetAt: account.MFALastResetAt,
+			MFALastResetByDisplayName: account.MFALastResetByDisplayName,
+			CreatedAt: account.CreatedAt,
+		})
+	}
+	return result, nil
+}
+
 func (h *identityStaffAccountsRepositoryHarness) SetStaffAccountStatus(ctx context.Context, actorID, targetID int64, status string) error {
 	return identityRepositoryError(h.accounts.SetStaffAccountStatus(ctx, identitydomain.StaffID(actorID), identitydomain.StaffID(targetID), identitydomain.AccountStatus(status)))
 }

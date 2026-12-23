@@ -34,6 +34,23 @@ func (r *StaffAccounts) ListStaffAccounts(ctx context.Context, actorID domain.St
 	if !r.available() || !actorID.Valid() {
 		return nil, domain.ErrInvalidInput
 	}
+	var isAdministrator bool
+	if err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM staff_accounts actor
+			JOIN staff_role_assignments assignment
+			  ON assignment.staff_id = actor.id AND assignment.revoked_at IS NULL
+			JOIN staff_roles role
+			  ON role.id = assignment.role_id AND role.role_code = 'administrator'
+			WHERE actor.id = $1 AND actor.account_status = 'active'
+		)
+	`, int64(actorID)).Scan(&isAdministrator); err != nil {
+		return nil, mapIdentityDBError(err)
+	}
+	if !isAdministrator {
+		return nil, domain.ErrInvalidState
+	}
 	rows, err := r.pool.Query(ctx, `
 		SELECT account.id, account.display_name, account.email, account.account_status,
 		       account.must_change_password, account.created_at, account.mfa_enabled,
