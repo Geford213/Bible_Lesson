@@ -7,10 +7,10 @@ import (
 )
 
 const (
-	MaxCategoryTitleBytes       = 120
-	MaxCourseSlugBytes          = 100
-	MaxCourseTitleBytes         = 200
-	MaxCourseDescriptionBytes   = 4000
+	MaxCategoryTitleBytes        = 120
+	MaxCourseSlugBytes           = 100
+	MaxCourseTitleBytes          = 200
+	MaxCourseDescriptionBytes    = 4000
 	MaxLessonTitleBytes          = 200
 	MaxLessonDescriptionBytes    = 4000
 	MaxQuestionPromptBytes       = 4000
