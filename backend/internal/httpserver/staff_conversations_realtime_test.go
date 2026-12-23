@@ -52,17 +52,22 @@ func (f *realtimeStaffSessionAuthAPI) Login(context.Context, string, string) (st
 	return staffLoginResult{}, nil
 }
 
-func (f *realtimeStaffSessionAuthAPI) AuthenticateSession(context.Context, string) (domain.StaffSessionIdentity, error) {
+func (f *realtimeStaffSessionAuthAPI) AuthenticateSession(context.Context, string) (staffSessionIdentity, error) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	if f.err != nil {
-		return domain.StaffSessionIdentity{}, f.err
+		return staffSessionIdentity{}, f.err
 	}
 	if !f.identity.ExpiresAt.After(time.Now()) ||
 		f.identity.LastSeenAt.IsZero() || time.Since(f.identity.LastSeenAt) >= time.Hour {
-		return domain.StaffSessionIdentity{}, errInvalidStaffSession
+		return staffSessionIdentity{}, errInvalidStaffSession
 	}
-	return f.identity, nil
+	return staffSessionIdentity{
+		StaffID: f.identity.StaffID, DisplayName: f.identity.DisplayName, Email: f.identity.Email,
+		Roles: append([]string(nil), f.identity.Roles...), ExpiresAt: f.identity.ExpiresAt,
+		LastSeenAt: f.identity.LastSeenAt, MustChangePassword: f.identity.MustChangePassword,
+		MFAAuthenticated: f.identity.MFAAuthenticated,
+	}, nil
 }
 
 func (f *realtimeStaffSessionAuthAPI) Logout(context.Context, string) error {
