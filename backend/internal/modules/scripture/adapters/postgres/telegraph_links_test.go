@@ -56,9 +56,9 @@ func TestTelegraphLinkStoreSaveUsesUniqueIdempotentInsert(t *testing.T) {
 	reference, _ := domain.NewChapterReference(43, 3, "synodal")
 	checksum := domain.NewTelegraphContentChecksum([]byte("serialized nodes"))
 	link := domain.TelegraphLink{
-		Reference: reference,
+		Reference:           reference,
 		PageContentChecksum: checksum,
-		PageURL: "https://telegra.ph/John-3-01-01",
+		PageURL:             "https://telegra.ph/John-3-01-01",
 	}
 	db := &fakeDB{}
 	store := NewTelegraphLinkStore(db)
@@ -84,9 +84,9 @@ func TestTelegraphLinkStoreRejectsInvalidLinkBeforeDatabaseAccess(t *testing.T) 
 	db := &fakeDB{}
 	store := NewTelegraphLinkStore(db)
 	link := domain.TelegraphLink{
-		Reference: reference,
+		Reference:           reference,
 		PageContentChecksum: checksum,
-		PageURL: "https://example.com/not-telegraph",
+		PageURL:             "https://example.com/not-telegraph",
 	}
 	if err := store.SaveTelegraphLink(context.Background(), link); !errors.Is(err, domain.ErrInvalidTelegraphLink) {
 		t.Fatalf("expected ErrInvalidTelegraphLink, got %v", err)
