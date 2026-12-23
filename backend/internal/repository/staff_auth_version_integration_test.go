@@ -197,23 +197,23 @@ func TestGetMFAChallengeRejectsExpiredAndConsumedChallenges(t *testing.T) {
 func TestVerifyMFARaceWithAdministrativeCredentialChangesCannotLeaveSession(t *testing.T) {
 	tests := []struct {
 		name   string
-		change func(context.Context, *StaffAuthRepository, *StaffManagementRepository, int64, int64) error
+		change func(context.Context, *identityStaffAuthRepositoryHarness, *identityStaffAccountsRepositoryHarness, int64, int64) error
 	}{
 		{
 			name: "self-service password change",
-			change: func(ctx context.Context, authRepo *StaffAuthRepository, _ *StaffManagementRepository, _ int64, targetID int64) error {
+			change: func(ctx context.Context, authRepo *identityStaffAuthRepositoryHarness, _ *identityStaffAccountsRepositoryHarness, _ int64, targetID int64) error {
 				return authRepo.UpdatePasswordAndRevokeSessions(ctx, targetID, "new-password-hash")
 			},
 		},
 		{
 			name: "administrative password reset",
-			change: func(ctx context.Context, _ *StaffAuthRepository, repo *StaffManagementRepository, adminID, targetID int64) error {
+			change: func(ctx context.Context, _ *identityStaffAuthRepositoryHarness, repo *identityStaffAccountsRepositoryHarness, adminID, targetID int64) error {
 				return repo.ResetStaffPassword(ctx, adminID, targetID, "new-temporary-password-hash")
 			},
 		},
 		{
 			name: "account deactivation",
-			change: func(ctx context.Context, _ *StaffAuthRepository, repo *StaffManagementRepository, adminID, targetID int64) error {
+			change: func(ctx context.Context, _ *identityStaffAuthRepositoryHarness, repo *identityStaffAccountsRepositoryHarness, adminID, targetID int64) error {
 				return repo.SetStaffAccountStatus(ctx, adminID, targetID, "inactive")
 			},
 		},
