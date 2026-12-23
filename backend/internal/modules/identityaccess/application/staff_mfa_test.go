@@ -386,4 +386,3 @@ func TestResetStaffMFADeniesCuratorEvenWithValidFactors(t *testing.T) {
 		t.Fatalf("curator reset reached persistence: reauth=%d reset=%d", mfa.reauthCalls, accounts.resetCalls)
 	}
 }
-
