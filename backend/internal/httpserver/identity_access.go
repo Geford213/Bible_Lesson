@@ -317,21 +317,30 @@ func mapIdentityAccessReauthenticationError(err error) error {
 	return mapIdentityAccessError(err)
 }
 
-// identityAccessStaffManagementAdapter routes staff account operations and
-// administrative MFA resets through Identity & Access. Student assignment and
-// label operations remain on the existing application service.
+// staffStudentManagementAPI is the legacy application boundary retained for
+// student assignment and staff-facing labels. Identity operations never fall
+// back to the legacy StaffManagementService.
+type staffStudentManagementAPI interface {
+	ListStudents(context.Context, int64) ([]domain.AdminStudent, error)
+	AssignCurator(context.Context, int64, int64, int64) error
+	EndCuratorAssignment(context.Context, int64, int64) error
+	SetStudentLabel(context.Context, int64, int64, string) error
+}
+
 type identityAccessStaffManagementAdapter struct {
-	StaffManagementAPI
+	staffStudentManagementAPI
 	accounts identityapi.StaffAccountAdministration
 	mfa      identityapi.StaffMFAAdministration
 }
 
+var _ StaffManagementAPI = (*identityAccessStaffManagementAdapter)(nil)
+
 func NewIdentityAccessStaffManagementAdapter(
-	legacy StaffManagementAPI,
+	students staffStudentManagementAPI,
 	accounts identityapi.StaffAccountAdministration,
 	mfa identityapi.StaffMFAAdministration,
 ) StaffManagementAPI {
-	return &identityAccessStaffManagementAdapter{StaffManagementAPI: legacy, accounts: accounts, mfa: mfa}
+	return &identityAccessStaffManagementAdapter{staffStudentManagementAPI: students, accounts: accounts, mfa: mfa}
 }
 
 func (a *identityAccessStaffManagementAdapter) ListStaffAccounts(
@@ -380,14 +389,18 @@ func (a *identityAccessStaffManagementAdapter) SetAccountStatus(
 func (a *identityAccessStaffManagementAdapter) SetStudentLabel(
 	ctx context.Context, actorID, studentID int64, label string,
 ) error {
-	if a == nil || a.StaffManagementAPI == nil {
+	if a == nil || a.staffStudentManagementAPI == nil {
 		return domain.ErrInvalidState
 	}
-	updater, ok := a.StaffManagementAPI.(studentLabelUpdater)
-	if !ok {
-		return domain.ErrInvalidState
-	}
-	return updater.SetStudentLabel(ctx, actorID, studentID, label)
+	return a.staffStudentManagementAPI.SetStudentLabel(ctx, actorID, studentID, label)
+}
+
+// ResetStaffMFA is intentionally disabled: the HTTP delivery adapter must use
+// ResetStaffMFAWithToken so Identity & Access can validate the original session token.
+func (a *identityAccessStaffManagementAdapter) ResetStaffMFA(
+	context.Context, int64, int64, [32]byte, string, string, string, string,
+) error {
+	return domain.ErrInvalidState
 }
 
 func (a *identityAccessStaffManagementAdapter) ResetPassword(

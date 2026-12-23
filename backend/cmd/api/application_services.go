@@ -23,8 +23,6 @@ type applicationServices struct {
 	conversations        *service.ConversationService
 	staffTelegram        *service.StaffTelegramService
 	staffReferral        *service.StaffReferralService
-	staffManagementStore service.StaffManagementStore
-	staffAuth            *service.StaffAuthService
 	staffManagement      *service.StaffManagementService
 	identityAccess       *identityapi.Services
 }
@@ -93,18 +91,6 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 		conversations:        conversationService,
 		staffTelegram:        staffTelegramService,
 		staffReferral:        service.NewStaffReferralService(staffManagementRepository, conversationService),
-		staffManagementStore: staffManagementRepository,
+		staffManagement:      service.NewStaffManagementService(staffManagementRepository, conversationService),
 	}, nil
-}
-
-func (s *applicationServices) configureStaffServices(authStore service.StaffAuthStore, mfaEncryptionKey []byte) error {
-	staffAuthService, err := service.NewStaffAuthServiceWithMFA(authStore, mfaEncryptionKey)
-	if err != nil {
-		return fmt.Errorf("настроить обязательную MFA сотрудников: %w", err)
-	}
-	s.staffAuth = staffAuthService
-	s.staffManagement = service.NewStaffManagementServiceWithMFAReauth(
-		s.staffManagementStore, staffAuthService, s.conversations,
-	)
-	return nil
 }
