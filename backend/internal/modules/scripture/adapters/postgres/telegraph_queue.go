@@ -57,6 +57,27 @@ func (q *TelegraphQueue) Enqueue(ctx context.Context, reference domain.ChapterRe
 	return nil
 }
 
+
+// EnqueueIfMissing adds a backfill candidate only when no queue row exists.
+// Unlike Enqueue, it never reopens a completed item.
+func (q *TelegraphQueue) EnqueueIfMissing(ctx context.Context, reference domain.ChapterReference) error {
+	if q == nil || q.pool == nil {
+		return fmt.Errorf("Scripture PostgreSQL Telegraph queue is not configured")
+	}
+	if err := reference.Validate(); err != nil {
+		return err
+	}
+	_, err := q.pool.Exec(ctx, `
+		INSERT INTO bible_chapter_telegraph_jobs (translation_code, book_id, chapter_number)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (translation_code, book_id, chapter_number) DO NOTHING
+	`, reference.TranslationCode.String(), int(reference.BookID), reference.ChapterNumber)
+	if err != nil {
+		return mapDatabaseError("backfill Telegraph chapter job", err)
+	}
+	return nil
+}
+
 // Claim leases one available job in a short transaction. A global advisory lock
 // protects the active-job count across all backend instances.
 func (q *TelegraphQueue) Claim(ctx context.Context, leaseDuration time.Duration) (domain.TelegraphPreparationJob, error) {
