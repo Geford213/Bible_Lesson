@@ -78,3 +78,5 @@ function csrfToken(): string {
 export function csrfHeaders(): Record<string, string> {
   return { 'X-CSRF-Token': csrfToken() }
 }
+
+export type { MiniAppRequest } from './miniapp'

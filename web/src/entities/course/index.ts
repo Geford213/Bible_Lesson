@@ -148,3 +148,21 @@ export async function listCuratorBrowseCourseLessons(
   }
   return body.lessons
 }
+
+export type MiniAppCourse = {
+  id: number
+  slug: string
+  category_id: number
+  category_title: string
+  title: string
+  description?: string | null
+  status: string
+  lesson_count: number
+}
+
+export type MiniAppCourseLesson = {
+  id: number
+  title: string
+  description?: string | null
+  question_count: number
+}

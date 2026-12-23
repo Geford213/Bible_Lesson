@@ -37,6 +37,9 @@ src/
     telegram-settings/
     staff-management/
     staff-security/
+    miniapp-session/
+    miniapp-learning/
+    miniapp-conversation/
   entities/
     staff/
     student/
@@ -47,6 +50,8 @@ src/
     api/
     ui/
     lib/
+      telegram-web-app/
+      idempotency-key/
     styles/
 ```
 
@@ -57,13 +62,13 @@ This is a destination map, not a requirement to create every listed slice. Prefe
 - Keep implementation details inside their slice.
 - Import another slice through its root `index.ts` public API; do not reach into its private folders.
 - Imports within the same slice may use relative paths.
-- The Admin application and Telegram Mini App are separate app entrypoints and must not import each other's app layer.
+- The Admin application and Telegram Mini App are separate app contexts. Pages, widgets, and features are context-owned: Admin cannot import Mini App slices, and Mini App cannot import Admin pages, widgets, or features.
 - `shared` contains reusable technical/UI code, not staff/student/course business rules.
 - Keep the two HTML entrypoints and their launch-specific behavior independent.
 
 ## Migration compatibility
 
-The existing root-level files in `src/` are temporarily treated as legacy while slices are moved in later tasks. The boundary checker contains an explicit allowlist for those files. Do not add new application modules at the `src/` root or expand the allowlist without a migration reason.
+The remaining root-level files in `src/` are limited to technical entrypoints, stylesheets and declaration files awaiting the final audit. `MiniApp.tsx` and its stylesheet live in `app/miniapp` and `pages/miniapp`; the boundary checker does not permit new application modules at the `src/` root.
 
 API URLs, HTTP methods, payloads, response shapes, staff auth, CSRF, Telegram `initData`, and Mini App session behavior are outside the scope of this architectural foundation and must remain unchanged.
 

@@ -14,9 +14,9 @@ const indexNames = ['index.ts', 'index.tsx', 'index.js', 'index.jsx']
 // Existing root-level files are temporary migration exceptions.
 // New application modules must be created inside an FSD layer.
 const legacyRootFiles = new Set([
-  'MiniApp.tsx', 'api.ts',
+  'api.ts',
   'auth.css', 'catalog.css', 'design-system.css',
-  'docx-import.css', 'miniapp.css',
+  'docx-import.css',
   'styles.css', 'main.tsx', 'miniapp-main.tsx', 'vite-env.d.ts',
 ])
 
@@ -68,6 +68,18 @@ function importsOf(source) {
 const partsOf = file => path.relative(sourceRoot, file).split(path.sep)
 const layerOf = file => partsOf(file).length > 1 ? partsOf(file)[0] : null
 const sliceOf = (file, layer) => layer === 'shared' ? 'shared' : (partsOf(file)[1] ?? '')
+
+function appContextOf(file) {
+  const parts = partsOf(file)
+  const layer = parts[0]
+  const slice = parts[1] ?? ''
+  if (layer === 'app') return slice === 'miniapp' ? 'miniapp' : slice === 'admin' ? 'admin' : null
+  if (layer === 'pages') return slice === 'miniapp' ? 'miniapp' : 'admin'
+  if (layer === 'widgets' || layer === 'features') {
+    return slice.startsWith('miniapp-') ? 'miniapp' : 'admin'
+  }
+  return null
+}
 
 function isPublicApi(file, layer) {
   const parts = partsOf(file)
@@ -128,6 +140,13 @@ async function main() {
       }
       if (rank.get(targetLayer) < rank.get(layer)) {
         errors.push(path.relative(webRoot, file) + ': ' + layer + ' must not depend on upper layer ' + targetLayer + ' (' + specifier + ')')
+        continue
+      }
+
+      const sourceContext = appContextOf(file)
+      const targetContext = appContextOf(target)
+      if (sourceContext && targetContext && sourceContext !== targetContext) {
+        errors.push(path.relative(webRoot, file) + ': ' + sourceContext + ' app must not depend on ' + targetContext + ' app slice (' + specifier + ')')
         continue
       }
 

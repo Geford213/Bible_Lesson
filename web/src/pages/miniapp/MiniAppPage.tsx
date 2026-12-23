@@ -1,272 +1,36 @@
 import { useCallback, useEffect, useState } from 'react'
+import type {
+  MiniAppBootstrap as Bootstrap,
+  MiniAppCourseDetails as CourseDetails,
+  MiniAppCourseRun as CourseRun,
+  MiniAppLessonQuestionsState as LessonQuestionsState,
+  MiniAppRunLesson as RunLesson,
+} from '@/entities/learning'
+import type { MiniAppConversationMessage as ConversationMessage } from '@/entities/conversation'
+import {
+  ensureMiniAppSession, logoutMiniAppSession, registerMiniAppStudent, requestMiniAppJSON,
+} from '@/features/miniapp-session'
+import {
+  completeMiniAppLesson, getMiniAppBootstrap, getMiniAppCourseDetails,
+  getMiniAppRunLessons, saveMiniAppAnswer, startMiniAppCourse, startMiniAppLesson,
+} from '@/features/miniapp-learning'
+import {
+  getMiniAppConversation, getMiniAppConversationUnreadCount,
+  getOlderMiniAppConversationMessages, markMiniAppConversationRead,
+  sendMiniAppConversationMessage,
+} from '@/features/miniapp-conversation'
+import type { MiniAppRequest } from '@/shared/api'
+import { makeIdempotencyKey } from '@/shared/lib/idempotency-key'
+import { getTelegramWebApp } from '@/shared/lib/telegram-web-app'
 import './miniapp.css'
 
-type TelegramWebApp = {
-  initData: string
-  ready: () => void
-  expand: () => void
-  setHeaderColor?: (color: string) => void
-  setBackgroundColor?: (color: string) => void
-  disableVerticalSwipes?: () => void
-}
-
-declare global {
-  interface Window {
-    Telegram?: { WebApp?: TelegramWebApp }
-  }
-}
-
-type CourseCategory = {
-  id: number
-  title: string
-  sort_order: number
-  course_count: number
-}
-
-type Course = {
-  id: number
-  slug: string
-  category_id: number
-  category_title: string
-  title: string
-  description?: string | null
-  status: string
-  lesson_count: number
-}
-
-type CabinetCourse = {
-  course_id: number
-  title: string
-  mode: string
-  status: string
-  total_lessons: number
-  completed_lessons: number
-  pending_reviews: number
-  needs_revision_answers: number
-}
-
-type Cabinet = {
-  registered_at: string
-  completed_courses: number
-  completed_lessons: number
-  unread_conversation_messages: number
-  courses: CabinetCourse[]
-}
-
-type CourseRun = {
-  enrollment: {
-    id: number
-    course_id: number
-    course_title: string
-    mode: 'ai' | 'curator'
-    status: string
-  }
-  total_lessons: number
-  completed_lessons: number
-  remaining_lessons: number
-  is_complete: boolean
-}
-
-type CourseLesson = {
-  id: number
-  title: string
-  description?: string | null
-  question_count: number
-}
-
-type RunLesson = {
-  lesson_id: number
-  lesson_version_id: number
-  position: number
-  title: string
-  enrollment_id?: number
-  status: string
-  total_questions: number
-  answered_questions: number
-  pending_reviews: number
-  needs_revision: number
-  needs_revision_answers: number
-}
-
-type Progress = {
-  enrollment: {
-    id: number
-    lesson_id: number
-    status: string
-    current_question_id?: number | null
-  }
-  answered_questions: number
-  total_questions: number
-  remaining_questions: number
-  is_complete: boolean
-  first_question_id?: number | null
-  previous_question_id?: number | null
-  next_question_id?: number | null
-}
-
-type Question = {
-  id: number
-  number: number
-  prompt: string
-  answer_type: 'text' | 'single_choice' | 'multiple_choice' | string
-  options: { id: number; key: string; text: string }[]
-  bible_passages: {
-    book_name: string
-    chapter: number
-    start_verse: number
-    end_verse: number
-    passage_text?: string | null
-    translation_name?: string | null
-  }[]
-  saved_answer?: {
-    answer_text: string
-    selected_option_ids: number[]
-    processing_status: string
-  }
-  latest_attempt?: {
-    processing_status: string
-    review_decision?: string | null
-    review_feedback?: string | null
-  }
-}
-
-type QuestionState = {
-  question: Question | null
-  progress: Progress
-  at_end: boolean
-}
-
-type LessonQuestionsState = {
-  questions: Question[]
-  progress: Progress
-  lesson_description?: string | null
-  at_end: boolean
-}
+type View = 'account' | 'catalog' | 'course' | 'mode' | 'lessons' | 'lesson' | 'chat'
 
 type AnswerDraft = {
   answerText: string
   selectedOptionIDs: number[]
   dirty: boolean
   idempotencyKey?: string
-}
-
-type Bootstrap = {
-  student: { display_name: string }
-  categories: CourseCategory[]
-  courses: Course[]
-  cabinet: Cabinet
-  active_course?: CourseRun
-}
-
-type ConversationMessage = {
-  id: number
-  sender_type: 'student' | 'curator' | string
-  message_type: string
-  body_text?: string | null
-  created_at: string
-}
-
-type ConversationResponse = {
-  conversation: { id: number; status: string }
-  messages: ConversationMessage[]
-  has_more: boolean
-  unread_count: number
-}
-
-type ConversationMessagesResponse = {
-  messages: ConversationMessage[]
-  has_more: boolean
-}
-
-type CourseDetails = {
-  course: Course
-  lessons: CourseLesson[]
-  active_course?: CourseRun
-}
-
-type View = 'account' | 'catalog' | 'course' | 'mode' | 'lessons' | 'lesson' | 'chat'
-
-const errorLabels: Record<string, string> = {
-  mini_app_unavailable: 'Приложение временно недоступно. Попробуйте позже.',
-  telegram_auth_invalid: 'Не удалось подтвердить ваш вход через Telegram. Закройте приложение и откройте его снова.',
-  telegram_auth_replayed: 'Данные входа Telegram уже использованы. Закройте и заново откройте приложение из Telegram.',
-  no_curator_available: 'Сейчас нет доступного координатора с подключённым Telegram. Курс не начат. Можно выбрать самостоятельное прохождение или повторить попытку позже.',
-  active_course_exists: 'У вас уже есть незавершённый курс. Сначала продолжите его.',
-  legacy_progress: 'Найдено старое прохождение, которое нужно восстановить через администратора.',
-  invalid_message: 'Проверьте текст сообщения и попробуйте снова.',
-  invalid_state: 'Это действие сейчас недоступно. Обновите экран и попробуйте снова.',
-  invalid_request: 'Проверьте ответ и попробуйте ещё раз.',
-  not_found: 'Запрошенный материал больше недоступен.',
-  internal_error: 'Не удалось выполнить действие. Попробуйте ещё раз.',
-}
-
-async function requestJSON<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers)
-  headers.set('Accept', 'application/json')
-  const initData = typeof window !== 'undefined' ? window.Telegram?.WebApp?.initData || '' : ''
-  if (initData) headers.set('X-Telegram-Init-Data', initData)
-  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
-
-  const response = await fetch(path, {
-    ...init,
-    headers,
-    credentials: 'same-origin',
-    cache: 'no-store',
-  })
-  const body = await response.json().catch(() => null) as (T & { error?: string }) | null
-  if (!response.ok) {
-    const code = body && typeof body.error === 'string' ? body.error : ''
-    throw new Error(errorLabels[code] || 'Не удалось связаться с сервером. Проверьте подключение.')
-  }
-  if (response.status !== 204 && body === null) throw new Error('Сервер вернул пустой ответ.')
-  return body as T
-}
-
-async function ensureMiniAppSession(initData: string): Promise<void> {
-  const checkSession = async () => fetch('/api/v1/miniapp/auth/session', {
-    method: 'GET',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers: { Accept: 'application/json', 'X-Telegram-Init-Data': initData },
-  })
-
-  const existing = await checkSession()
-  if (existing.status === 204) return
-  if (existing.status !== 401) {
-    const body = await existing.json().catch(() => null) as { error?: string } | null
-    const code = body && typeof body.error === 'string' ? body.error : ''
-    throw new Error(errorLabels[code] || 'Не удалось проверить вход в личный кабинет.')
-  }
-
-  const exchange = await fetch('/api/v1/miniapp/auth/session', {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'X-Telegram-Init-Data': initData },
-    credentials: 'same-origin',
-    cache: 'no-store',
-  })
-  if (exchange.status === 204) return
-
-  const body = await exchange.json().catch(() => null) as { error?: string } | null
-  const code = body && typeof body.error === 'string' ? body.error : ''
-  // React StrictMode can start the one-time exchange twice during development.
-  // If the other request wins, reuse the cookie it has just created.
-  if (code === 'telegram_auth_replayed') {
-    const retry = await checkSession()
-    if (retry.status === 204) return
-  }
-  throw new Error(errorLabels[code] || 'Не удалось подтвердить вход через Telegram.')
-}
-
-function mergeConversationMessages(
-  current: ConversationMessage[],
-  incoming: ConversationMessage[],
-): ConversationMessage[] {
-  const unique = new Map<number, ConversationMessage>()
-  for (const message of current) unique.set(message.id, message)
-  for (const message of incoming) unique.set(message.id, message)
-  return Array.from(unique.values()).sort((left, right) =>
-    new Date(left.created_at).getTime() - new Date(right.created_at).getTime() || left.id - right.id,
-  )
 }
 
 function progressPercent(done: number, total: number): number {
@@ -279,13 +43,6 @@ function formatDate(value?: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return '—'
   return new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).format(date)
-}
-
-function makeIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  const random = new Uint32Array(4)
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(random)
-  return Array.from(random).map((part) => part.toString(16)).join('-') + '-' + Date.now().toString(36)
 }
 
 function modeLabel(mode: string): string {
@@ -329,8 +86,8 @@ function AppHeader({ displayName, subtitle, onBack, onLogout }: { displayName: s
   )
 }
 
-function App() {
-  const webApp = window.Telegram?.WebApp
+export default function MiniAppPage() {
+  const webApp = getTelegramWebApp()
   const initData = webApp?.initData || ''
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null)
   const [view, setView] = useState<View>('account')
@@ -353,11 +110,11 @@ function App() {
 
   const api = useCallback(<T,>(path: string, init?: RequestInit) => {
     if (!sessionReady) return Promise.reject(new Error('Сессия Mini App ещё не подтверждена.'))
-    return requestJSON<T>(path, init)
+    return requestMiniAppJSON<T>(path, init)
   }, [sessionReady])
 
   const loadBootstrap = useCallback(async () => {
-    const data = await api<Bootstrap>('/api/v1/miniapp/bootstrap')
+    const data = await getMiniAppBootstrap(api)
     setBootstrap(data)
     return data
   }, [api])
@@ -377,9 +134,9 @@ function App() {
       try {
         await ensureMiniAppSession(initData)
         if (cancelled) return
-        await requestJSON<void>('/api/v1/miniapp/registration', { method: 'POST' })
+        await registerMiniAppStudent()
         if (cancelled) return
-        const data = await requestJSON<Bootstrap>('/api/v1/miniapp/bootstrap')
+        const data = await requestMiniAppJSON<Bootstrap>('/api/v1/miniapp/bootstrap')
         if (!cancelled) {
           setBootstrap(data)
           setSessionReady(true)
@@ -404,10 +161,10 @@ function App() {
       refreshing = true
       try {
         if (view === 'chat') {
-          await api('/api/v1/miniapp/conversation/read', { method: 'POST' })
-          const result = await api<ConversationResponse>('/api/v1/miniapp/conversation')
+          await markMiniAppConversationRead(api)
+          const result = await getMiniAppConversation(api)
           if (cancelled) return
-          setConversationMessages((current) => mergeConversationMessages(
+          setConversationMessages((current) => mergeMiniAppConversationMessages(
             current,
             (result.messages || []).slice().reverse(),
           ))
@@ -420,7 +177,7 @@ function App() {
             },
           } : current)
         } else {
-          const result = await api<{ unread_count: number }>('/api/v1/miniapp/conversation/unread')
+          const result = await getMiniAppConversationUnreadCount(api)
           if (cancelled) return
           setBootstrap((current) => current ? {
             ...current,
@@ -482,13 +239,7 @@ function App() {
 
   const logout = () => {
     void perform(async () => {
-      const response = await fetch('/api/v1/miniapp/auth/logout', {
-        method: 'POST',
-        headers: { Accept: 'application/json' },
-        credentials: 'same-origin',
-        cache: 'no-store',
-      })
-      if (!response.ok) throw new Error('Не удалось завершить сеанс. Проверьте соединение и повторите попытку.')
+      await logoutMiniAppSession()
 
       setSessionReady(false)
       setBootstrap(null)
@@ -509,7 +260,7 @@ function App() {
   }
 
   const loadRunLessons = async (runID: number) => {
-    const result = await api<{ lessons: RunLesson[] }>('/api/v1/miniapp/course-runs/' + runID + '/lessons')
+    const result = await getMiniAppRunLessons(api, runID)
     setRunLessons(result.lessons || [])
   }
 
@@ -524,15 +275,12 @@ function App() {
     void perform(async () => {
       let run = active
       if (active.enrollment.status === 'paused') {
-        run = await api<CourseRun>('/api/v1/miniapp/courses/' + active.enrollment.course_id + '/start', {
-          method: 'POST',
-          body: JSON.stringify({ mode: active.enrollment.mode }),
-        })
+        run = await startMiniAppCourse(api, active.enrollment.course_id, active.enrollment.mode)
       }
 
       const [details, lessonResult] = await Promise.all([
-        api<CourseDetails>('/api/v1/miniapp/courses/' + run.enrollment.course_id),
-        api<{ lessons: RunLesson[] }>('/api/v1/miniapp/course-runs/' + run.enrollment.id + '/lessons'),
+        getMiniAppCourseDetails(api, run.enrollment.course_id),
+        getMiniAppRunLessons(api, run.enrollment.id),
       ])
       setRunProgress(run)
       setRunLessons(lessonResult.lessons || [])
@@ -559,7 +307,7 @@ function App() {
     }
 
     void perform(async () => {
-      const data = await api<CourseDetails>('/api/v1/miniapp/courses/' + courseID)
+      const data = await getMiniAppCourseDetails(api, courseID)
       const current = data.active_course
       if (current && current.enrollment.course_id !== courseID) {
         setBootstrap((previous) => previous ? { ...previous, active_course: current } : previous)
@@ -587,10 +335,7 @@ function App() {
     }
 
     void perform(async () => {
-      const run = await api<CourseRun>('/api/v1/miniapp/courses/' + courseDetails.course.id + '/start', {
-        method: 'POST',
-        body: JSON.stringify({ mode }),
-      })
+      const run = await startMiniAppCourse(api, courseDetails.course.id, mode)
       const [, updated] = await Promise.all([
         loadRunLessons(run.enrollment.id),
         loadBootstrap(),
@@ -604,10 +349,7 @@ function App() {
   const startLesson = (lessonID: number) => {
     if (!runProgress) return
     void perform(async () => {
-      const state = await api<LessonQuestionsState>(
-        '/api/v1/miniapp/course-runs/' + runProgress.enrollment.id + '/lessons/' + lessonID + '/start',
-        { method: 'POST', body: '{}' },
-      )
+      const state = await startMiniAppLesson(api, runProgress.enrollment.id, lessonID)
       const initialDrafts: Record<number, AnswerDraft> = {}
       for (const question of state.questions || []) {
         initialDrafts[question.id] = {
@@ -631,8 +373,8 @@ function App() {
 
   const openChat = () => {
     void perform(async () => {
-      await api('/api/v1/miniapp/conversation/read', { method: 'POST' })
-      const result = await api<ConversationResponse>('/api/v1/miniapp/conversation')
+      await markMiniAppConversationRead(api)
+      const result = await getMiniAppConversation(api)
       setConversationMessages((result.messages || []).slice().reverse())
       setConversationHasOlder(result.has_more)
       const updated = await loadBootstrap()
@@ -644,9 +386,9 @@ function App() {
 
   const refreshChat = () => {
     void perform(async () => {
-      await api('/api/v1/miniapp/conversation/read', { method: 'POST' })
-      const result = await api<ConversationResponse>('/api/v1/miniapp/conversation')
-      setConversationMessages((current) => mergeConversationMessages(
+      await markMiniAppConversationRead(api)
+      const result = await getMiniAppConversation(api)
+      setConversationMessages((current) => mergeMiniAppConversationMessages(
         current,
         (result.messages || []).slice().reverse(),
       ))
@@ -661,11 +403,9 @@ function App() {
     const oldest = conversationMessages[0]
     if (!oldest || !conversationHasOlder) return
     void perform(async () => {
-      const result = await api<ConversationMessagesResponse>(
-        '/api/v1/miniapp/conversation/messages?before_message_id=' + oldest.id,
-      )
+      const result = await getOlderMiniAppConversationMessages(api, oldest.id)
       const older = (result.messages || []).slice().reverse()
-      setConversationMessages((current) => mergeConversationMessages(current, older))
+      setConversationMessages((current) => mergeMiniAppConversationMessages(current, older))
       setConversationHasOlder(result.has_more)
     })
   }
@@ -674,10 +414,7 @@ function App() {
     const bodyText = conversationDraft.trim()
     if (!bodyText) return
     void perform(async () => {
-      const message = await api<ConversationMessage>('/api/v1/miniapp/conversation/messages', {
-        method: 'POST',
-        body: JSON.stringify({ body_text: bodyText, idempotency_key: makeIdempotencyKey() }),
-      })
+      const message = await sendMiniAppConversationMessage(api, bodyText, makeIdempotencyKey())
       setConversationMessages((current) => {
         if (current.some((item) => item.id === message.id)) return current
         return [...current, message].sort((left, right) =>
@@ -719,17 +456,11 @@ function App() {
           ...current,
           [question.id]: { ...draft, idempotencyKey },
         }))
-        const saved = await api<QuestionState>(
-          '/api/v1/miniapp/lesson-enrollments/' + enrollmentID + '/questions/' + question.id + '/answer',
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              answer_text: question.answer_type === 'text' ? draft.answerText.trim() : '',
-              selected_option_ids: question.answer_type === 'text' ? [] : draft.selectedOptionIDs,
-              idempotency_key: idempotencyKey,
-            }),
-          },
-        )
+        const saved = await saveMiniAppAnswer(api, enrollmentID, question.id, {
+          answer_text: question.answer_type === 'text' ? draft.answerText.trim() : '',
+          selected_option_ids: question.answer_type === 'text' ? [] : draft.selectedOptionIDs,
+          idempotency_key: idempotencyKey,
+        })
         if (!saved.question) throw new Error('Сервер не вернул сохранённый ответ на вопрос ' + question.number + '.')
         setLessonState((current) => current ? {
           ...current,
@@ -746,7 +477,7 @@ function App() {
         }))
       }
 
-      await api('/api/v1/miniapp/lesson-enrollments/' + enrollmentID + '/complete', { method: 'POST' })
+      await completeMiniAppLesson(api, enrollmentID)
       if (runProgress) await loadRunLessons(runProgress.enrollment.id)
       const updated = await loadBootstrap()
       setBootstrap(updated)
@@ -1347,5 +1078,3 @@ function App() {
     </main>
   )
 }
-
-export default App
