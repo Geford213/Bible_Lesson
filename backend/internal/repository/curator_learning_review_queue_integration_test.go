@@ -81,10 +81,32 @@ func setCuratorQueueAttemptTime(t *testing.T, ctx context.Context, pool *pgxpool
 
 func submitCuratorQueueAnswer(t *testing.T, ctx context.Context, pool *pgxpool.Pool, studentID, enrollmentID, questionID int64, text string) domain.SavedAnswer {
 	t.Helper()
-	answer, err := NewAnswerRepository(pool).Submit(ctx, AnswerSubmission{
+
+	var answerType string
+	if err := pool.QueryRow(ctx, "SELECT answer_type FROM lesson_questions WHERE id = $1", questionID).Scan(&answerType); err != nil {
+		t.Fatalf("получить тип вопроса %d: %v", questionID, err)
+	}
+
+	submission := AnswerSubmission{
 		StudentID: studentID, EnrollmentID: enrollmentID,
-		QuestionID: questionID, AnswerText: text,
-	})
+		QuestionID: questionID,
+	}
+	switch answerType {
+	case "text":
+		submission.AnswerText = text
+	case "single_choice", "multiple_choice":
+		if err := pool.QueryRow(ctx, `
+			SELECT COALESCE(array_agg(id ORDER BY sort_order), ARRAY[]::BIGINT[])
+			FROM question_options
+			WHERE question_id = $1 AND is_correct
+		`, questionID).Scan(&submission.SelectedOptionIDs); err != nil {
+			t.Fatalf("получить правильные варианты вопроса %d: %v", questionID, err)
+		}
+	default:
+		t.Fatalf("неподдерживаемый тип вопроса %d: %q", questionID, answerType)
+	}
+
+	answer, err := NewAnswerRepository(pool).Submit(ctx, submission)
 	if err != nil {
 		t.Fatalf("отправить ответ на вопрос %d: %v", questionID, err)
 	}
