@@ -9,7 +9,7 @@ func TestBookIDFromNameUsesCanonical66BookOrder(t *testing.T) {
 	}{
 		{name: "Бытие", want: 1},
 		{name: "  ЕВАНГЕЛИЕ   ОТ   МАТФЕЯ ", want: 40},
-		{name: "Иоанн", want: 43},
+		{name: "Иоанна", want: 43},
 		{name: "1 Corinthians", want: 46},
 		{name: "Откровение", want: 66},
 		{name: "gen", want: 1},
