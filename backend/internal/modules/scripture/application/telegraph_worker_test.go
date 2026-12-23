@@ -12,6 +12,8 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/domain"
 )
 
+const fakeQueueMaxActiveJobs = 2
+
 type fakeWorkerJobState struct {
 	job        domain.TelegraphPreparationJob
 	status     string
@@ -85,7 +87,7 @@ func (q *fakeWorkerQueue) Claim(ctx context.Context, leaseDuration time.Duration
 			active++
 		}
 	}
-	if active >= maxActiveTelegraphJobs {
+	if active >= fakeQueueMaxActiveJobs {
 		return domain.TelegraphPreparationJob{}, domain.ErrNoPendingTelegraphJobs
 	}
 
