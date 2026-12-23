@@ -20,7 +20,7 @@ The backend is currently a layered monolith with shared technical packages, rath
 - internal/config is a compatibility facade over internal/platform/config so existing packages can keep importing the legacy configuration API.
 - internal/auth, internal/bootstrapadmin and internal/docximport provide supporting infrastructure or capabilities.
 
-There are no internal/modules packages yet. The Platform layer has begun to emerge under internal/platform/postgres and internal/platform/redis; internal/database/postgres.go now remains as a compatibility facade over the PostgreSQL Platform adapter. Do not move or rename existing packages as part of this guardrail change.
+The first migrated business capability is internal/modules/scripture. It contains the api, domain, ports, application and adapters layers; other capabilities remain in the legacy packages and are migrated incrementally. The Platform layer has also begun to emerge under internal/platform/postgres, internal/platform/redis and internal/platform/sourcehttp; internal/database/postgres.go remains a compatibility facade over the PostgreSQL Platform adapter. Do not move or rename unrelated packages as part of a capability migration.
 
 ## Target module layout
 
@@ -138,3 +138,26 @@ Run from the backend directory:
 - go test ./...
 
 The existing CI backend-quality job runs the architecture checker in addition to its existing formatting and static-analysis steps. The existing Go test job remains the only full backend test run; no separate E2E or performance pipeline is added.
+
+
+## Scripture module transition
+
+`internal/modules/scripture/api` is the only supported entry point for other
+modules and inbound adapters that need chapter retrieval or Telegraph publication.
+It exposes stable chapter DTOs and lifecycle contracts while keeping Domain, Ports,
+PostgreSQL adapters and external API clients private to the module.
+
+The Telegram adapter contains bridges from this public API to the existing
+`ChapterPagePublisher` and worker `Run` contracts, keeping bot constructors
+source-compatible. The live `cmd/api/workers.go` Composition Root now constructs
+the new Scripture Application and PostgreSQL/HTTP adapters and passes the public
+API to Telegram. Legacy service, repository and Telegram Telegraph implementations
+remain deprecated compatibility code and are no longer started by the application.
+Do not add direct imports of Scripture Domain, Application, Ports or Adapters to
+legacy feature packages. Use the public API from inbound adapters, and keep
+persistence and transaction ownership inside the appropriate module boundary.
+
+Content & Catalog continues to enqueue preparation jobs inside its lesson publication
+transaction. Scripture's queue consumes the same durable job table, and the periodic
+backfill uses a read-only adapter. This preserves the Content & Catalog transaction
+boundary without making Scripture write Content & Catalog data.

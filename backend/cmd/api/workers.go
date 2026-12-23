@@ -5,12 +5,19 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/bibletext"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/adapters/getbible"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/adapters/midvash"
+	scriptureoffline "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/adapters/offline"
+	scripturepostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/adapters/postgres"
+	scripturetelegraph "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/adapters/telegraph"
+	scriptureapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/api"
+	scriptureapp "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/application"
+	scriptureports "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/ports"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/telegrambot"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -87,29 +94,60 @@ func startPrimaryTelegramWorkers(
 	botDone := make(chan struct{})
 	var chapterWorkerDone chan struct{}
 
-	bibleChapterRepository := repository.NewBibleChapterRepository(systemPool)
-	bibleChapterService := service.NewBibleChapterService(
-		bibleChapterRepository,
-		bibletext.NewMidvashClient(nil),
-		bibletext.NewGetBibleClient(nil),
+	chapterStore := scripturepostgres.NewChapterStore(systemPool)
+	primarySource, err := midvash.NewClient("", nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure Midvash Scripture source: %w", err)
+	}
+	secondarySource, err := getbible.NewClient("", nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure GetBible Scripture source: %w", err)
+	}
+	chapterService := scriptureapp.NewChapterService(
+		chapterStore,
+		primarySource,
+		secondarySource,
+		scriptureoffline.NewEmbeddedSource(),
 		logger,
 	)
-	chapterPublisher := telegrambot.NewTelegraphPublisherWithDependencies(
-		os.Getenv("TELEGRAPH_ACCESS_TOKEN"),
-		bibleChapterService,
-		bibleChapterRepository,
-	)
-	if chapterPublisher == nil {
-		logger.Warn("ссылки на полные главы отключены: переменная TELEGRAPH_ACCESS_TOKEN не задана")
-	} else {
-		chapterWorkerDone = make(chan struct{})
-		chapterWorker := telegrambot.NewTelegraphPreparationWorker(
-			bibleChapterRepository, chapterPublisher, logger, 2,
+
+	linkStore := scripturepostgres.NewTelegraphLinkStore(systemPool)
+	var pageCreator scriptureports.TelegraphPageCreator
+	accessToken := strings.TrimSpace(os.Getenv("TELEGRAPH_ACCESS_TOKEN"))
+	if accessToken != "" {
+		pageCreator, err = scripturetelegraph.NewClient(accessToken, nil)
+		if err != nil {
+			return nil, nil, fmt.Errorf("configure Telegraph API client: %w", err)
+		}
+	}
+
+	chapterPublisherUseCase := scriptureapp.NewChapterPublisher(chapterStore, linkStore, pageCreator)
+	var workerUseCase interface {
+		Run(context.Context) error
+	}
+	if pageCreator != nil {
+		queue := scripturepostgres.NewTelegraphQueue(systemPool)
+		publishedChapterReader := scripturepostgres.NewPublishedChapterReader(systemPool)
+		workerUseCase = scriptureapp.NewTelegraphWorker(
+			queue,
+			chapterPublisherUseCase,
+			publishedChapterReader,
+			logger,
+			2,
 		)
+	} else {
+		logger.Warn("ссылки на полные главы не публикуются: переменная TELEGRAPH_ACCESS_TOKEN не задана; готовые ссылки останутся доступны")
+	}
+
+	scriptureModule := scriptureapi.NewScripture(chapterService, chapterPublisherUseCase, workerUseCase)
+	chapterPublisher := telegrambot.NewScriptureChapterPublisher(scriptureModule)
+	if workerUseCase != nil {
+		worker := telegrambot.NewScriptureTelegraphWorker(scriptureModule)
+		chapterWorkerDone = make(chan struct{})
 		go func() {
 			defer close(chapterWorkerDone)
-			if err := chapterWorker.Run(ctx); err != nil {
-				componentErrors <- fmt.Errorf("Telegraph preparation worker: %w", err)
+			if err := worker.Run(ctx); err != nil {
+				componentErrors <- fmt.Errorf("Scripture Telegraph worker: %w", err)
 			}
 		}()
 	}
