@@ -19,10 +19,10 @@ type StaffAccount struct {
 }
 
 type CreateStaffAccountCommand struct {
-	ActorID      int64
-	DisplayName  string
-	Email        string
-	InitialRole  string
+	ActorID     int64
+	DisplayName string
+	Email       string
+	InitialRole string
 }
 
 type CreatedStaffAccount struct {
@@ -54,10 +54,10 @@ type StaffMFAStatus struct {
 }
 
 type StartStaffMFADeviceRotationCommand struct {
-	StaffID          int64
-	SessionToken     string
-	CurrentPassword  string
-	CurrentTOTP      string
+	StaffID         int64
+	SessionToken    string
+	CurrentPassword string
+	CurrentTOTP     string
 }
 
 type StaffMFADeviceRotation struct {
@@ -88,13 +88,13 @@ type RotateStaffMFARecoveryCodesCommand struct {
 }
 
 type ResetStaffMFACommand struct {
-	ActorID          int64
-	TargetID         int64
-	SessionToken     string
-	CurrentPassword  string
-	CurrentTOTP      string
+	ActorID           int64
+	TargetID          int64
+	SessionToken      string
+	CurrentPassword   string
+	CurrentTOTP       string
 	ConfirmationEmail string
-	Reason           string
+	Reason            string
 }
 
 type StaffMFAAdministration interface {

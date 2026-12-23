@@ -126,12 +126,12 @@ type StaffMFADeviceRotation struct {
 // recheck the actor's current administrator role, session, MFA freshness,
 // target email, and last-usable-administrator invariant transactionally.
 type StaffMFAReset struct {
-	ActorID                 StaffID
-	TargetID                StaffID
-	ActorSessionTokenHash   [32]byte
+	ActorID                  StaffID
+	TargetID                 StaffID
+	ActorSessionTokenHash    [32]byte
 	ExpectedActorAuthVersion int64
-	ConfirmationEmail       string
-	Reason                  string
+	ConfirmationEmail        string
+	Reason                   string
 }
 
 // StaffRoleChange identifies the actor, target and allow-listed role to change.

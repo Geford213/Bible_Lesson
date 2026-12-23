@@ -17,10 +17,10 @@ type StaffIdentity struct {
 }
 
 type AuthenticatedStaffSession struct {
-	Staff              StaffIdentity
-	ExpiresAt          time.Time
-	LastSeenAt         time.Time
-	MFAAuthenticated   bool
+	Staff            StaffIdentity
+	ExpiresAt        time.Time
+	LastSeenAt       time.Time
+	MFAAuthenticated bool
 }
 
 type StaffSessionInfo struct {
@@ -34,11 +34,11 @@ type StaffSessionInfo struct {
 }
 
 type StaffLoginCommand struct {
-	Email               string
-	Password            string
-	TrustedDeviceToken  string
-	UserAgent           string
-	IPAddress           string
+	Email              string
+	Password           string
+	TrustedDeviceToken string
+	UserAgent          string
+	IPAddress          string
 }
 
 // StaffLoginResult may contain one-time secrets required by the HTTP adapter
@@ -67,7 +67,7 @@ type StaffMFAVerifyCommand struct {
 }
 
 type StaffChangePasswordCommand struct {
-	StaffID        int64
+	StaffID         int64
 	CurrentPassword string
 	NewPassword     string
 }

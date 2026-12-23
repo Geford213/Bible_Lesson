@@ -7,9 +7,9 @@ type StaffID int64
 type StudentID int64
 type TelegramUserID int64
 
-func (id StaffID) Valid() bool         { return id > 0 }
-func (id StudentID) Valid() bool       { return id > 0 }
-func (id TelegramUserID) Valid() bool  { return id > 0 }
+func (id StaffID) Valid() bool        { return id > 0 }
+func (id StudentID) Valid() bool      { return id > 0 }
+func (id TelegramUserID) Valid() bool { return id > 0 }
 
 type AccountStatus string
 
@@ -36,8 +36,8 @@ func (r StaffRole) Valid() bool {
 type MFAChallengeType string
 
 const (
-	MFAChallengeLogin   MFAChallengeType = "login"
-	MFAChallengeEnroll  MFAChallengeType = "enroll"
+	MFAChallengeLogin  MFAChallengeType = "login"
+	MFAChallengeEnroll MFAChallengeType = "enroll"
 )
 
 func (t MFAChallengeType) Valid() bool {
