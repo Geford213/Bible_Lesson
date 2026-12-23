@@ -3,7 +3,6 @@ package application
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -243,4 +242,3 @@ func waitForTelegraphWorker(ctx context.Context, duration time.Duration) bool {
 	}
 }
 
-var _ = fmt.Sprintf
