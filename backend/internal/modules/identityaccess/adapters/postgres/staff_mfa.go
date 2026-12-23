@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/ports"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
