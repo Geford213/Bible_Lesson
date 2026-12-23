@@ -3,10 +3,10 @@ package application
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/domain"
 )
@@ -24,8 +24,7 @@ func newFakeTelegraphLinks() *fakeTelegraphLinks {
 }
 
 func telegraphLinkKey(reference domain.ChapterReference, checksum domain.TelegraphContentChecksum) string {
-	return reference.TranslationCode.String() + ":" + string(rune(reference.BookID)) + ":" +
-		string(rune(reference.ChapterNumber)) + ":" + string(checksum)
+	return fmt.Sprintf("%s:%d:%d:%s", reference.TranslationCode, reference.BookID, reference.ChapterNumber, checksum)
 }
 
 func (s *fakeTelegraphLinks) GetTelegraphLink(
@@ -199,11 +198,15 @@ func TestChapterPublisherReturnsCanonicalLinkAfterSaveRace(t *testing.T) {
 	pages := &fakeTelegraphPages{url: "https://telegra.ph/created-by-this-worker"}
 	publisher := NewChapterPublisher(store, links, pages)
 
-	// A store can return an already-selected canonical URL after SaveTelegraphLink,
-	// even when the external page URL created by this worker lost the insert race.
+	// Simulate a competing worker that inserted a different canonical URL first.
 	linksAfterRace := &canonicalRaceLinks{fakeTelegraphLinks: links, canonicalURL: "https://graph.org/canonical-page"}
-	_ = publisher
-	_ = linksAfterRace
+	got, err := NewChapterPublisher(store, linksAfterRace, pages).PublishChapter(context.Background(), reference)
+	if err != nil {
+		t.Fatalf("PublishChapter after insert race: %v", err)
+	}
+	if got != linksAfterRace.canonicalURL {
+		t.Fatalf("returned URL = %q, want canonical URL %q", got, linksAfterRace.canonicalURL)
+	}
 }
 
 type canonicalRaceLinks struct {
@@ -234,8 +237,7 @@ func TestChapterPublisherChecksCancellationThroughDependencies(t *testing.T) {
 	cancel()
 
 	_, err := NewChapterPublisher(store, newFakeTelegraphLinks(), pages).PublishChapter(ctx, reference)
-	if err == nil {
-		t.Fatal("expected canceled dependency operation to fail")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
 	}
-	_ = time.Second
 }
