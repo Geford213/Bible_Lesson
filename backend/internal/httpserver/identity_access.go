@@ -205,9 +205,9 @@ func (a *identityAccessStaffAdapter) GetStaffMFAStatus(ctx context.Context, staf
 		Enabled: status.Enabled, DeviceConnected: status.DeviceConnected,
 		ConfiguredAt: status.ConfiguredAt, RecoveryCodesRemaining: status.RecoveryCodesRemaining,
 		RecoveryCodesLastRotatedAt: status.RecoveryCodesLastRotatedAt,
-		DeviceRotationPending: status.DeviceRotationPending,
-		DeviceRotationID: status.DeviceRotationID,
-		DeviceRotationExpiresAt: status.DeviceRotationExpiresAt,
+		DeviceRotationPending:      status.DeviceRotationPending,
+		DeviceRotationID:           status.DeviceRotationID,
+		DeviceRotationExpiresAt:    status.DeviceRotationExpiresAt,
 	}, nil
 }
 
@@ -279,7 +279,7 @@ func mapIdentityAccessLoginResult(grant identityapi.StaffLoginResult) service.St
 		StaffID: int64(grant.Staff.ID), DisplayName: grant.Staff.DisplayName,
 		Email: grant.Staff.Email, Roles: append([]string(nil), grant.Staff.Roles...),
 		MustChangePassword: grant.Staff.MustChangePassword,
-		SessionToken: grant.SessionToken, CSRFToken: grant.CSRFToken,
+		SessionToken:       grant.SessionToken, CSRFToken: grant.CSRFToken,
 		ExpiresAt: grant.ExpiresAt, TrustedDeviceToken: grant.TrustedDeviceToken,
 		TrustedDeviceExpiresAt: grant.TrustedDeviceExpiresAt,
 	}
@@ -421,7 +421,7 @@ func mapIdentityAccessStaffAccount(account identityapi.StaffAccount) domain.Staf
 		ID: account.ID, DisplayName: account.DisplayName, Email: account.Email,
 		AccountStatus: account.AccountStatus, Roles: append([]string(nil), account.Roles...),
 		MustChangePassword: account.MustChangePassword, MFAEnabled: account.MFAEnabled,
-		MFALastResetAt: account.MFALastResetAt,
+		MFALastResetAt:            account.MFALastResetAt,
 		MFALastResetByDisplayName: account.MFALastResetByDisplayName, CreatedAt: account.CreatedAt,
 	}
 }
@@ -465,7 +465,7 @@ var (
 	_ MiniAppStudentRegistrar = (*identityAccessMiniAppStudents)(nil)
 	_ MiniAppStudentReader    = (*identityAccessMiniAppStudents)(nil)
 	_ MiniAppPersonalDataAPI  = (*identityAccessMiniAppStudents)(nil)
-	_ studentLabelUpdater    = (*identityAccessStaffManagementAdapter)(nil)
+	_ studentLabelUpdater     = (*identityAccessStaffManagementAdapter)(nil)
 )
 
 func NewIdentityAccessMiniAppStudents(

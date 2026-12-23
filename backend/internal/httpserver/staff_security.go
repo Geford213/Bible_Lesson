@@ -184,7 +184,6 @@ func (h handlers) staffAdminMiddleware(next http.Handler) http.Handler {
 	return h.staffSessionMiddleware(roleChecked)
 }
 
-
 func (h handlers) csrfMatchesSession(r *http.Request, identity domain.StaffSessionIdentity, sessionToken string) bool {
 	validator, hasModuleValidator := h.staffAuth.(staffSessionCSRFTokenValidator)
 	if !hasModuleValidator {
