@@ -36,6 +36,13 @@ type TelegraphPublisher interface {
 	PublishChapter(ctx context.Context, reference domain.ChapterReference) (string, error)
 }
 
+
+// TelegraphPageCreator is the outbound boundary for creating a page through
+// Telegraph's HTTP API. The content is pre-serialized Telegraph JSON nodes.
+type TelegraphPageCreator interface {
+	CreatePage(ctx context.Context, title string, content []byte) (string, error)
+}
+
 // TelegraphLinkStore stores URLs by the digest of serialized Telegraph page content.
 // This digest is deliberately distinct from the normalized chapter-text digest.
 // Missing links are reported as domain.ErrTelegraphLinkNotFound.
