@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/adapters/sourcehttp"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/platform/sourcehttp"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/ports"
 )
