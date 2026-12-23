@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/platform/sourcehttp"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/ports"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/platform/sourcehttp"
 )
 
 const defaultBaseURL = "https://api.getbible.net/v2"
