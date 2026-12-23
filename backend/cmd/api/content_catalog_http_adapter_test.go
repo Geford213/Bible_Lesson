@@ -17,8 +17,8 @@ import (
 type catalogUseCaseStub struct {
 	contentCatalogCatalogUseCases
 	courses []contentdomain.Course
-	detail contentdomain.LessonDetail
-	err error
+	detail  contentdomain.LessonDetail
+	err     error
 }
 
 func (s *catalogUseCaseStub) ListCourses(context.Context) ([]contentdomain.Course, error) {
@@ -31,9 +31,9 @@ func (s *catalogUseCaseStub) GetLessonDetail(context.Context, int64) (contentdom
 
 type authoringUseCaseStub struct {
 	contentCatalogAuthoringUseCases
-	questions []contentdomain.LessonQuestion
+	questions      []contentdomain.LessonQuestion
 	questionParams contentdomain.CreateQuestionParams
-	err error
+	err            error
 }
 
 func (s *authoringUseCaseStub) ListQuestionsForStaffVersion(context.Context, int64) ([]contentdomain.LessonQuestion, error) {
@@ -92,7 +92,7 @@ func TestContentCatalogHTTPAdapterPreservesCatalogDTOs(t *testing.T) {
 			ID: 20, LessonVersionID: 15, QuestionNumber: 1, Prompt: "Вопрос?",
 			ExpectedAnswer: "Ответ", ExpectedExplanation: &expectedExplanation,
 			AnswerType: contentdomain.AnswerTypeSingleChoice,
-			Options: []contentdomain.QuestionOption{{ID: 21, Key: "A", Text: "Да", IsCorrect: true}},
+			Options:    []contentdomain.QuestionOption{{ID: 21, Key: "A", Text: "Да", IsCorrect: true}},
 			BiblePassages: []contentdomain.BiblePassage{{
 				ID: 30, BookName: "Бытие", Chapter: 1, StartVerse: 1, EndVerse: 2,
 				TranslationName: &translation,
@@ -128,9 +128,9 @@ func TestContentCatalogHTTPAdapterPreservesStaffQuestionProjection(t *testing.T)
 	source := contentdomain.LessonQuestion{
 		ID: 8, LessonVersionID: 9, QuestionNumber: 2, Prompt: "Что?",
 		ExpectedAnswer: "Ответ", ExpectedExplanation: &explanation, Note: &explanation,
-		AnswerType: contentdomain.AnswerTypeMultipleChoice,
-		Options: []contentdomain.QuestionOption{{ID: 11, Key: "A", Text: "Да", IsCorrect: true}},
-		Criteria: []contentdomain.QuestionCriterion{{Key: "meaning", Description: "Смысл", Weight: 1, Required: true}},
+		AnswerType:     contentdomain.AnswerTypeMultipleChoice,
+		Options:        []contentdomain.QuestionOption{{ID: 11, Key: "A", Text: "Да", IsCorrect: true}},
+		Criteria:       []contentdomain.QuestionCriterion{{Key: "meaning", Description: "Смысл", Weight: 1, Required: true}},
 		CommonMistakes: []contentdomain.CommonMistake{{Text: "Ошибка", Explanation: "Пояснение"}},
 		BiblePassages: []contentdomain.BiblePassage{{
 			ID: 12, BookName: "Иоанна", Chapter: 17, StartVerse: 17, EndVerse: 17,

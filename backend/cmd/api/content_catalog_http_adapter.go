@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/bibletext"
-	legacy "github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/docximport"
+	legacy "github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/httpserver"
 	contentdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/ports"
@@ -387,12 +387,12 @@ func legacyCatalogLessonQuestion(source contentdomain.LessonQuestion) legacy.Les
 		QuestionNumber: source.QuestionNumber, Prompt: source.Prompt,
 		ExpectedAnswer: source.ExpectedAnswer, AnswerType: source.AnswerType,
 		ExpectedExplanation: cloneLegacyString(source.ExpectedExplanation),
-		Note: cloneLegacyString(source.Note),
-		CreatedAt: source.CreatedAt, UpdatedAt: source.UpdatedAt,
-		Options: make([]legacy.QuestionOption, 0, len(source.Options)),
-		Criteria: make([]legacy.QuestionCriterion, 0, len(source.Criteria)),
-		CommonMistakes: make([]legacy.CommonMistake, 0, len(source.CommonMistakes)),
-		BiblePassages: make([]legacy.BiblePassage, 0, len(source.BiblePassages)),
+		Note:                cloneLegacyString(source.Note),
+		CreatedAt:           source.CreatedAt, UpdatedAt: source.UpdatedAt,
+		Options:              make([]legacy.QuestionOption, 0, len(source.Options)),
+		Criteria:             make([]legacy.QuestionCriterion, 0, len(source.Criteria)),
+		CommonMistakes:       make([]legacy.CommonMistake, 0, len(source.CommonMistakes)),
+		BiblePassages:        make([]legacy.BiblePassage, 0, len(source.BiblePassages)),
 	}
 	for _, option := range source.Options {
 		result.Options = append(result.Options, legacy.QuestionOption{
@@ -415,8 +415,8 @@ func legacyCatalogLessonQuestion(source contentdomain.LessonQuestion) legacy.Les
 			ID: passage.ID, BookName: passage.BookName, Chapter: passage.Chapter,
 			StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 			TranslationName: cloneLegacyString(passage.TranslationName),
-			PassageText: cloneLegacyString(passage.PassageText),
-			SourceNote: cloneLegacyString(passage.SourceNote),
+			PassageText:     cloneLegacyString(passage.PassageText),
+			SourceNote:      cloneLegacyString(passage.SourceNote),
 		})
 	}
 	return result
@@ -431,11 +431,11 @@ func contentImportDraftLesson(source legacy.ImportDraftLessonParams) contentdoma
 	for _, question := range source.Questions {
 		item := contentdomain.ImportDraftQuestionParams{
 			Number: question.Number, Prompt: question.Prompt, AnswerType: question.AnswerType,
-			ExpectedAnswer: question.ExpectedAnswer,
+			ExpectedAnswer:      question.ExpectedAnswer,
 			ExpectedExplanation: cloneLegacyString(question.ExpectedExplanation),
-			Note: cloneLegacyString(question.Note),
-			Options: make([]contentdomain.ImportDraftOptionInput, 0, len(question.Options)),
-			BiblePassages: make([]contentdomain.BiblePassageInput, 0, len(question.BiblePassages)),
+			Note:                cloneLegacyString(question.Note),
+			Options:             make([]contentdomain.ImportDraftOptionInput, 0, len(question.Options)),
+			BiblePassages:       make([]contentdomain.BiblePassageInput, 0, len(question.BiblePassages)),
 		}
 		for _, option := range question.Options {
 			item.Options = append(item.Options, contentdomain.ImportDraftOptionInput{
@@ -447,8 +447,8 @@ func contentImportDraftLesson(source legacy.ImportDraftLessonParams) contentdoma
 				BookName: passage.BookName, Chapter: passage.Chapter,
 				StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 				TranslationName: cloneLegacyString(passage.TranslationName),
-				PassageText: cloneLegacyString(passage.PassageText),
-				SourceNote: cloneLegacyString(passage.SourceNote),
+				PassageText:     cloneLegacyString(passage.PassageText),
+				SourceNote:      cloneLegacyString(passage.SourceNote),
 			})
 		}
 		result.Questions = append(result.Questions, item)
@@ -461,11 +461,11 @@ func contentCreateQuestion(source legacy.CreateQuestionParams) contentdomain.Cre
 		LessonVersionID: source.LessonVersionID, QuestionNumber: source.QuestionNumber,
 		Prompt: source.Prompt, ExpectedAnswer: source.ExpectedAnswer, AnswerType: source.AnswerType,
 		ExpectedExplanation: cloneLegacyString(source.ExpectedExplanation),
-		Note: cloneLegacyString(source.Note), CreatedByStaffID: source.CreatedByStaffID,
-		Options: make([]contentdomain.QuestionOptionInput, 0, len(source.Options)),
-		Criteria: make([]contentdomain.QuestionCriterionInput, 0, len(source.Criteria)),
-		CommonMistakes: make([]contentdomain.CommonMistake, 0, len(source.CommonMistakes)),
-		BiblePassages: make([]contentdomain.BiblePassageInput, 0, len(source.BiblePassages)),
+		Note:                cloneLegacyString(source.Note), CreatedByStaffID: source.CreatedByStaffID,
+		Options:              make([]contentdomain.QuestionOptionInput, 0, len(source.Options)),
+		Criteria:             make([]contentdomain.QuestionCriterionInput, 0, len(source.Criteria)),
+		CommonMistakes:       make([]contentdomain.CommonMistake, 0, len(source.CommonMistakes)),
+		BiblePassages:        make([]contentdomain.BiblePassageInput, 0, len(source.BiblePassages)),
 	}
 	for _, option := range source.Options {
 		result.Options = append(result.Options, contentdomain.QuestionOptionInput{
@@ -488,8 +488,8 @@ func contentCreateQuestion(source legacy.CreateQuestionParams) contentdomain.Cre
 			BookName: passage.BookName, Chapter: passage.Chapter,
 			StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 			TranslationName: cloneLegacyString(passage.TranslationName),
-			PassageText: cloneLegacyString(passage.PassageText),
-			SourceNote: cloneLegacyString(passage.SourceNote),
+			PassageText:     cloneLegacyString(passage.PassageText),
+			SourceNote:      cloneLegacyString(passage.SourceNote),
 		})
 	}
 	return result
@@ -512,7 +512,7 @@ func cloneLegacyTime(value *time.Time) *time.Time {
 }
 
 var (
-	_ httpserver.CatalogAPI      = (*contentCatalogHTTPAdapter)(nil)
+	_ httpserver.CatalogAPI        = (*contentCatalogHTTPAdapter)(nil)
 	_ httpserver.StaffAuthoringAPI = (*contentCatalogHTTPAdapter)(nil)
 	_ interface {
 		ListCourseCategoriesForStaff(context.Context) ([]legacy.CourseCategory, error)

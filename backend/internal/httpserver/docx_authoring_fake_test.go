@@ -38,14 +38,14 @@ func (f *fakeStaffAuthoringAPI) ImportLessonDocument(
 	params := domain.ImportDraftLessonParams{
 		CourseID: courseID, Title: parsed.Title, Description: parsed.Description,
 		CreatedByStaffID: createdByStaffID,
-		Questions: make([]domain.ImportDraftQuestionParams, 0, len(parsed.Questions)),
+		Questions:        make([]domain.ImportDraftQuestionParams, 0, len(parsed.Questions)),
 	}
 	for _, imported := range parsed.Questions {
 		question := domain.ImportDraftQuestionParams{
 			Number: imported.Number, Prompt: imported.Prompt, AnswerType: imported.AnswerType,
 			ExpectedAnswer: imported.ExpectedAnswer, ExpectedExplanation: imported.ExpectedExplanation,
-			Note: imported.Note,
-			Options: make([]domain.ImportDraftOptionInput, 0, len(imported.Options)),
+			Note:          imported.Note,
+			Options:       make([]domain.ImportDraftOptionInput, 0, len(imported.Options)),
 			BiblePassages: make([]domain.BiblePassageInput, 0, len(imported.BiblePassages)),
 		}
 		for _, option := range imported.Options {
