@@ -196,8 +196,6 @@ func TestChapterPublisherReturnsCanonicalLinkAfterSaveRace(t *testing.T) {
 	store.chapters[reference] = chapter
 	links := newFakeTelegraphLinks()
 	pages := &fakeTelegraphPages{url: "https://telegra.ph/created-by-this-worker"}
-	publisher := NewChapterPublisher(store, links, pages)
-
 	// Simulate a competing worker that inserted a different canonical URL first.
 	linksAfterRace := &canonicalRaceLinks{fakeTelegraphLinks: links, canonicalURL: "https://graph.org/canonical-page"}
 	got, err := NewChapterPublisher(store, linksAfterRace, pages).PublishChapter(context.Background(), reference)
