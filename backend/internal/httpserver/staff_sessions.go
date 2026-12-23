@@ -4,8 +4,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-
-	
 )
 
 func (h handlers) staffListSessions(w http.ResponseWriter, r *http.Request) {
