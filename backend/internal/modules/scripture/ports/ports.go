@@ -57,10 +57,12 @@ type TelegraphLinkStore interface {
 
 // TelegraphQueue stores durable preparation requests. Claim must return
 // domain.ErrNoPendingTelegraphJobs when no job can currently be leased.
-// Enqueue is idempotent and must not reset an active lease. Complete and Retry
+// Enqueue reopens a completed job but must not reset active work. EnqueueIfMissing
+// is a backfill operation and must not reset any existing row. Complete and Retry
 // must enforce the lease token from the claimed job.
 type TelegraphQueue interface {
 	Enqueue(ctx context.Context, reference domain.ChapterReference) error
+	EnqueueIfMissing(ctx context.Context, reference domain.ChapterReference) error
 	Claim(ctx context.Context, leaseDuration time.Duration) (domain.TelegraphPreparationJob, error)
 	Complete(ctx context.Context, job domain.TelegraphPreparationJob) error
 	Retry(
