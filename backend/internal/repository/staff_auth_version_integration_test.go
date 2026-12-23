@@ -90,6 +90,7 @@ func TestMFAChallengeCreationIsBoundToPasswordVersion(t *testing.T) {
 	counter := time.Now().Unix() / 30
 	session := domain.StaffSession{
 		StaffID:       staffID,
+		AuthVersion:   updated.AuthVersion,
 		TokenHash:     sha256.Sum256([]byte(suffix + "-new-session")),
 		CSRFTokenHash: sha256.Sum256([]byte(suffix + "-new-csrf")),
 		ExpiresAt:     time.Now().Add(time.Hour),

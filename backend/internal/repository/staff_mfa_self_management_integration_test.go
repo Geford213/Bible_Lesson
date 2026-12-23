@@ -272,6 +272,7 @@ func TestStaffSelfManagedMFADeviceRotationKeepsOldDeviceUntilConfirmation(t *tes
 	makeSession := func(label string) domain.StaffSession {
 		return domain.StaffSession{
 			StaffID:       staffID,
+			AuthVersion:   authVersion,
 			TokenHash:     sha256.Sum256([]byte("rotation-recovery-session-" + suffix + label)),
 			CSRFTokenHash: sha256.Sum256([]byte("rotation-recovery-csrf-" + suffix + label)),
 			ExpiresAt:     time.Now().Add(time.Hour),

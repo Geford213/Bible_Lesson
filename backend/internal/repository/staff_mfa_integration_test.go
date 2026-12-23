@@ -37,6 +37,11 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 		}
 	})
 
+	credentials, err := repo.GetCredentialsByID(ctx, staffID)
+	if err != nil {
+		t.Fatalf("read MFA replay test credentials: %v", err)
+	}
+
 	challengeHashes := [2][32]byte{
 		sha256.Sum256([]byte(prefix + "challenge-1")),
 		sha256.Sum256([]byte(prefix + "challenge-2")),
@@ -54,6 +59,7 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 	newSession := func(label string) domain.StaffSession {
 		return domain.StaffSession{
 			StaffID:       staffID,
+			AuthVersion:   credentials.AuthVersion,
 			TokenHash:     sha256.Sum256([]byte(prefix + label + "-session")),
 			CSRFTokenHash: sha256.Sum256([]byte(prefix + label + "-csrf")),
 			ExpiresAt:     time.Now().Add(time.Hour),
@@ -115,6 +121,11 @@ func TestCompleteMFALoginConsumesChallengeExactlyOnce(t *testing.T) {
 		}
 	})
 
+	credentials, err := repo.GetCredentialsByID(ctx, staffID)
+	if err != nil {
+		t.Fatalf("read MFA challenge replay credentials: %v", err)
+	}
+
 	challengeHash := sha256.Sum256([]byte(prefix + "single-use-challenge"))
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO staff_mfa_challenges (token_hash, staff_id, challenge_type, expires_at)
@@ -125,6 +136,7 @@ func TestCompleteMFALoginConsumesChallengeExactlyOnce(t *testing.T) {
 	makeSession := func(label string) domain.StaffSession {
 		return domain.StaffSession{
 			StaffID:       staffID,
+			AuthVersion:   credentials.AuthVersion,
 			TokenHash:     sha256.Sum256([]byte(prefix + label + "-session")),
 			CSRFTokenHash: sha256.Sum256([]byte(prefix + label + "-csrf")),
 			ExpiresAt:     time.Now().Add(time.Hour),
