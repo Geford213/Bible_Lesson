@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import MiniApp from './MiniApp'
+import { MiniApp } from './index'
 
 const rootElement = document.getElementById('root')
 

@@ -82,6 +82,7 @@ function appContextOf(file) {
 }
 
 function isPublicApi(file, layer) {
+  if (layer === 'shared') return indexNames.includes(path.basename(file))
   const parts = partsOf(file)
   const sliceRoot = path.join(sourceRoot, layer, parts[1] ?? '')
   return path.dirname(file) === sliceRoot && indexNames.includes(path.basename(file))
