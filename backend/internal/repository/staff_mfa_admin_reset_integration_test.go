@@ -381,7 +381,7 @@ func TestResetStaffMFADeletesOldFactorsAndRequiresFreshEnrollment(t *testing.T) 
 	recoveryHashes := make([][32]byte, 10)
 	issuedRecoveryCodes := make([]string, 10)
 	for i := range recoveryHashes {
-		raw := []byte(fmt.Sprintf("post-reset-recovery-%d-%d", targetID, i))
+		raw := []byte(fmt.Sprintf("%010d%010d", i, targetID))
 		encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)
 		normalized := strings.ToUpper(encoded[:16])
 		issuedRecoveryCodes[i] = normalized[:4] + "-" + normalized[4:8] + "-" + normalized[8:12] + "-" + normalized[12:]
