@@ -147,11 +147,17 @@ modules and inbound adapters that need chapter retrieval or Telegraph publicatio
 It exposes stable chapter DTOs and lifecycle contracts while keeping Domain, Ports,
 PostgreSQL adapters and external API clients private to the module.
 
-The current Telegram adapter contains bridges from this public API to the existing
-`ChapterPagePublisher` and worker `Run` contracts. This keeps older bot constructors
-source-compatible. The live Composition Root still uses the legacy chapter service,
-repository and Telegraph worker; switching it to the new module is a separate
-integration change because it must replace the entire dependency graph atomically.
+The Telegram adapter contains bridges from this public API to the existing
+`ChapterPagePublisher` and worker `Run` contracts, keeping bot constructors
+source-compatible. The live `cmd/api/workers.go` Composition Root now constructs
+the new Scripture Application and PostgreSQL/HTTP adapters and passes the public
+API to Telegram. Legacy service, repository and Telegram Telegraph implementations
+remain deprecated compatibility code and are no longer started by the application.
 Do not add direct imports of Scripture Domain, Application, Ports or Adapters to
-legacy packages. Use the public API from inbound adapters, and keep persistence and
-transaction ownership inside the appropriate module boundary.
+legacy feature packages. Use the public API from inbound adapters, and keep
+persistence and transaction ownership inside the appropriate module boundary.
+
+Content & Catalog continues to enqueue preparation jobs inside its lesson publication
+transaction. Scripture's queue consumes the same durable job table, and the periodic
+backfill uses a read-only adapter. This preserves the Content & Catalog transaction
+boundary without making Scripture write Content & Catalog data.

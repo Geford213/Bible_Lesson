@@ -42,20 +42,32 @@ reopens completed jobs; explicit `Enqueue` reopens a completed row for a newly
 published reference. The reader does not mutate Content & Catalog tables.
 
 
-## Compatibility and rollout state
+## Runtime integration and compatibility
 
-The `api` layer exposes the stable public chapter and Telegraph contracts. The
-Telegram package has compatibility adapters that translate this API into the
-existing bot publisher and worker lifecycle interfaces. Existing Telegram
-constructors therefore remain source-compatible.
+The live `cmd/api/workers.go` Composition Root constructs the Scripture module
+from the Midvash, GetBible, optional embedded-offline, PostgreSQL and Telegraph
+adapters. It supplies the module's ChapterService, ChapterPublisher and optional
+TelegraphWorker to the public `api` facade. The Telegram bot consumes that facade
+through the compatibility bridges in `internal/telegrambot/scripture_compat.go`.
 
-The current `cmd/api/workers.go` Composition Root still constructs the legacy
-`service.BibleChapterService`, `repository.BibleChapterRepository` and
-`telegrambot.TelegraphPreparationWorker`. They remain the live compatibility
-path until a separate wiring change replaces them with the complete Scripture
-application and PostgreSQL adapter graph. That wiring file, the transaction-bound
-enqueue helper in `repository/lesson_publication.go`, and Content & Catalog are
-intentionally unchanged in this stage. No schema migration was added.
+When `TELEGRAPH_ACCESS_TOKEN` is absent, chapter retrieval and database-only
+cached-link reads remain available; the publication worker is not started. When
+the token is configured, the durable PostgreSQL worker starts with a global
+two-job lease limit. Both source adapters are initialized without network access;
+remote HTTP calls occur only when an uncached chapter is requested.
+
+Content & Catalog still inserts Telegraph preparation jobs inside the same
+transaction that publishes a lesson version, using the existing
+`repository/lesson_publication.go` SQL seam. The new Scripture queue claims those
+same rows. The transaction-bound helper was intentionally not moved into
+Scripture because it belongs to Content & Catalog's publication transaction.
+The periodic backfill is a read-only Scripture adapter over published lesson
+versions and does not replace that transactional enqueue.
+
+The old `service.BibleChapterService`, `repository.BibleChapterRepository` and
+legacy Telegram Telegraph publisher/worker implementations remain available as
+deprecated compatibility code for old callers and their existing tests, but are
+no longer constructed by the live Composition Root. No schema migration was added.
 
 The offline source adapter is implemented, but the bundled chapters directory
 currently contains only its README and no chapter data files. Therefore the

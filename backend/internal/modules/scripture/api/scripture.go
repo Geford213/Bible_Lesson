@@ -9,7 +9,12 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/domain"
 )
 
-var ErrNotConfigured = errors.New("scripture API capability is not configured")
+var (
+	ErrNotConfigured        = errors.New("scripture API capability is not configured")
+	ErrInvalidReference     = errors.New("invalid Scripture chapter reference")
+	ErrChapterNotFound      = errors.New("Scripture chapter not found")
+	ErrTelegraphLinkNotFound = errors.New("Scripture Telegraph link not found")
+)
 
 // ChapterReference identifies one chapter in a supported translation.
 // An empty TranslationCode keeps the historical default of the Synodal translation.
@@ -26,7 +31,11 @@ func (reference ChapterReference) Validate() error {
 }
 
 func (reference ChapterReference) toDomain() (domain.ChapterReference, error) {
-	return domain.NewChapterReference(reference.BookID, reference.ChapterNumber, reference.TranslationCode)
+	parsed, err := domain.NewChapterReference(reference.BookID, reference.ChapterNumber, reference.TranslationCode)
+	if err != nil {
+		return domain.ChapterReference{}, ErrInvalidReference
+	}
+	return parsed, nil
 }
 
 func referenceFromDomain(reference domain.ChapterReference) ChapterReference {
@@ -117,16 +126,16 @@ func (s *Scripture) ReadChapter(ctx context.Context, reference ChapterReference)
 	if ctx == nil {
 		return Chapter{}, errors.New("scripture API context is nil")
 	}
-	if s == nil || s.chapters == nil {
-		return Chapter{}, ErrNotConfigured
-	}
 	domainReference, err := reference.toDomain()
 	if err != nil {
 		return Chapter{}, err
 	}
+	if s == nil || s.chapters == nil {
+		return Chapter{}, ErrNotConfigured
+	}
 	chapter, err := s.chapters.GetChapter(ctx, domainReference)
 	if err != nil {
-		return Chapter{}, err
+		return Chapter{}, publicError(err)
 	}
 	return chapterFromDomain(chapter), nil
 }
@@ -136,14 +145,18 @@ func (s *Scripture) PublishChapterPage(ctx context.Context, reference ChapterRef
 	if ctx == nil {
 		return "", errors.New("scripture API context is nil")
 	}
-	if s == nil || s.telegraph == nil {
-		return "", ErrNotConfigured
-	}
 	domainReference, err := reference.toDomain()
 	if err != nil {
 		return "", err
 	}
-	return s.telegraph.PublishChapter(ctx, domainReference)
+	if s == nil || s.telegraph == nil {
+		return "", ErrNotConfigured
+	}
+	pageURL, err := s.telegraph.PublishChapter(ctx, domainReference)
+	if err != nil {
+		return "", publicError(err)
+	}
+	return pageURL, nil
 }
 
 // ReadCachedChapterURL returns a previously prepared URL using database reads only.
@@ -151,14 +164,18 @@ func (s *Scripture) ReadCachedChapterURL(ctx context.Context, reference ChapterR
 	if ctx == nil {
 		return "", errors.New("scripture API context is nil")
 	}
-	if s == nil || s.telegraph == nil {
-		return "", ErrNotConfigured
-	}
 	domainReference, err := reference.toDomain()
 	if err != nil {
 		return "", err
 	}
-	return s.telegraph.CachedChapterURL(ctx, domainReference)
+	if s == nil || s.telegraph == nil {
+		return "", ErrNotConfigured
+	}
+	pageURL, err := s.telegraph.CachedChapterURL(ctx, domainReference)
+	if err != nil {
+		return "", publicError(err)
+	}
+	return pageURL, nil
 }
 
 // RunTelegraphWorker runs the configured background worker.
@@ -170,6 +187,19 @@ func (s *Scripture) RunTelegraphWorker(ctx context.Context) error {
 		return ErrNotConfigured
 	}
 	return s.worker.Run(ctx)
+}
+
+func publicError(err error) error {
+	switch {
+	case errors.Is(err, domain.ErrInvalidChapterReference):
+		return ErrInvalidReference
+	case errors.Is(err, domain.ErrChapterNotFound):
+		return ErrChapterNotFound
+	case errors.Is(err, domain.ErrTelegraphLinkNotFound):
+		return ErrTelegraphLinkNotFound
+	default:
+		return err
+	}
 }
 
 func chapterFromDomain(chapter domain.Chapter) Chapter {

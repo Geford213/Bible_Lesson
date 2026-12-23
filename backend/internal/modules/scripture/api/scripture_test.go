@@ -127,7 +127,7 @@ func TestTelegraphCapabilitiesDelegateWithValidatedReference(t *testing.T) {
 func TestPublicAPIRejectsInvalidReferenceAndMissingCapabilities(t *testing.T) {
 	scripture := NewScripture(nil, nil, nil)
 	_, err := scripture.ReadChapter(context.Background(), ChapterReference{BookID: 67, ChapterNumber: 1})
-	if !errors.Is(err, domain.ErrInvalidChapterReference) {
+	if !errors.Is(err, ErrInvalidReference) {
 		t.Fatalf("expected invalid reference error, got %v", err)
 	}
 
@@ -148,5 +148,22 @@ func TestPublicAPIRejectsNilContext(t *testing.T) {
 	scripture := NewScripture(&fakeChapterQuery{chapter: newTestChapter(t)}, nil, nil)
 	if _, err := scripture.ReadChapter(nil, ChapterReference{BookID: 19, ChapterNumber: 1}); err == nil {
 		t.Fatal("expected nil context error")
+	}
+}
+
+
+func TestPublicAPIMapsModuleNotFoundErrors(t *testing.T) {
+	reader := &fakeChapterQuery{err: domain.ErrChapterNotFound}
+	scripture := NewScripture(reader, nil, nil)
+	_, err := scripture.ReadChapter(context.Background(), ChapterReference{BookID: 1, ChapterNumber: 1})
+	if !errors.Is(err, ErrChapterNotFound) {
+		t.Fatalf("expected public chapter-not-found error, got %v", err)
+	}
+
+	publisher := &fakeTelegraphUseCase{err: domain.ErrTelegraphLinkNotFound}
+	scripture = NewScripture(nil, publisher, nil)
+	_, err = scripture.ReadCachedChapterURL(context.Background(), ChapterReference{BookID: 1, ChapterNumber: 1})
+	if !errors.Is(err, ErrTelegraphLinkNotFound) {
+		t.Fatalf("expected public Telegraph-link-not-found error, got %v", err)
 	}
 }

@@ -2,6 +2,9 @@ package telegrambot
 
 import (
 	"context"
+	"errors"
+
+	legacydomain "github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 
 	scriptureapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/api"
 )
@@ -41,11 +44,15 @@ func (a *scriptureChapterPublisherAdapter) PublishChapter(ctx context.Context, r
 }
 
 func (a *scriptureChapterPublisherAdapter) CachedChapterURL(ctx context.Context, reference ChapterReference) (string, error) {
-	return a.module.ReadCachedChapterURL(ctx, scriptureapi.ChapterReference{
+	pageURL, err := a.module.ReadCachedChapterURL(ctx, scriptureapi.ChapterReference{
 		TranslationCode: reference.Translation,
 		BookID:          reference.BookID,
 		ChapterNumber:   reference.Chapter,
 	})
+	if errors.Is(err, scriptureapi.ErrChapterNotFound) || errors.Is(err, scriptureapi.ErrTelegraphLinkNotFound) {
+		return "", legacydomain.ErrNotFound
+	}
+	return pageURL, err
 }
 
 // TelegraphWorkerRunner is the lifecycle shape consumed by the Telegram worker
