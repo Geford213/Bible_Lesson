@@ -16,7 +16,7 @@ func TestGetActiveSessionByTokenHash(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-session-test-%d-", time.Now().UnixNano())
 
 	insertStaff := func(status, suffix string) int64 {
@@ -179,7 +179,7 @@ func TestRevokeSessionByTokenHash(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-session-revoke-test-%d-", time.Now().UnixNano())
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
@@ -224,7 +224,7 @@ func TestPasswordChangeInvalidatesPendingMFAChallengesAndRevokesSessions(t *test
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-password-mfa-invalidation-%d-", time.Now().UnixNano())
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
@@ -297,7 +297,7 @@ func TestConcurrentRecoveryMFALoginAndPasswordChangeCannotLeaveAnActiveSession(t
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-password-mfa-race-%d-", time.Now().UnixNano())
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
@@ -372,7 +372,7 @@ func TestStaffSessionManagementIsAccountScopedAndPreservesCurrentSession(t *test
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-session-management-%d-", time.Now().UnixNano())
 	createStaff := func(suffix string) int64 {
 		t.Helper()
