@@ -61,9 +61,9 @@ func mapStaffAccountResponse(account identityapi.StaffAccount) staffAccountRespo
 		ID: account.ID, DisplayName: account.DisplayName, Email: account.Email,
 		AccountStatus: account.AccountStatus, Roles: append([]string(nil), account.Roles...),
 		MustChangePassword: account.MustChangePassword, MFAEnabled: account.MFAEnabled,
-		MFALastResetAt: account.MFALastResetAt,
+		MFALastResetAt:            account.MFALastResetAt,
 		MFALastResetByDisplayName: account.MFALastResetByDisplayName,
-		CreatedAt: account.CreatedAt,
+		CreatedAt:                 account.CreatedAt,
 	}
 }
 

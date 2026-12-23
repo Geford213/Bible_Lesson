@@ -6,7 +6,6 @@ import (
 	"mime"
 	"net/http"
 	"strings"
-
 )
 
 type staffRoleAPI interface {
