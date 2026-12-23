@@ -37,9 +37,9 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 		}
 	})
 
-	credentials, err := repo.GetCredentialsByID(ctx, staffID)
-	if err != nil {
-		t.Fatalf("read MFA replay test credentials: %v", err)
+	var authVersion int64
+	if err := pool.QueryRow(ctx, "SELECT auth_version FROM staff_accounts WHERE id = $1", staffID).Scan(&authVersion); err != nil {
+		t.Fatalf("read MFA replay test auth version: %v", err)
 	}
 
 	challengeHashes := [2][32]byte{
@@ -50,7 +50,7 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 		if _, err := pool.Exec(ctx, `
 			INSERT INTO staff_mfa_challenges (token_hash, staff_id, auth_version, challenge_type, expires_at)
 			VALUES ($1, $2, $3, 'login', now() + INTERVAL '1 minute')
-		`, challengeHash[:], staffID, credentials.AuthVersion); err != nil {
+		`, challengeHash[:], staffID, authVersion); err != nil {
 			t.Fatalf("create login challenge %d: %v", i+1, err)
 		}
 	}
@@ -59,7 +59,7 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 	newSession := func(label string) domain.StaffSession {
 		return domain.StaffSession{
 			StaffID:       staffID,
-			AuthVersion:   credentials.AuthVersion,
+			AuthVersion:   authVersion,
 			TokenHash:     sha256.Sum256([]byte(prefix + label + "-session")),
 			CSRFTokenHash: sha256.Sum256([]byte(prefix + label + "-csrf")),
 			ExpiresAt:     time.Now().Add(time.Hour),
@@ -121,22 +121,22 @@ func TestCompleteMFALoginConsumesChallengeExactlyOnce(t *testing.T) {
 		}
 	})
 
-	credentials, err := repo.GetCredentialsByID(ctx, staffID)
-	if err != nil {
-		t.Fatalf("read MFA challenge replay credentials: %v", err)
+	var authVersion int64
+	if err := pool.QueryRow(ctx, "SELECT auth_version FROM staff_accounts WHERE id = $1", staffID).Scan(&authVersion); err != nil {
+		t.Fatalf("read MFA challenge replay auth version: %v", err)
 	}
 
 	challengeHash := sha256.Sum256([]byte(prefix + "single-use-challenge"))
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO staff_mfa_challenges (token_hash, staff_id, auth_version, challenge_type, expires_at)
 		VALUES ($1, $2, $3, 'login', now() + INTERVAL '1 minute')
-	`, challengeHash[:], staffID, credentials.AuthVersion); err != nil {
+	`, challengeHash[:], staffID, authVersion); err != nil {
 		t.Fatalf("create one-time login challenge: %v", err)
 	}
 	makeSession := func(label string) domain.StaffSession {
 		return domain.StaffSession{
 			StaffID:       staffID,
-			AuthVersion:   credentials.AuthVersion,
+			AuthVersion:   authVersion,
 			TokenHash:     sha256.Sum256([]byte(prefix + label + "-session")),
 			CSRFTokenHash: sha256.Sum256([]byte(prefix + label + "-csrf")),
 			ExpiresAt:     time.Now().Add(time.Hour),
