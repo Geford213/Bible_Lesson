@@ -769,7 +769,6 @@ func TestAdminMFARestRequiresFreshNonReusedTOTP(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT auth_version FROM staff_accounts WHERE id = $1", adminID).Scan(&authVersion); err != nil {
 		t.Fatalf("read administrator auth version: %v", err)
 	}
-	counter := time.Now().Unix() / 30
 	if err := authRepo.RecordStaffMFAReauthentication(ctx, adminID, adminSessionHash, authVersion, counter); err != nil {
 		t.Fatalf("record fresh administrator MFA verification: %v", err)
 	}
