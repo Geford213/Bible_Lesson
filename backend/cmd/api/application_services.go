@@ -15,16 +15,16 @@ import (
 )
 
 type applicationServices struct {
-	student              *service.StudentService
-	catalog              *contentCatalogHTTPAdapter
-	authoring            *contentCatalogHTTPAdapter
-	learning             *service.LearningService
-	curatorLearning      *service.CuratorLearningService
-	conversations        *service.ConversationService
-	staffTelegram        *service.StaffTelegramService
-	staffReferral        *service.StaffReferralService
-	staffManagement      *service.StaffManagementService
-	identityAccess       *identityapi.Services
+	student         *service.StudentService
+	catalog         *contentCatalogHTTPAdapter
+	authoring       *contentCatalogHTTPAdapter
+	learning        *service.LearningService
+	curatorLearning *service.CuratorLearningService
+	conversations   *service.ConversationService
+	staffTelegram   *service.StaffTelegramService
+	staffReferral   *service.StaffReferralService
+	staffManagement *service.StaffManagementService
+	identityAccess  *identityapi.Services
 }
 
 func newApplicationServices(cfg config.Config, pools *database.Pools, staffReferralHMACKey []byte) (*applicationServices, error) {
@@ -83,14 +83,14 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 	}
 
 	return &applicationServices{
-		student:              studentService,
-		catalog:              contentCatalogAPI,
-		authoring:            contentCatalogAPI,
-		learning:             learningService,
-		curatorLearning:      curatorLearningService,
-		conversations:        conversationService,
-		staffTelegram:        staffTelegramService,
-		staffReferral:        service.NewStaffReferralService(staffManagementRepository, conversationService),
-		staffManagement:      service.NewStaffManagementService(staffManagementRepository, conversationService),
+		student:         studentService,
+		catalog:         contentCatalogAPI,
+		authoring:       contentCatalogAPI,
+		learning:        learningService,
+		curatorLearning: curatorLearningService,
+		conversations:   conversationService,
+		staffTelegram:   staffTelegramService,
+		staffReferral:   service.NewStaffReferralService(staffManagementRepository, conversationService),
+		staffManagement: service.NewStaffManagementService(staffManagementRepository, conversationService),
 	}, nil
 }
