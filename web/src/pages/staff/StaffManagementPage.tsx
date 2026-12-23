@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { createStaffAccount, listStaffAccounts, resetStaffMFA, resetStaffPassword, setStaffAccountStatus, type StaffAccount, type StaffIdentity } from './api'
+import { createStaffAccount, listStaffAccounts, resetStaffMFA, resetStaffPassword, setStaffAccountStatus } from '@/features/staff-management'
+import type { StaffAccount, StaffIdentity } from '@/entities/staff'
 import './management.css'
 
 const messageOf = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback

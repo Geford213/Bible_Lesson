@@ -3,8 +3,8 @@ import { QRCodeSVG } from 'qrcode.react'
 import {
   cancelStaffMFADeviceRotation, completeStaffMFADeviceRotation, getStaffMFASecurityStatus,
   rotateStaffMFARecoveryCodes, startStaffMFADeviceRotation,
-  type StaffIdentity, type StaffMFASecurityStatus, type StaffMFADeviceRotationStart,
-} from './api'
+} from '@/features/staff-security'
+import type { StaffIdentity, StaffMFASecurityStatus, StaffMFADeviceRotationStart } from '@/entities/staff'
 import './security.css'
 
 type Props = {
