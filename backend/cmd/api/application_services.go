@@ -8,6 +8,7 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
 	contentcatalogdocx "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/adapters/docx"
 	contentcatalogpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/adapters/postgres"
+	contentcatalogapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/api"
 	contentcatalogapplication "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/application"
 	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
@@ -33,8 +34,9 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 
 	studentRepository := repository.NewStudentRepositoryWithPools(runtimePool, systemPool)
 	studentService := service.NewStudentService(studentRepository)
-	// Content & Catalog now owns the learner catalogue, staff authoring and DOCX
-	// use cases. The HTTP adapter below preserves the existing legacy transport DTOs.
+	// Content & Catalog owns learner catalog and staff authoring use cases.
+	// The module API keeps its DTOs and error vocabulary independent from both
+	// internal Domain and the legacy HTTP transport contract.
 	catalogRepository := repository.NewCatalogRepository(systemPool)
 	contentRepository := repository.NewContentRepository(systemPool)
 	contentCatalogStore := contentcatalogpostgres.NewStore(systemPool, newBibleChapterReferenceResolver())
@@ -46,7 +48,10 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 		Questions: contentCatalogStore, Publication: contentCatalogStore,
 		DocumentParser: documentAdapter, DocumentTextExtractor: documentAdapter,
 	})
-	contentCatalogAPI := newContentCatalogHTTPAdapter(catalogUseCases, authoringUseCases)
+	contentCatalogAPI := newContentCatalogHTTPAdapter(
+		contentcatalogapi.NewCatalog(catalogUseCases),
+		contentcatalogapi.NewAuthoring(authoringUseCases),
+	)
 	courseEnrollmentRepository := repository.NewCourseEnrollmentRepositoryWithPools(runtimePool, systemPool)
 	curatorLearningService := service.NewCuratorLearningService(repository.NewCuratorLearningRepository(systemPool))
 	// Learning keeps ownership of course-run snapshots and progress, but obtains
