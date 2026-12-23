@@ -191,7 +191,7 @@ func (h *identityStaffAuthRepositoryHarness) GetStaffMFADeviceRotation(ctx conte
 	return legacydomain.StaffMFADeviceRotation{
 		ID: rotation.ID, StaffID: int64(rotation.StaffID),
 		PendingSecretCiphertext: rotation.PendingSecretCiphertext,
-		ExpiresAt: rotation.ExpiresAt, Attempts: rotation.Attempts,
+		ExpiresAt:               rotation.ExpiresAt, Attempts: rotation.Attempts,
 	}, nil
 }
 func (h *identityStaffAuthRepositoryHarness) CompleteStaffMFADeviceRotation(ctx context.Context, staffID, rotationID int64, sessionHash [32]byte, counter int64, hashes [][32]byte) error {
