@@ -41,7 +41,7 @@ func (r *StaffAudit) ListStaffAuditEvents(
 		AccessMode: pgx.ReadOnly,
 	})
 	if err != nil {
-		return domain.StaffAuditPage{}, mapStaffRepositoryError(err)
+		return domain.StaffAuditPage{}, mapIdentityDBError(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
@@ -58,7 +58,7 @@ func (r *StaffAudit) ListStaffAuditEvents(
 		")"
 	var isAdministrator bool
 	if err := tx.QueryRow(ctx, authorizationQuery, int64(actorID)).Scan(&isAdministrator); err != nil {
-		return domain.StaffAuditPage{}, mapStaffRepositoryError(err)
+		return domain.StaffAuditPage{}, mapIdentityDBError(err)
 	}
 	if !isAdministrator {
 		return domain.StaffAuditPage{}, domain.ErrInvalidState
@@ -71,7 +71,7 @@ func (r *StaffAudit) ListStaffAuditEvents(
 		"ORDER BY id DESC LIMIT $2"
 	rows, err := tx.Query(ctx, pageQuery, beforeID, limit)
 	if err != nil {
-		return domain.StaffAuditPage{}, mapStaffRepositoryError(err)
+		return domain.StaffAuditPage{}, mapIdentityDBError(err)
 	}
 	defer rows.Close()
 
@@ -85,7 +85,7 @@ func (r *StaffAudit) ListStaffAuditEvents(
 			&outcome, &event.Method, &event.Path, &event.StatusCode,
 			&event.SourceIP, &event.UserAgent,
 		); err != nil {
-			return domain.StaffAuditPage{}, mapStaffRepositoryError(err)
+			return domain.StaffAuditPage{}, mapIdentityDBError(err)
 		}
 		event.Outcome = domain.StaffAuditOutcome(outcome)
 		if actorIDValue.Valid {
@@ -95,7 +95,7 @@ func (r *StaffAudit) ListStaffAuditEvents(
 		events = append(events, event)
 	}
 	if err := rows.Err(); err != nil {
-		return domain.StaffAuditPage{}, mapStaffRepositoryError(err)
+		return domain.StaffAuditPage{}, mapIdentityDBError(err)
 	}
 
 	page := domain.StaffAuditPage{Events: events}
@@ -104,7 +104,7 @@ func (r *StaffAudit) ListStaffAuditEvents(
 		page.NextBeforeID = &next
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return domain.StaffAuditPage{}, mapStaffRepositoryError(err)
+		return domain.StaffAuditPage{}, mapIdentityDBError(err)
 	}
 	return page, nil
 }
