@@ -76,6 +76,8 @@ type StaffAuthentication interface {
 	// Login still requires the account password when a trusted-device token is supplied.
 	Login(context.Context, StaffLoginCommand) (StaffLoginResult, error)
 	VerifyMFA(context.Context, StaffMFAVerifyCommand) (StaffLoginResult, error)
+	// MFAChallengeEmail is a read-only lookup used only to key account-level login throttles.
+	MFAChallengeEmail(context.Context, string) (string, error)
 	AuthenticateSession(context.Context, string) (AuthenticatedStaffSession, error)
 	// ValidateCSRFToken checks the supplied CSRF token against the digest bound
 	// to the authenticated session; the digest itself is not exposed to callers.
