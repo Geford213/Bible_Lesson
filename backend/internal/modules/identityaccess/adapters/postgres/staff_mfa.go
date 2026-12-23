@@ -196,7 +196,11 @@ func (r *StaffAuth) CompleteMFAEnrollment(
 	if err := insertStaffMFARecoveryHashesTx(ctx, tx, staffID, recoveryHashes); err != nil {
 		return err
 	}
-	if err := insertStaffSessionTx(ctx, tx, session); err != nil {
+	// Enrollment increments auth_version above; bind the first verified session
+	// to the post-enrollment credential version in the same transaction.
+	enrollmentSession := session
+	enrollmentSession.AuthVersion++
+	if err := insertStaffSessionTx(ctx, tx, enrollmentSession); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
