@@ -204,10 +204,10 @@ func newFakeWorkerPublisher(delay time.Duration, failFirst ...domain.ChapterRefe
 		failures[reference] = true
 	}
 	return &fakeWorkerPublisher{
-		attempts: make(map[domain.ChapterReference]int),
+		attempts:  make(map[domain.ChapterReference]int),
 		failFirst: failures,
-		delay: delay,
-		started: make(chan struct{}),
+		delay:     delay,
+		started:   make(chan struct{}),
 	}
 }
 
