@@ -40,9 +40,9 @@ func makeDOCX(t *testing.T, text string) []byte {
 	writer := zip.NewWriter(&buf)
 	for name, content := range map[string]string{
 		"[Content_Types].xml": testContentTypes,
-		"_rels/.rels": testRootRelationships,
-		"word/": "",
-		"word/document.xml": document.String(),
+		"_rels/.rels":         testRootRelationships,
+		"word/":               "",
+		"word/document.xml":   document.String(),
 	} {
 		part, err := writer.Create(name)
 		if err != nil {

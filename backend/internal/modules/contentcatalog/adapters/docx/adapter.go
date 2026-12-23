@@ -42,8 +42,8 @@ func (a *Adapter) ParseLessonDocument(input io.Reader) (domain.ImportedLessonCon
 		question := domain.ImportDraftQuestionParams{
 			Number: source.Number, Prompt: source.Prompt, AnswerType: source.AnswerType,
 			ExpectedAnswer: source.ExpectedAnswer, ExpectedExplanation: source.ExpectedExplanation,
-			Note: source.Note,
-			Options: make([]domain.ImportDraftOptionInput, 0, len(source.Options)),
+			Note:          source.Note,
+			Options:       make([]domain.ImportDraftOptionInput, 0, len(source.Options)),
 			BiblePassages: make([]domain.BiblePassageInput, 0, len(source.BiblePassages)),
 		}
 		for _, option := range source.Options {

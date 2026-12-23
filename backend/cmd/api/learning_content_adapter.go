@@ -55,12 +55,12 @@ func legacyLessonQuestion(source contentdomain.LessonQuestion) domain.LessonQues
 		QuestionNumber: source.QuestionNumber, Prompt: source.Prompt,
 		ExpectedAnswer: source.ExpectedAnswer, AnswerType: source.AnswerType,
 		ExpectedExplanation: cloneContentString(source.ExpectedExplanation),
-		Note: cloneContentString(source.Note),
-		CreatedAt: source.CreatedAt, UpdatedAt: source.UpdatedAt,
-		Options: make([]domain.QuestionOption, 0, len(source.Options)),
-		Criteria: make([]domain.QuestionCriterion, 0, len(source.Criteria)),
+		Note:                cloneContentString(source.Note),
+		CreatedAt:           source.CreatedAt, UpdatedAt: source.UpdatedAt,
+		Options:        make([]domain.QuestionOption, 0, len(source.Options)),
+		Criteria:       make([]domain.QuestionCriterion, 0, len(source.Criteria)),
 		CommonMistakes: make([]domain.CommonMistake, 0, len(source.CommonMistakes)),
-		BiblePassages: make([]domain.BiblePassage, 0, len(source.BiblePassages)),
+		BiblePassages:  make([]domain.BiblePassage, 0, len(source.BiblePassages)),
 	}
 	for _, option := range source.Options {
 		result.Options = append(result.Options, domain.QuestionOption{
@@ -83,8 +83,8 @@ func legacyLessonQuestion(source contentdomain.LessonQuestion) domain.LessonQues
 			ID: passage.ID, BookName: passage.BookName, Chapter: passage.Chapter,
 			StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 			TranslationName: cloneContentString(passage.TranslationName),
-			PassageText: cloneContentString(passage.PassageText),
-			SourceNote: cloneContentString(passage.SourceNote),
+			PassageText:     cloneContentString(passage.PassageText),
+			SourceNote:      cloneContentString(passage.SourceNote),
 		})
 	}
 	return result

@@ -11,9 +11,9 @@ import (
 )
 
 type learningContentPortStub struct {
-	version contentdomain.LessonVersion
+	version   contentdomain.LessonVersion
 	questions []contentdomain.LessonQuestion
-	err error
+	err       error
 }
 
 func (s *learningContentPortStub) GetPublishedCourseByID(context.Context, int64) (contentdomain.Course, error) {
@@ -37,8 +37,8 @@ func TestLearningContentAdapterMapsModuleDomainIntoLegacyLearningTypes(t *testin
 		questions: []contentdomain.LessonQuestion{{
 			ID: 11, LessonVersionID: 8, QuestionNumber: 1, Prompt: "Вопрос?",
 			ExpectedAnswer: "Ответ", AnswerType: "single_choice", ExpectedExplanation: &explanation,
-			Options: []contentdomain.QuestionOption{{ID: 12, Key: "A", Text: "Да", IsCorrect: true}},
-			Criteria: []contentdomain.QuestionCriterion{{Key: "meaning", Description: "Смысл", Weight: 1, Required: true}},
+			Options:        []contentdomain.QuestionOption{{ID: 12, Key: "A", Text: "Да", IsCorrect: true}},
+			Criteria:       []contentdomain.QuestionCriterion{{Key: "meaning", Description: "Смысл", Weight: 1, Required: true}},
 			CommonMistakes: []contentdomain.CommonMistake{{Text: "Ошибка", Explanation: "Почему неверно"}},
 			BiblePassages: []contentdomain.BiblePassage{{
 				ID: 13, BookName: "Бытие", Chapter: 1, StartVerse: 1, EndVerse: 2,

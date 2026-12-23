@@ -19,13 +19,13 @@ func (s *learningContentLegacyQuestionStoreStub) ListQuestionsForVersion(context
 }
 
 type learningContentReaderStub struct {
-	version             LearningContentVersion
-	versionErr          error
-	questions           []domain.LessonQuestion
-	questionsErr        error
-	requestedLessonID   int64
-	requestedVersionID  int64
-	questionsVersionID  int64
+	version            LearningContentVersion
+	versionErr         error
+	questions          []domain.LessonQuestion
+	questionsErr       error
+	requestedLessonID  int64
+	requestedVersionID int64
+	questionsVersionID int64
 }
 
 func (s *learningContentReaderStub) GetLessonVersionByID(_ context.Context, lessonID, versionID int64) (LearningContentVersion, error) {
@@ -44,9 +44,9 @@ func TestLearningReadsExactArchivedVersionFromContentCatalog(t *testing.T) {
 		},
 		questions: []domain.LessonQuestion{{
 			ID: 301, LessonVersionID: 92, QuestionNumber: 1, Prompt: "Вопрос?",
-			Options: []domain.QuestionOption{{ID: 401, Key: "A", Text: "Ответ", IsCorrect: true}},
+			Options:             []domain.QuestionOption{{ID: 401, Key: "A", Text: "Ответ", IsCorrect: true}},
 			ExpectedExplanation: contentReaderTestStringPointer("Пояснение"),
-			CreatedAt: time.Unix(1, 0), UpdatedAt: time.Unix(2, 0),
+			CreatedAt:           time.Unix(1, 0), UpdatedAt: time.Unix(2, 0),
 		}},
 	}
 	legacyQuestionStore := &learningContentLegacyQuestionStoreStub{}
