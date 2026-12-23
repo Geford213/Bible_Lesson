@@ -96,7 +96,7 @@ func recordFreshMFAResetReauthentication(t *testing.T, ctx context.Context, pool
 		t.Fatalf("read administrator auth version: %v", err)
 	}
 	counter := time.Now().Unix() / 30
-	if err := NewStaffAuthRepository(pool).RecordStaffMFAReauthentication(
+	if err := newIdentityStaffAuthRepository(pool).RecordStaffMFAReauthentication(
 		ctx, staffID, sessionHash, authVersion, counter,
 	); err != nil {
 		t.Fatalf("record fresh administrator MFA reauthentication: %v", err)
@@ -225,7 +225,7 @@ func TestResetStaffMFADeletesOldFactorsAndRequiresFreshEnrollment(t *testing.T) 
 		t.Fatalf("create pending device rotation fixture: %v", err)
 	}
 
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 	var targetAuthVersionBeforeReset int64
 	if err := pool.QueryRow(ctx, "SELECT auth_version FROM staff_accounts WHERE id = $1", targetID).Scan(&targetAuthVersionBeforeReset); err != nil {
 		t.Fatalf("read target auth version before MFA reset: %v", err)
@@ -349,7 +349,7 @@ func TestResetStaffMFADeletesOldFactorsAndRequiresFreshEnrollment(t *testing.T) 
 	// The Identity & Access application creates an enrollment challenge after
 	// password verification. The repository test verifies the persisted enrollment
 	// transaction, exact auth-version binding, recovery hashes and session creation.
-	staffAuthRepo := NewStaffAuthRepository(pool)
+	staffAuthRepo := newIdentityStaffAuthRepository(pool)
 	credentials, err := staffAuthRepo.GetCredentialsByEmail(ctx, targetEmail)
 	if err != nil {
 		t.Fatalf("read target credentials after reset: %v", err)
@@ -489,7 +489,7 @@ func TestResetStaffMFADeniesSelfNonAdminCuratorAndUnverifiedSessions(t *testing.
 	curatorHash := createMFAResetSession(t, ctx, pool, curatorID, "curator", time.Now().Add(time.Hour), true, false)
 	cleanupMFAResetStaff(t, pool, targetID, employeeID, curatorID, adminWithoutMFAID, adminExpiredID, adminRevokedID, adminUnverifiedSessionID, adminInactiveID, adminLiveID)
 
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 	reason := "Сотрудник потерял устройство"
 	tests := []struct {
 		name      string
@@ -541,7 +541,7 @@ func TestConcurrentMFARestsCannotDisableTheLastEnabledAdministrator(t *testing.T
 	adminB, sessionB, emailB := assignAndCreateMFAAdmin(t, ctx, pool, fmt.Sprintf("parallel-b-%d", time.Now().UnixNano()))
 	cleanupMFAResetStaff(t, pool, adminA, adminB)
 
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 	authVersionA := recordFreshMFAResetReauthentication(t, ctx, pool, adminA, sessionA)
 	authVersionB := recordFreshMFAResetReauthentication(t, ctx, pool, adminB, sessionB)
 	type result struct {
@@ -604,7 +604,7 @@ func TestStaffMFAResetHasPerAdministratorCooldown(t *testing.T) {
 	targetA := createMFAResetStaff(t, ctx, pool, "MFA reset cooldown A", fmt.Sprintf("mfa-reset-cooldown-a-%d@example.test", time.Now().UnixNano()), "", true)
 	targetB := createMFAResetStaff(t, ctx, pool, "MFA reset cooldown B", fmt.Sprintf("mfa-reset-cooldown-b-%d@example.test", time.Now().UnixNano()), "", true)
 	cleanupMFAResetStaff(t, pool, actorID, targetA, targetB)
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 
 	emailA := fmt.Sprintf("mfa-reset-cooldown-a-%d@example.test", 0)
 	if err := pool.QueryRow(ctx, "SELECT email FROM staff_accounts WHERE id = $1", targetA).Scan(&emailA); err != nil {
@@ -650,7 +650,7 @@ func TestResetStaffPasswordCancelsPendingMFARotation(t *testing.T) {
 	}
 	createMFAResetSession(t, ctx, pool, targetID, suffix+"-target", time.Now().Add(time.Hour), true, false)
 
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 	if err := repo.ResetStaffPassword(ctx, actorID, targetID, "new-temporary-password-hash"); err != nil {
 		t.Fatalf("ResetStaffPassword(): %v", err)
 	}
@@ -703,7 +703,7 @@ func TestStaffDeactivationCancelsPendingMFARotation(t *testing.T) {
 	}
 	createMFAResetSession(t, ctx, pool, targetID, suffix+"-target", time.Now().Add(time.Hour), true, false)
 
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 	if err := repo.SetStaffAccountStatus(ctx, actorID, targetID, "inactive"); err != nil {
 		t.Fatalf("SetStaffAccountStatus(inactive): %v", err)
 	}
@@ -764,7 +764,7 @@ func TestAdminMFARestRequiresFreshNonReusedTOTP(t *testing.T) {
 		t.Fatalf("set administrator TOTP secret and counter: %v", err)
 	}
 
-	authRepo := NewStaffAuthRepository(pool)
+	authRepo := newIdentityStaffAuthRepository(pool)
 	var authVersion int64
 	if err := pool.QueryRow(ctx, "SELECT auth_version FROM staff_accounts WHERE id = $1", adminID).Scan(&authVersion); err != nil {
 		t.Fatalf("read administrator auth version: %v", err)
@@ -776,7 +776,7 @@ func TestAdminMFARestRequiresFreshNonReusedTOTP(t *testing.T) {
 		t.Fatalf("reusing the same TOTP counter error = %v, want ErrNotFound", err)
 	}
 
-	managementRepo := NewStaffManagementRepository(pool)
+	managementRepo := newIdentityStaffAccountsRepository(pool)
 	if err := managementRepo.ResetStaffMFA(
 		ctx, adminID, targetID, adminSessionHash, authVersion, targetEmail,
 		"Сотрудник потерял устройство аутентификации",
@@ -807,7 +807,7 @@ func TestAdminMFARestRejectsStaleMFAVerificationTimestampAndCredentialChanges(t 
 	`, adminID, sessionHash[:]); err != nil {
 		t.Fatalf("age the MFA verification timestamp: %v", err)
 	}
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 	if err := repo.ResetStaffMFA(
 		ctx, adminID, targetID, sessionHash, authVersion, targetEmail,
 		"Проверка устаревшего подтверждения MFA",
@@ -817,7 +817,7 @@ func TestAdminMFARestRejectsStaleMFAVerificationTimestampAndCredentialChanges(t 
 
 	// A real successful reauthentication refreshes mfa_verified_at with the DB clock.
 	counter := time.Now().Unix() / 30
-	if err := NewStaffAuthRepository(pool).RecordStaffMFAReauthentication(
+	if err := newIdentityStaffAuthRepository(pool).RecordStaffMFAReauthentication(
 		ctx, adminID, sessionHash, authVersion, counter,
 	); err != nil {
 		t.Fatalf("record fresh administrator MFA timestamp: %v", err)
