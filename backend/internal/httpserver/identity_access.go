@@ -449,7 +449,7 @@ func (a *identityAccessStaffAuthoringAdapter) RevokeStaffRole(
 
 type identityAccessMiniAppStudents struct {
 	identity    identityapi.StudentIdentityService
-	assignments MiniAppStudentRegistrar
+	assignments MiniAppStudentAssignmentProvisioner
 }
 
 var (
@@ -461,36 +461,27 @@ var (
 
 func NewIdentityAccessMiniAppStudents(
 	identity identityapi.StudentIdentityService,
-	assignments MiniAppStudentRegistrar,
+	assignments MiniAppStudentAssignmentProvisioner,
 ) MiniAppStudentRegistrar {
 	return &identityAccessMiniAppStudents{identity: identity, assignments: assignments}
 }
 
 func (a *identityAccessMiniAppStudents) EnsureByTelegramID(
-	ctx context.Context, params domain.EnsureStudentParams,
-) (domain.Student, error) {
+	ctx context.Context, command identityapi.EnsureStudentCommand,
+) (identityapi.StudentIdentity, error) {
 	if a == nil || a.identity == nil {
-		return domain.Student{}, domain.ErrInvalidState
+		return identityapi.StudentIdentity{}, identityapi.ErrInvalidState
 	}
-	student, err := a.identity.EnsureByTelegramID(ctx, identityapi.EnsureStudentCommand{
-		TelegramID: params.TelegramID, DisplayName: params.DisplayName,
-		TelegramUsername: params.TelegramUsername, PreferredName: params.PreferredName,
-	})
-	if err != nil {
-		return domain.Student{}, mapIdentityAccessStudentError(err)
-	}
-	return mapIdentityAccessStudent(student), nil
+	return a.identity.EnsureByTelegramID(ctx, command)
 }
 
-func (a *identityAccessMiniAppStudents) GetByTelegramID(ctx context.Context, telegramID int64) (domain.Student, error) {
+func (a *identityAccessMiniAppStudents) GetByTelegramID(
+	ctx context.Context, telegramID int64,
+) (identityapi.StudentIdentity, error) {
 	if a == nil || a.identity == nil {
-		return domain.Student{}, domain.ErrInvalidState
+		return identityapi.StudentIdentity{}, identityapi.ErrInvalidState
 	}
-	student, err := a.identity.GetByTelegramID(ctx, telegramID)
-	if err != nil {
-		return domain.Student{}, mapIdentityAccessStudentError(err)
-	}
-	return mapIdentityAccessStudent(student), nil
+	return a.identity.GetByTelegramID(ctx, telegramID)
 }
 
 func (a *identityAccessMiniAppStudents) EnsureCuratorAssigned(ctx context.Context, studentID int64) error {
@@ -522,30 +513,6 @@ func (a *identityAccessMiniAppStudents) DeletePersonalData(ctx context.Context, 
 		return domain.ErrInvalidState
 	}
 	return privacy.DeletePersonalData(ctx, studentID)
-}
-
-func mapIdentityAccessStudent(student identityapi.StudentIdentity) domain.Student {
-	return domain.Student{
-		ID: student.ID, TelegramID: student.TelegramID, DisplayName: student.DisplayName,
-		TelegramUsername: student.TelegramUsername, PreferredName: student.PreferredName,
-		AccountStatus: student.AccountStatus, RegisteredAt: student.RegisteredAt,
-		LastActiveAt: student.LastActiveAt, UpdatedAt: student.UpdatedAt,
-	}
-}
-
-func mapIdentityAccessStudentError(err error) error {
-	switch {
-	case errors.Is(err, identityapi.ErrNotFound):
-		return domain.ErrNotFound
-	case errors.Is(err, identityapi.ErrConflict):
-		return domain.ErrConflict
-	case errors.Is(err, identityapi.ErrInvalidInput):
-		return domain.ErrInvalidInput
-	case errors.Is(err, identityapi.ErrInvalidState):
-		return domain.ErrInvalidState
-	default:
-		return err
-	}
 }
 
 type identityAccessMiniAppSessionStore struct {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 func makeMiniAppInitData(botToken string, userJSON string, authDate time.Time) string {
@@ -119,22 +120,16 @@ func TestValidateTelegramWebAppInitDataRejectsMissingHashAndToken(t *testing.T) 
 
 type miniAppTestStudentRegistrar struct{}
 
-func (miniAppTestStudentRegistrar) EnsureByTelegramID(_ context.Context, params domain.EnsureStudentParams) (domain.Student, error) {
-	return domain.Student{
-		ID:          42,
-		TelegramID:  params.TelegramID,
-		DisplayName: params.DisplayName,
-	}, nil
+func (miniAppTestStudentRegistrar) EnsureByTelegramID(_ context.Context, params identityapi.EnsureStudentCommand) (identityapi.StudentIdentity, error) {
+	return identityapi.StudentIdentity{ID: 42, TelegramID: params.TelegramID, DisplayName: params.DisplayName, AccountStatus: "active"}, nil
 }
 
 func (miniAppTestStudentRegistrar) EnsureCuratorAssigned(context.Context, int64) error {
 	return nil
 }
 
-func (miniAppTestStudentRegistrar) GetByTelegramID(_ context.Context, telegramID int64) (domain.Student, error) {
-	return domain.Student{
-		ID: 42, TelegramID: telegramID, DisplayName: "Тестовый ученик", AccountStatus: "active",
-	}, nil
+func (miniAppTestStudentRegistrar) GetByTelegramID(_ context.Context, telegramID int64) (identityapi.StudentIdentity, error) {
+	return identityapi.StudentIdentity{ID: 42, TelegramID: telegramID, DisplayName: "Тестовый ученик", AccountStatus: "active"}, nil
 }
 
 type miniAppIdentityCapturingStudentRegistrar struct {
@@ -146,10 +141,10 @@ type miniAppIdentityCapturingStudentRegistrar struct {
 	LookupTelegramID int64
 }
 
-func (s *miniAppIdentityCapturingStudentRegistrar) EnsureByTelegramID(_ context.Context, params domain.EnsureStudentParams) (domain.Student, error) {
+func (s *miniAppIdentityCapturingStudentRegistrar) EnsureByTelegramID(_ context.Context, params identityapi.EnsureStudentCommand) (identityapi.StudentIdentity, error) {
 	s.Calls++
 	s.TelegramID = params.TelegramID
-	return domain.Student{ID: 42, TelegramID: params.TelegramID, DisplayName: params.DisplayName}, nil
+	return identityapi.StudentIdentity{ID: 42, TelegramID: params.TelegramID, DisplayName: params.DisplayName, AccountStatus: "active"}, nil
 }
 
 func (s *miniAppIdentityCapturingStudentRegistrar) EnsureCuratorAssigned(_ context.Context, _ int64) error {
@@ -157,12 +152,10 @@ func (s *miniAppIdentityCapturingStudentRegistrar) EnsureCuratorAssigned(_ conte
 	return s.AssignmentErr
 }
 
-func (s *miniAppIdentityCapturingStudentRegistrar) GetByTelegramID(_ context.Context, telegramID int64) (domain.Student, error) {
+func (s *miniAppIdentityCapturingStudentRegistrar) GetByTelegramID(_ context.Context, telegramID int64) (identityapi.StudentIdentity, error) {
 	s.LookupCalls++
 	s.LookupTelegramID = telegramID
-	return domain.Student{
-		ID: 42, TelegramID: telegramID, DisplayName: "Тестовый ученик", AccountStatus: "active",
-	}, nil
+	return identityapi.StudentIdentity{ID: 42, TelegramID: telegramID, DisplayName: "Тестовый ученик", AccountStatus: "active"}, nil
 }
 
 type miniAppTestConversationAPI struct {

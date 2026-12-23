@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 type miniAppPrivacyStudentRegistrar struct {
@@ -37,14 +38,12 @@ func (s *miniAppPrivacyStudentRegistrar) DeletePersonalData(_ context.Context, s
 	return s.deleteErr
 }
 
-func (s *miniAppPrivacyStudentRegistrar) GetByTelegramID(_ context.Context, telegramID int64) (domain.Student, error) {
+func (s *miniAppPrivacyStudentRegistrar) GetByTelegramID(_ context.Context, telegramID int64) (identityapi.StudentIdentity, error) {
 	status := s.accountStatus
 	if status == "" {
 		status = "active"
 	}
-	return domain.Student{
-		ID: 42, TelegramID: telegramID, DisplayName: "Privacy test", AccountStatus: status,
-	}, nil
+	return identityapi.StudentIdentity{ID: 42, TelegramID: telegramID, DisplayName: "Privacy test", AccountStatus: status}, nil
 }
 
 func newMiniAppPrivacyTestSession(t *testing.T, botToken string) (*fakeMiniAppSessionStore, string, string) {

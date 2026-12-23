@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
 
@@ -18,12 +19,16 @@ const (
 )
 
 type MiniAppStudentRegistrar interface {
-	EnsureByTelegramID(context.Context, domain.EnsureStudentParams) (domain.Student, error)
+	EnsureByTelegramID(context.Context, identityapi.EnsureStudentCommand) (identityapi.StudentIdentity, error)
 	EnsureCuratorAssigned(context.Context, int64) error
 }
 
 type MiniAppStudentReader interface {
-	GetByTelegramID(context.Context, int64) (domain.Student, error)
+	GetByTelegramID(context.Context, int64) (identityapi.StudentIdentity, error)
+}
+
+type MiniAppStudentAssignmentProvisioner interface {
+	EnsureCuratorAssigned(context.Context, int64) error
 }
 
 type MiniAppCabinetReader interface {
