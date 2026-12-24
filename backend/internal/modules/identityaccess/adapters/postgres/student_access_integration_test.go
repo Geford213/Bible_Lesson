@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/domain"
-	learningdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
 	learningpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/adapters/postgres"
+	learningdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
