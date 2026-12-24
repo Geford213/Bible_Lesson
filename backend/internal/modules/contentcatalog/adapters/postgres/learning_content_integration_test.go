@@ -65,8 +65,6 @@ func newCourseRunSnapshotFixture(t *testing.T, ctx context.Context, pool *pgxpoo
 	if err != nil {
 		t.Fatalf("create course snapshot fixture: %v", err)
 	}
-
-
 	return fixture
 }
 

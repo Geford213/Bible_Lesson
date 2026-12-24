@@ -149,6 +149,6 @@ func cloneInt64(value *int64) *int64 {
 }
 
 var (
-	_ LearningContent          = (*learningContentFacade)(nil)
+	_ LearningContent         = (*learningContentFacade)(nil)
 	_ CourseRunSnapshotReader = (*learningContentFacade)(nil)
 )
