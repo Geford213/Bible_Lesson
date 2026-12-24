@@ -90,14 +90,14 @@ func (a *legacyConversationAdapter) CreateStudentMessage(ctx context.Context, p 
 	if a == nil || a.module == nil {
 		return legacyDomain.ConversationMessage{}, legacyDomain.ErrInvalidState
 	}
-	v, e := a.module.CreateStudentMessage(ctx, conversationsdomain.CreateStudentMessageParams{StudentID: p.StudentID, TelegramChatID: p.TelegramChatID, TelegramMessageID: p.TelegramMessageID, BodyText: p.BodyText, FirstReminderAfter: p.FirstReminderAfter, SecondReminderAfter: p.SecondReminderAfter, EscalationAfter: p.EscalationAfter})
+	v, e := a.module.CreateStudentMessage(ctx, conversationsapi.CreateStudentMessageParams{StudentID: p.StudentID, TelegramChatID: p.TelegramChatID, TelegramMessageID: p.TelegramMessageID, BodyText: p.BodyText, FirstReminderAfter: p.FirstReminderAfter, SecondReminderAfter: p.SecondReminderAfter, EscalationAfter: p.EscalationAfter})
 	return mapConversationMessageToLegacy(v), mapConversationError(e)
 }
 func (a *legacyConversationAdapter) CreateStudentMiniAppMessage(ctx context.Context, p legacyDomain.CreateStudentMiniAppConversationMessageParams) (legacyDomain.ConversationMessage, error) {
 	if a == nil || a.module == nil {
 		return legacyDomain.ConversationMessage{}, legacyDomain.ErrInvalidState
 	}
-	v, e := a.module.CreateStudentMiniAppMessage(ctx, conversationsdomain.CreateMiniAppMessageParams{StudentID: p.StudentID, ConversationID: p.ConversationID, ClientMessageID: p.ClientMessageID, BodyText: p.BodyText, FirstReminderAfter: p.FirstReminderAfter, SecondReminderAfter: p.SecondReminderAfter, EscalationAfter: p.EscalationAfter})
+	v, e := a.module.CreateStudentMiniAppMessage(ctx, conversationsapi.CreateMiniAppMessageParams{StudentID: p.StudentID, ConversationID: p.ConversationID, ClientMessageID: p.ClientMessageID, BodyText: p.BodyText, FirstReminderAfter: p.FirstReminderAfter, SecondReminderAfter: p.SecondReminderAfter, EscalationAfter: p.EscalationAfter})
 	return mapConversationMessageToLegacy(v), mapConversationError(e)
 }
 func (a *legacyConversationAdapter) SendCuratorMessage(ctx context.Context, staffID, conversationID int64, body string) (legacyDomain.ConversationMessage, error) {
@@ -391,7 +391,7 @@ func (a *legacyNotificationsAdapter) UpdateNotificationPreferences(ctx context.C
 	if a == nil || a.module == nil {
 		return legacyDomain.ErrInvalidState
 	}
-	return mapNotificationsError(a.module.UpdateNotificationPreferences(ctx, id, notificationsdomain.Preferences{RemindersEnabled: p.RemindersEnabled, NotificationsEnabled: p.NotificationsEnabled, Timezone: p.Timezone, QuietHoursEnabled: p.QuietHoursEnabled, QuietStart: p.QuietStart, QuietEnd: p.QuietEnd}))
+	return mapNotificationsError(a.module.UpdateNotificationPreferences(ctx, id, notificationsapi.Preferences{RemindersEnabled: p.RemindersEnabled, NotificationsEnabled: p.NotificationsEnabled, Timezone: p.Timezone, QuietHoursEnabled: p.QuietHoursEnabled, QuietStart: p.QuietStart, QuietEnd: p.QuietEnd}))
 }
 func (a *legacyNotificationsAdapter) ListNotifications(ctx context.Context, id int64) ([]legacyDomain.CuratorNotification, error) {
 	if a == nil || a.module == nil {
@@ -494,26 +494,26 @@ func (a *legacyStaffReferralStoreAdapter) AssignStudentByLessonReferral(ctx cont
 
 var _ service.StaffReferralStore = (*legacyStaffReferralStoreAdapter)(nil)
 
-func mapConversationToLegacy(v conversationsdomain.Conversation) legacyDomain.Conversation {
+func mapConversationToLegacy(v conversationsapi.Conversation) legacyDomain.Conversation {
 	return legacyDomain.Conversation{ID: v.ID, StudentID: v.StudentID, AssignedCuratorStaffID: v.AssignedCuratorStaffID, Status: v.Status, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
 }
-func mapConversationMessageToLegacy(v conversationsdomain.Message) legacyDomain.ConversationMessage {
+func mapConversationMessageToLegacy(v conversationsapi.Message) legacyDomain.ConversationMessage {
 	return legacyDomain.ConversationMessage{ID: v.ID, ConversationID: v.ConversationID, SenderParticipantID: v.SenderParticipantID, SenderType: v.SenderType, MessageType: v.MessageType, BodyText: cloneModuleLegacyString(v.BodyText), CreatedAt: v.CreatedAt, Replayed: v.Replayed, DeliveryStatus: v.DeliveryStatus, DeliveryErrorCode: cloneModuleLegacyString(v.DeliveryErrorCode)}
 }
-func mapConversationMessagesToLegacy(values []conversationsdomain.Message) []legacyDomain.ConversationMessage {
+func mapConversationMessagesToLegacy(values []conversationsapi.Message) []legacyDomain.ConversationMessage {
 	out := make([]legacyDomain.ConversationMessage, 0, len(values))
 	for _, v := range values {
 		out = append(out, mapConversationMessageToLegacy(v))
 	}
 	return out
 }
-func mapConversationDeliveryToLegacy(v conversationsdomain.Delivery) legacyDomain.ConversationDelivery {
+func mapConversationDeliveryToLegacy(v conversationsapi.Delivery) legacyDomain.ConversationDelivery {
 	return legacyDomain.ConversationDelivery{ID: v.ID, MessageID: v.MessageID, Channel: v.Channel, RecipientChatID: v.RecipientChatID, RecipientStaffID: v.RecipientStaffID, ConversationID: v.ConversationID, StudentDisplayName: v.StudentDisplayName, MessageSenderDisplayName: v.MessageSenderDisplayName, StudentInLessonMode: v.StudentInLessonMode, BodyText: v.BodyText, AttemptCount: v.AttemptCount, PreparationErrorCode: v.PreparationErrorCode, CuratorDisplayName: v.CuratorDisplayName, WaitedFor: v.WaitedFor, LastCuratorStatus: v.LastCuratorStatus, ReminderEnabled: v.ReminderEnabled, NotificationsEnabled: v.NotificationsEnabled, QuietHoursEnabled: v.QuietHoursEnabled, Timezone: v.Timezone, QuietStart: v.QuietStart, QuietEnd: v.QuietEnd, DeliveryKind: v.DeliveryKind, ResponseWaitID: v.ResponseWaitID, ResponseWaitGeneration: v.ResponseWaitGeneration}
 }
-func mapNotificationsTelegramAccount(v notificationsdomain.TelegramAccount) legacyDomain.StaffTelegramAccount {
+func mapNotificationsTelegramAccount(v notificationsapi.TelegramAccount) legacyDomain.StaffTelegramAccount {
 	return legacyDomain.StaffTelegramAccount{StaffID: v.StaffID, DisplayName: v.DisplayName, AccountStatus: v.AccountStatus, IsCurator: v.IsCurator, IsAdministrator: v.IsAdministrator}
 }
-func mapMentorshipCourseEnrollment(v mentorshipdomain.CourseEnrollment) legacyDomain.CourseEnrollment {
+func mapMentorshipCourseEnrollment(v mentorshipapi.CourseEnrollment) legacyDomain.CourseEnrollment {
 	return legacyDomain.CourseEnrollment{ID: v.ID, StudentID: v.StudentID, CourseID: v.CourseID, CourseTitle: v.CourseTitle, RunNumber: v.RunNumber, Mode: v.Mode, CuratorStaffID: cloneModuleLegacyInt64(v.CuratorStaffID), Status: v.Status, StartedAt: cloneModuleLegacyTime(v.StartedAt), CompletedAt: cloneModuleLegacyTime(v.CompletedAt), CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
 }
 func mapConversationError(err error) error {
