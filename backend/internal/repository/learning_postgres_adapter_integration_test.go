@@ -440,4 +440,3 @@ func TestLearningPostgresCourseRunStoreResumesSupersededAndUpdatesCoordinatorPro
 		t.Fatalf("не сохранён curator projection: curator=%d status=%s", persistedCuratorID, persistedStatus)
 	}
 }
-
