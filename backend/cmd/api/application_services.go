@@ -20,10 +20,10 @@ import (
 )
 
 type applicationServices struct {
-	studentRegistrar  *identityStudentStoreAdapter
-	studentPrivacy    *repository.StudentRepository
-	catalog        *contentCatalogHTTPAdapter
-	authoring      *contentCatalogHTTPAdapter
+	studentRegistrar *identityStudentStoreAdapter
+	studentPrivacy   *repository.StudentRepository
+	catalog          *contentCatalogHTTPAdapter
+	authoring        *contentCatalogHTTPAdapter
 
 	learning           *productionLearningAdapter
 	legacyLearning     *service.LearningService
