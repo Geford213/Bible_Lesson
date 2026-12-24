@@ -150,7 +150,7 @@ func TestReferralCodesAndAssignmentsRespectCuratorHistory(t *testing.T) {
 	if err != nil || !adminResult.Assigned || adminResult.CuratorStaffID != adminID {
 		t.Fatalf("ученик по ссылке администратора не закреплён за ним: result=%+v err=%v", adminResult, err)
 	}
-	if err := NewStudentRepository(pool).EnsureCuratorAssigned(ctx, adminReferralStudentID); err != nil {
+	if err := NewStaffManagementRepository(pool).EnsureStudentAssigned(ctx, adminReferralStudentID); err != nil {
 		t.Fatalf("автоматическое назначение после /start не сохранило администратора: %v", err)
 	}
 	var actualAdminCuratorID int64
