@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	learningpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/adapters/postgres"
 	learningdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
 	learningports "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/ports"
-	learningpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/adapters/postgres"
 	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -45,7 +45,7 @@ func createLearningAdapterStudent(t *testing.T, ctx context.Context, pool *pgxpo
 	t.Helper()
 	telegramID := time.Now().UnixNano()
 	student, err := NewStudentRepository(pool).Create(ctx, CreateStudentParams{
-		TelegramID: telegramID,
+		TelegramID:  telegramID,
 		DisplayName: fmt.Sprintf("%s-%d", label, telegramID),
 	})
 	if err != nil {

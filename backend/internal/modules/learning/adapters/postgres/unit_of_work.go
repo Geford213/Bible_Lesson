@@ -15,7 +15,7 @@ import (
 
 var (
 	ErrDatabaseUnavailable = errors.New("learning postgres: runtime database is not configured")
-	ErrNestedUnitOfWork     = errors.New("learning postgres: nested student Unit of Work is not allowed")
+	ErrNestedUnitOfWork    = errors.New("learning postgres: nested student Unit of Work is not allowed")
 	ErrTransactionRequired = errors.New("learning postgres: operation requires an active student Unit of Work")
 	ErrTransactionScope    = errors.New("learning postgres: transaction student scope does not match operation")
 )
