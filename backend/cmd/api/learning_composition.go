@@ -15,7 +15,6 @@ import (
 	learningreferrals "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/adapters/referrals"
 	learningapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/api"
 	learningapplication "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/application"
-	learningdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
 	learningports "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/ports"
 	referralspostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/referrals/adapters/postgres"
 	referralsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/referrals/api"
