@@ -7,11 +7,8 @@ import (
 
 	legacyDomain "github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	conversationsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/conversations/api"
-	conversationsdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/conversations/domain"
 	mentorshipapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/api"
-	mentorshipdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/domain"
 	notificationsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/api"
-	notificationsdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
@@ -520,13 +517,13 @@ func mapConversationError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, conversationsdomain.ErrInvalidInput):
+	case errors.Is(err, conversationsapi.ErrInvalidInput):
 		return legacyDomain.ErrInvalidInput
-	case errors.Is(err, conversationsdomain.ErrNotFound):
+	case errors.Is(err, conversationsapi.ErrNotFound):
 		return legacyDomain.ErrNotFound
-	case errors.Is(err, conversationsdomain.ErrInvalidState):
+	case errors.Is(err, conversationsapi.ErrInvalidState):
 		return legacyDomain.ErrInvalidState
-	case errors.Is(err, conversationsdomain.ErrConflict):
+	case errors.Is(err, conversationsapi.ErrConflict):
 		return legacyDomain.ErrConflict
 	default:
 		return err
@@ -536,15 +533,15 @@ func mapMentorshipError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, mentorshipdomain.ErrInvalidInput):
+	case errors.Is(err, mentorshipapi.ErrInvalidInput):
 		return legacyDomain.ErrInvalidInput
-	case errors.Is(err, mentorshipdomain.ErrNotFound):
+	case errors.Is(err, mentorshipapi.ErrNotFound):
 		return legacyDomain.ErrNotFound
-	case errors.Is(err, mentorshipdomain.ErrInvalidState):
+	case errors.Is(err, mentorshipapi.ErrInvalidState):
 		return legacyDomain.ErrInvalidState
-	case errors.Is(err, mentorshipdomain.ErrConflict):
+	case errors.Is(err, mentorshipapi.ErrConflict):
 		return legacyDomain.ErrConflict
-	case errors.Is(err, mentorshipdomain.ErrNoCurator):
+	case errors.Is(err, mentorshipapi.ErrNoCurator):
 		return legacyDomain.ErrNoCurator
 	default:
 		return err
@@ -554,13 +551,13 @@ func mapNotificationsError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, notificationsdomain.ErrInvalidInput):
+	case errors.Is(err, notificationsapi.ErrInvalidInput):
 		return legacyDomain.ErrInvalidInput
-	case errors.Is(err, notificationsdomain.ErrNotFound):
+	case errors.Is(err, notificationsapi.ErrNotFound):
 		return legacyDomain.ErrNotFound
-	case errors.Is(err, notificationsdomain.ErrInvalidState):
+	case errors.Is(err, notificationsapi.ErrInvalidState):
 		return legacyDomain.ErrInvalidState
-	case errors.Is(err, notificationsdomain.ErrConflict):
+	case errors.Is(err, notificationsapi.ErrConflict):
 		return legacyDomain.ErrConflict
 	default:
 		return err
@@ -587,6 +584,6 @@ func cloneModuleLegacyTime(v *time.Time) *time.Time {
 	x := *v
 	return &x
 }
-func mapMentorshipReviewQueue(v mentorshipdomain.ReviewQueueItem) legacyDomain.CuratorReviewQueueItem {
+func mapMentorshipReviewQueue(v mentorshipapi.ReviewQueueItem) legacyDomain.CuratorReviewQueueItem {
 	return legacyDomain.CuratorReviewQueueItem{StudentID: v.StudentID, StudentName: v.StudentName, CourseID: v.CourseID, CourseTitle: v.CourseTitle, CourseEnrollmentID: v.CourseEnrollmentID, LessonID: v.LessonID, LessonTitle: v.LessonTitle, FirstSubmittedAt: v.FirstSubmittedAt, PendingAnswers: v.PendingAnswers, ReviewedAnswers: v.ReviewedAnswers, TotalQuestions: v.TotalQuestions, LessonStatus: v.LessonStatus}
 }

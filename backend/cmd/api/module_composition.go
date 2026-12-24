@@ -15,7 +15,6 @@ import (
 	mentorshiplegacy "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/adapters/legacy"
 	mentorshipapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/api"
 	mentorshipapp "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/application"
-	mentorshipdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/domain"
 	notificationslegacy "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/adapters/legacy"
 	notificationsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/api"
 	notificationsapp "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/application"
@@ -92,13 +91,13 @@ func (adapter mentorshipCourseCoordinatorAdapter) EnsureCourseCoordinator(
 	coordinator, err := adapter.module.EnsureCourseCoordinator(ctx, int64(studentID))
 	if err != nil {
 		switch {
-		case errors.Is(err, mentorshipdomain.ErrNoCurator):
+		case errors.Is(err, mentorshipapi.ErrNoCurator):
 			return learningports.CourseCoordinator{}, learningdomain.ErrNoCurator
-		case errors.Is(err, mentorshipdomain.ErrNotFound):
+		case errors.Is(err, mentorshipapi.ErrNotFound):
 			return learningports.CourseCoordinator{}, learningdomain.ErrNotFound
-		case errors.Is(err, mentorshipdomain.ErrInvalidInput):
+		case errors.Is(err, mentorshipapi.ErrInvalidInput):
 			return learningports.CourseCoordinator{}, learningdomain.ErrInvalidInput
-		case errors.Is(err, mentorshipdomain.ErrInvalidState):
+		case errors.Is(err, mentorshipapi.ErrInvalidState):
 			return learningports.CourseCoordinator{}, learningdomain.ErrInvalidState
 		default:
 			return learningports.CourseCoordinator{}, err

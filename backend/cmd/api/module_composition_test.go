@@ -7,7 +7,6 @@ import (
 
 	learningdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
 	mentorshipapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/api"
-	mentorshipdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/domain"
 )
 
 type coordinatorPublicAPIStub struct {
@@ -32,7 +31,7 @@ func TestMentorshipCourseCoordinatorAdapterUsesPublicAPI(t *testing.T) {
 }
 
 func TestMentorshipCourseCoordinatorAdapterMapsNoCurator(t *testing.T) {
-	stub := &coordinatorPublicAPIStub{err: mentorshipdomain.ErrNoCurator}
+	stub := &coordinatorPublicAPIStub{err: mentorshipapi.ErrNoCurator}
 	adapter := mentorshipCourseCoordinatorAdapter{module: stub}
 	_, err := adapter.EnsureCourseCoordinator(context.Background(), learningdomain.StudentID(19))
 	if !errors.Is(err, learningdomain.ErrNoCurator) {
