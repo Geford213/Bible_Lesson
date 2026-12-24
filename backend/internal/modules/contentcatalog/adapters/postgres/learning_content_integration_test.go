@@ -66,33 +66,6 @@ func newCourseRunSnapshotFixture(t *testing.T, ctx context.Context, pool *pgxpoo
 		t.Fatalf("create course snapshot fixture: %v", err)
 	}
 
-	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-
-		if _, err := pool.Exec(cleanupCtx, "DELETE FROM course_lessons WHERE course_id = $1", fixture.courseID); err != nil {
-			t.Errorf("delete course snapshot lesson links: %v", err)
-		}
-		if _, err := pool.Exec(cleanupCtx, "DELETE FROM courses WHERE id = $1", fixture.courseID); err != nil {
-			t.Errorf("delete course snapshot course: %v", err)
-		}
-		for _, lessonID := range fixture.lessonIDs {
-			if _, err := pool.Exec(cleanupCtx, `
-				DELETE FROM lesson_questions
-				WHERE lesson_version_id IN (
-					SELECT id FROM lesson_versions WHERE lesson_id = $1
-				)
-			`, lessonID); err != nil {
-				t.Errorf("delete course snapshot questions for lesson %d: %v", lessonID, err)
-			}
-			if _, err := pool.Exec(cleanupCtx, "DELETE FROM lesson_versions WHERE lesson_id = $1", lessonID); err != nil {
-				t.Errorf("delete course snapshot versions for lesson %d: %v", lessonID, err)
-			}
-			if _, err := pool.Exec(cleanupCtx, "DELETE FROM lessons WHERE id = $1", lessonID); err != nil {
-				t.Errorf("delete course snapshot lesson %d: %v", lessonID, err)
-			}
-		}
-	})
 
 	return fixture
 }
@@ -123,18 +96,14 @@ func addCourseRunSnapshotVersion(
 	questionCount int,
 ) int64 {
 	t.Helper()
-	var publishedAt any
-	if status != domain.LessonVersionStatusDraft {
-		publishedAt = time.Now().UTC()
-	}
 	var versionID int64
 	err := pool.QueryRow(ctx, `
-		INSERT INTO lesson_versions (lesson_id, version_number, title, status, published_at)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO lesson_versions (lesson_id, version_number, title, status)
+		VALUES ($1, $2, $3, 'draft')
 		RETURNING id
-	`, lessonID, versionNumber, fmt.Sprintf("Lesson version %d", versionNumber), status, publishedAt).Scan(&versionID)
+	`, lessonID, versionNumber, fmt.Sprintf("Lesson version %d", versionNumber)).Scan(&versionID)
 	if err != nil {
-		t.Fatalf("create lesson version %d (%s): %v", versionNumber, status, err)
+		t.Fatalf("create draft lesson version %d: %v", versionNumber, err)
 	}
 	for number := 1; number <= questionCount; number++ {
 		if _, err := pool.Exec(ctx, `
@@ -142,6 +111,15 @@ func addCourseRunSnapshotVersion(
 			VALUES ($1, $2, $3, $4)
 		`, versionID, number, fmt.Sprintf("Question %d?", number), "fixture-only"); err != nil {
 			t.Fatalf("create question %d for version %d: %v", number, versionID, err)
+		}
+	}
+	if status != domain.LessonVersionStatusDraft {
+		if _, err := pool.Exec(ctx, `
+			UPDATE lesson_versions
+			SET status = $2, published_at = now()
+			WHERE id = $1 AND status = 'draft'
+		`, versionID, status); err != nil {
+			t.Fatalf("transition lesson version %d to %s: %v", versionID, status, err)
 		}
 	}
 	return versionID
