@@ -22,9 +22,14 @@ type CatalogReader interface {
 // modules. GetLessonVersionByID must return the exact requested immutable
 // version, including archived versions; it must never substitute the latest
 // published version. Learning owns course-run snapshots and student progress.
+//
+// GetPublishedCourseRunSnapshot returns the course and all of its published
+// lesson versions as one consistent read. The returned lesson projections
+// include the question count for the selected immutable version.
 type LearningContentReader interface {
 	GetPublishedCourseByID(context.Context, int64) (domain.Course, error)
 	ListPublishedCourseLessons(context.Context, int64) ([]domain.CourseLesson, error)
+	GetPublishedCourseRunSnapshot(context.Context, int64) (domain.Course, []domain.Lesson, error)
 	GetLessonVersionByID(context.Context, int64, int64) (domain.LessonVersion, error)
 	ListQuestionsForVersion(context.Context, int64) ([]domain.LessonQuestion, error)
 }

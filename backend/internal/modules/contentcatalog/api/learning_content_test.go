@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,8 @@ import (
 type learningContentReaderStub struct {
 	course           contentdomain.Course
 	lessons          []contentdomain.CourseLesson
+	snapshotCourse   contentdomain.Course
+	snapshotLessons  []contentdomain.Lesson
 	version          contentdomain.LessonVersion
 	questions        []contentdomain.LessonQuestion
 	err              error
@@ -30,6 +34,14 @@ func (s *learningContentReaderStub) GetPublishedCourseByID(_ context.Context, co
 func (s *learningContentReaderStub) ListPublishedCourseLessons(_ context.Context, courseID int64) ([]contentdomain.CourseLesson, error) {
 	s.requestedSet = courseID
 	return s.lessons, s.err
+}
+
+func (s *learningContentReaderStub) GetPublishedCourseRunSnapshot(
+	_ context.Context,
+	courseID int64,
+) (contentdomain.Course, []contentdomain.Lesson, error) {
+	s.requestedCourse = courseID
+	return s.snapshotCourse, s.snapshotLessons, s.err
 }
 
 func (s *learningContentReaderStub) GetLessonVersionByID(
@@ -94,6 +106,60 @@ func TestLearningContentFacadePreservesGradingMaterials(t *testing.T) {
 		len(got[0].Criteria) != 1 || len(got[0].CommonMistakes) != 1 ||
 		len(got[0].Options) != 1 || !got[0].Options[0].IsCorrect {
 		t.Fatalf("Learning contract lost grading materials: %+v", got)
+	}
+}
+
+func TestLearningContentFacadeReturnsMetadataOnlyCourseRunSnapshot(t *testing.T) {
+	reader := &learningContentReaderStub{
+		snapshotCourse: contentdomain.Course{ID: 91, Title: "Published course"},
+		snapshotLessons: []contentdomain.Lesson{
+			{
+				ID: 12, CourseID: 91, CourseTitle: "Published course",
+				LessonVersionID: 34, VersionNumber: 2, Position: 1,
+				Title: "First lesson", QuestionCount: 3,
+			},
+			{
+				ID: 13, CourseID: 91, CourseTitle: "Published course",
+				LessonVersionID: 35, VersionNumber: 4, Position: 2,
+				Title: "Second lesson", QuestionCount: 5,
+			},
+		},
+	}
+	facade := NewLearningContent(application.NewLearningContentService(reader))
+	snapshotReader, ok := facade.(CourseRunSnapshotReader)
+	if !ok {
+		t.Fatal("LearningContent facade does not expose CourseRunSnapshotReader")
+	}
+	got, err := snapshotReader.GetPublishedCourseRunSnapshot(context.Background(), 91)
+	if err != nil {
+		t.Fatalf("GetPublishedCourseRunSnapshot(): %v", err)
+	}
+	if reader.requestedCourse != 91 {
+		t.Fatalf("requested course ID = %d, want 91", reader.requestedCourse)
+	}
+	if got.CourseID != 91 || got.CourseTitle != "Published course" || len(got.Lessons) != 2 {
+		t.Fatalf("unexpected course snapshot: %+v", got)
+	}
+	if got.Lessons[0].LessonID != 12 || got.Lessons[0].LessonVersionID != 34 ||
+		got.Lessons[0].VersionNumber != 2 || got.Lessons[0].Position != 1 ||
+		got.Lessons[0].Title != "First lesson" || got.Lessons[0].QuestionCount != 3 ||
+		got.Lessons[1].LessonID != 13 || got.Lessons[1].LessonVersionID != 35 ||
+		got.Lessons[1].VersionNumber != 4 || got.Lessons[1].Position != 2 ||
+		got.Lessons[1].Title != "Second lesson" || got.Lessons[1].QuestionCount != 5 {
+		t.Fatalf("snapshot lesson mapping is incomplete: %+v", got.Lessons)
+	}
+
+	encoded, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal course run snapshot: %v", err)
+	}
+	for _, forbiddenField := range []string{
+		"expected_answer", "expected_explanation", "is_correct", "criteria",
+		"common_mistakes", "bible_passages", "options", "note",
+	} {
+		if strings.Contains(string(encoded), forbiddenField) {
+			t.Fatalf("course run snapshot exposed forbidden field %q: %s", forbiddenField, encoded)
+		}
 	}
 }
 
