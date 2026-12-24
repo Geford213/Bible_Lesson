@@ -17,5 +17,6 @@ var (
 	ErrInvalidInput          = domain.ErrInvalidInput
 	ErrRateLimited           = domain.ErrRateLimited
 	ErrInvalidState          = domain.ErrInvalidState
+	ErrStudentInactive       = domain.ErrStudentInactive
 	ErrInitDataReplay        = domain.ErrInitDataReplay
 )

@@ -16,6 +16,13 @@ type LearningContent interface {
 	ListQuestionsForVersion(context.Context, int64) ([]LearningQuestion, error)
 }
 
+// CourseRunSnapshotReader is an optional extension to LearningContent. Keeping
+// it separate preserves compatibility with existing LearningContent
+// implementations while exposing the atomic course-run snapshot operation.
+type CourseRunSnapshotReader interface {
+	GetPublishedCourseRunSnapshot(context.Context, int64) (CourseRunSnapshot, error)
+}
+
 type learningContentFacade struct {
 	service *application.LearningContentService
 }
@@ -54,6 +61,34 @@ func (f *learningContentFacade) ListPublishedCourseLessons(ctx context.Context, 
 			CourseTitle: value.CourseTitle, LessonID: value.LessonID,
 			LessonVersionID: value.LessonVersionID, VersionNumber: value.VersionNumber,
 			Position: value.Position, Title: value.Title, PublishedAt: value.PublishedAt,
+		})
+	}
+	return result, nil
+}
+
+// GetPublishedCourseRunSnapshot returns one public metadata-only projection for
+// creating a new run. Grading materials are not part of this DTO.
+func (f *learningContentFacade) GetPublishedCourseRunSnapshot(
+	ctx context.Context,
+	courseID int64,
+) (CourseRunSnapshot, error) {
+	if f == nil || f.service == nil {
+		return CourseRunSnapshot{}, ErrInvalidState
+	}
+	course, lessons, err := f.service.GetPublishedCourseRunSnapshot(ctx, courseID)
+	if err != nil {
+		return CourseRunSnapshot{}, mapError(err)
+	}
+
+	result := CourseRunSnapshot{
+		CourseID: course.ID, CourseTitle: course.Title,
+		Lessons: make([]CourseRunSnapshotLesson, 0, len(lessons)),
+	}
+	for _, lesson := range lessons {
+		result.Lessons = append(result.Lessons, CourseRunSnapshotLesson{
+			LessonID: lesson.ID, LessonVersionID: lesson.LessonVersionID,
+			VersionNumber: lesson.VersionNumber, Position: lesson.Position,
+			Title: lesson.Title, QuestionCount: lesson.QuestionCount,
 		})
 	}
 	return result, nil
@@ -113,4 +148,7 @@ func cloneInt64(value *int64) *int64 {
 	return &cloned
 }
 
-var _ LearningContent = (*learningContentFacade)(nil)
+var (
+	_ LearningContent         = (*learningContentFacade)(nil)
+	_ CourseRunSnapshotReader = (*learningContentFacade)(nil)
+)

@@ -50,12 +50,14 @@ func (h *miniAppHandler) registerStudent(w http.ResponseWriter, r *http.Request)
 		return identityapi.StudentIdentity{}, false
 	}
 
-	// Curator assignment remains a student-management business operation.
+	// Mentorship owns automatic curator assignment; AI-mode access remains available without a curator.
 	// A missing linked curator must not prevent AI-mode students from using the app.
-	if err := h.deps.Students.EnsureCuratorAssigned(r.Context(), student.ID); err != nil &&
-		!errors.Is(err, domain.ErrNoCurator) {
-		writeMiniAppDomainError(w, err)
-		return identityapi.StudentIdentity{}, false
+	if h.deps.StudentAssignments != nil {
+		if err := h.deps.StudentAssignments.EnsureCuratorAssigned(r.Context(), student.ID); err != nil &&
+			!errors.Is(err, domain.ErrNoCurator) {
+			writeMiniAppDomainError(w, err)
+			return identityapi.StudentIdentity{}, false
+		}
 	}
 	return student, true
 }

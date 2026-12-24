@@ -2,7 +2,6 @@ package httpserver
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -448,22 +447,17 @@ func (a *identityAccessStaffAuthoringAdapter) RevokeStaffRole(
 }
 
 type identityAccessMiniAppStudents struct {
-	identity    identityapi.StudentIdentityService
-	assignments MiniAppStudentAssignmentProvisioner
+	identity identityapi.StudentIdentityService
 }
 
 var (
 	_ MiniAppStudentRegistrar = (*identityAccessMiniAppStudents)(nil)
 	_ MiniAppStudentReader    = (*identityAccessMiniAppStudents)(nil)
-	_ MiniAppPersonalDataAPI  = (*identityAccessMiniAppStudents)(nil)
 	_ studentLabelUpdater     = (*identityAccessStaffManagementAdapter)(nil)
 )
 
-func NewIdentityAccessMiniAppStudents(
-	identity identityapi.StudentIdentityService,
-	assignments MiniAppStudentAssignmentProvisioner,
-) MiniAppStudentRegistrar {
-	return &identityAccessMiniAppStudents{identity: identity, assignments: assignments}
+func NewIdentityAccessMiniAppStudents(identity identityapi.StudentIdentityService) MiniAppStudentRegistrar {
+	return &identityAccessMiniAppStudents{identity: identity}
 }
 
 func (a *identityAccessMiniAppStudents) EnsureByTelegramID(
@@ -482,37 +476,6 @@ func (a *identityAccessMiniAppStudents) GetByTelegramID(
 		return identityapi.StudentIdentity{}, identityapi.ErrInvalidState
 	}
 	return a.identity.GetByTelegramID(ctx, telegramID)
-}
-
-func (a *identityAccessMiniAppStudents) EnsureCuratorAssigned(ctx context.Context, studentID int64) error {
-	if a == nil || a.assignments == nil {
-		return domain.ErrInvalidState
-	}
-	return a.assignments.EnsureCuratorAssigned(ctx, studentID)
-}
-
-func (a *identityAccessMiniAppStudents) ExportPersonalData(
-	ctx context.Context, studentID int64,
-) (json.RawMessage, error) {
-	if a == nil || a.assignments == nil {
-		return nil, domain.ErrInvalidState
-	}
-	privacy, ok := a.assignments.(MiniAppPersonalDataAPI)
-	if !ok {
-		return nil, domain.ErrInvalidState
-	}
-	return privacy.ExportPersonalData(ctx, studentID)
-}
-
-func (a *identityAccessMiniAppStudents) DeletePersonalData(ctx context.Context, studentID int64) error {
-	if a == nil || a.assignments == nil {
-		return domain.ErrInvalidState
-	}
-	privacy, ok := a.assignments.(MiniAppPersonalDataAPI)
-	if !ok {
-		return domain.ErrInvalidState
-	}
-	return privacy.DeletePersonalData(ctx, studentID)
 }
 
 type identityAccessMiniAppSessionStore struct {

@@ -280,6 +280,10 @@ jobs:
                 AND has_table_privilege(current_user, 'public.students', 'SELECT')
                 AND has_table_privilege(current_user, 'public.students', 'INSERT')
                 AND has_table_privilege(current_user, 'public.students', 'UPDATE')
+                AND has_table_privilege(current_user, 'public.student_course_mode_policies', 'SELECT')
+                AND NOT has_table_privilege(current_user, 'public.student_course_mode_policies', 'INSERT')
+                AND NOT has_table_privilege(current_user, 'public.student_course_mode_policies', 'UPDATE')
+                AND NOT has_table_privilege(current_user, 'public.student_course_mode_policies', 'DELETE')
                 AND NOT has_table_privilege(current_user, 'public.schema_migrations', 'SELECT')
                 AND has_table_privilege(current_user, 'public.course_categories', 'SELECT')
                 AND has_table_privilege(current_user, 'public.course_categories', 'INSERT')
@@ -299,6 +303,10 @@ jobs:
                 AND pg_has_role(current_user, 'bible_runtime', 'USAGE')
                 AND NOT pg_has_role('bible_runtime', current_user, 'USAGE')
                 AND has_table_privilege(current_user, 'public.students', 'SELECT')
+                AND has_table_privilege(current_user, 'public.student_course_mode_policies', 'SELECT')
+                AND has_table_privilege(current_user, 'public.student_course_mode_policies', 'INSERT')
+                AND has_table_privilege(current_user, 'public.student_course_mode_policies', 'UPDATE')
+                AND has_table_privilege(current_user, 'public.student_course_mode_policies', 'DELETE')
                 AND has_table_privilege(current_user, 'public.staff_lesson_referral_codes', 'SELECT')
                 AND has_table_privilege(current_user, 'public.staff_lesson_referral_codes', 'INSERT')
                 AND has_sequence_privilege(current_user, 'public.staff_lesson_referral_codes_id_seq', 'USAGE')
@@ -310,7 +318,7 @@ jobs:
             psql "$restore_migrator_database_url" -v ON_ERROR_STOP=1 -Atc \
             "SELECT NOT role.rolsuper AND NOT role.rolbypassrls
                 AND has_schema_privilege(current_user, 'public', 'CREATE')
-                AND (SELECT max(version) FROM public.schema_migrations) = 45
+                AND (SELECT max(version) FROM public.schema_migrations) = 47
              FROM pg_roles role WHERE role.rolname = current_user")"
           test "$migrator_flags" = "t"
 
@@ -362,7 +370,7 @@ jobs:
           migrator_version="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
             psql "$restore_migrator_database_url" -v ON_ERROR_STOP=1 -Atc \
             "SELECT version FROM public.schema_migrations")"
-          test "$migrator_version" = "45"
+          test "$migrator_version" = "47"
 
           echo "Restored ACLs verified: bible_runtime, bible_system and bible_migrator retain their intended privileges and RLS behavior."
 
@@ -443,7 +451,7 @@ jobs:
           test "$dml_rights" = "t"
           student_rls="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
             psql "$RUNTIME_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
-            "SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE oid = ANY (ARRAY['public.students'::regclass, 'public.student_chat_modes'::regclass, 'public.student_curator_assignments'::regclass, 'public.course_enrollments'::regclass, 'public.course_enrollment_lessons'::regclass, 'public.lesson_enrollments'::regclass, 'public.student_answers'::regclass, 'public.student_answer_options'::regclass, 'public.answer_attempts'::regclass, 'public.answer_attempt_options'::regclass, 'public.answer_attempt_reviews'::regclass, 'public.conversations'::regclass, 'public.conversation_participants'::regclass, 'public.conversation_messages'::regclass, 'public.conversation_message_reads'::regclass, 'public.conversation_message_deliveries'::regclass, 'public.conversation_response_waits'::regclass])")"
+            "SELECT bool_and(relrowsecurity AND relforcerowsecurity) FROM pg_class WHERE oid = ANY (ARRAY['public.students'::regclass, 'public.student_chat_modes'::regclass, 'public.student_curator_assignments'::regclass, 'public.course_enrollments'::regclass, 'public.course_enrollment_lessons'::regclass, 'public.lesson_enrollments'::regclass, 'public.student_answers'::regclass, 'public.student_answer_options'::regclass, 'public.answer_attempts'::regclass, 'public.answer_attempt_options'::regclass, 'public.answer_attempt_reviews'::regclass, 'public.conversations'::regclass, 'public.conversation_participants'::regclass, 'public.conversation_messages'::regclass, 'public.conversation_message_reads'::regclass, 'public.conversation_message_deliveries'::regclass, 'public.conversation_response_waits'::regclass, 'public.student_course_mode_policies'::regclass])")"
           test "$student_rls" = "t"
           if docker run --rm --network host "$CI_POSTGRES_IMAGE" \
             psql "$RUNTIME_DATABASE_URL" -v ON_ERROR_STOP=1 \
@@ -479,6 +487,16 @@ jobs:
             -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \
             "$CI_POSTGRES_IMAGE" psql "$UPGRADE_DATABASE_URL" \
             -v ON_ERROR_STOP=1 -f /fixtures/migration_upgrade_referral_v13.sql
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
+            "$CI_MIGRATE_IMAGE" \
+            -path=/migrations -database "$UPGRADE_DATABASE_URL" goto 32
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \
+            "$CI_POSTGRES_IMAGE" psql "$UPGRADE_DATABASE_URL" \
+            -v ON_ERROR_STOP=1 -f /fixtures/migration_upgrade_student_policy_v32.sql
 
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \

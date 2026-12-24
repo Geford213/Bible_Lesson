@@ -72,7 +72,7 @@ func TestMiniAppPersonalDataExportReturnsOwnedJSONAttachment(t *testing.T) {
 		accountStatus: "inactive",
 	}
 	handler := NewHandlerWithTelegramMiniApp(nil, MiniAppDependencies{
-		BotToken: botToken, Students: students, Sessions: sessions,
+		BotToken: botToken, Students: students, PersonalData: students, Sessions: sessions,
 	})
 
 	request := httptest.NewRequest(
@@ -110,7 +110,7 @@ func TestMiniAppPersonalDataDeletionRequiresExplicitConfirmation(t *testing.T) {
 	sessions, token, initData := newMiniAppPrivacyTestSession(t, botToken)
 	students := &miniAppPrivacyStudentRegistrar{}
 	handler := NewHandlerWithTelegramMiniApp(nil, MiniAppDependencies{
-		BotToken: botToken, Students: students, Sessions: sessions,
+		BotToken: botToken, Students: students, PersonalData: students, Sessions: sessions,
 	})
 
 	request := httptest.NewRequest(
@@ -138,7 +138,7 @@ func TestMiniAppPersonalDataDeletionUsesAuthenticatedStudentAndRevokesSession(t 
 	sessions, token, initData := newMiniAppPrivacyTestSession(t, botToken)
 	students := &miniAppPrivacyStudentRegistrar{}
 	handler := NewHandlerWithTelegramMiniApp(nil, MiniAppDependencies{
-		BotToken: botToken, Students: students, Sessions: sessions, CookieSecure: true,
+		BotToken: botToken, Students: students, PersonalData: students, Sessions: sessions, CookieSecure: true,
 	})
 
 	request := httptest.NewRequest(
@@ -179,7 +179,7 @@ func TestMiniAppPersonalDataDeletionDoesNotDeleteWhenSessionRevocationFails(t *t
 	sessions.revokeErr = errors.New("Redis unavailable")
 	students := &miniAppPrivacyStudentRegistrar{}
 	handler := NewHandlerWithTelegramMiniApp(nil, MiniAppDependencies{
-		BotToken: botToken, Students: students, Sessions: sessions,
+		BotToken: botToken, Students: students, PersonalData: students, Sessions: sessions,
 	})
 
 	request := httptest.NewRequest(

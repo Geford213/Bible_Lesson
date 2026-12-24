@@ -28,6 +28,7 @@ type applicationWorkers struct {
 	deliveryDone          chan struct{}
 	staffNotificationDone chan struct{}
 	chapterWorkerDone     chan struct{}
+	analyticsDone         chan struct{}
 }
 
 func startBackgroundWorkers(
@@ -40,6 +41,10 @@ func startBackgroundWorkers(
 	componentErrors chan<- error,
 ) (applicationWorkers, error) {
 	var workers applicationWorkers
+
+	if services != nil && services.analytics != nil {
+		workers.analyticsDone = startAnalyticsWorker(ctx, services.analytics, logger)
+	}
 
 	if cfg.TelegramBotToken == "" {
 		logger.Info("Telegram-бот отключён: переменная TELEGRAM_BOT_TOKEN не задана")
@@ -69,13 +74,13 @@ func startBackgroundWorkers(
 
 	if telegram.primaryAPI != nil || notificationAPI != nil {
 		workers.deliveryDone = startDeliveryWorker(
-			ctx, pools.System, telegram.primaryAPI, notificationAPI, logger, componentErrors,
+			ctx, services, telegram.primaryAPI, notificationAPI, logger, componentErrors,
 		)
 	}
 
 	if notificationAPI != nil {
 		workers.staffNotificationDone = startStaffNotificationWorker(
-			ctx, pools.System, notificationAPI, logger, componentErrors,
+			ctx, services, notificationAPI, logger, componentErrors,
 		)
 	}
 
@@ -157,9 +162,10 @@ func startPrimaryTelegramWorkers(
 	}
 
 	bot := telegrambot.NewBotWithChapterPublisherAndConversationsAndStaffTelegramAndStudentReferrals(
-		api, services.student, services.catalog, services.learning,
+		api, services.studentRegistrar, services.catalog, services.learning,
 		logger, chapterPublisher, services.conversations, services.staffTelegram, services.staffReferral,
 	)
+	bot.SetStudentAssignmentProvisioner(services.mentorshipAPI)
 	bot.SetUpdateDeduplicator(repository.NewTelegramUpdateDeduplicator(systemPool))
 	if err := bot.SetWebAppURL(os.Getenv("TELEGRAM_WEBAPP_URL")); err != nil {
 		return nil, chapterWorkerDone, err
@@ -203,7 +209,7 @@ func startNotificationTelegramBot(
 
 func startDeliveryWorker(
 	ctx context.Context,
-	systemPool *pgxpool.Pool,
+	services *applicationServices,
 	primaryAPI *telegrambot.HTTPClient,
 	notificationAPI *telegrambot.HTTPClient,
 	logger *slog.Logger,
@@ -211,7 +217,7 @@ func startDeliveryWorker(
 ) chan struct{} {
 	done := make(chan struct{})
 	worker := telegrambot.NewDeliveryWorker(
-		repository.NewConversationDeliveryRepository(systemPool), primaryAPI, logger,
+		services.conversations, primaryAPI, logger,
 	)
 	worker.SetNotificationAPI(notificationAPI)
 	worker.SetPanelURL(os.Getenv("STAFF_PANEL_URL"))
@@ -227,14 +233,14 @@ func startDeliveryWorker(
 
 func startStaffNotificationWorker(
 	ctx context.Context,
-	systemPool *pgxpool.Pool,
+	services *applicationServices,
 	notificationAPI *telegrambot.HTTPClient,
 	logger *slog.Logger,
 	componentErrors chan<- error,
 ) chan struct{} {
 	done := make(chan struct{})
 	worker := telegrambot.NewStaffNotificationWorker(
-		repository.NewStaffEventNotificationRepository(systemPool), notificationAPI, logger,
+		services.staffTelegram, notificationAPI, logger,
 	)
 	go func() {
 		defer close(done)

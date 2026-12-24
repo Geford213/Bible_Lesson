@@ -20,7 +20,6 @@ const (
 
 type MiniAppStudentRegistrar interface {
 	EnsureByTelegramID(context.Context, identityapi.EnsureStudentCommand) (identityapi.StudentIdentity, error)
-	EnsureCuratorAssigned(context.Context, int64) error
 }
 
 type MiniAppStudentReader interface {
@@ -65,15 +64,17 @@ type MiniAppConversationAPI interface {
 }
 
 type MiniAppDependencies struct {
-	BotToken      string
-	Students      MiniAppStudentRegistrar
-	Cabinet       MiniAppCabinetReader
-	Catalog       CatalogAPI
-	Learning      MiniAppLearningAPI
-	Conversations MiniAppConversationAPI
-	Sessions      MiniAppSessionStore
-	RateLimiter   MiniAppRequestRateLimiter
-	CookieSecure  bool
+	BotToken           string
+	Students           MiniAppStudentRegistrar
+	StudentAssignments MiniAppStudentAssignmentProvisioner
+	PersonalData       MiniAppPersonalDataAPI
+	Cabinet            MiniAppCabinetReader
+	Catalog            CatalogAPI
+	Learning           MiniAppLearningAPI
+	Conversations      MiniAppConversationAPI
+	Sessions           MiniAppSessionStore
+	RateLimiter        MiniAppRequestRateLimiter
+	CookieSecure       bool
 }
 
 type miniAppHandler struct {

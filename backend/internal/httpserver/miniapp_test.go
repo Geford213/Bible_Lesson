@@ -124,10 +124,6 @@ func (miniAppTestStudentRegistrar) EnsureByTelegramID(_ context.Context, params 
 	return identityapi.StudentIdentity{ID: 42, TelegramID: params.TelegramID, DisplayName: params.DisplayName, AccountStatus: "active"}, nil
 }
 
-func (miniAppTestStudentRegistrar) EnsureCuratorAssigned(context.Context, int64) error {
-	return nil
-}
-
 func (miniAppTestStudentRegistrar) GetByTelegramID(_ context.Context, telegramID int64) (identityapi.StudentIdentity, error) {
 	return identityapi.StudentIdentity{ID: 42, TelegramID: telegramID, DisplayName: "Тестовый ученик", AccountStatus: "active"}, nil
 }
@@ -135,8 +131,6 @@ func (miniAppTestStudentRegistrar) GetByTelegramID(_ context.Context, telegramID
 type miniAppIdentityCapturingStudentRegistrar struct {
 	TelegramID       int64
 	Calls            int
-	AssignmentCalls  int
-	AssignmentErr    error
 	LookupCalls      int
 	LookupTelegramID int64
 }
@@ -147,15 +141,22 @@ func (s *miniAppIdentityCapturingStudentRegistrar) EnsureByTelegramID(_ context.
 	return identityapi.StudentIdentity{ID: 42, TelegramID: params.TelegramID, DisplayName: params.DisplayName, AccountStatus: "active"}, nil
 }
 
-func (s *miniAppIdentityCapturingStudentRegistrar) EnsureCuratorAssigned(_ context.Context, _ int64) error {
-	s.AssignmentCalls++
-	return s.AssignmentErr
-}
-
 func (s *miniAppIdentityCapturingStudentRegistrar) GetByTelegramID(_ context.Context, telegramID int64) (identityapi.StudentIdentity, error) {
 	s.LookupCalls++
 	s.LookupTelegramID = telegramID
 	return identityapi.StudentIdentity{ID: 42, TelegramID: telegramID, DisplayName: "Тестовый ученик", AccountStatus: "active"}, nil
+}
+
+type miniAppCapturingStudentAssignmentProvisioner struct {
+	Calls     int
+	StudentID int64
+	Err       error
+}
+
+func (p *miniAppCapturingStudentAssignmentProvisioner) EnsureCuratorAssigned(_ context.Context, studentID int64) error {
+	p.Calls++
+	p.StudentID = studentID
+	return p.Err
 }
 
 type miniAppTestConversationAPI struct {

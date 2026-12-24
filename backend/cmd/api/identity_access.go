@@ -49,6 +49,7 @@ func newIdentityAccessServices(
 	staffCredentials := identitypostgres.NewStaffCredentials(pools.System)
 	staffAccounts := identitypostgres.NewStaffAccounts(pools.System)
 	studentIdentity := identitypostgres.NewStudentIdentityRepository(pools.Runtime, pools.System)
+	studentAccess := identitypostgres.NewStudentAccessRepository(pools.Runtime)
 	miniAppSessions := identityredis.NewMiniAppSessions(redisClient, clock)
 
 	staffAuthentication, err := identityapplication.NewStaffAuthenticationService(
@@ -59,6 +60,7 @@ func newIdentityAccessServices(
 		return nil, fmt.Errorf("configure Identity & Access staff authentication: %w", err)
 	}
 	studentIdentityService := identityapplication.NewStudentIdentityService(studentIdentity)
+	studentAccessService := identityapplication.NewStudentAccessService(studentAccess)
 	studentSessionService := identityapplication.NewStudentSessionService(
 		identitytelegram.NewWebAppVerifier(cfg.TelegramBotToken),
 		miniAppSessions, tokens, clock,
@@ -76,6 +78,7 @@ func newIdentityAccessServices(
 		StaffAuthentication: identityapi.NewStaffAuthenticationFacade(staffAuthentication),
 		StaffPasswords:      identityapi.NewStaffPasswordFacade(staffPasswordService),
 		StudentIdentity:     identityapi.NewStudentIdentityFacade(studentIdentityService),
+		StudentAccess:       identityapi.NewStudentAccessFacade(studentAccessService),
 		StudentSessions:     identityapi.NewStudentSessionFacade(studentSessionService),
 		StaffAccounts:       identityapi.NewStaffAccountFacade(staffAccountService),
 		StaffRoles:          identityapi.NewStaffRoleFacade(staffRoleService),

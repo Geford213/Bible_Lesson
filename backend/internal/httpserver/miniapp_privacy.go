@@ -14,8 +14,8 @@ func (h *miniAppHandler) exportPersonalData(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	privacy, ok := h.deps.Students.(MiniAppPersonalDataAPI)
-	if !ok {
+	privacy := h.deps.PersonalData
+	if privacy == nil {
 		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "personal_data_unavailable"})
 		return
 	}
@@ -42,8 +42,8 @@ func (h *miniAppHandler) deletePersonalData(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	privacy, ok := h.deps.Students.(MiniAppPersonalDataAPI)
-	if !ok || h.deps.Sessions == nil {
+	privacy := h.deps.PersonalData
+	if privacy == nil || h.deps.Sessions == nil {
 		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "personal_data_unavailable"})
 		return
 	}

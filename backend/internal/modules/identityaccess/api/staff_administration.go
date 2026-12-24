@@ -112,6 +112,7 @@ type Services struct {
 	StaffAuthentication StaffAuthentication
 	StaffPasswords      StaffPasswordChange
 	StudentIdentity     StudentIdentityService
+	StudentAccess       StudentAccessService
 	StudentSessions     StudentSessionService
 	StaffAccounts       StaffAccountAdministration
 	StaffRoles          StaffRoleAdministration

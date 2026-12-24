@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -87,6 +89,35 @@ func (r *StaffManagementRepository) AssignStudentCurator(ctx context.Context, ac
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return mapDatabaseError("зафиксировать назначение куратора", err)
+	}
+	return nil
+}
+
+// EnsureStudentAssigned preserves an existing active assignment and otherwise
+// allocates the least-loaded active curator under the same runtime transaction
+// and RLS scope used by Learning/Conversations.
+func (r *StaffManagementRepository) EnsureStudentAssigned(ctx context.Context, studentID int64) error {
+	if r == nil || r.pool == nil || r.studentPool == nil || studentID <= 0 {
+		return ErrInvalidInput
+	}
+	ctx = withStudentRLS(ctx, studentID)
+	tx, err := r.studentPool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return mapDatabaseError("начать автоматическое назначение куратора", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := lockActiveStudent(ctx, tx, studentID); err != nil {
+		return err
+	}
+	if err := ensureCoordinatorAssignedTx(ctx, tx, r.pool, studentID, "student.curator.auto_assign"); err != nil {
+		if errors.Is(err, errNoAvailableCoordinator) {
+			return domain.ErrNoCurator
+		}
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return mapDatabaseError("зафиксировать автоматическое назначение куратора", err)
 	}
 	return nil
 }

@@ -558,3 +558,38 @@ func mustSnapshot(t *testing.T, lessons []domain.CourseRunLesson) domain.CourseR
 }
 
 func ptrState(state domain.CourseRunState) *domain.CourseRunState { return &state }
+
+type legacyProgressLearningPorts struct {
+	*fakeLearningPorts
+	unmapped bool
+	calls    int
+}
+
+func (f *legacyProgressLearningPorts) HasUnmappedLegacyProgress(
+	ctx context.Context,
+	_ domain.StudentID,
+) (bool, error) {
+	f.calls++
+	f.fakeLearningPorts.requireUoW(ctx, "HasUnmappedLegacyProgress")
+	return f.unmapped, nil
+}
+
+func TestStartRejectsUnmappedLegacyProgressBeforeCreatingRun(t *testing.T) {
+	base := &fakeLearningPorts{
+		policy:           domain.CourseModePolicyChoice,
+		publishedLessons: []domain.CourseRunLesson{newLesson(t, 11, 101, 1)},
+	}
+	fake := &legacyProgressLearningPorts{fakeLearningPorts: base, unmapped: true}
+	service := NewStartCourseRunService(fake, fake, fake, fake, fake, fake, fake)
+
+	_, err := service.Start(context.Background(), startCommand(domain.CourseRunModeAI))
+	if !errors.Is(err, domain.ErrLegacyProgress) {
+		t.Fatalf("unmapped legacy progress must be rejected, got %v", err)
+	}
+	if fake.calls != 1 || base.createCalls != 0 || base.policyCalls != 0 ||
+		base.commits != 0 || base.rollbacks != 1 {
+		t.Fatalf("legacy guard must abort before policy/create: guard=%d create=%d policy=%d commits=%d rollbacks=%d",
+			fake.calls, base.createCalls, base.policyCalls, base.commits, base.rollbacks)
+	}
+	assertUoW(t, base)
+}

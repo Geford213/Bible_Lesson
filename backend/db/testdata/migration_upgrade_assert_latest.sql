@@ -399,3 +399,91 @@ BEGIN
         RAISE EXCEPTION 'unread-message interval default is %, expected 60', v_default;
     END IF;
 END $$;
+
+DO $$
+DECLARE
+    v_student_id BIGINT;
+    v_rls_enabled BOOLEAN;
+    v_rls_forced BOOLEAN;
+BEGIN
+    SELECT id INTO v_student_id
+    FROM public.students
+    WHERE telegram_id = 880000000000001;
+
+    IF v_student_id IS NULL OR NOT EXISTS (
+        SELECT 1
+        FROM public.student_course_mode_policies
+        WHERE student_id = v_student_id
+          AND course_mode_policy = 'curator_only'
+    ) THEN
+        RAISE EXCEPTION 'Referrals policy override was not backfilled from the legacy student setting';
+    END IF;
+
+    SELECT relrowsecurity, relforcerowsecurity
+    INTO v_rls_enabled, v_rls_forced
+    FROM pg_class
+    WHERE oid = 'public.student_course_mode_policies'::regclass;
+
+    IF NOT COALESCE(v_rls_enabled, FALSE) OR NOT COALESCE(v_rls_forced, FALSE) THEN
+        RAISE EXCEPTION 'Referrals policy table must have forced row-level security';
+    END IF;
+END $$;
+
+
+-- Analytics owns a durable, least-privilege integration stream. A source
+-- transaction appends its event, while only bible_system can consume it.
+DO $$
+DECLARE
+    v_student_id BIGINT;
+BEGIN
+    IF to_regclass('public.integration_events_outbox') IS NULL
+       OR to_regclass('public.analytics_events') IS NULL THEN
+        RAISE EXCEPTION 'Analytics outbox or inbox table is missing';
+    END IF;
+
+    IF has_table_privilege('bible_runtime', 'public.integration_events_outbox', 'SELECT')
+       OR has_column_privilege('bible_runtime', 'public.integration_events_outbox', 'id', 'SELECT')
+       OR has_table_privilege('bible_runtime', 'public.integration_events_outbox', 'UPDATE')
+       OR has_column_privilege('bible_runtime', 'public.integration_events_outbox', 'processed_at', 'UPDATE')
+       OR has_table_privilege('bible_runtime', 'public.analytics_events', 'SELECT')
+       OR has_table_privilege('bible_runtime', 'public.analytics_events', 'INSERT') THEN
+        RAISE EXCEPTION 'bible_runtime has direct Analytics event access';
+    END IF;
+
+    IF NOT has_column_privilege('bible_system', 'public.integration_events_outbox', 'id', 'SELECT')
+       OR NOT has_column_privilege('bible_system', 'public.integration_events_outbox', 'payload', 'SELECT')
+       OR NOT has_column_privilege('bible_system', 'public.integration_events_outbox', 'processed_at', 'UPDATE')
+       OR NOT has_table_privilege('bible_system', 'public.analytics_events', 'SELECT')
+       OR NOT has_table_privilege('bible_system', 'public.analytics_events', 'INSERT') THEN
+        RAISE EXCEPTION 'bible_system is missing its bounded Analytics worker grants';
+    END IF;
+
+    SELECT id INTO v_student_id
+    FROM public.students
+    WHERE telegram_id = 880000000000003;
+
+    IF v_student_id IS NULL OR NOT EXISTS (
+        SELECT 1
+        FROM public.integration_events_outbox
+        WHERE event_type = 'identity.student_registered'
+          AND aggregate_type = 'student'
+          AND aggregate_id = v_student_id
+          AND payload ->> 'student_id' = v_student_id::TEXT
+    ) THEN
+        RAISE EXCEPTION 'student registration did not append an Analytics integration event';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'public.answer_attempt_reviews'::regclass
+          AND tgname = 'answer_attempt_reviews_analytics_event_trg'
+          AND NOT tgisinternal
+    ) OR NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'public.conversation_messages'::regclass
+          AND tgname = 'conversation_messages_analytics_event_trg'
+          AND NOT tgisinternal
+    ) THEN
+        RAISE EXCEPTION 'Analytics review or conversation event trigger is missing';
+    END IF;
+END $$;

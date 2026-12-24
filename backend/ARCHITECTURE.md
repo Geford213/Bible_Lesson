@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-This document establishes dependency rules for the backend's gradual move toward a Modular Monolith, DDD-lite and Hexagonal Architecture. The current system is a mixed architecture: three business capabilities have explicit module boundaries, while the remaining capabilities still use the legacy layered packages. This document distinguishes enforced rules from transitional implementation details; it does not claim that the entire backend has been migrated.
+This document establishes dependency rules for the backend's move toward a Modular Monolith, DDD-lite and Hexagonal Architecture. The system combines explicit business modules with transitional legacy adapters; module boundaries are enforced by the architecture checker and Composition Root. This document distinguishes completed module integrations from compatibility paths that remain to be removed.
 
 The Go module is github.com/Quantum103/Telegramm-Bot/backend and targets Go 1.27. The module inventory below describes the current source layout and must be kept in sync with the Composition Root and Architecture Checker.
 
@@ -20,7 +20,7 @@ The backend combines legacy layered packages with bounded business modules. Lega
 - internal/config is a compatibility facade over internal/platform/config so existing packages can keep importing the legacy configuration API.
 - internal/auth, internal/bootstrapadmin and internal/docximport provide supporting infrastructure or capabilities.
 
-Three business capabilities currently use the standard module layers under internal/modules: scripture, identityaccess and contentcatalog. Each has api, domain, ports, application and adapters packages. They are in-process modules, not independently deployed services. Other capabilities remain in the legacy packages and are migrated incrementally. The Platform layer has also emerged under internal/platform/postgres, internal/platform/redis and internal/platform/sourcehttp; internal/database/postgres.go remains a compatibility facade over the PostgreSQL Platform adapter. Do not move or rename unrelated packages as part of a capability migration.
+Business capabilities use the standard module layers under internal/modules: scripture, identityaccess, contentcatalog, learning, mentorship, conversations, notifications and analytics. They are in-process modules, not independently deployed services. Some inbound and data-migration compatibility paths still wrap legacy packages and are scheduled for removal only after consumer cutover and functional-equivalence checks. The Platform layer lives under internal/platform/postgres, internal/platform/redis and internal/platform/sourcehttp; internal/database/postgres.go remains a compatibility facade over the PostgreSQL Platform adapter. Do not move or rename unrelated packages as part of a capability migration.
 
 ## Target module layout
 
@@ -95,7 +95,7 @@ The identityaccess module owns identity and access capabilities that are shared 
 - Staff authentication, password changes, MFA enrollment and verification, trusted-device sessions, staff sessions, account administration, roles and staff audit contracts.
 - Student identity/profile operations and Telegram Mini App session creation, validation and revocation.
 
-The public integration surface is internal/modules/identityaccess/api. Its DTOs and commands do not make Identity & Access responsible for learning progress, labels, curator assignment or course enrollment. Those remain in the existing Student Management and Learning flows until they are migrated as separate capabilities. HTTP handlers must use the module API for identity operations instead of importing its Domain, Ports or Adapters.
+The public integration surface is internal/modules/identityaccess/api. Production student registration/profile reads and writes are routed through this API from the Composition Root; the legacy StudentService is only a DTO compatibility adapter. Identity & Access is not responsible for learning progress, labels, curator assignment or course enrollment. Mini App automatic curator assignment goes through Mentorship's public API. The privacy export/erasure aggregator remains a temporary cross-module adapter and must not be folded back into Identity; it is a remaining legacy-cleanup item. HTTP handlers use the module API for identity operations instead of importing its Domain, Ports or Adapters.
 
 ### Content Catalog
 
@@ -205,3 +205,44 @@ Content & Catalog continues to enqueue preparation jobs inside its lesson public
 transaction. Scripture's queue consumes the same durable job table, and the periodic
 backfill uses a read-only adapter. This preserves the Content & Catalog transaction
 boundary without making Scripture write Content & Catalog data.
+
+
+### Analytics and integration events
+
+Analytics owns the asynchronous integration-event inbox and its event-processing use case. Source tables append privacy-minimized records to `integration_events_outbox` through migration-owned SECURITY DEFINER triggers in the same PostgreSQL transaction as the source change. No business Application service synchronously calls Analytics, and no external API is invoked by the worker.
+
+The Analytics PostgreSQL adapter leases events with `FOR UPDATE SKIP LOCKED`, persists each source event into `analytics_events` under a unique `source_event_id`, and acknowledges the outbox row in the same transaction. Concurrent workers cannot lease the same pending row; a retry after a transient failure leaves the source event pending, while a previously ingested source ID is deduplicated.
+
+Event payloads contain identifiers and state attributes only. They never contain student answers, message bodies, Telegram identifiers, profile names or credentials. The outbox and inbox are not accessible to `bible_runtime`; the worker uses narrowly scoped `bible_system` SELECT/UPDATE and INSERT grants. These grants do not alter RLS or the data privileges of existing business modules.
+
+The dashboard remains backed by its current live, authorization-scoped read queries. The new event stream is an integration foundation, not a claim that the dashboard projection has been migrated. Replacing those queries requires a separate projection design and explicit parity checks for existing filtering, access scope and aggregate semantics.
+
+
+## Final legacy-path audit
+
+The final audit is deliberately ownership- and consumer-based: a legacy file is removed only when every production consumer has moved to a module Public API and the replacement has behavioral, authorization, RLS and transaction-parity coverage. A compatibility adapter is not treated as a completed migration merely because it delegates to a module facade.
+
+### Cut over in this stage
+
+- Student registration/profile persistence is owned by Identity & Access. The production Telegram registrar and Mini App registrar both call Identity & Access; the legacy StudentService remains only as a temporary dependency of the unfinished Learning compatibility workflow, not as the Telegram registration entry point.
+- Telegram automatic curator assignment is provisioned explicitly by Mentorship. Identity registration no longer uses a type assertion on its registrar to discover and invoke assignment behavior.
+- Content Catalog's production repository paths have already been removed. The remaining Content Catalog compatibility aliases are test-only adapters in `_test.go` files.
+- Analytics event ingestion is owned by the Analytics module and uses the transactional outbox. The legacy dashboard queries remain in place until the event-backed projection has parity coverage.
+
+### Legacy paths intentionally retained
+
+| Capability | Remaining production compatibility path | Why deletion is not safe yet | Required cutover before removal |
+| --- | --- | --- | --- |
+| Learning | `cmd/api/learning_composition.go`, `cmd/api/learning_student_adapter.go`, `internal/service/learning*.go`, Learning-owned queries in `internal/repository` | Production still uses legacy fallback for course start/active-course projection, lesson completion and review metadata. The current Learning module APIs cover only the migrated use cases. | Move every learner/curator workflow and processing transition behind Learning/Mentorship APIs; remove fallback branches only after transaction, RLS, idempotency, progress and review parity tests pass. |
+| Conversations | `modules/conversations/adapters/legacy` and `cmd/api/module_legacy_adapters.go` backed by `ConversationRepository` | HTTP, Telegram and delivery workers still use legacy transport DTOs, while the module Store delegates persistence to the old repository. | Move SQL and delivery state into Conversations-owned PostgreSQL adapters, switch inbound consumers to API DTOs, and verify ordering, authorization, unread/read state and retry semantics. |
+| Mentorship | `modules/mentorship/adapters/legacy` backed by `StaffManagementRepository` and `CuratorLearningRepository`; legacy DTO bridge in `cmd/api/module_legacy_adapters.go` | Assignment and review operations are exposed through a module API, but the persistence implementation and parts of staff management remain legacy-owned. | Move assignment history, referral-derived assignment and curator review persistence into Mentorship adapters; cut over staff and Telegram consumers and preserve assignment locking/audit behavior. |
+| Notifications | `modules/notifications/adapters/legacy` backed by `StaffTelegramRepository` and `StaffEventNotificationRepository` | The module API exists, but delivery binding/preferences/history/outbox persistence is still delegated to legacy repositories and worker DTOs. | Move delivery and preference stores to Notifications adapters, switch worker and staff consumers to API contracts, and verify retry/lease/idempotency and Telegram-outside-transaction behavior. |
+| Referrals | `service.StaffReferralService` and `legacyStaffReferralStoreAdapter` for staff links, lesson links and attribution | The Referrals module currently exposes the course-mode policy contract; it does not yet own all referral link, attribution and assignment workflows. | Move link issuance, attribution and referral assignment into Referrals Application/API and its own persistence adapter; verify HMAC compatibility and curator-only course policy. |
+| Identity privacy | `repository.StudentRepository` through the Mini App personal-data dependency | Export/erasure spans Learning, Conversations, Mentorship and Notifications; routing the full operation through Identity alone would violate ownership and could leave partial deletion. | Introduce explicit module-owned export/erasure contracts and one privacy orchestration boundary with transactional and retry semantics, then remove the legacy aggregator. |
+| Analytics dashboard | `repository/dashboard_statistics*.go` and legacy dashboard service | The new outbox is an ingestion stream, not a replacement for currently authorization-scoped live aggregates. | Build event-backed projections and compare every role filter, time window, aggregate and recent-registration result against the existing dashboard before switching reads. |
+
+### Enforced rule for future changes
+
+New module PostgreSQL or other adapters must not import `internal/service` or `internal/repository` directly. Transitional imports are permitted only from an explicitly named `internal/modules/<module>/adapters/legacy` package. This makes the remaining legacy bridges visible and prevents new cross-module persistence dependencies from being introduced while the existing consumers are migrated.
+
+The remaining entries above are known blockers, not approved permanent architecture. The legacy packages may be deleted only when their row no longer has production consumers and the required parity coverage is green.

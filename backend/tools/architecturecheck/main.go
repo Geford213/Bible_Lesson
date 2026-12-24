@@ -324,6 +324,12 @@ func checkModularBoundary(modulePath, importerRel, targetRel, targetImport, file
 		}
 	}
 
+	if sourceIsModule && sourceModule.layer == "adapters" &&
+		(isWithin(targetRel, "internal/service") || isWithin(targetRel, "internal/repository")) &&
+		!isWithin(importerRel, "internal/modules/"+sourceModule.name+"/adapters/legacy") {
+		add("module adapters may depend on legacy services or repositories only inside an explicit adapters/legacy compatibility package")
+	}
+
 	if sourceIsModule && targetIsModule {
 		if sourceModule.name != targetModule.name {
 			if sourceModule.layer == "domain" || sourceModule.layer == "ports" || sourceModule.layer == "api" {
