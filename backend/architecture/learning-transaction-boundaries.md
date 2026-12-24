@@ -2,7 +2,7 @@
 
 **Репозиторий:** Geford213/Bible_Lesson  
 **Ветка:** main  
-**Аудируемый HEAD:** 279a03da8ed2c91e22add0042f77ee499e3ada84  
+**Аудируемый HEAD:** 24dd499272381abbb676f98c79ca183e5d59ffe7  
 **Дата снимка:** 24 декабря 2026 года  
 **Тип документа:** архитектурное решение по результатам аудита; production-код и миграции не изменялись.
 
@@ -95,7 +95,7 @@ Domain-типы делают идентичность запуска и сним
 13. Вставляет course_enrollment_lessons с конкретными lesson_version_id и position.
 14. Проверяет RowsAffected, загружает progress и делает COMMIT.
 
-Создание course_enrollments и course_enrollment_lessons атомарно. Если вставка snapshot падает, новый course run откатывается. Это покрыто TestCourseEnrollmentStartRollsBackWhenSnapshotInsertFails.
+Создание course_enrollments и course_enrollment_lessons атомарно. Если вставка snapshot падает, новый course run откатывается. Это покрыто TestCourseEnrollmentStartRollsBackWhenSnapshotInsertFails. После исходного снимка реализации в main также добавлены и проверены test-only изменения cd537489ac36cbf3fb21e1f55f0e84adb5e40f97 и 24dd499272381abbb676f98c79ca183e5d59ffe7: они усиливают проверку RLS на прямые UPDATE/INSERT чужих student_answers и answer_attempts; последний commit исправляет тестовые INSERT так, чтобы проверка не зависела от чтения чужого student row в runtime scope.
 
 **Кто проверяет состояние ученика:** legacy LearningService выполняет предварительную проверку через StudentService; CourseEnrollmentRepository повторно проверяет account_status под блокировкой строки в транзакции. Вторичная проверка важна: предварительная service-проверка сама по себе не защищает от конкурентной деактивации.
 
