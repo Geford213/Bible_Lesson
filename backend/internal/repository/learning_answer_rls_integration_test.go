@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func TestLearningAnswerAndAttemptRLSScopesByStudent(t *testing.T) {
 		t.Fatalf("получить вопрос тестового урока: %v", err)
 	}
 
-	var answerIDs, attemptIDs [2]int64
+	var lessonRunIDs, answerIDs, attemptIDs [2]int64
 	for index, studentID := range []int64{studentA, studentB} {
 		var courseRunID int64
 		if err := adminPool.QueryRow(ctx, `
@@ -72,6 +73,7 @@ func TestLearningAnswerAndAttemptRLSScopesByStudent(t *testing.T) {
 		`, studentID, lessonIDs[0], versionIDs[0], courseRunID).Scan(&lessonRunID); err != nil {
 			t.Fatalf("создать прохождение урока ученика %d: %v", index, err)
 		}
+		lessonRunIDs[index] = lessonRunID
 		var answerID int64
 		if err := adminPool.QueryRow(ctx, `
 			INSERT INTO student_answers (
@@ -153,11 +155,8 @@ func TestLearningAnswerAndAttemptRLSScopesByStudent(t *testing.T) {
 
 	_, err = scoped.Exec(studentCtx, `
 		INSERT INTO student_answers (enrollment_id, lesson_version_id, question_id, answer_text)
-		VALUES (
-			(SELECT id FROM lesson_enrollments WHERE student_id = $1 LIMIT 1),
-			$2, $3, 'cross-student insert'
-		)
-	`, studentB, versionIDs[0], questionID)
+		VALUES ($1, $2, $3, 'cross-student insert')
+	`, lessonRunIDs[1], versionIDs[0], questionID)
 	var postgresError *pgconn.PgError
 	if !errors.As(err, &postgresError) || postgresError.Code != "42501" {
 		t.Fatalf("RLS разрешила создать ответ для другого ученика: err=%v", err)
@@ -168,12 +167,8 @@ func TestLearningAnswerAndAttemptRLSScopesByStudent(t *testing.T) {
 			answer_id, enrollment_id, lesson_version_id, question_id,
 			submitted_answer_text, processing_status
 		)
-		VALUES (
-			$1,
-			(SELECT id FROM lesson_enrollments WHERE student_id = $2 LIMIT 1),
-			$3, $4, 'cross-student attempt', 'pending'
-		)
-	`, answerIDs[1], studentB, versionIDs[0], questionID)
+		VALUES ($1, $2, $3, $4, 'cross-student attempt', 'pending')
+	`, answerIDs[1], lessonRunIDs[1], versionIDs[0], questionID)
 	if !errors.As(err, &postgresError) || postgresError.Code != "42501" {
 		t.Fatalf("RLS разрешила создать попытку для другого ученика: err=%v", err)
 	}
