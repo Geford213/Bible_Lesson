@@ -4,7 +4,6 @@ import (
 	"log/slog"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
 )
 
 func run(logger *slog.Logger) error {
@@ -42,13 +41,6 @@ func run(logger *slog.Logger) error {
 	}
 
 	telegram := newTelegramRuntime(cfg)
-
-	if err := services.configureStaffServices(
-		repository.NewStaffAuthRepository(pools.System),
-		keys.mfaEncryption,
-	); err != nil {
-		return err
-	}
 
 	services.identityAccess, err = newIdentityAccessServices(cfg, pools, redisClient, keys.mfaEncryption)
 	if err != nil {

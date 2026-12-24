@@ -8,9 +8,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
+
+func isStaffMFARecoveryCode(code string) bool {
+	normalized := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))
+	if len(normalized) != 16 {
+		return false
+	}
+	for _, r := range normalized {
+		if !((r >= 'A' && r <= 'Z') || (r >= '2' && r <= '7')) {
+			return false
+		}
+	}
+	return true
+}
 
 func (h handlers) staffLogin(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
@@ -83,7 +95,7 @@ func (h handlers) staffLogin(w http.ResponseWriter, r *http.Request) {
 	if cookie, cookieErr := r.Cookie(staffTrustedDeviceCookieName); cookieErr == nil {
 		trustedDeviceToken = cookie.Value
 	}
-	var result service.StaffLoginResult
+	var result staffLoginResult
 	deviceAPI, supportsTrustedDevice := h.staffAuth.(staffTrustedDeviceAuthAPI)
 	if supportsTrustedDevice {
 		result, err = deviceAPI.LoginWithTrustedDevice(
@@ -93,14 +105,14 @@ func (h handlers) staffLogin(w http.ResponseWriter, r *http.Request) {
 	} else {
 		result, err = h.staffAuth.Login(r.Context(), input.Email, input.Password)
 	}
-	if errors.Is(err, service.ErrInvalidStaffCredentials) {
+	if errors.Is(err, errInvalidStaffCredentials) {
 		if !complete(LoginOutcomeFailure) {
 			return
 		}
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "invalid_credentials"})
 		return
 	}
-	if errors.Is(err, domain.ErrConflict) {
+	if errors.Is(err, identityapi.ErrConflict) {
 		if !complete(LoginOutcomeNeutral) {
 			return
 		}
@@ -273,7 +285,7 @@ func (h handlers) staffMFAVerify(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case identityErr == nil && strings.TrimSpace(email) != "":
 		limiterIdentity = strings.ToLower(strings.TrimSpace(email))
-	case errors.Is(identityErr, service.ErrInvalidMFACode):
+	case errors.Is(identityErr, errInvalidMFACode):
 		// Unknown/expired challenge is constrained by the preliminary IP bucket.
 	case identityErr != nil:
 		_ = finishAttempt(LoginOutcomeNeutral)
@@ -287,7 +299,7 @@ func (h handlers) staffMFAVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	recoveryCode := service.IsStaffMFARecoveryCode(input.Code)
+	recoveryCode := isStaffMFARecoveryCode(input.Code)
 	var retryAfter time.Duration
 	if limiterIdentity != "" {
 		reservedFinish, accountRetryAfter, allowed, reserveErr := stagedLimiter.BeginMFAAccountAuthentication(
@@ -313,9 +325,9 @@ func (h handlers) staffMFAVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var result service.StaffLoginResult
+	var result staffLoginResult
 	if deviceAPI, ok := mfaAPI.(interface {
-		VerifyMFAWithDevice(context.Context, string, string, string, string) (service.StaffLoginResult, error)
+		VerifyMFAWithDevice(context.Context, string, string, string, string) (staffLoginResult, error)
 	}); ok {
 		result, err = deviceAPI.VerifyMFAWithDevice(
 			r.Context(), input.ChallengeToken, input.Code,
@@ -324,7 +336,7 @@ func (h handlers) staffMFAVerify(w http.ResponseWriter, r *http.Request) {
 	} else {
 		result, err = mfaAPI.VerifyMFA(r.Context(), input.ChallengeToken, input.Code)
 	}
-	if errors.Is(err, service.ErrInvalidMFACode) {
+	if errors.Is(err, errInvalidMFACode) {
 		if finishErr := finishAttempt(LoginOutcomeFailure); finishErr != nil {
 			h.logger.Error("не удалось учесть неудачную проверку MFA", "error", finishErr)
 			writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "temporarily_unavailable"})
@@ -390,7 +402,7 @@ func (h handlers) staffLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	identity, err := h.staffAuth.AuthenticateSession(r.Context(), sessionCookie.Value)
-	if errors.Is(err, service.ErrInvalidStaffSession) {
+	if errors.Is(err, errInvalidStaffSession) {
 		clearStaffAuthCookies(w, h.cookieSecure)
 		w.WriteHeader(http.StatusNoContent)
 		return

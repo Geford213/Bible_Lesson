@@ -11,7 +11,7 @@ import (
 
 func (h handlers) staffListCourseCategories(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -40,7 +40,7 @@ func (h handlers) staffListCourseCategories(w http.ResponseWriter, r *http.Reque
 
 func (h handlers) staffCreateCourseCategory(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -76,7 +76,7 @@ func (h handlers) staffCreateCourseCategory(w http.ResponseWriter, r *http.Reque
 
 func (h handlers) staffListCourses(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -103,7 +103,7 @@ func (h handlers) staffListCourses(w http.ResponseWriter, r *http.Request) {
 // can inspect the complete course library without receiving authoring permissions.
 func (h handlers) staffBrowseCourses(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -127,7 +127,7 @@ func (h handlers) staffBrowseCourses(w http.ResponseWriter, r *http.Request) {
 // expected answers, and authoring operations remain administrator-only.
 func (h handlers) staffBrowseCourseLessons(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -153,7 +153,7 @@ func (h handlers) staffBrowseCourseLessons(w http.ResponseWriter, r *http.Reques
 
 func (h handlers) staffListLessonsForCourse(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -181,7 +181,7 @@ func (h handlers) staffListLessonsForCourse(w http.ResponseWriter, r *http.Reque
 
 func (h handlers) staffListQuestionsForVersion(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -233,7 +233,7 @@ func (h handlers) staffListQuestionsForVersion(w http.ResponseWriter, r *http.Re
 
 func (h handlers) staffCreateDraftCourse(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -267,7 +267,7 @@ func (h handlers) staffCreateDraftCourse(w http.ResponseWriter, r *http.Request)
 
 func (h handlers) staffCreateDraftLesson(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -305,7 +305,7 @@ func (h handlers) staffCreateDraftLesson(w http.ResponseWriter, r *http.Request)
 
 func (h handlers) staffUpdateDraftLessonVersion(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -340,7 +340,7 @@ func (h handlers) staffUpdateDraftLessonVersion(w http.ResponseWriter, r *http.R
 
 func (h handlers) staffCreateDraftRevision(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -380,7 +380,7 @@ func (h handlers) staffCreateDraftRevision(w http.ResponseWriter, r *http.Reques
 
 func (h handlers) staffCreateQuestion(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -425,7 +425,7 @@ func (h handlers) staffCreateQuestion(w http.ResponseWriter, r *http.Request) {
 
 func (h handlers) staffUpdateQuestion(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -474,7 +474,7 @@ func (h handlers) staffUpdateQuestion(w http.ResponseWriter, r *http.Request) {
 
 func (h handlers) staffPublishCourse(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -508,7 +508,7 @@ func (h handlers) staffPublishCourse(w http.ResponseWriter, r *http.Request) {
 
 func (h handlers) staffPublishLessonVersion(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return

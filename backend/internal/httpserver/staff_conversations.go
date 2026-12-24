@@ -324,8 +324,8 @@ func (h handlers) staffConversationUnreadCount(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, staffConversationUnreadResponse{UnreadCount: count})
 }
 
-func staffIdentityFromRequest(r *http.Request) domain.StaffSessionIdentity {
-	identity, _ := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+func staffIdentityFromRequest(r *http.Request) staffSessionIdentity {
+	identity, _ := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	return identity
 }
 

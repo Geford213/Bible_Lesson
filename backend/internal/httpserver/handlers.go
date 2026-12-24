@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 const (
@@ -36,46 +36,36 @@ type CatalogAPI interface {
 }
 
 type StaffAuthAPI interface {
-	Login(context.Context, string, string) (service.StaffLoginResult, error)
-	AuthenticateSession(context.Context, string) (domain.StaffSessionIdentity, error)
+	Login(context.Context, string, string) (staffLoginResult, error)
+	AuthenticateSession(context.Context, string) (staffSessionIdentity, error)
 	Logout(context.Context, string) error
 }
 
 type staffTrustedDeviceAuthAPI interface {
-	LoginWithTrustedDevice(context.Context, string, string, string, string, string) (service.StaffLoginResult, error)
+	LoginWithTrustedDevice(context.Context, string, string, string, string, string) (staffLoginResult, error)
 }
 
 type StaffMFAAuthAPI interface {
 	MFAChallengeEmail(context.Context, string) (string, error)
-	VerifyMFA(context.Context, string, string) (service.StaffLoginResult, error)
+	VerifyMFA(context.Context, string, string) (staffLoginResult, error)
 }
 
 type staffSessionManagementAPI interface {
-	ListSessions(context.Context, domain.StaffSessionIdentity, string) ([]domain.StaffSessionInfo, error)
+	ListSessions(context.Context, staffSessionIdentity, string) ([]staffSessionInfo, error)
 	RevokeSession(context.Context, int64, int64, string) (bool, error)
 	RevokeOtherSessions(context.Context, int64, string) (int64, error)
 }
 
-type StaffMFASelfManagementAPI interface {
-	GetStaffMFAStatus(context.Context, int64) (domain.StaffMFAStatus, error)
-	StartStaffMFADeviceRotation(context.Context, int64, [32]byte, string, string) (service.StaffMFADeviceRotationStart, error)
-	CompleteStaffMFADeviceRotation(context.Context, int64, int64, [32]byte, string) ([]string, error)
-	CancelStaffMFADeviceRotation(context.Context, int64, int64, [32]byte) error
-	RotateStaffMFARecoveryCodes(context.Context, int64, [32]byte, string, string) ([]string, error)
-}
-
-// staffMFATokenSelfManagementAPI is the module-facing variant. Raw tokens are
-// passed only in-memory so the Application layer can derive and validate digests.
 type staffMFATokenSelfManagementAPI interface {
-	GetStaffMFAStatus(context.Context, int64) (domain.StaffMFAStatus, error)
-	StartStaffMFADeviceRotation(context.Context, int64, string, string, string) (service.StaffMFADeviceRotationStart, error)
+	GetStaffMFAStatus(context.Context, int64) (identityapi.StaffMFAStatus, error)
+	StartStaffMFADeviceRotation(context.Context, int64, string, string, string) (staffMFADeviceRotationStart, error)
 	CompleteStaffMFADeviceRotation(context.Context, int64, int64, string, string) ([]string, error)
 	CancelStaffMFADeviceRotation(context.Context, int64, int64, string) error
 	RotateStaffMFARecoveryCodes(context.Context, int64, string, string, string) ([]string, error)
 }
 
 type staffSessionTouchWithIdentity interface {
-	TouchSession(context.Context, string, domain.StaffSessionIdentity) error
+	TouchSession(context.Context, string) error
 }
 
 type staffSessionCSRFTokenValidator interface {

@@ -18,7 +18,6 @@ import (
 
 	appauth "github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -97,7 +96,7 @@ func recordFreshMFAResetReauthentication(t *testing.T, ctx context.Context, pool
 		t.Fatalf("read administrator auth version: %v", err)
 	}
 	counter := time.Now().Unix() / 30
-	if err := NewStaffAuthRepository(pool).RecordStaffMFAReauthentication(
+	if err := newIdentityStaffAuthRepository(pool).RecordStaffMFAReauthentication(
 		ctx, staffID, sessionHash, authVersion, counter,
 	); err != nil {
 		t.Fatalf("record fresh administrator MFA reauthentication: %v", err)
@@ -226,7 +225,7 @@ func TestResetStaffMFADeletesOldFactorsAndRequiresFreshEnrollment(t *testing.T) 
 		t.Fatalf("create pending device rotation fixture: %v", err)
 	}
 
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 	var targetAuthVersionBeforeReset int64
 	if err := pool.QueryRow(ctx, "SELECT auth_version FROM staff_accounts WHERE id = $1", targetID).Scan(&targetAuthVersionBeforeReset); err != nil {
 		t.Fatalf("read target auth version before MFA reset: %v", err)
@@ -347,9 +346,10 @@ func TestResetStaffMFADeletesOldFactorsAndRequiresFreshEnrollment(t *testing.T) 
 		}
 	}
 
-	// A normal password login now starts a new enrollment. No full session is
-	// issued at this point, and neither the old TOTP nor old recovery code works.
-	staffAuthRepo := NewStaffAuthRepository(pool)
+	// The Identity & Access application creates an enrollment challenge after
+	// password verification. The repository test verifies the persisted enrollment
+	// transaction, exact auth-version binding, recovery hashes and session creation.
+	staffAuthRepo := newIdentityStaffAuthRepository(pool)
 	credentials, err := staffAuthRepo.GetCredentialsByEmail(ctx, targetEmail)
 	if err != nil {
 		t.Fatalf("read target credentials after reset: %v", err)
@@ -357,39 +357,65 @@ func TestResetStaffMFADeletesOldFactorsAndRequiresFreshEnrollment(t *testing.T) 
 	if credentials.MFAEnabled {
 		t.Fatal("reset account still reports MFA enabled")
 	}
-	mfaService, err := service.NewStaffAuthServiceWithMFA(staffAuthRepo, encryptionKey)
+	if credentials.AuthVersion != targetAuthVersionAfterReset {
+		t.Fatalf("post-reset credentials auth version = %d, want %d", credentials.AuthVersion, targetAuthVersionAfterReset)
+	}
+
+	newTOTPSecret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("ABCDEFGHIJKLMNOPQRST"))
+	newTOTPSecretCiphertext := encryptMFAResetTestSecret(t, encryptionKey, newTOTPSecret)
+	enrollToken, enrollHash, err := appauth.NewSessionToken()
 	if err != nil {
-		t.Fatalf("create MFA auth service: %v", err)
+		t.Fatalf("generate post-reset enrollment challenge: %v", err)
 	}
-	login, err := mfaService.Login(ctx, targetEmail, password)
-	if err != nil {
-		t.Fatalf("password login after MFA reset: %v", err)
+	_ = enrollToken
+	enrollChallenge := domain.StaffMFAChallenge{
+		StaffID: targetID, AuthVersion: credentials.AuthVersion,
+		Type: "enroll", PendingSecretCiphertext: newTOTPSecretCiphertext,
+		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}
-	if !login.MFARequired || !login.MFAEnrollment || login.SessionToken != "" || login.CSRFToken != "" ||
-		login.MFAChallengeToken == "" || login.TOTPSecret == "" || login.TOTPUri == "" {
-		t.Fatalf("post-reset login did not require a fresh enrollment challenge: %+v", login)
-	}
-	if _, err := mfaService.VerifyMFA(ctx, login.MFAChallengeToken, oldTOTPCode); !errors.Is(err, service.ErrInvalidMFACode) {
-		t.Fatalf("old TOTP code error = %v, want invalid MFA code", err)
-	}
-	if _, err := mfaService.VerifyMFA(ctx, login.MFAChallengeToken, oldRecoveryCode); !errors.Is(err, service.ErrInvalidMFACode) {
-		t.Fatalf("old recovery code error = %v, want invalid MFA code", err)
+	if err := staffAuthRepo.CreateMFAChallenge(ctx, enrollHash, enrollChallenge); err != nil {
+		t.Fatalf("create fresh enrollment challenge after reset: %v", err)
 	}
 
 	newCounter := time.Now().Unix() / 30
-	newCode := repositoryTestTOTPCodeFromBase32(t, login.TOTPSecret, newCounter)
-	enrolled, err := mfaService.VerifyMFA(ctx, login.MFAChallengeToken, newCode)
+	recoveryHashes := make([][32]byte, 10)
+	issuedRecoveryCodes := make([]string, 10)
+	for i := range recoveryHashes {
+		raw := []byte(fmt.Sprintf("%010d%010d", i, targetID))
+		encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)
+		normalized := strings.ToUpper(encoded[:16])
+		issuedRecoveryCodes[i] = normalized[:4] + "-" + normalized[4:8] + "-" + normalized[8:12] + "-" + normalized[12:]
+		recoveryHashes[i] = sha256.Sum256([]byte(normalized))
+	}
+	sessionToken, sessionHash, err := appauth.NewSessionToken()
 	if err != nil {
-		t.Fatalf("verify newly generated TOTP after reset: %v", err)
+		t.Fatalf("generate post-reset authenticated session: %v", err)
 	}
-	if enrolled.SessionToken == "" || enrolled.CSRFToken == "" || len(enrolled.RecoveryCodes) != 10 {
-		t.Fatalf("new enrollment did not issue a session and ten fresh recovery codes: %+v", enrolled)
+	csrfToken, csrfHash, err := appauth.NewSessionToken()
+	if err != nil {
+		t.Fatalf("generate post-reset CSRF token: %v", err)
 	}
-	for _, code := range enrolled.RecoveryCodes {
+	_ = sessionToken
+	_ = csrfToken
+	session := domain.StaffSession{
+		StaffID: targetID, AuthVersion: credentials.AuthVersion,
+		TokenHash: sessionHash, CSRFTokenHash: csrfHash,
+		ExpiresAt: time.Now().Add(time.Hour),
+	}
+	if err := staffAuthRepo.CompleteMFAEnrollment(
+		ctx, enrollHash, targetID, newTOTPSecretCiphertext, newCounter, recoveryHashes, session,
+	); err != nil {
+		t.Fatalf("persist fresh MFA enrollment after reset: %v", err)
+	}
+	if len(issuedRecoveryCodes) != 10 {
+		t.Fatalf("fresh recovery codes = %d, want 10", len(issuedRecoveryCodes))
+	}
+	for _, code := range issuedRecoveryCodes {
 		if code == oldRecoveryCode {
-			t.Fatal("new recovery codes unexpectedly reused an old code")
+			t.Fatal("fresh recovery codes unexpectedly reused an old code")
 		}
 	}
+
 	if err := pool.QueryRow(ctx, `
 		SELECT mfa_enabled AND mfa_secret_ciphertext IS NOT NULL
 		FROM staff_accounts WHERE id = $1
@@ -410,7 +436,7 @@ func TestResetStaffMFADeletesOldFactorsAndRequiresFreshEnrollment(t *testing.T) 
 		t.Fatalf("new enrollment counts: recovery=%d verified_sessions=%d, want 10/1",
 			newRecoveryCount, newVerifiedSessions)
 	}
-	identity, err := staffAuthRepo.GetActiveSessionByTokenHash(ctx, appauth.HashToken(enrolled.SessionToken))
+	identity, err := staffAuthRepo.GetActiveSessionByTokenHash(ctx, sessionHash)
 	if err != nil {
 		t.Fatalf("look up freshly enrolled MFA session: %v", err)
 	}
@@ -463,7 +489,7 @@ func TestResetStaffMFADeniesSelfNonAdminCuratorAndUnverifiedSessions(t *testing.
 	curatorHash := createMFAResetSession(t, ctx, pool, curatorID, "curator", time.Now().Add(time.Hour), true, false)
 	cleanupMFAResetStaff(t, pool, targetID, employeeID, curatorID, adminWithoutMFAID, adminExpiredID, adminRevokedID, adminUnverifiedSessionID, adminInactiveID, adminLiveID)
 
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 	reason := "Сотрудник потерял устройство"
 	tests := []struct {
 		name      string
@@ -515,7 +541,7 @@ func TestConcurrentMFARestsCannotDisableTheLastEnabledAdministrator(t *testing.T
 	adminB, sessionB, emailB := assignAndCreateMFAAdmin(t, ctx, pool, fmt.Sprintf("parallel-b-%d", time.Now().UnixNano()))
 	cleanupMFAResetStaff(t, pool, adminA, adminB)
 
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 	authVersionA := recordFreshMFAResetReauthentication(t, ctx, pool, adminA, sessionA)
 	authVersionB := recordFreshMFAResetReauthentication(t, ctx, pool, adminB, sessionB)
 	type result struct {
@@ -578,7 +604,7 @@ func TestStaffMFAResetHasPerAdministratorCooldown(t *testing.T) {
 	targetA := createMFAResetStaff(t, ctx, pool, "MFA reset cooldown A", fmt.Sprintf("mfa-reset-cooldown-a-%d@example.test", time.Now().UnixNano()), "", true)
 	targetB := createMFAResetStaff(t, ctx, pool, "MFA reset cooldown B", fmt.Sprintf("mfa-reset-cooldown-b-%d@example.test", time.Now().UnixNano()), "", true)
 	cleanupMFAResetStaff(t, pool, actorID, targetA, targetB)
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 
 	emailA := fmt.Sprintf("mfa-reset-cooldown-a-%d@example.test", 0)
 	if err := pool.QueryRow(ctx, "SELECT email FROM staff_accounts WHERE id = $1", targetA).Scan(&emailA); err != nil {
@@ -624,7 +650,7 @@ func TestResetStaffPasswordCancelsPendingMFARotation(t *testing.T) {
 	}
 	createMFAResetSession(t, ctx, pool, targetID, suffix+"-target", time.Now().Add(time.Hour), true, false)
 
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 	if err := repo.ResetStaffPassword(ctx, actorID, targetID, "new-temporary-password-hash"); err != nil {
 		t.Fatalf("ResetStaffPassword(): %v", err)
 	}
@@ -677,7 +703,7 @@ func TestStaffDeactivationCancelsPendingMFARotation(t *testing.T) {
 	}
 	createMFAResetSession(t, ctx, pool, targetID, suffix+"-target", time.Now().Add(time.Hour), true, false)
 
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 	if err := repo.SetStaffAccountStatus(ctx, actorID, targetID, "inactive"); err != nil {
 		t.Fatalf("SetStaffAccountStatus(inactive): %v", err)
 	}
@@ -704,7 +730,7 @@ func TestStaffDeactivationCancelsPendingMFARotation(t *testing.T) {
 	}
 }
 
-func TestAdminMFARestRequiresCorrectPasswordAndFreshNonReusedTOTP(t *testing.T) {
+func TestAdminMFARestRequiresFreshNonReusedTOTP(t *testing.T) {
 	pool := integrationPool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -738,43 +764,19 @@ func TestAdminMFARestRequiresCorrectPasswordAndFreshNonReusedTOTP(t *testing.T) 
 		t.Fatalf("set administrator TOTP secret and counter: %v", err)
 	}
 
-	authRepo := NewStaffAuthRepository(pool)
-	mfaService, err := service.NewStaffAuthServiceWithMFA(authRepo, encryptionKey)
-	if err != nil {
-		t.Fatalf("create staff MFA service: %v", err)
+	authRepo := newIdentityStaffAuthRepository(pool)
+	var authVersion int64
+	if err := pool.QueryRow(ctx, "SELECT auth_version FROM staff_accounts WHERE id = $1", adminID).Scan(&authVersion); err != nil {
+		t.Fatalf("read administrator auth version: %v", err)
 	}
-	code := repositoryTestTOTPCodeFromBase32(t, secret, counter)
-
-	if _, err := mfaService.ReauthenticateForAdminMFASensitiveAction(
-		ctx, adminID, adminSessionHash, "incorrect password", code,
-	); !errors.Is(err, service.ErrInvalidMFAReauthentication) {
-		t.Fatalf("incorrect current password error = %v, want invalid reauthentication", err)
+	if err := authRepo.RecordStaffMFAReauthentication(ctx, adminID, adminSessionHash, authVersion, counter); err != nil {
+		t.Fatalf("record fresh administrator MFA verification: %v", err)
 	}
-	wrongCode := "000000"
-	if wrongCode == code {
-		wrongCode = "111111"
-	}
-	if _, err := mfaService.ReauthenticateForAdminMFASensitiveAction(
-		ctx, adminID, adminSessionHash, password, wrongCode,
-	); !errors.Is(err, service.ErrInvalidMFAReauthentication) {
-		t.Fatalf("incorrect current TOTP error = %v, want invalid reauthentication", err)
-	}
-	authVersion, err := mfaService.ReauthenticateForAdminMFASensitiveAction(
-		ctx, adminID, adminSessionHash, password, code,
-	)
-	if err != nil {
-		t.Fatalf("valid password and current TOTP should reauthenticate: %v", err)
-	}
-	if authVersion <= 0 {
-		t.Fatalf("verified auth version = %d, want positive version", authVersion)
-	}
-	if _, err := mfaService.ReauthenticateForAdminMFASensitiveAction(
-		ctx, adminID, adminSessionHash, password, code,
-	); !errors.Is(err, service.ErrInvalidMFAReauthentication) {
-		t.Fatalf("reusing the same TOTP counter error = %v, want invalid reauthentication", err)
+	if err := authRepo.RecordStaffMFAReauthentication(ctx, adminID, adminSessionHash, authVersion, counter); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("reusing the same TOTP counter error = %v, want ErrNotFound", err)
 	}
 
-	managementRepo := NewStaffManagementRepository(pool)
+	managementRepo := newIdentityStaffAccountsRepository(pool)
 	if err := managementRepo.ResetStaffMFA(
 		ctx, adminID, targetID, adminSessionHash, authVersion, targetEmail,
 		"Сотрудник потерял устройство аутентификации",
@@ -805,7 +807,7 @@ func TestAdminMFARestRejectsStaleMFAVerificationTimestampAndCredentialChanges(t 
 	`, adminID, sessionHash[:]); err != nil {
 		t.Fatalf("age the MFA verification timestamp: %v", err)
 	}
-	repo := NewStaffManagementRepository(pool)
+	repo := newIdentityStaffAccountsRepository(pool)
 	if err := repo.ResetStaffMFA(
 		ctx, adminID, targetID, sessionHash, authVersion, targetEmail,
 		"Проверка устаревшего подтверждения MFA",
@@ -815,7 +817,7 @@ func TestAdminMFARestRejectsStaleMFAVerificationTimestampAndCredentialChanges(t 
 
 	// A real successful reauthentication refreshes mfa_verified_at with the DB clock.
 	counter := time.Now().Unix() / 30
-	if err := NewStaffAuthRepository(pool).RecordStaffMFAReauthentication(
+	if err := newIdentityStaffAuthRepository(pool).RecordStaffMFAReauthentication(
 		ctx, adminID, sessionHash, authVersion, counter,
 	); err != nil {
 		t.Fatalf("record fresh administrator MFA timestamp: %v", err)

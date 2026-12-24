@@ -16,15 +16,15 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-mfa-replay-test-%d-", time.Now().UnixNano())
 
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO staff_accounts (
-			display_name, email, account_status, mfa_enabled, mfa_secret_ciphertext
+			display_name, email, password_hash, account_status, mfa_enabled, mfa_secret_ciphertext
 		)
-		VALUES ($1, $2, 'active', TRUE, $3)
+		VALUES ($1, $2, 'test-password-hash', 'active', TRUE, $3)
 		RETURNING id
 	`, "MFA replay test", prefix+"@example.test", make([]byte, 48)).Scan(&staffID); err != nil {
 		t.Fatalf("create MFA-enabled staff account: %v", err)
@@ -37,15 +37,20 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 		}
 	})
 
+	var authVersion int64
+	if err := pool.QueryRow(ctx, "SELECT auth_version FROM staff_accounts WHERE id = $1", staffID).Scan(&authVersion); err != nil {
+		t.Fatalf("read MFA replay test auth version: %v", err)
+	}
+
 	challengeHashes := [2][32]byte{
 		sha256.Sum256([]byte(prefix + "challenge-1")),
 		sha256.Sum256([]byte(prefix + "challenge-2")),
 	}
 	for i, challengeHash := range challengeHashes {
 		if _, err := pool.Exec(ctx, `
-			INSERT INTO staff_mfa_challenges (token_hash, staff_id, challenge_type, expires_at)
-			VALUES ($1, $2, 'login', now() + INTERVAL '1 minute')
-		`, challengeHash[:], staffID); err != nil {
+			INSERT INTO staff_mfa_challenges (token_hash, staff_id, auth_version, challenge_type, expires_at)
+			VALUES ($1, $2, $3, 'login', now() + INTERVAL '1 minute')
+		`, challengeHash[:], staffID, authVersion); err != nil {
 			t.Fatalf("create login challenge %d: %v", i+1, err)
 		}
 	}
@@ -54,6 +59,7 @@ func TestCompleteMFALoginRejectsReusedTOTPCounter(t *testing.T) {
 	newSession := func(label string) domain.StaffSession {
 		return domain.StaffSession{
 			StaffID:       staffID,
+			AuthVersion:   authVersion,
 			TokenHash:     sha256.Sum256([]byte(prefix + label + "-session")),
 			CSRFTokenHash: sha256.Sum256([]byte(prefix + label + "-csrf")),
 			ExpiresAt:     time.Now().Add(time.Hour),
@@ -95,14 +101,14 @@ func TestCompleteMFALoginConsumesChallengeExactlyOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-mfa-challenge-replay-%d-", time.Now().UnixNano())
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO staff_accounts (
-			display_name, email, account_status, mfa_enabled, mfa_secret_ciphertext
+			display_name, email, password_hash, account_status, mfa_enabled, mfa_secret_ciphertext
 		)
-		VALUES ($1, $2, 'active', TRUE, $3)
+		VALUES ($1, $2, 'test-password-hash', 'active', TRUE, $3)
 		RETURNING id
 	`, "MFA challenge replay test", prefix+"@example.test", make([]byte, 48)).Scan(&staffID); err != nil {
 		t.Fatalf("create MFA-enabled test account: %v", err)
@@ -115,16 +121,22 @@ func TestCompleteMFALoginConsumesChallengeExactlyOnce(t *testing.T) {
 		}
 	})
 
+	var authVersion int64
+	if err := pool.QueryRow(ctx, "SELECT auth_version FROM staff_accounts WHERE id = $1", staffID).Scan(&authVersion); err != nil {
+		t.Fatalf("read MFA challenge replay auth version: %v", err)
+	}
+
 	challengeHash := sha256.Sum256([]byte(prefix + "single-use-challenge"))
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO staff_mfa_challenges (token_hash, staff_id, challenge_type, expires_at)
-		VALUES ($1, $2, 'login', now() + INTERVAL '1 minute')
-	`, challengeHash[:], staffID); err != nil {
+		INSERT INTO staff_mfa_challenges (token_hash, staff_id, auth_version, challenge_type, expires_at)
+		VALUES ($1, $2, $3, 'login', now() + INTERVAL '1 minute')
+	`, challengeHash[:], staffID, authVersion); err != nil {
 		t.Fatalf("create one-time login challenge: %v", err)
 	}
 	makeSession := func(label string) domain.StaffSession {
 		return domain.StaffSession{
 			StaffID:       staffID,
+			AuthVersion:   authVersion,
 			TokenHash:     sha256.Sum256([]byte(prefix + label + "-session")),
 			CSRFTokenHash: sha256.Sum256([]byte(prefix + label + "-csrf")),
 			ExpiresAt:     time.Now().Add(time.Hour),
@@ -165,7 +177,7 @@ func TestGetMFAChallengeStaffIDDoesNotConsumeVerificationAttempt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-mfa-identity-lookup-%d-", time.Now().UnixNano())
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
@@ -241,7 +253,7 @@ func TestGetMFAChallengeRejectsExpiredChallenge(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-mfa-expired-challenge-%d-", time.Now().UnixNano())
 	var staffID int64
 	if err := pool.QueryRow(ctx, `
@@ -282,7 +294,7 @@ func TestGetMFAChallengeEnforcesFiveAttemptLimit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	repo := NewStaffAuthRepository(pool)
+	repo := newIdentityStaffAuthRepository(pool)
 	prefix := fmt.Sprintf("staff-mfa-attempt-limit-%d-", time.Now().UnixNano())
 	var staffID int64
 	if err := pool.QueryRow(ctx, `

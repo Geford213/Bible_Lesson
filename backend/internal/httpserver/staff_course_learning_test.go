@@ -10,6 +10,7 @@ import (
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 type fakeCuratorLearningAPI struct {
@@ -72,11 +73,11 @@ type fakeCourseLearningStaffManagement struct {
 	actorStaff int64
 }
 
-func (f *fakeCourseLearningStaffManagement) ListStaffAccounts(context.Context, int64) ([]domain.StaffAccountSummary, error) {
-	return []domain.StaffAccountSummary{}, nil
+func (f *fakeCourseLearningStaffManagement) ListStaffAccounts(context.Context, int64) ([]identityapi.StaffAccount, error) {
+	return []identityapi.StaffAccount{}, nil
 }
-func (f *fakeCourseLearningStaffManagement) CreateStaffAccount(context.Context, int64, string, string, string) (domain.CreatedStaffAccount, error) {
-	return domain.CreatedStaffAccount{}, nil
+func (f *fakeCourseLearningStaffManagement) CreateStaffAccount(context.Context, int64, string, string, string) (identityapi.CreatedStaffAccount, error) {
+	return identityapi.CreatedStaffAccount{}, nil
 }
 func (f *fakeCourseLearningStaffManagement) ListStudents(_ context.Context, actorID int64) ([]domain.AdminStudent, error) {
 	f.listCalls++
@@ -95,7 +96,7 @@ func (f *fakeCourseLearningStaffManagement) SetAccountStatus(context.Context, in
 func (f *fakeCourseLearningStaffManagement) ResetPassword(context.Context, int64, int64) (string, error) {
 	return "", nil
 }
-func (f *fakeCourseLearningStaffManagement) ResetStaffMFA(context.Context, int64, int64, [32]byte, string, string, string, string) error {
+func (f *fakeCourseLearningStaffManagement) ResetStaffMFAWithToken(context.Context, int64, int64, string, string, string, string, string) error {
 	return nil
 }
 

@@ -115,12 +115,25 @@ func TestStudentCuratorAssignmentScopesStudentsAndTransfersAtomically(t *testing
 	})
 
 	repo := NewStaffManagementRepository(pool)
+	staffAccounts := newIdentityStaffAccountsRepository(pool)
 
-	if _, err := repo.ListStaffAccounts(ctx, firstCuratorID); err == nil {
-		t.Fatal("куратор получил глобальный список учётных записей сотрудников")
+	if _, err := staffAccounts.ListStaffAccounts(ctx, firstCuratorID); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("куратор получил доступ к списку учётных записей сотрудников: %v", err)
 	}
-	if _, err := repo.ListStaffAccounts(ctx, adminID); err != nil {
-		t.Fatalf("администратор не получил разрешённый список сотрудников: %v", err)
+	accounts, err := staffAccounts.ListStaffAccounts(ctx, adminID)
+	if err != nil {
+		t.Fatalf("администратор не получил полный список сотрудников: %v", err)
+	}
+	found := map[int64]bool{adminID: false, firstCuratorID: false, secondCuratorID: false}
+	for _, account := range accounts {
+		if _, expected := found[account.ID]; expected {
+			found[account.ID] = true
+		}
+	}
+	for staffID, exists := range found {
+		if !exists {
+			t.Fatalf("список Identity & Access не содержит тестовую учётную запись %d: %+v", staffID, accounts)
+		}
 	}
 	if err := repo.AssignStudentCurator(ctx, adminID, studentID, firstCuratorID); err != nil {
 		t.Fatalf("первое назначение куратора: %v", err)
@@ -260,11 +273,8 @@ func TestStudentCuratorAssignmentScopesStudentsAndTransfersAtomically(t *testing
 	if students, err := repo.listStudentsForCurrentActor(ctx, adminID); err != nil || len(students) != 0 {
 		t.Fatalf("финальный SQL-запрос списка учеников раскрыл данные после отзыва роли администратора: students=%+v err=%v", students, err)
 	}
-	if accounts, err := repo.ListStaffAccounts(ctx, adminID); !errors.Is(err, ErrInvalidState) || len(accounts) != 0 {
+	if accounts, err := staffAccounts.ListStaffAccounts(ctx, adminID); !errors.Is(err, ErrInvalidState) || len(accounts) != 0 {
 		t.Fatalf("бывший администратор сохранил доступ к списку сотрудников: accounts=%+v err=%v", accounts, err)
-	}
-	if accounts, err := repo.listStaffAccountsForCurrentAdmin(ctx, adminID); err != nil || len(accounts) != 0 {
-		t.Fatalf("финальный SQL-запрос раскрыл список сотрудников после отзыва роли администратора: accounts=%+v err=%v", accounts, err)
 	}
 }
 

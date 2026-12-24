@@ -157,7 +157,7 @@ type staffMeResponse struct {
 }
 
 type staffSessionsResponse struct {
-	Sessions []domain.StaffSessionInfo `json:"sessions"`
+	Sessions []staffSessionInfo `json:"sessions"`
 }
 
 type staffRevokeOthersResponse struct {

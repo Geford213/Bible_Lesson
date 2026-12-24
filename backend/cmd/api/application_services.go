@@ -8,6 +8,7 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
 	contentcatalogdocx "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/adapters/docx"
 	contentcatalogpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/adapters/postgres"
+	contentcatalogapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/api"
 	contentcatalogapplication "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/application"
 	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
@@ -15,18 +16,16 @@ import (
 )
 
 type applicationServices struct {
-	student              *service.StudentService
-	catalog              *contentCatalogHTTPAdapter
-	authoring            *contentCatalogHTTPAdapter
-	learning             *service.LearningService
-	curatorLearning      *service.CuratorLearningService
-	conversations        *service.ConversationService
-	staffTelegram        *service.StaffTelegramService
-	staffReferral        *service.StaffReferralService
-	staffManagementStore service.StaffManagementStore
-	staffAuth            *service.StaffAuthService
-	staffManagement      *service.StaffManagementService
-	identityAccess       *identityapi.Services
+	student         *service.StudentService
+	catalog         *contentCatalogHTTPAdapter
+	authoring       *contentCatalogHTTPAdapter
+	learning        *service.LearningService
+	curatorLearning *service.CuratorLearningService
+	conversations   *service.ConversationService
+	staffTelegram   *service.StaffTelegramService
+	staffReferral   *service.StaffReferralService
+	staffManagement *service.StaffManagementService
+	identityAccess  *identityapi.Services
 }
 
 func newApplicationServices(cfg config.Config, pools *database.Pools, staffReferralHMACKey []byte) (*applicationServices, error) {
@@ -35,10 +34,8 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 
 	studentRepository := repository.NewStudentRepositoryWithPools(runtimePool, systemPool)
 	studentService := service.NewStudentService(studentRepository)
-	// Content & Catalog now owns the learner catalogue, staff authoring and DOCX
-	// use cases. The HTTP adapter below preserves the existing legacy transport DTOs.
-	catalogRepository := repository.NewCatalogRepository(systemPool)
-	contentRepository := repository.NewContentRepository(systemPool)
+	// Content & Catalog owns published content and staff authoring. Its public
+	// APIs back both HTTP and Learning; Learning keeps snapshots and progress.
 	contentCatalogStore := contentcatalogpostgres.NewStore(systemPool, newBibleChapterReferenceResolver())
 	catalogUseCases := contentcatalogapplication.NewCatalogService(contentCatalogStore)
 	documentAdapter := contentcatalogdocx.NewAdapter()
@@ -48,20 +45,24 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 		Questions: contentCatalogStore, Publication: contentCatalogStore,
 		DocumentParser: documentAdapter, DocumentTextExtractor: documentAdapter,
 	})
-	contentCatalogAPI := newContentCatalogHTTPAdapter(catalogUseCases, authoringUseCases)
+	catalogAPI := contentcatalogapi.NewCatalog(catalogUseCases)
+	authoringAPI := contentcatalogapi.NewAuthoring(authoringUseCases)
+	contentCatalogHTTP := newContentCatalogHTTPAdapter(catalogAPI, authoringAPI)
+
 	courseEnrollmentRepository := repository.NewCourseEnrollmentRepositoryWithPools(runtimePool, systemPool)
 	curatorLearningService := service.NewCuratorLearningService(repository.NewCuratorLearningRepository(systemPool))
-	// Learning keeps ownership of course-run snapshots and progress, but obtains
-	// immutable question content through the Content & Catalog module contract.
-	learningContentReader := newLearningContentAdapter(contentCatalogStore)
+	learningContentAPI := contentcatalogapi.NewLearningContent(
+		contentcatalogapplication.NewLearningContentService(contentCatalogStore),
+	)
+	learningContentAdapter := newLearningContentAdapter(catalogAPI, learningContentAPI)
 	learningService := service.NewLearningServiceWithContentReader(
 		studentService,
-		catalogRepository,
-		contentRepository,
+		learningContentAdapter,
+		learningContentAdapter,
 		repository.NewEnrollmentRepositoryWithPools(runtimePool, systemPool),
 		repository.NewAnswerRepositoryWithPools(runtimePool, systemPool),
 		courseEnrollmentRepository,
-		learningContentReader,
+		learningContentAdapter,
 	)
 	conversationService := service.NewConversationServiceWithPolicy(
 		repository.NewConversationRepositoryWithPools(runtimePool, systemPool),
@@ -85,26 +86,14 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 	}
 
 	return &applicationServices{
-		student:              studentService,
-		catalog:              contentCatalogAPI,
-		authoring:            contentCatalogAPI,
-		learning:             learningService,
-		curatorLearning:      curatorLearningService,
-		conversations:        conversationService,
-		staffTelegram:        staffTelegramService,
-		staffReferral:        service.NewStaffReferralService(staffManagementRepository, conversationService),
-		staffManagementStore: staffManagementRepository,
+		student:         studentService,
+		catalog:         contentCatalogHTTP,
+		authoring:       contentCatalogHTTP,
+		learning:        learningService,
+		curatorLearning: curatorLearningService,
+		conversations:   conversationService,
+		staffTelegram:   staffTelegramService,
+		staffReferral:   service.NewStaffReferralService(staffManagementRepository, conversationService),
+		staffManagement: service.NewStaffManagementService(staffManagementRepository, conversationService),
 	}, nil
-}
-
-func (s *applicationServices) configureStaffServices(authStore service.StaffAuthStore, mfaEncryptionKey []byte) error {
-	staffAuthService, err := service.NewStaffAuthServiceWithMFA(authStore, mfaEncryptionKey)
-	if err != nil {
-		return fmt.Errorf("настроить обязательную MFA сотрудников: %w", err)
-	}
-	s.staffAuth = staffAuthService
-	s.staffManagement = service.NewStaffManagementServiceWithMFAReauth(
-		s.staffManagementStore, staffAuthService, s.conversations,
-	)
-	return nil
 }

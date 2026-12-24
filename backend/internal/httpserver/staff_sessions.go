@@ -4,13 +4,11 @@ import (
 	"net"
 	"net/http"
 	"strings"
-
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
 func (h handlers) staffListSessions(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -31,7 +29,7 @@ func (h handlers) staffListSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sessions == nil {
-		sessions = []domain.StaffSessionInfo{}
+		sessions = []staffSessionInfo{}
 	}
 	for i := range sessions {
 		if strings.TrimSpace(sessions[i].UserAgent) == "" {
@@ -43,7 +41,7 @@ func (h handlers) staffListSessions(w http.ResponseWriter, r *http.Request) {
 
 func (h handlers) staffRevokeSession(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -75,7 +73,7 @@ func (h handlers) staffRevokeSession(w http.ResponseWriter, r *http.Request) {
 
 func (h handlers) staffRevokeOtherSessions(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -122,12 +120,18 @@ func staffRemoteIP(remoteAddr string) string {
 }
 
 func (h handlers) staffMe(w http.ResponseWriter, r *http.Request) {
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
 	}
-	refreshStaffCSRFCookieForSPA(w, r, identity, h.cookieSecure)
+	sessionCookie, _ := r.Cookie(staffSessionCookieName)
+	validator, _ := h.staffAuth.(staffSessionCSRFTokenValidator)
+	sessionToken := ""
+	if sessionCookie != nil {
+		sessionToken = sessionCookie.Value
+	}
+	refreshStaffCSRFCookieForSPA(w, r, identity, sessionToken, validator, h.cookieSecure)
 	writeJSON(w, http.StatusOK, staffMeResponse{
 		Staff: staffIdentityResponse{
 			ID: identity.StaffID, DisplayName: identity.DisplayName, Email: identity.Email,

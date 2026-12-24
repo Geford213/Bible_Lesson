@@ -11,46 +11,46 @@ import (
 
 	legacy "github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/httpserver"
-	contentdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/domain"
+	contentcatalogapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/api"
 )
 
 type catalogUseCaseStub struct {
-	contentCatalogCatalogUseCases
-	courses []contentdomain.Course
-	detail  contentdomain.LessonDetail
+	contentcatalogapi.Catalog
+	courses []contentcatalogapi.Course
+	detail  contentcatalogapi.LessonDetail
 	err     error
 }
 
-func (s *catalogUseCaseStub) ListCourses(context.Context) ([]contentdomain.Course, error) {
+func (s *catalogUseCaseStub) ListCourses(context.Context) ([]contentcatalogapi.Course, error) {
 	return s.courses, s.err
 }
 
-func (s *catalogUseCaseStub) GetLessonDetail(context.Context, int64) (contentdomain.LessonDetail, error) {
+func (s *catalogUseCaseStub) GetLessonDetail(context.Context, int64) (contentcatalogapi.LessonDetail, error) {
 	return s.detail, s.err
 }
 
 type authoringUseCaseStub struct {
-	contentCatalogAuthoringUseCases
-	questions      []contentdomain.LessonQuestion
-	questionParams contentdomain.CreateQuestionParams
+	contentcatalogapi.Authoring
+	questions      []contentcatalogapi.StaffQuestion
+	questionParams contentcatalogapi.CreateQuestionCommand
 	err            error
 }
 
-func (s *authoringUseCaseStub) ListQuestionsForStaffVersion(context.Context, int64) ([]contentdomain.LessonQuestion, error) {
+func (s *authoringUseCaseStub) ListQuestionsForStaffVersion(context.Context, int64) ([]contentcatalogapi.StaffQuestion, error) {
 	return s.questions, s.err
 }
 
-func (s *authoringUseCaseStub) CreateQuestion(_ context.Context, params contentdomain.CreateQuestionParams) (contentdomain.LessonQuestion, error) {
+func (s *authoringUseCaseStub) CreateQuestion(_ context.Context, params contentcatalogapi.CreateQuestionCommand) (contentcatalogapi.StaffQuestion, error) {
 	s.questionParams = params
-	return contentdomain.LessonQuestion{ID: 22, LessonVersionID: params.LessonVersionID}, s.err
+	return contentcatalogapi.StaffQuestion{ID: 22, LessonVersionID: params.LessonVersionID}, s.err
 }
 
 func TestContentCatalogHTTPAdapterKeepsExistingPublicRouteJSON(t *testing.T) {
 	publishedAt := time.Unix(500, 0).UTC()
-	stub := &catalogUseCaseStub{courses: []contentdomain.Course{{
+	stub := &catalogUseCaseStub{courses: []contentcatalogapi.Course{{
 		ID: 31, Slug: "foundations", CategoryID: 4, CategoryTitle: "Основы",
 		Title: "Основы веры", Description: contentCatalogTestStringPointer("Описание"),
-		Status: contentdomain.CourseStatusPublished, PublishedAt: &publishedAt, LessonCount: 6,
+		Status: "published", PublishedAt: &publishedAt, LessonCount: 6,
 	}}}
 	adapter := newContentCatalogHTTPAdapter(stub, nil)
 	handler := httpserver.NewHandler(nil, nil, adapter)
@@ -77,26 +77,19 @@ func TestContentCatalogHTTPAdapterKeepsExistingPublicRouteJSON(t *testing.T) {
 	}
 }
 
-func TestContentCatalogHTTPAdapterPreservesCatalogDTOs(t *testing.T) {
+func TestContentCatalogHTTPAdapterMapsLearnerSafeCatalogDTOs(t *testing.T) {
 	publishedAt := time.Unix(100, 0).UTC()
 	description := "Описание"
-	expectedExplanation := "Пояснение"
-	translation := "Синодальный перевод"
-	source := contentdomain.LessonDetail{
-		Lesson: contentdomain.Lesson{
+	source := contentcatalogapi.LessonDetail{
+		Lesson: contentcatalogapi.Lesson{
 			ID: 10, CourseID: 5, CourseTitle: "Курс", Position: 2,
 			LessonVersionID: 15, VersionNumber: 3, Title: "Урок",
 			Description: &description, PublishedAt: &publishedAt, QuestionCount: 1,
 		},
-		Questions: []contentdomain.LessonQuestion{{
+		Questions: []contentcatalogapi.LessonQuestion{{
 			ID: 20, LessonVersionID: 15, QuestionNumber: 1, Prompt: "Вопрос?",
-			ExpectedAnswer: "Ответ", ExpectedExplanation: &expectedExplanation,
-			AnswerType: contentdomain.AnswerTypeSingleChoice,
-			Options:    []contentdomain.QuestionOption{{ID: 21, Key: "A", Text: "Да", IsCorrect: true}},
-			BiblePassages: []contentdomain.BiblePassage{{
-				ID: 30, BookName: "Бытие", Chapter: 1, StartVerse: 1, EndVerse: 2,
-				TranslationName: &translation,
-			}},
+			AnswerType: "single_choice",
+			Options:    []contentcatalogapi.QuestionOption{{ID: 21, Key: "A", Text: "Да"}},
 		}},
 	}
 	adapter := newContentCatalogHTTPAdapter(&catalogUseCaseStub{detail: source}, nil)
@@ -111,33 +104,28 @@ func TestContentCatalogHTTPAdapterPreservesCatalogDTOs(t *testing.T) {
 		t.Fatalf("lesson DTO mapping changed: %+v", got.Lesson)
 	}
 	if len(got.Questions) != 1 || got.Questions[0].ID != 20 ||
-		got.Questions[0].ExpectedAnswer != "Ответ" ||
-		got.Questions[0].ExpectedExplanation == nil ||
-		*got.Questions[0].ExpectedExplanation != expectedExplanation ||
-		len(got.Questions[0].Options) != 1 || !got.Questions[0].Options[0].IsCorrect ||
-		len(got.Questions[0].BiblePassages) != 1 ||
-		got.Questions[0].BiblePassages[0].TranslationName == nil ||
-		*got.Questions[0].BiblePassages[0].TranslationName != translation {
-		t.Fatalf("question DTO mapping changed: %+v", got.Questions)
+		got.Questions[0].AnswerType != "single_choice" ||
+		len(got.Questions[0].Options) != 1 || got.Questions[0].Options[0].IsCorrect {
+		t.Fatalf("learner-safe question DTO mapping changed: %+v", got.Questions)
 	}
 }
 
 func TestContentCatalogHTTPAdapterPreservesStaffQuestionProjection(t *testing.T) {
 	explanation := "Разъяснение"
 	translation := "Синодальный"
-	source := contentdomain.LessonQuestion{
+	source := contentcatalogapi.StaffQuestion{
 		ID: 8, LessonVersionID: 9, QuestionNumber: 2, Prompt: "Что?",
 		ExpectedAnswer: "Ответ", ExpectedExplanation: &explanation, Note: &explanation,
-		AnswerType:     contentdomain.AnswerTypeMultipleChoice,
-		Options:        []contentdomain.QuestionOption{{ID: 11, Key: "A", Text: "Да", IsCorrect: true}},
-		Criteria:       []contentdomain.QuestionCriterion{{Key: "meaning", Description: "Смысл", Weight: 1, Required: true}},
-		CommonMistakes: []contentdomain.CommonMistake{{Text: "Ошибка", Explanation: "Пояснение"}},
-		BiblePassages: []contentdomain.BiblePassage{{
+		AnswerType:     "multiple_choice",
+		Options:        []contentcatalogapi.QuestionOption{{ID: 11, Key: "A", Text: "Да", IsCorrect: true}},
+		Criteria:       []contentcatalogapi.QuestionCriterion{{Key: "meaning", Description: "Смысл", Weight: 1, Required: true}},
+		CommonMistakes: []contentcatalogapi.CommonMistake{{Text: "Ошибка", Explanation: "Пояснение"}},
+		BiblePassages: []contentcatalogapi.BiblePassage{{
 			ID: 12, BookName: "Иоанна", Chapter: 17, StartVerse: 17, EndVerse: 17,
 			TranslationName: &translation, PassageText: &explanation, SourceNote: &explanation,
 		}},
 	}
-	adapter := newContentCatalogHTTPAdapter(nil, &authoringUseCaseStub{questions: []contentdomain.LessonQuestion{source}})
+	adapter := newContentCatalogHTTPAdapter(nil, &authoringUseCaseStub{questions: []contentcatalogapi.StaffQuestion{source}})
 
 	got, err := adapter.ListQuestionsForStaffVersion(context.Background(), 9)
 	if err != nil {
@@ -187,14 +175,14 @@ func TestContentCatalogHTTPAdapterMapsQuestionInputs(t *testing.T) {
 	}
 }
 
-func TestContentCatalogHTTPAdapterMapsDomainErrorsForExistingHandlers(t *testing.T) {
-	err := mapContentCatalogApplicationError(contentdomain.ErrNotFound)
+func TestContentCatalogHTTPAdapterMapsPublicAPIErrors(t *testing.T) {
+	err := mapContentCatalogApplicationError(contentcatalogapi.ErrNotFound)
 	if !errors.Is(err, legacy.ErrNotFound) {
 		t.Fatalf("not-found error = %v, want legacy ErrNotFound", err)
 	}
-	err = mapContentCatalogApplicationError(contentdomain.ErrInvalidContent)
+	err = mapContentCatalogApplicationError(contentcatalogapi.ErrInvalidInput)
 	if !errors.Is(err, legacy.ErrInvalidInput) {
-		t.Fatalf("invalid-content error = %v, want legacy ErrInvalidInput", err)
+		t.Fatalf("invalid-input error = %v, want legacy ErrInvalidInput", err)
 	}
 	if err := mapContentCatalogApplicationError(nil); err != nil {
 		t.Fatalf("nil error mapping = %v, want nil", err)

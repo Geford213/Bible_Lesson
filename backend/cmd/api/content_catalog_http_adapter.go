@@ -11,53 +11,21 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/docximport"
 	legacy "github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/httpserver"
-	contentdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/domain"
+	contentcatalogapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/ports"
 )
 
-// contentCatalogCatalogUseCases is the learner-facing application contract
-// adapted to the stable legacy HTTP/Mini App DTOs at the Composition Root.
-type contentCatalogCatalogUseCases interface {
-	ListCourses(context.Context) ([]contentdomain.Course, error)
-	GetCourse(context.Context, int64) (contentdomain.Course, error)
-	ListCourseLessons(context.Context, int64) ([]contentdomain.Lesson, error)
-	GetLessonDetail(context.Context, int64) (contentdomain.LessonDetail, error)
-	GetLessonDetailInCourse(context.Context, int64, int64) (contentdomain.LessonDetail, error)
-	ListCourseCategories(context.Context) ([]contentdomain.CourseCategory, error)
-}
-
-// contentCatalogAuthoringUseCases is the staff authoring contract consumed by
-// the existing protected HTTP endpoints. Authorization remains in httpserver.
-type contentCatalogAuthoringUseCases interface {
-	ListCoursesForStaff(context.Context) ([]contentdomain.Course, error)
-	ListLessonsForStaffByCourseID(context.Context, int64) ([]contentdomain.StaffLesson, error)
-	ListQuestionsForStaffVersion(context.Context, int64) ([]contentdomain.LessonQuestion, error)
-	ListCourseCategoriesForStaff(context.Context) ([]contentdomain.CourseCategory, error)
-	CreateCourseCategory(context.Context, string, int64) (contentdomain.CourseCategory, error)
-	CreateDraftCourse(context.Context, contentdomain.CreateCourseParams) (contentdomain.Course, error)
-	CreateDraftLesson(context.Context, contentdomain.CreateLessonParams) (contentdomain.Lesson, error)
-	UpdateDraftLessonVersion(context.Context, int64, string, *string, int64) error
-	CreateDraftRevision(context.Context, int64, int64) (contentdomain.Lesson, error)
-	ImportDraftLesson(context.Context, contentdomain.ImportDraftLessonParams) (contentdomain.Lesson, error)
-	CreateQuestion(context.Context, contentdomain.CreateQuestionParams) (contentdomain.LessonQuestion, error)
-	UpdateQuestion(context.Context, int64, contentdomain.CreateQuestionParams, int64) (contentdomain.LessonQuestion, error)
-	PublishLessonVersion(context.Context, int64, int64) error
-	PublishCourse(context.Context, int64, int64) error
-	ExtractLessonDocumentText(io.Reader) (string, error)
-	ImportLessonDocument(context.Context, int64, io.Reader, int64) (contentdomain.Lesson, error)
-}
-
-// contentCatalogHTTPAdapter is an anti-corruption layer. No transport package
-// imports Content & Catalog Domain/Application directly; legacy DTOs and JSON
-// serialization remain unchanged while all business operations use new Use Cases.
+// contentCatalogHTTPAdapter is the transport anti-corruption layer. It depends
+// only on the Content Catalog public API and maps its DTOs to stable legacy
+// HTTP contracts; it does not import the module's application or domain.
 type contentCatalogHTTPAdapter struct {
-	catalog   contentCatalogCatalogUseCases
-	authoring contentCatalogAuthoringUseCases
+	catalog   contentcatalogapi.Catalog
+	authoring contentcatalogapi.Authoring
 }
 
 func newContentCatalogHTTPAdapter(
-	catalog contentCatalogCatalogUseCases,
-	authoring contentCatalogAuthoringUseCases,
+	catalog contentcatalogapi.Catalog,
+	authoring contentcatalogapi.Authoring,
 ) *contentCatalogHTTPAdapter {
 	return &contentCatalogHTTPAdapter{catalog: catalog, authoring: authoring}
 }
@@ -195,7 +163,7 @@ func (a *contentCatalogHTTPAdapter) CreateDraftCourse(
 	ctx context.Context,
 	params legacy.CreateCourseParams,
 ) (legacy.Course, error) {
-	course, err := a.authoring.CreateDraftCourse(ctx, contentdomain.CreateCourseParams{
+	course, err := a.authoring.CreateDraftCourse(ctx, contentcatalogapi.CreateCourseCommand{
 		CategoryID: params.CategoryID, Slug: params.Slug, Title: params.Title,
 		Description: cloneLegacyString(params.Description), CreatedByStaffID: params.CreatedByStaffID,
 	})
@@ -209,7 +177,7 @@ func (a *contentCatalogHTTPAdapter) CreateDraftLesson(
 	ctx context.Context,
 	params legacy.CreateLessonParams,
 ) (legacy.Lesson, error) {
-	lesson, err := a.authoring.CreateDraftLesson(ctx, contentdomain.CreateLessonParams{
+	lesson, err := a.authoring.CreateDraftLesson(ctx, contentcatalogapi.CreateLessonCommand{
 		CourseID: params.CourseID, Title: params.Title,
 		Description: cloneLegacyString(params.Description), CreatedByStaffID: params.CreatedByStaffID,
 	})
@@ -312,7 +280,7 @@ func mapDOCXApplicationError(err error, importing bool) error {
 		return fmt.Errorf("%w: %w", httpserver.ErrDOCXUploadTooLarge, err)
 	case errors.Is(err, docximport.ErrInvalidDOCX):
 		return fmt.Errorf("%w: %w", httpserver.ErrInvalidDOCX, err)
-	case importing && errors.Is(err, contentdomain.ErrInvalidContent):
+	case importing && errors.Is(err, contentcatalogapi.ErrInvalidInput):
 		return fmt.Errorf("%w: %w", httpserver.ErrInvalidLessonDocument, err)
 	default:
 		return mapContentCatalogApplicationError(err)
@@ -324,20 +292,20 @@ func mapContentCatalogApplicationError(err error) error {
 		return nil
 	}
 	switch {
-	case errors.Is(err, contentdomain.ErrNotFound):
+	case errors.Is(err, contentcatalogapi.ErrNotFound):
 		return fmt.Errorf("%w: %w", legacy.ErrNotFound, err)
-	case errors.Is(err, contentdomain.ErrConflict):
+	case errors.Is(err, contentcatalogapi.ErrConflict):
 		return fmt.Errorf("%w: %w", legacy.ErrConflict, err)
-	case errors.Is(err, contentdomain.ErrInvalidContent):
+	case errors.Is(err, contentcatalogapi.ErrInvalidInput):
 		return fmt.Errorf("%w: %w", legacy.ErrInvalidInput, err)
-	case errors.Is(err, contentdomain.ErrInvalidState):
+	case errors.Is(err, contentcatalogapi.ErrInvalidState):
 		return fmt.Errorf("%w: %w", legacy.ErrInvalidState, err)
 	default:
 		return err
 	}
 }
 
-func legacyCourse(source contentdomain.Course) legacy.Course {
+func legacyCourse(source contentcatalogapi.Course) legacy.Course {
 	return legacy.Course{
 		ID: source.ID, CategoryID: source.CategoryID, CategoryTitle: source.CategoryTitle,
 		Slug: source.Slug, Title: source.Title, Description: cloneLegacyString(source.Description),
@@ -346,13 +314,13 @@ func legacyCourse(source contentdomain.Course) legacy.Course {
 	}
 }
 
-func legacyCourseCategory(source contentdomain.CourseCategory) legacy.CourseCategory {
+func legacyCourseCategory(source contentcatalogapi.CourseCategory) legacy.CourseCategory {
 	return legacy.CourseCategory{
 		ID: source.ID, Title: source.Title, SortOrder: source.SortOrder, CourseCount: source.CourseCount,
 	}
 }
 
-func legacyLesson(source contentdomain.Lesson) legacy.Lesson {
+func legacyLesson(source contentcatalogapi.Lesson) legacy.Lesson {
 	return legacy.Lesson{
 		ID: source.ID, CourseID: source.CourseID, CourseTitle: source.CourseTitle,
 		Position: source.Position, LessonVersionID: source.LessonVersionID,
@@ -362,7 +330,7 @@ func legacyLesson(source contentdomain.Lesson) legacy.Lesson {
 	}
 }
 
-func legacyStaffLesson(source contentdomain.StaffLesson) legacy.StaffLesson {
+func legacyStaffLesson(source contentcatalogapi.StaffLesson) legacy.StaffLesson {
 	return legacy.StaffLesson{
 		ID: source.ID, CourseID: source.CourseID, CourseTitle: source.CourseTitle,
 		Position: source.Position, LessonVersionID: source.LessonVersionID,
@@ -372,23 +340,37 @@ func legacyStaffLesson(source contentdomain.StaffLesson) legacy.StaffLesson {
 	}
 }
 
-func legacyLessonDetail(source contentdomain.LessonDetail) legacy.LessonDetail {
+func legacyLessonDetail(source contentcatalogapi.LessonDetail) legacy.LessonDetail {
 	result := legacy.LessonDetail{Lesson: legacyLesson(source.Lesson)}
 	result.Questions = make([]legacy.LessonQuestion, 0, len(source.Questions))
 	for _, question := range source.Questions {
-		result.Questions = append(result.Questions, legacyCatalogLessonQuestion(question))
+		result.Questions = append(result.Questions, legacyLessonQuestion(question))
 	}
 	return result
 }
 
-func legacyCatalogLessonQuestion(source contentdomain.LessonQuestion) legacy.LessonQuestion {
+func legacyLessonQuestion(source contentcatalogapi.LessonQuestion) legacy.LessonQuestion {
+	result := legacy.LessonQuestion{
+		ID: source.ID, LessonVersionID: source.LessonVersionID,
+		QuestionNumber: source.QuestionNumber, Prompt: source.Prompt,
+		AnswerType: source.AnswerType, CreatedAt: source.CreatedAt, UpdatedAt: source.UpdatedAt,
+		Options: make([]legacy.QuestionOption, 0, len(source.Options)),
+	}
+	for _, option := range source.Options {
+		result.Options = append(result.Options, legacy.QuestionOption{
+			ID: option.ID, Key: option.Key, Text: option.Text,
+		})
+	}
+	return result
+}
+
+func legacyCatalogLessonQuestion(source contentcatalogapi.StaffQuestion) legacy.LessonQuestion {
 	result := legacy.LessonQuestion{
 		ID: source.ID, LessonVersionID: source.LessonVersionID,
 		QuestionNumber: source.QuestionNumber, Prompt: source.Prompt,
 		ExpectedAnswer: source.ExpectedAnswer, AnswerType: source.AnswerType,
 		ExpectedExplanation: cloneLegacyString(source.ExpectedExplanation),
-		Note:                cloneLegacyString(source.Note),
-		CreatedAt:           source.CreatedAt, UpdatedAt: source.UpdatedAt,
+		Note:                cloneLegacyString(source.Note), CreatedAt: source.CreatedAt, UpdatedAt: source.UpdatedAt,
 		Options:        make([]legacy.QuestionOption, 0, len(source.Options)),
 		Criteria:       make([]legacy.QuestionCriterion, 0, len(source.Criteria)),
 		CommonMistakes: make([]legacy.CommonMistake, 0, len(source.CommonMistakes)),
@@ -422,28 +404,28 @@ func legacyCatalogLessonQuestion(source contentdomain.LessonQuestion) legacy.Les
 	return result
 }
 
-func contentImportDraftLesson(source legacy.ImportDraftLessonParams) contentdomain.ImportDraftLessonParams {
-	result := contentdomain.ImportDraftLessonParams{
+func contentImportDraftLesson(source legacy.ImportDraftLessonParams) contentcatalogapi.ImportDraftLessonCommand {
+	result := contentcatalogapi.ImportDraftLessonCommand{
 		CourseID: source.CourseID, Title: source.Title,
 		Description: cloneLegacyString(source.Description), CreatedByStaffID: source.CreatedByStaffID,
-		Questions: make([]contentdomain.ImportDraftQuestionParams, 0, len(source.Questions)),
+		Questions: make([]contentcatalogapi.ImportDraftQuestionCommand, 0, len(source.Questions)),
 	}
 	for _, question := range source.Questions {
-		item := contentdomain.ImportDraftQuestionParams{
+		item := contentcatalogapi.ImportDraftQuestionCommand{
 			Number: question.Number, Prompt: question.Prompt, AnswerType: question.AnswerType,
 			ExpectedAnswer:      question.ExpectedAnswer,
 			ExpectedExplanation: cloneLegacyString(question.ExpectedExplanation),
 			Note:                cloneLegacyString(question.Note),
-			Options:             make([]contentdomain.ImportDraftOptionInput, 0, len(question.Options)),
-			BiblePassages:       make([]contentdomain.BiblePassageInput, 0, len(question.BiblePassages)),
+			Options:             make([]contentcatalogapi.ImportDraftOptionInput, 0, len(question.Options)),
+			BiblePassages:       make([]contentcatalogapi.BiblePassageInput, 0, len(question.BiblePassages)),
 		}
 		for _, option := range question.Options {
-			item.Options = append(item.Options, contentdomain.ImportDraftOptionInput{
+			item.Options = append(item.Options, contentcatalogapi.ImportDraftOptionInput{
 				Text: option.Text, IsCorrect: option.IsCorrect,
 			})
 		}
 		for _, passage := range question.BiblePassages {
-			item.BiblePassages = append(item.BiblePassages, contentdomain.BiblePassageInput{
+			item.BiblePassages = append(item.BiblePassages, contentcatalogapi.BiblePassageInput{
 				BookName: passage.BookName, Chapter: passage.Chapter,
 				StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 				TranslationName: cloneLegacyString(passage.TranslationName),
@@ -456,35 +438,35 @@ func contentImportDraftLesson(source legacy.ImportDraftLessonParams) contentdoma
 	return result
 }
 
-func contentCreateQuestion(source legacy.CreateQuestionParams) contentdomain.CreateQuestionParams {
-	result := contentdomain.CreateQuestionParams{
+func contentCreateQuestion(source legacy.CreateQuestionParams) contentcatalogapi.CreateQuestionCommand {
+	result := contentcatalogapi.CreateQuestionCommand{
 		LessonVersionID: source.LessonVersionID, QuestionNumber: source.QuestionNumber,
 		Prompt: source.Prompt, ExpectedAnswer: source.ExpectedAnswer, AnswerType: source.AnswerType,
 		ExpectedExplanation: cloneLegacyString(source.ExpectedExplanation),
 		Note:                cloneLegacyString(source.Note), CreatedByStaffID: source.CreatedByStaffID,
-		Options:        make([]contentdomain.QuestionOptionInput, 0, len(source.Options)),
-		Criteria:       make([]contentdomain.QuestionCriterionInput, 0, len(source.Criteria)),
-		CommonMistakes: make([]contentdomain.CommonMistake, 0, len(source.CommonMistakes)),
-		BiblePassages:  make([]contentdomain.BiblePassageInput, 0, len(source.BiblePassages)),
+		Options:        make([]contentcatalogapi.QuestionOptionInput, 0, len(source.Options)),
+		Criteria:       make([]contentcatalogapi.QuestionCriterionInput, 0, len(source.Criteria)),
+		CommonMistakes: make([]contentcatalogapi.CommonMistake, 0, len(source.CommonMistakes)),
+		BiblePassages: make([]contentcatalogapi.BiblePassageInput, 0, len(source.BiblePassages)),
 	}
 	for _, option := range source.Options {
-		result.Options = append(result.Options, contentdomain.QuestionOptionInput{
+		result.Options = append(result.Options, contentcatalogapi.QuestionOptionInput{
 			Key: option.Key, Text: option.Text, IsCorrect: option.IsCorrect,
 		})
 	}
 	for _, criterion := range source.Criteria {
-		result.Criteria = append(result.Criteria, contentdomain.QuestionCriterionInput{
+		result.Criteria = append(result.Criteria, contentcatalogapi.QuestionCriterionInput{
 			Key: criterion.Key, Description: criterion.Description,
-			Weight: criterion.Weight, Required: criterion.Required,
+			Weight: criterion.Weight, Required: cloneLegacyBool(criterion.Required),
 		})
 	}
 	for _, mistake := range source.CommonMistakes {
-		result.CommonMistakes = append(result.CommonMistakes, contentdomain.CommonMistake{
+		result.CommonMistakes = append(result.CommonMistakes, contentcatalogapi.CommonMistake{
 			Text: mistake.Text, Explanation: mistake.Explanation,
 		})
 	}
 	for _, passage := range source.BiblePassages {
-		result.BiblePassages = append(result.BiblePassages, contentdomain.BiblePassageInput{
+		result.BiblePassages = append(result.BiblePassages, contentcatalogapi.BiblePassageInput{
 			BookName: passage.BookName, Chapter: passage.Chapter,
 			StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 			TranslationName: cloneLegacyString(passage.TranslationName),
@@ -496,6 +478,14 @@ func contentCreateQuestion(source legacy.CreateQuestionParams) contentdomain.Cre
 }
 
 func cloneLegacyString(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
+}
+
+func cloneLegacyBool(value *bool) *bool {
 	if value == nil {
 		return nil
 	}

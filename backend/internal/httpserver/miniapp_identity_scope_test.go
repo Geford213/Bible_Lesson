@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 type miniAppIdentityScopeCabinet struct {
@@ -40,20 +41,16 @@ func (l *miniAppIdentityScopeLearning) ActiveCourse(_ context.Context, studentID
 
 type miniAppIdentityScopeStudents struct{}
 
-func (miniAppIdentityScopeStudents) EnsureByTelegramID(_ context.Context, params domain.EnsureStudentParams) (domain.Student, error) {
-	return domain.Student{
-		ID: 42, TelegramID: params.TelegramID, DisplayName: params.DisplayName, AccountStatus: "active",
-	}, nil
+func (miniAppIdentityScopeStudents) EnsureByTelegramID(_ context.Context, params identityapi.EnsureStudentCommand) (identityapi.StudentIdentity, error) {
+	return identityapi.StudentIdentity{ID: 42, TelegramID: params.TelegramID, DisplayName: params.DisplayName, AccountStatus: "active"}, nil
 }
 
 func (miniAppIdentityScopeStudents) EnsureCuratorAssigned(context.Context, int64) error {
 	return nil
 }
 
-func (miniAppIdentityScopeStudents) GetByTelegramID(_ context.Context, telegramID int64) (domain.Student, error) {
-	return domain.Student{
-		ID: 42, TelegramID: telegramID, DisplayName: "Student A", AccountStatus: "active",
-	}, nil
+func (miniAppIdentityScopeStudents) GetByTelegramID(_ context.Context, telegramID int64) (identityapi.StudentIdentity, error) {
+	return identityapi.StudentIdentity{ID: 42, TelegramID: telegramID, DisplayName: "Student A", AccountStatus: "active"}, nil
 }
 
 func TestMiniAppBootstrapUsesAuthenticatedStudentInsteadOfCallerSuppliedID(t *testing.T) {

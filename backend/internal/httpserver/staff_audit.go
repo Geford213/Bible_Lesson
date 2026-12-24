@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -95,8 +94,8 @@ func (h handlers) staffAuditAttemptMiddleware(action string, next http.Handler) 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auditWriter := &staffAuditResponseWriter{ResponseWriter: w}
 		defer func() {
-			var identity *domain.StaffSessionIdentity
-			if value, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity); ok && value.StaffID > 0 {
+			var identity *staffSessionIdentity
+			if value, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity); ok && value.StaffID > 0 {
 				identity = &value
 			}
 			h.recordStaffAudit(r, identity, action, auditWriter.statusCode())
@@ -159,7 +158,7 @@ func staffAuditOutcome(statusCode int) string {
 // tokens, CSRF values, MFA codes and query strings are deliberately excluded.
 func (h handlers) recordStaffAudit(
 	r *http.Request,
-	identity *domain.StaffSessionIdentity,
+	identity *staffSessionIdentity,
 	action string,
 	statusCode int,
 ) {
@@ -243,7 +242,7 @@ type staffAuditEventsResponse struct {
 // namespace permits curators to perform read-only requests.
 func (h handlers) staffListAuditEvents(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return

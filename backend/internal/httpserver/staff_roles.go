@@ -6,8 +6,6 @@ import (
 	"mime"
 	"net/http"
 	"strings"
-
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
 type staffRoleAPI interface {
@@ -26,7 +24,7 @@ type staffRoleResponse struct {
 
 func (h handlers) staffAssignRole(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
@@ -73,7 +71,7 @@ func (h handlers) staffAssignRole(w http.ResponseWriter, r *http.Request) {
 
 func (h handlers) staffRevokeRole(w http.ResponseWriter, r *http.Request) {
 	setNoStoreHeaders(w)
-	identity, ok := r.Context().Value(staffSessionContextKey{}).(domain.StaffSessionIdentity)
+	identity, ok := r.Context().Value(staffSessionContextKey{}).(staffSessionIdentity)
 	if !ok || identity.StaffID <= 0 {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return

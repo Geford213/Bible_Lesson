@@ -93,31 +93,37 @@ type TelegraphWorker interface {
 	RunTelegraphWorker(context.Context) error
 }
 
-type chapterQuery interface {
-	GetChapter(context.Context, domain.ChapterReference) (domain.Chapter, error)
+// ChapterProvider is the API-owned input contract for chapter reads. Adapters
+// translate its DTOs to the module's Domain without exposing Domain types here.
+type ChapterProvider interface {
+	GetChapter(context.Context, ChapterReference) (Chapter, error)
 }
 
-type telegraphUseCase interface {
-	PublishChapter(context.Context, domain.ChapterReference) (string, error)
-	CachedChapterURL(context.Context, domain.ChapterReference) (string, error)
+// TelegraphProvider supplies publication and cache lookups through API-owned
+// chapter references. Its implementation belongs to an inbound adapter or the
+// Composition Root.
+type TelegraphProvider interface {
+	PublishChapter(context.Context, ChapterReference) (string, error)
+	CachedChapterURL(context.Context, ChapterReference) (string, error)
 }
 
-type telegraphWorker interface {
+// TelegraphWorkerRunner is the lifecycle contract for the background worker.
+type TelegraphWorkerRunner interface {
 	Run(context.Context) error
 }
 
 // Scripture is a small public facade over the module's application use cases.
-// Its constructor accepts application capabilities structurally; consumers never
-// need to import the module's Domain, Ports or Adapters.
+// Its constructor accepts API-owned provider contracts; consumers never need to
+// import the module's Domain, Ports or Adapters.
 type Scripture struct {
-	chapters  chapterQuery
-	telegraph telegraphUseCase
-	worker    telegraphWorker
+	chapters  ChapterProvider
+	telegraph TelegraphProvider
+	worker    TelegraphWorkerRunner
 }
 
 // NewScripture builds the public facade. Capabilities may be nil when an
 // application does not enable chapter reads or Telegraph publication.
-func NewScripture(chapters chapterQuery, telegraph telegraphUseCase, worker telegraphWorker) *Scripture {
+func NewScripture(chapters ChapterProvider, telegraph TelegraphProvider, worker TelegraphWorkerRunner) *Scripture {
 	return &Scripture{chapters: chapters, telegraph: telegraph, worker: worker}
 }
 
@@ -133,11 +139,12 @@ func (s *Scripture) ReadChapter(ctx context.Context, reference ChapterReference)
 	if s == nil || s.chapters == nil {
 		return Chapter{}, ErrNotConfigured
 	}
-	chapter, err := s.chapters.GetChapter(ctx, domainReference)
+	normalizedReference := referenceFromDomain(domainReference)
+	chapter, err := s.chapters.GetChapter(ctx, normalizedReference)
 	if err != nil {
 		return Chapter{}, publicError(err)
 	}
-	return chapterFromDomain(chapter), nil
+	return cloneChapter(chapter), nil
 }
 
 // PublishChapterPage delegates page creation to the application use case.
@@ -152,7 +159,7 @@ func (s *Scripture) PublishChapterPage(ctx context.Context, reference ChapterRef
 	if s == nil || s.telegraph == nil {
 		return "", ErrNotConfigured
 	}
-	pageURL, err := s.telegraph.PublishChapter(ctx, domainReference)
+	pageURL, err := s.telegraph.PublishChapter(ctx, referenceFromDomain(domainReference))
 	if err != nil {
 		return "", publicError(err)
 	}
@@ -171,7 +178,7 @@ func (s *Scripture) ReadCachedChapterURL(ctx context.Context, reference ChapterR
 	if s == nil || s.telegraph == nil {
 		return "", ErrNotConfigured
 	}
-	pageURL, err := s.telegraph.CachedChapterURL(ctx, domainReference)
+	pageURL, err := s.telegraph.CachedChapterURL(ctx, referenceFromDomain(domainReference))
 	if err != nil {
 		return "", publicError(err)
 	}
@@ -202,28 +209,15 @@ func publicError(err error) error {
 	}
 }
 
-func chapterFromDomain(chapter domain.Chapter) Chapter {
-	result := Chapter{
-		Reference: referenceFromDomain(chapter.Reference),
-		BookName:  chapter.BookName,
-		Verses:    make([]Verse, len(chapter.Verses)),
-		Source: SourceMetadata{
-			Provider: chapter.Source.Provider,
-			Version:  chapter.Source.Version,
-		},
-		ContentChecksum: string(chapter.ContentChecksum),
-		FetchedAt:       chapter.FetchedAt,
-		CreatedAt:       chapter.CreatedAt,
-		UpdatedAt:       chapter.UpdatedAt,
+func cloneChapter(chapter Chapter) Chapter {
+	if chapter.Verses != nil {
+		chapter.Verses = append([]Verse{}, chapter.Verses...)
 	}
 	if chapter.Source.Copyright != nil {
 		copyright := *chapter.Source.Copyright
-		result.Source.Copyright = &copyright
+		chapter.Source.Copyright = &copyright
 	}
-	for index, verse := range chapter.Verses {
-		result.Verses[index] = Verse{Number: verse.Number, Text: verse.Text}
-	}
-	return result
+	return chapter
 }
 
 var (

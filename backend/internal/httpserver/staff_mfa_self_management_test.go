@@ -11,80 +11,80 @@ import (
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/auth"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 type fakeStaffMFASelfManagementAPI struct {
 	*fakeStaffAuthAPI
-	status              domain.StaffMFAStatus
-	statusCalls         int
-	statusStaffID       int64
-	startResult         service.StaffMFADeviceRotationStart
-	startErr            error
-	startCalls          int
-	startStaffID        int64
-	startSessionHash    [32]byte
-	startPassword       string
-	startTOTP           string
-	completeCodes       []string
-	completeErr         error
-	completeCalls       int
-	completeStaffID     int64
-	completeRotationID  int64
-	completeSessionHash [32]byte
-	completeTOTP        string
-	cancelErr           error
-	cancelCalls         int
-	cancelStaffID       int64
-	cancelRotationID    int64
-	cancelSessionHash   [32]byte
-	rotateCodes         []string
-	rotateErr           error
-	rotateCalls         int
-	rotateStaffID       int64
-	rotateSessionHash   [32]byte
-	rotatePassword      string
-	rotateTOTP          string
+	status               identityapi.StaffMFAStatus
+	statusCalls          int
+	statusStaffID        int64
+	startResult          staffMFADeviceRotationStart
+	startErr             error
+	startCalls           int
+	startStaffID         int64
+	startSessionToken    string
+	startPassword        string
+	startTOTP            string
+	completeCodes        []string
+	completeErr          error
+	completeCalls        int
+	completeStaffID      int64
+	completeRotationID   int64
+	completeSessionToken string
+	completeTOTP         string
+	cancelErr            error
+	cancelCalls          int
+	cancelStaffID        int64
+	cancelRotationID     int64
+	cancelSessionToken   string
+	rotateCodes          []string
+	rotateErr            error
+	rotateCalls          int
+	rotateStaffID        int64
+	rotateSessionToken   string
+	rotatePassword       string
+	rotateTOTP           string
 }
 
-func (f *fakeStaffMFASelfManagementAPI) GetStaffMFAStatus(_ context.Context, staffID int64) (domain.StaffMFAStatus, error) {
+func (f *fakeStaffMFASelfManagementAPI) GetStaffMFAStatus(_ context.Context, staffID int64) (identityapi.StaffMFAStatus, error) {
 	f.statusCalls++
 	f.statusStaffID = staffID
 	return f.status, nil
 }
 
 func (f *fakeStaffMFASelfManagementAPI) StartStaffMFADeviceRotation(
-	_ context.Context, staffID int64, sessionHash [32]byte, password, totp string,
-) (service.StaffMFADeviceRotationStart, error) {
+	_ context.Context, staffID int64, sessionToken, password, totp string,
+) (staffMFADeviceRotationStart, error) {
 	f.startCalls++
-	f.startStaffID, f.startSessionHash = staffID, sessionHash
+	f.startStaffID, f.startSessionToken = staffID, sessionToken
 	f.startPassword, f.startTOTP = password, totp
 	return f.startResult, f.startErr
 }
 
 func (f *fakeStaffMFASelfManagementAPI) CompleteStaffMFADeviceRotation(
-	_ context.Context, staffID, rotationID int64, sessionHash [32]byte, newTOTP string,
+	_ context.Context, staffID, rotationID int64, sessionToken, newTOTP string,
 ) ([]string, error) {
 	f.completeCalls++
 	f.completeStaffID, f.completeRotationID = staffID, rotationID
-	f.completeSessionHash, f.completeTOTP = sessionHash, newTOTP
+	f.completeSessionToken, f.completeTOTP = sessionToken, newTOTP
 	return f.completeCodes, f.completeErr
 }
 
 func (f *fakeStaffMFASelfManagementAPI) CancelStaffMFADeviceRotation(
-	_ context.Context, staffID, rotationID int64, sessionHash [32]byte,
+	_ context.Context, staffID, rotationID int64, sessionToken string,
 ) error {
 	f.cancelCalls++
 	f.cancelStaffID, f.cancelRotationID = staffID, rotationID
-	f.cancelSessionHash = sessionHash
+	f.cancelSessionToken = sessionToken
 	return f.cancelErr
 }
 
 func (f *fakeStaffMFASelfManagementAPI) RotateStaffMFARecoveryCodes(
-	_ context.Context, staffID int64, sessionHash [32]byte, password, totp string,
+	_ context.Context, staffID int64, sessionToken, password, totp string,
 ) ([]string, error) {
 	f.rotateCalls++
-	f.rotateStaffID, f.rotateSessionHash = staffID, sessionHash
+	f.rotateStaffID, f.rotateSessionToken = staffID, sessionToken
 	f.rotatePassword, f.rotateTOTP = password, totp
 	return f.rotateCodes, f.rotateErr
 }
@@ -129,7 +129,7 @@ func newSelfMFARequest(handler http.Handler, method, path, body, session, csrf s
 func TestStaffMFASelfManagementStatusNeverExposesSecretMaterial(t *testing.T) {
 	api := &fakeStaffMFASelfManagementAPI{
 		fakeStaffAuthAPI: &fakeStaffAuthAPI{},
-		status: domain.StaffMFAStatus{
+		status: identityapi.StaffMFAStatus{
 			Enabled: true, DeviceConnected: true, RecoveryCodesRemaining: 7,
 			DeviceRotationPending: true,
 		},
@@ -229,7 +229,7 @@ func TestStaffMFADeviceRotationStartReturnsOnePendingSecretWithoutLoggingIt(t *t
 	const pendingSecret = "JBSWY3DPEHPK3PXP"
 	api := &fakeStaffMFASelfManagementAPI{
 		fakeStaffAuthAPI: &fakeStaffAuthAPI{},
-		startResult: service.StaffMFADeviceRotationStart{
+		startResult: staffMFADeviceRotationStart{
 			RotationID: 91, TOTPSecret: pendingSecret,
 			TOTPUri:   "otpauth://totp/Слово%3Astaff%40example.test?secret=" + pendingSecret + "&issuer=Слово&algorithm=SHA1&digits=6&period=30",
 			ExpiresAt: time.Now().Add(10 * time.Minute),
@@ -244,7 +244,7 @@ func TestStaffMFADeviceRotationStartReturnsOnePendingSecretWithoutLoggingIt(t *t
 		t.Fatalf("status = %d, want 201; body=%s", recorder.Code, recorder.Body.String())
 	}
 	if api.startCalls != 1 || api.startStaffID != 73 ||
-		api.startSessionHash != auth.HashToken(selfMFATestSession) ||
+		api.startSessionToken != selfMFATestSession ||
 		api.startPassword != "correct password" || api.startTOTP != "123456" {
 		t.Fatalf("unexpected start MFA arguments: %+v", api)
 	}
@@ -261,7 +261,7 @@ func TestStaffMFADeviceRotationStartReturnsOnePendingSecretWithoutLoggingIt(t *t
 func TestStaffMFARecoveryCodeRotationUsesRedisLimiter(t *testing.T) {
 	api := &fakeStaffMFASelfManagementAPI{
 		fakeStaffAuthAPI: &fakeStaffAuthAPI{},
-		rotateErr:        service.ErrInvalidMFAReauthentication,
+		rotateErr:        errInvalidMFAReauthentication,
 	}
 	handler := newSelfMFAHandler(api)
 	makeRequest := func() *httptest.ResponseRecorder {
@@ -300,7 +300,7 @@ func TestStaffMFARecoveryCodesAreReturnedOnlyAfterSuccessfulAtomicRotation(t *te
 		t.Fatalf("status = %d, want 200; body=%s", recorder.Code, recorder.Body.String())
 	}
 	if api.rotateCalls != 1 || api.rotateStaffID != 73 ||
-		api.rotateSessionHash != auth.HashToken(selfMFATestSession) ||
+		api.rotateSessionToken != selfMFATestSession ||
 		api.rotatePassword != "correct password" || api.rotateTOTP != "123456" {
 		t.Fatalf("unexpected recovery rotation arguments: %+v", api)
 	}
@@ -308,5 +308,28 @@ func TestStaffMFARecoveryCodesAreReturnedOnlyAfterSuccessfulAtomicRotation(t *te
 		strings.Contains(recorder.Body.String(), "totp_secret") ||
 		strings.Contains(recorder.Body.String(), "code_hash") {
 		t.Fatalf("unexpected recovery-code rotation response: %s", recorder.Body.String())
+	}
+}
+
+func TestIsStaffMFARecoveryCode(t *testing.T) {
+	tests := []struct {
+		name  string
+		code  string
+		valid bool
+	}{
+		{name: "canonical", code: "ABCDEFGH234567XY", valid: true},
+		{name: "lowercase with separators", code: "abcd-efgh-2345-67xy", valid: true},
+		{name: "surrounding whitespace", code: " ABCDEFGH234567XY ", valid: true},
+		{name: "wrong length", code: "ABCDEFGH234567X", valid: false},
+		{name: "invalid base32 digit", code: "ABCDEFGH234567X8", valid: false},
+		{name: "punctuation", code: "ABCDEFGH234567X!", valid: false},
+		{name: "embedded whitespace", code: "ABCD EFGH234567XY", valid: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isStaffMFARecoveryCode(tt.code); got != tt.valid {
+				t.Fatalf("isStaffMFARecoveryCode(%q) = %v, want %v", tt.code, got, tt.valid)
+			}
+		})
 	}
 }
