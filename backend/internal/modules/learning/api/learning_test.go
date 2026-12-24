@@ -100,7 +100,7 @@ func (repository *apiCourseRunRepository) Resume(
 	return nil
 }
 
-func (repository *apiCourseRunRepository) UpdateCoordinatorProjection(
+func (repository *apiCourseRunRepository) AssignCoordinator(
 	context.Context,
 	domain.CourseRunID,
 	int64,

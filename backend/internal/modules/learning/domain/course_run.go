@@ -89,6 +89,21 @@ func (run CourseRun) RunNumber() RunNumber    { return run.runNumber }
 func (run CourseRun) Mode() CourseRunMode     { return run.mode }
 func (run CourseRun) Status() CourseRunStatus { return run.status }
 
+// MarkCoordinatorAssigned advances a run waiting for a curator to in_progress.
+// An already in-progress curator run remains unchanged; every other state is
+// rejected so the application cannot activate completed or paused runs here.
+func (run CourseRun) MarkCoordinatorAssigned() (CourseRun, error) {
+	switch run.status {
+	case CourseRunStatusAwaitingCurator:
+		run.status = CourseRunStatusInProgress
+		return run, nil
+	case CourseRunStatusInProgress:
+		return run, nil
+	default:
+		return CourseRun{}, ErrCourseRunNotAwaitingCoordinator
+	}
+}
+
 func (run CourseRun) Snapshot() CourseRunSnapshot {
 	return CourseRunSnapshot{lessons: run.snapshot.Lessons()}
 }

@@ -592,7 +592,7 @@ Analytics не участвует в обязательной записи Learn
 
 ### Этап 3. Ввести Transaction Runner и Learning StartCourse orchestration
 
-Пока определён только контракт StudentTransactionRunner в Learning ports: он передаёт opaque transaction context через context.Context и не раскрывает pgx.Tx. Это не готовая реализация UoW. Public Learning API принимает только module DTO и не раскрывает Domain/pgx типы. Для активного curator-run Application вызывает Mentorship port и обновляет curator projection через Learning repository в той же UoW.
+Пока определён только контракт StudentTransactionRunner в Learning ports: он передаёт opaque transaction context через context.Context и не раскрывает pgx.Tx. Это не готовая реализация UoW. Public Learning API принимает только module DTO и не раскрывает Domain/pgx типы. Для активного curator-run Application вызывает Mentorship port и обновляет curator projection через Learning repository в той же UoW; если сохранён статус awaiting_curator, запуск также переводится в in_progress.
 
 Остаётся:
 - Реализовать явный runtime student-scoped и system-scoped UoW.

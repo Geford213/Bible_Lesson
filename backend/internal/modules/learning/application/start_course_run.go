@@ -130,11 +130,16 @@ func (useCase *StartCourseRun) Execute(
 					}
 					return coordinatorErr
 				}
-				if err := useCase.courseRuns.UpdateCoordinatorProjection(
+				assignedRun, err := existing.MarkCoordinatorAssigned()
+				if err != nil {
+					return err
+				}
+				if err := useCase.courseRuns.AssignCoordinator(
 					transactionContext, existing.ID(), coordinatorStaffID,
 				); err != nil {
 					return err
 				}
+				result = assignedRun
 			}
 			return nil
 		}

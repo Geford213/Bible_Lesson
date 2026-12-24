@@ -68,26 +68,27 @@ func (coordinator *fakeCourseCoordinator) EnsureCourseCoordinator(
 }
 
 type fakeCourseRunRepository struct {
-	state ports.CourseRunStartState
+	state                    ports.CourseRunStartState
 
-	nextID     domain.CourseRunID
-	nextNumber domain.RunNumber
+	nextID                   domain.CourseRunID
+	nextNumber               domain.RunNumber
 
-	loadCalls       int
-	nextCalls       int
-	createCalls     int
-	resumeCalls     int
-	updateCoordinatorCalls int
-	updatedCoordinatorStaff int64
-	updatedRunID domain.CourseRunID
-	createdRun      domain.CourseRun
-	resumedRun      domain.CourseRun
-	createdStaff    int64
-	resumedStaff    int64
-	loadErr         error
-	nextIdentityErr error
-	createErr       error
-	resumeErr       error
+	loadCalls                int
+	nextCalls                int
+	createCalls              int
+	resumeCalls              int
+	assignCoordinatorCalls   int
+	assignedCoordinatorStaff int64
+	assignedRunID            domain.CourseRunID
+	assignCoordinatorErr     error
+	createdRun               domain.CourseRun
+	resumedRun               domain.CourseRun
+	createdStaff             int64
+	resumedStaff             int64
+	loadErr                  error
+	nextIdentityErr          error
+	createErr                error
+	resumeErr                error
 }
 
 func (repository *fakeCourseRunRepository) LoadStartState(
@@ -130,15 +131,15 @@ func (repository *fakeCourseRunRepository) Resume(
 	return repository.resumeErr
 }
 
-func (repository *fakeCourseRunRepository) UpdateCoordinatorProjection(
+func (repository *fakeCourseRunRepository) AssignCoordinator(
 	_ context.Context,
 	runID domain.CourseRunID,
 	curatorStaffID int64,
 ) error {
-	repository.updateCoordinatorCalls++
-	repository.updatedRunID = runID
-	repository.updatedCoordinatorStaff = curatorStaffID
-	return nil
+	repository.assignCoordinatorCalls++
+	repository.assignedRunID = runID
+	repository.assignedCoordinatorStaff = curatorStaffID
+	return repository.assignCoordinatorErr
 }
 
 func newStartCourseRunFixture(t *testing.T) (
@@ -295,9 +296,9 @@ func TestStartCourseRunKeepsModeOfExistingActiveRun(t *testing.T) {
 	if content.calls != 1 || courseRuns.createCalls != 0 || courseRuns.resumeCalls != 0 {
 		t.Fatalf("snapshot читается перед транзакцией, существующий запуск не должен создаваться повторно")
 	}
-	if courseRuns.updateCoordinatorCalls != 1 ||
-		courseRuns.updatedRunID != active.ID ||
-		courseRuns.updatedCoordinatorStaff != 81 {
+	if courseRuns.assignCoordinatorCalls != 1 ||
+		courseRuns.assignedRunID != active.ID ||
+		courseRuns.assignedCoordinatorStaff != 81 {
 		t.Fatalf("проекция актуального куратора не синхронизирована")
 	}
 	if coordinators.calls != 1 {
@@ -514,5 +515,45 @@ func TestStartCourseRunRejectsCompletedRunInActiveSlot(t *testing.T) {
 	}
 	if courseRuns.createCalls != 0 || courseRuns.resumeCalls != 0 {
 		t.Fatalf("неконсистентный active state не должен приводить к записи")
+	}
+}
+
+func TestStartCourseRunActivatesAwaitingCuratorRunAfterAssignment(t *testing.T) {
+	useCase, _, _, _, courseRuns, coordinators := newStartCourseRunFixture(t)
+	active := courseRunState(t, 17, domain.CourseRunStatusAwaitingCurator, domain.CourseRunModeCurator)
+	courseRuns.state.ActiveRun = &active
+
+	run, err := useCase.Execute(context.Background(), StartCourseRunCommand{
+		StudentID: 7,
+		CourseID:  17,
+		Mode:      "ai",
+	})
+	if err != nil {
+		t.Fatalf("назначить куратора для ожидающего прохождения: %v", err)
+	}
+	if run.Status() != domain.CourseRunStatusInProgress {
+		t.Fatalf("после назначения статус должен стать in_progress, получено %s", run.Status())
+	}
+	if coordinators.calls != 1 || courseRuns.assignCoordinatorCalls != 1 {
+		t.Fatalf("ожидалось одно назначение и одно обновление проекции")
+	}
+	if courseRuns.assignedRunID != active.ID {
+		t.Fatalf("обновлена проекция не того запуска")
+	}
+}
+
+func TestStartCourseRunPropagatesCoordinatorProjectionFailure(t *testing.T) {
+	useCase, _, _, _, courseRuns, _ := newStartCourseRunFixture(t)
+	active := courseRunState(t, 17, domain.CourseRunStatusInProgress, domain.CourseRunModeCurator)
+	courseRuns.state.ActiveRun = &active
+	courseRuns.assignCoordinatorErr = errors.New("coordinator projection update failed")
+
+	_, err := useCase.Execute(context.Background(), StartCourseRunCommand{
+		StudentID: 7,
+		CourseID:  17,
+		Mode:      "ai",
+	})
+	if err == nil {
+		t.Fatal("ожидалась ошибка обновления проекции куратора")
 	}
 }

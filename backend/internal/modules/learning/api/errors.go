@@ -10,11 +10,11 @@ import (
 // The public API exposes a stable error vocabulary. Callers should classify
 // failures with errors.Is and must not depend on application/database messages.
 var (
-	ErrInvalidInput  = errors.New("learning: invalid input")
-	ErrInvalidState  = errors.New("learning: operation is invalid in the current state")
-	ErrActiveCourse  = errors.New("learning: another course run is already active")
+	ErrInvalidInput   = errors.New("learning: invalid input")
+	ErrInvalidState   = errors.New("learning: operation is invalid in the current state")
+	ErrActiveCourse   = errors.New("learning: another course run is already active")
 	ErrLegacyProgress = errors.New("learning: legacy lesson progress must be reconciled before starting a course")
-	ErrNoCurator     = errors.New("learning: no curator is available for this course run")
+	ErrNoCurator      = errors.New("learning: no curator is available for this course run")
 )
 
 func mapError(err error) error {
@@ -38,7 +38,8 @@ func mapError(err error) error {
 		errors.Is(err, domain.ErrDuplicateSnapshotPosition),
 		errors.Is(err, domain.ErrLessonNotInSnapshot),
 		errors.Is(err, domain.ErrPreviousLessonIncomplete),
-		errors.Is(err, domain.ErrCourseRunNotInProgress):
+		errors.Is(err, domain.ErrCourseRunNotInProgress),
+		errors.Is(err, domain.ErrCourseRunNotAwaitingCoordinator):
 		return ErrInvalidState
 	case errors.Is(err, domain.ErrInvalidIdentifier),
 		errors.Is(err, domain.ErrInvalidRunNumber),
