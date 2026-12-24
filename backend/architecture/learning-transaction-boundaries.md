@@ -1,14 +1,14 @@
 # Learning: границы транзакций и взаимодействие модулей
 
 **Репозиторий:** Geford213/Bible_Lesson  
-**Ветка:** main  
-**Аудируемый HEAD:** 24dd499272381abbb676f98c79ca183e5d59ffe7  
+**Ветка:** refactor/learning-public-api  
+**Базовый main HEAD:** c3839fe2c16a438efdec730d2b5c78749049b032  
 **Дата снимка:** 24 декабря 2026 года  
 **Тип документа:** архитектурное решение по результатам аудита; production-код и миграции не изменялись.
 
 ## 1. Резюме решения
 
-Текущий проект является модульным монолитом на одном PostgreSQL database. В нём уже есть публичные API и отдельные Composition Root для Identity & Access и Content & Catalog; Domain-пакет Learning также начал формироваться. При этом основные сценарии Learning, Mentorship и Conversations пока реализованы в legacy-пакетах и репозиториях, которые напрямую обращаются к таблицам нескольких будущих модулей.
+Текущий проект является модульным монолитом на одном PostgreSQL database. В main уже добавлены Learning Domain, Application use cases и Ports. Рабочая ветка refactor/learning-public-api добавляет публичный Learning API и адаптер для атомарного Content Catalog snapshot. При этом production Composition Root пока не использует новый Learning Application: действующие HTTP/Telegram сценарии по-прежнему идут через legacy services/repositories. Mentorship и Conversations также ещё не выделены полностью.
 
 Главная архитектурная проблема не в том, что одна функция содержит много SQL. Проблема в том, что одна бизнес-операция пересекает несколько будущих владельцев данных, а транзакция и её SQL фактически принадлежат legacy-репозиторию. Перенос функций по пакетам без изменения orchestration сохранит связанность и может разрушить атомарность.
 
@@ -37,17 +37,23 @@
 
 ### 2.1. Насколько реально выделен Learning
 
-На снимке HEAD уже присутствует backend/internal/modules/learning/domain:
+На базовом main HEAD c3839fe уже присутствуют backend/internal/modules/learning/domain, application и ports:
 
-- CourseRun и CourseRunState;
-- CourseRunLesson;
-- CourseRunSnapshot;
+- CourseRun, CourseRunState, CourseRunLesson и CourseRunSnapshot;
 - типизированные CourseRunID, StudentID, CourseID, LessonID и LessonVersionID;
-- типы режима и статуса.
+- CourseModePolicy, применяемая только при создании нового запуска;
+- StartCourseRunService для создания/восстановления course run;
+- OpenCourseRunLessonService для открытия урока по сохранённому snapshot с последовательным доступом;
+- StudentUnitOfWork, ActiveStudentReader, StudentAccessChecker, CourseModePolicyReader, PublishedCourseSnapshotReader, CourseCoordinatorAssigner и CourseRunStore.
 
-Domain-типы делают идентичность запуска и снимок учебной программы неизменяемыми для вызывающего кода. Snapshot копирует входной slice, сортирует уроки по position и запрещает повтор lesson ID, version ID и position. CourseRun восстанавливается из сохранённого состояния без возможности подменить исходный режим.
+Application проверяет ученика до транзакции и повторно под student lock, ищет существующие/paused/superseded запуски, читает published snapshot до write UoW и повторно проверяет состояние внутри UoW. Unit tests проверяют транзакционные границы, rollback при отсутствии куратора, восстановление исходного режима/snapshot и последовательное открытие уроков.
 
-Но этот модуль пока содержит только domain и его unit tests. В нём ещё нет application, ports, postgres adapters, публичного API или Composition Root wiring. Производственные сценарии по-прежнему находятся в:
+В рабочей ветке refactor/learning-public-api добавлены:
+- публичный in-process Learning API с DTO для StartCourseRun и GetOpenableCourseRunLesson;
+- стабильная публичная error vocabulary;
+- адаптер learning/adapters/contentcatalog, который переводит Content Catalog CourseRunSnapshot в Learning Domain-типы через публичный API.
+
+Learning PostgreSQL adapters и production Composition Root wiring пока отсутствуют. Производственные сценарии по-прежнему находятся в:
 
 - backend/internal/service/learning*.go;
 - backend/internal/service/curator_learning.go;
@@ -66,7 +72,7 @@ Domain-типы делают идентичность запуска и сним
 
 **Content & Catalog** имеет domain/application/ports/adapters/api. Composition Root создаёт Catalog и LearningContent фасады. Публичный LearningContent API возвращает опубликованные course lessons с lesson/version IDs и позволяет читать точную published или archived версию урока и её вопросы.
 
-**Learning** пока не подключён к новому Domain и продолжает использовать legacy domain/service/repository.
+**Learning** имеет Domain, Application и Ports в main; рабочая ветка добавляет публичный API и Content Catalog snapshot adapter. Но production HTTP/Telegram пока используют legacy service/repository: новый Learning API ещё не подключён в Composition Root.
 
 **Mentorship, Conversations, Notifications и Analytics** ещё не представлены как завершённые самостоятельные модули. Их будущие границы в этом документе являются проектным решением, а не утверждением о существующем коде.
 
@@ -263,15 +269,17 @@ Content Catalog public LearningContent уже предоставляет:
 - GetLessonVersionByID;
 - ListQuestionsForVersion.
 
+В рабочей ветке дополнительно реализован CourseRunSnapshotReader.GetPublishedCourseRunSnapshot: он возвращает course identity и полный упорядоченный список lesson ID, immutable lesson_version ID, position и question count из одного PostgreSQL statement. В Learning добавлен adapter, который потребляет только этот публичный API.
+
 Точный archived lesson version разрешено читать, чтобы старый course run продолжал видеть тот же контент. Это правильная основа для immutable snapshots.
 
 Но текущий PostgreSQL ListPublishedCourseLessons сначала вызывает GetPublishedCourseByID, а затем отдельным запросом читает course lessons. Эти запросы не объединены общей read-only transaction/snapshot. При конкурентной публикации или изменении состава курса два чтения могут увидеть разные committed состояния.
 
 В CourseEnrollmentRepository.Start проблема другая: count/readiness проверка опубликованных уроков и последующая вставка snapshot — два отдельных SELECT внутри default READ COMMITTED transaction. Строка student блокируется, но course/curriculum/version rows не фиксируются общим snapshot lock. Поэтому публикация/состав курса могут измениться между проверкой и INSERT SELECT. Число строк может совпасть, но конкретные version IDs могут отличаться от тех, по которым выполнялась readiness-проверка.
 
-Рекомендуемый API Content Catalog — одна операция GetPublishedCourseSnapshot, которая возвращает course identity и полный упорядоченный список lesson ID + immutable published lesson_version ID + необходимые атрибуты в одном согласованном read snapshot. Learning валидирует результат и сохраняет именно полученные version IDs. Все subsequent reads выполняются по exact version ID; archived versions остаются доступны. Learning не выбирает latest published version самостоятельно.
+Атомарная граница для создания нового course run теперь реализована как GetPublishedCourseRunSnapshot. PostgreSQL adapter читает course и опубликованные lesson versions одним statement в одном MVCC snapshot; DTO возвращает точные lesson_version IDs, position и question count. Learning adapter проверяет целостность DTO и передаёт typed lesson/version IDs в Domain. Последующие reads должны выполняться по exact version ID; archived versions остаются доступны. Learning не выбирает latest published version самостоятельно.
 
-Если Content Catalog не может гарантировать стабильный курс/уроки одним snapshot DTO, передача опубликованного revision/version token должна стать частью контракта.
+В текущем DTO нет отдельного course revision token. Контракт гарантирует согласованный snapshot чтения, но не постоянный version ID всего состава курса.
 
 ## 5. Владение бизнес-данными
 
@@ -555,29 +563,43 @@ Analytics не участвует в обязательной записи Learn
 
 ### Этап 1. Довести Learning Domain до application boundary
 
-- Перевести course run lifecycle и snapshot validation на новые Learning domain-типы.
-- Добавить Learning application use cases, ports и postgres adapters.
-- Сохранить schema и текущую семантику run statuses/modes.
-- Подключить модуль в Composition Root, пока не меняя Mentorship/Conversations write paths.
-- Удалять legacy Learning SQL только после подтверждения эквивалентного поведения.
+Реализовано в main:
+- Domain CourseRun lifecycle и CourseModePolicy;
+- Application StartCourseRunService и OpenCourseRunLessonService;
+- Ports для student-scoped Unit of Work, Identity checks, Content snapshot, Mentorship coordinator и Learning persistence;
+- unit tests для транзакционных границ, rollback и sequential lesson access.
+
+Реализовано в рабочей ветке refactor/learning-public-api:
+- стабильный public Learning API для старта Course Run и получения openable lesson;
+- адаптер Content Catalog snapshot к Learning PublishedCourseSnapshotReader.
+
+Остаётся:
+- Learning PostgreSQL adapters для CourseRunStore, CourseModePolicyReader и StudentUnitOfWork;
+- transaction-aware Identity и Mentorship adapters;
+- Composition Root wiring и inbound HTTP/Telegram adapters;
+- удалять legacy Learning SQL только после подтверждения эквивалентного поведения.
 
 ### Этап 2. Закрыть Content Catalog boundary
 
-- Добавить/зафиксировать цельный GetPublishedCourseSnapshot API с course revision и конкретными lesson_version_ids.
-- Перенести Start, progress, lesson enrollment, answer validation, curator answers и review queue reads на публичные Content Catalog contracts.
-- Сохранить чтение archived versions для существующих snapshots.
-- Убрать прямые Learning SQL к courses/course_lessons/lesson_versions/lesson_questions/question_options.
-- Сохранить DB FK как integrity enforcement; FK не означает права модуля читать или записывать чужие таблицы.
+Реализовано в рабочей ветке:
+- GetPublishedCourseRunSnapshot public API;
+- PostgreSQL adapter и integration test для единого snapshot read;
+- consumer-side Learning adapter, который обращается только к публичному Content Catalog API.
+
+Остаётся:
+- решить, требуется ли отдельный course revision token;
+- перенести progress, lesson enrollment, answer validation, curator answers и review queue reads на публичные Content Catalog contracts;
+- сохранить exact archived lesson-version reads и убрать прямые Learning SQL к catalog-owned таблицам.
 
 ### Этап 3. Ввести Transaction Runner и Learning StartCourse orchestration
 
-- Реализовать явный runtime student-scoped и system-scoped UoW.
-- Поддержать одну transaction на весь application command.
-- Пропагировать transaction context через module application ports.
-- Запретить незаметный nested Begin/Commit в adapters, вызываемых внутри UoW.
-- Проверить RLS GUC устанавливается внутри той же транзакции до SQL.
-- Сохранить system read pool только для глобального least-loaded read и повторно блокировать кандидата через исходный runtime transaction.
-- Добавить rollback tests, которые доказывают, что ошибка любого participant откатывает всю команду.
+В main определён и используется Application-контракт StudentUnitOfWork: use cases передают один opaque transaction context всем transaction-aware Ports; Application tests проверяют rollback и запрет выхода операций за UoW.
+
+Остаётся:
+- реализовать production runtime student-scoped и system-scoped UoW adapters;
+- обеспечить применение RLS identity/GUC в той же транзакции до SQL;
+- подключить StudentAccessChecker и Mentorship operations к той же UoW;
+- проверить rollback на реальных PostgreSQL adapters.
 
 ### Этап 4. Выделить Mentorship
 
@@ -660,6 +682,13 @@ Analytics не участвует в обязательной записи Learn
 - backend/internal/service/learning_navigation.go
 - backend/internal/service/learning_content_reader.go
 - backend/internal/modules/learning/domain/*
+- backend/internal/modules/learning/application/course_runs.go
+- backend/internal/modules/learning/application/course_runs_test.go
+- backend/internal/modules/learning/ports/course_runs.go
+- backend/internal/modules/learning/api/*
+- backend/internal/modules/learning/adapters/contentcatalog/*
+- backend/internal/modules/contentcatalog/api/course_run_snapshot.go
+- backend/internal/modules/contentcatalog/api/learning_content.go
 - backend/internal/modules/contentcatalog/api/*
 - backend/internal/modules/contentcatalog/application/learning_content.go
 - backend/internal/modules/contentcatalog/adapters/postgres/learning_content.go
