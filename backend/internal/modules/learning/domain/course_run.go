@@ -82,12 +82,12 @@ func buildCourseRun(state CourseRunState) (CourseRun, error) {
 	}, nil
 }
 
-func (run CourseRun) ID() CourseRunID           { return run.id }
-func (run CourseRun) StudentID() StudentID      { return run.studentID }
-func (run CourseRun) CourseID() CourseID        { return run.courseID }
-func (run CourseRun) RunNumber() RunNumber      { return run.runNumber }
-func (run CourseRun) Mode() CourseRunMode       { return run.mode }
-func (run CourseRun) Status() CourseRunStatus   { return run.status }
+func (run CourseRun) ID() CourseRunID         { return run.id }
+func (run CourseRun) StudentID() StudentID    { return run.studentID }
+func (run CourseRun) CourseID() CourseID      { return run.courseID }
+func (run CourseRun) RunNumber() RunNumber    { return run.runNumber }
+func (run CourseRun) Mode() CourseRunMode     { return run.mode }
+func (run CourseRun) Status() CourseRunStatus { return run.status }
 
 func (run CourseRun) Snapshot() CourseRunSnapshot {
 	return CourseRunSnapshot{lessons: run.snapshot.Lessons()}

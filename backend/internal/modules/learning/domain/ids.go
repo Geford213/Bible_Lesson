@@ -43,11 +43,11 @@ func NewLessonVersionID(value int64) (LessonVersionID, error) {
 	return LessonVersionID(value), nil
 }
 
-func (id CourseRunID) IsValid() bool       { return id > 0 }
-func (id StudentID) IsValid() bool         { return id > 0 }
-func (id CourseID) IsValid() bool          { return id > 0 }
-func (id LessonID) IsValid() bool          { return id > 0 }
-func (id LessonVersionID) IsValid() bool   { return id > 0 }
+func (id CourseRunID) IsValid() bool     { return id > 0 }
+func (id StudentID) IsValid() bool       { return id > 0 }
+func (id CourseID) IsValid() bool        { return id > 0 }
+func (id LessonID) IsValid() bool        { return id > 0 }
+func (id LessonVersionID) IsValid() bool { return id > 0 }
 
 // RunNumber is the one-based ordinal of a student's run of a particular course.
 type RunNumber int

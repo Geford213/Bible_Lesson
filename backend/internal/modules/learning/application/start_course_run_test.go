@@ -73,18 +73,18 @@ type fakeCourseRunRepository struct {
 	nextID     domain.CourseRunID
 	nextNumber domain.RunNumber
 
-	loadCalls     int
-	nextCalls     int
-	createCalls   int
-	resumeCalls   int
-	createdRun    domain.CourseRun
-	resumedRun    domain.CourseRun
-	createdStaff  int64
-	resumedStaff  int64
-	loadErr       error
+	loadCalls       int
+	nextCalls       int
+	createCalls     int
+	resumeCalls     int
+	createdRun      domain.CourseRun
+	resumedRun      domain.CourseRun
+	createdStaff    int64
+	resumedStaff    int64
+	loadErr         error
 	nextIdentityErr error
-	createErr     error
-	resumeErr     error
+	createErr       error
+	resumeErr       error
 }
 
 func (repository *fakeCourseRunRepository) LoadStartState(
