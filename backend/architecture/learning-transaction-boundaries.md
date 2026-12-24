@@ -4,7 +4,7 @@
 **Ветка:** refactor/learning-persistence  
 **Базовый main HEAD:** c3839fe2c16a438efdec730d2b5c78749049b032  
 **Дата снимка:** 24 декабря 2026 года  
-**Тип документа:** архитектурное решение по результатам аудита; production-код и миграции не изменялись.
+**Тип документа:** архитектурное решение и журнал выполненных migration slices; в рабочей ветке добавлены production adapters, Referrals policy storage и migration 000046. Legacy HTTP/Telegram Composition Root ещё не переведён на новый Learning Application.
 
 ## 1. Резюме решения
 
@@ -60,7 +60,7 @@ Application проверяет ученика до транзакции и по�
 - standalone student-scoped reads и обязательный ambient transaction для write methods;
 - integration tests с RUNTIME_DATABASE_URL для round-trip snapshot, resume, run_number, RLS ownership, nested UoW rejection и rollback после snapshot FK failure.
 
-Пока не реализованы transaction-aware Identity StudentAccess/ActiveStudentReader и CourseModePolicyReader, Mentorship coordinator adapter и production Composition Root wiring. Эти границы нельзя заменять прямым SQL к чужим таблицам. Производственные HTTP/Telegram сценарии по-прежнему находятся в:
+В рабочей ветке реализованы transaction-aware Identity StudentAccess/ActiveStudentReader и Referrals CourseModePolicyReader. Пока не реализован Mentorship coordinator adapter, и новый Learning Application ещё не подключён к production Composition Root. Эти границы нельзя заменять прямым SQL к чужим таблицам. Производственные HTTP/Telegram сценарии по-прежнему находятся в:
 
 - backend/internal/service/learning*.go;
 - backend/internal/service/curator_learning.go;
@@ -313,7 +313,7 @@ Content Catalog public LearningContent уже предоставляет:
 | student_chat_modes | Conversations либо отдельная interaction preference область | Сейчас меняется ConversationRepository; принадлежность lesson_mode_enabled требует уточнения |
 | conversation_message_deliveries | Notifications | Сейчас очередь тесно связана с Conversations; после выделения Notifications владеет delivery lifecycle |
 | staff_event_notification_deliveries, staff_notification_preferences | Notifications | Бизнес-модули создают durable notification intent в своей транзакции |
-| course_mode_policy на students | Learning или Referrals — решение открыто | Сейчас установлено migration 000032 для referral course-mode policy; не следует автоматически считать Identity-owned |
+| student_course_mode_policies | Referrals | Sparse override: curator_only; отсутствие строки означает choice. Runtime имеет только SELECT; запись выполняется legacy referral transaction под system role |
 | staff_label на students | Mentorship/Staff CRM — решение открыто | Сейчас изменяется StaffManagementRepository; не является identity profile |
 | generic audit_events | Cross-cutting audit writer / producer-owned append contract | Сейчас записи создают Learning, Mentorship и Identity legacy adapters |
 | staff_audit_events | Identity & Access | Отдельный аудит аутентификации/административных действий; не путать с generic audit_events |
@@ -424,7 +424,7 @@ audit_events используется несколькими legacy business/ide
 
 ### P14. Identity и student business metadata пока смешаны в одной таблице
 
-students содержит account/profile/Telegram identity, course_mode_policy и staff_label. Логическое владение полями необходимо зафиксировать до физического разделения схемы.
+students содержит account/profile/Telegram identity, legacy compatibility mirror course_mode_policy и staff_label. Владение course_mode_policy уже закреплено за Referrals; поле в students будет удалено после перевода legacy Learning persistence. Владение staff_label ещё требует решения Mentorship/Staff CRM.
 
 ## 8. Сравнение трёх моделей взаимодействия
 
