@@ -52,7 +52,15 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("настроить Learning: %w", err)
 	}
-	services.learning = newProductionLearningAdapter(services.legacyLearning, learningModule)
+	studentModules, err := newLearningStudentModules(
+		pools, services.identityAccess.StudentAccess, services.learningContentAPI,
+	)
+	if err != nil {
+		return fmt.Errorf("настроить Learning student persistence: %w", err)
+	}
+	services.learning = newProductionLearningAdapter(
+		services.legacyLearning, learningModule, studentModules.student, studentModules.processing,
+	)
 	if services.learning == nil {
 		return fmt.Errorf("настроить Learning: production adapter is incomplete")
 	}

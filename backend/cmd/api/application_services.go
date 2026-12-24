@@ -22,6 +22,7 @@ type applicationServices struct {
 	learning          *productionLearningAdapter
 	legacyLearning    *service.LearningService
 	learningSnapshots contentcatalogapi.CourseRunSnapshotReader
+	learningContentAPI contentcatalogapi.LearningContent
 	curatorLearning   *service.CuratorLearningService
 	conversations     *service.ConversationService
 	staffTelegram     *service.StaffTelegramService
@@ -97,6 +98,7 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 		authoring:         contentCatalogHTTP,
 		legacyLearning:    learningService,
 		learningSnapshots: learningSnapshots,
+		learningContentAPI: learningContentAPI,
 		curatorLearning:   curatorLearningService,
 		conversations:     conversationService,
 		staffTelegram:     staffTelegramService,

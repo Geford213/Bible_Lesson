@@ -25,6 +25,9 @@ func TestMapLearningAPIErrorPreservesLegacyCategories(t *testing.T) {
 		want   error
 	}{
 		{name: "invalid input", apiErr: learningapi.ErrInvalidInput, want: legacyDomain.ErrInvalidInput},
+		{name: "conflict", apiErr: learningapi.ErrConflict, want: legacyDomain.ErrConflict},
+		{name: "no next question", apiErr: learningapi.ErrNoNextQuestion, want: legacyDomain.ErrNoNextQuestion},
+		{name: "no previous question", apiErr: learningapi.ErrNoPreviousQuestion, want: legacyDomain.ErrNoPreviousQuestion},
 		{name: "invalid state", apiErr: learningapi.ErrInvalidState, want: legacyDomain.ErrInvalidState},
 		{name: "not found", apiErr: learningapi.ErrNotFound, want: legacyDomain.ErrNotFound},
 		{name: "active course", apiErr: learningapi.ErrActiveCourse, want: legacyDomain.ErrActiveCourse},
@@ -41,7 +44,7 @@ func TestMapLearningAPIErrorPreservesLegacyCategories(t *testing.T) {
 }
 
 func TestProductionLearningAdapterRejectsIncompleteDependencies(t *testing.T) {
-	if got := newProductionLearningAdapter(nil, nil); got != nil {
+	if got := newProductionLearningAdapter(nil, nil, nil, nil); got != nil {
 		t.Fatalf("incomplete adapter must not be constructed: %+v", got)
 	}
 }

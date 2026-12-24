@@ -78,22 +78,29 @@ func newLearningModule(
 }
 
 // productionLearningAdapter is the Learning dependency injected into both
-// HTTP Mini App and Telegram. New course-run creation and frozen-snapshot access
-// go through Learning's Public API; lesson answer/progress persistence remains
-// compatible with the legacy service until the following migration stage.
+// HTTP Mini App and Telegram. Course-run, lesson progress, learner answers and
+// question navigation are routed through Learning APIs. Lesson completion remains
+// on the legacy atomic workflow until Notifications is moved in the next stage.
 type productionLearningAdapter struct {
 	*service.LearningService
 	module learningapi.Learning
+	studentLearning learningapi.StudentLearning
+	answerProcessing learningapi.AnswerAttemptProcessing
 }
 
 func newProductionLearningAdapter(
 	legacy *service.LearningService,
 	module learningapi.Learning,
+	studentLearning learningapi.StudentLearning,
+	answerProcessing learningapi.AnswerAttemptProcessing,
 ) *productionLearningAdapter {
-	if legacy == nil || module == nil {
+	if legacy == nil || module == nil || studentLearning == nil || answerProcessing == nil {
 		return nil
 	}
-	return &productionLearningAdapter{LearningService: legacy, module: module}
+	return &productionLearningAdapter{
+		LearningService: legacy, module: module,
+		studentLearning: studentLearning, answerProcessing: answerProcessing,
+	}
 }
 
 func (adapter *productionLearningAdapter) StartCourse(
@@ -133,26 +140,6 @@ func (adapter *productionLearningAdapter) StartCourse(
 	return progress, nil
 }
 
-func (adapter *productionLearningAdapter) StartLessonForCourse(
-	ctx context.Context,
-	studentID, courseRunID, courseID, lessonID int64,
-) (legacyDomain.Progress, error) {
-	if adapter == nil || adapter.LearningService == nil || adapter.module == nil {
-		return legacyDomain.Progress{}, legacyDomain.ErrInvalidState
-	}
-	opened, err := adapter.module.GetOpenableCourseRunLesson(ctx, learningapi.OpenCourseRunLessonCommand{
-		StudentID:   studentID,
-		CourseRunID: courseRunID,
-		LessonID:    lessonID,
-	})
-	if err != nil {
-		return legacyDomain.Progress{}, mapLearningAPIError(err)
-	}
-	if opened.LessonID != lessonID {
-		return legacyDomain.Progress{}, legacyDomain.ErrInvalidState
-	}
-	return adapter.LearningService.StartLessonForCourse(ctx, studentID, courseRunID, courseID, lessonID)
-}
 
 func mapLearningAPIError(err error) error {
 	switch {
@@ -160,6 +147,12 @@ func mapLearningAPIError(err error) error {
 		return nil
 	case errors.Is(err, learningapi.ErrInvalidInput):
 		return legacyDomain.ErrInvalidInput
+	case errors.Is(err, learningapi.ErrConflict):
+		return legacyDomain.ErrConflict
+	case errors.Is(err, learningapi.ErrNoNextQuestion):
+		return legacyDomain.ErrNoNextQuestion
+	case errors.Is(err, learningapi.ErrNoPreviousQuestion):
+		return legacyDomain.ErrNoPreviousQuestion
 	case errors.Is(err, learningapi.ErrInvalidState):
 		return legacyDomain.ErrInvalidState
 	case errors.Is(err, learningapi.ErrNotFound):

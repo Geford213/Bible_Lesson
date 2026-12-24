@@ -71,7 +71,7 @@ Application проверяет ученика до транзакции и по�
 - backend/internal/repository/answer.go;
 - backend/internal/repository/curator_*.go.
 
-Новый Learning Domain/Application и CourseRunStore уже владеют production созданием/восстановлением Course Run и snapshot persistence для нового AI-mode path. Ответы, lesson enrollments, grading/progress и curator orchestration ещё используют legacy persistence; их перенос остаётся следующими этапами.
+Новый Learning Domain/Application и PostgreSQL adapters теперь владеют production-путём для lesson enrollments, текущего прогресса, ответов, вариантов ответа, попыток и навигации по вопросам. StudentLearning API получает вопросы только через Content Catalog и отдаёт learner-safe DTO: correctness, expected answer, rubric, provider/model, duration/error и приватные данные проверяющего не раскрываются. Все learner writes выполняются через student-scoped Unit of Work; повторная отправка защищена idempotency key, а навигация сериализуется блокировкой enrollment и обрабатывает stale callbacks. История попыток ограничивается учеником, enrollment, вопросом и exact lesson version. Trusted grading transitions (`pending/running -> completed/failed`) отделены в самостоятельный порт и PostgreSQL adapter на `bible_system` pool; он не доступен через learner HTTP API. Production Completion остаётся legacy намеренно: старый сервис атомарно создаёт Notifications intent; curator coordination/reviews и связанные Mentorship read models также остаются legacy до следующего этапа.
 
 ### 2.2. Уже существующие модульные границы
 

@@ -16,6 +16,9 @@ var (
 	ErrNoCurator       = errors.New("learning: no curator is available for this course run")
 	ErrLegacyProgress  = errors.New("learning: legacy progress must be reconciled before starting a course")
 	ErrStudentInactive = errors.New("learning: student account is not active")
+	ErrConflict = errors.New("learning: state changed concurrently")
+	ErrNoNextQuestion = errors.New("learning: no next question")
+	ErrNoPreviousQuestion = errors.New("learning: no previous question")
 )
 
 func mapError(err error) error {
@@ -23,10 +26,17 @@ func mapError(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, domain.ErrInvalidIdentifier),
+		errors.Is(err, domain.ErrInvalidInput),
 		errors.Is(err, domain.ErrInvalidCourseRunMode):
 		return ErrInvalidInput
 	case errors.Is(err, domain.ErrNotFound):
 		return ErrNotFound
+	case errors.Is(err, domain.ErrConflict):
+		return ErrConflict
+	case errors.Is(err, domain.ErrNoNextQuestion):
+		return ErrNoNextQuestion
+	case errors.Is(err, domain.ErrNoPreviousQuestion):
+		return ErrNoPreviousQuestion
 	case errors.Is(err, domain.ErrActiveCourse):
 		return ErrActiveCourse
 	case errors.Is(err, domain.ErrNoCurator):
