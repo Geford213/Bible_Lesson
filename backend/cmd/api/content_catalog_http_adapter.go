@@ -447,7 +447,7 @@ func contentCreateQuestion(source legacy.CreateQuestionParams) contentcatalogapi
 		Options:        make([]contentcatalogapi.QuestionOptionInput, 0, len(source.Options)),
 		Criteria:       make([]contentcatalogapi.QuestionCriterionInput, 0, len(source.Criteria)),
 		CommonMistakes: make([]contentcatalogapi.CommonMistake, 0, len(source.CommonMistakes)),
-		BiblePassages: make([]contentcatalogapi.BiblePassageInput, 0, len(source.BiblePassages)),
+		BiblePassages:  make([]contentcatalogapi.BiblePassageInput, 0, len(source.BiblePassages)),
 	}
 	for _, option := range source.Options {
 		result.Options = append(result.Options, contentcatalogapi.QuestionOptionInput{
