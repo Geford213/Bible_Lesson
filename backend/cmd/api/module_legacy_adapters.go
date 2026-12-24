@@ -289,7 +289,7 @@ func (a *legacyCuratorLearningAdapter) ListCourseLessons(ctx context.Context, st
 	}
 	out := legacyDomain.CuratorCourseAccess{Enrollment: mapMentorshipCourseEnrollment(v.Enrollment), Lessons: make([]legacyDomain.CourseEnrollmentLesson, 0, len(v.Lessons))}
 	for _, l := range v.Lessons {
-		out.Lessons = append(out.Lessons, legacyDomain.CourseEnrollmentLesson{LessonID: l.LessonID, LessonVersionID: l.LessonVersionID, Position: l.Position, Title: l.Title, EnrollmentID: cloneLegacyInt64(l.EnrollmentID), Status: l.Status, TotalQuestions: l.TotalQuestions, AnsweredQuestions: l.AnsweredQuestions, PendingReviews: l.PendingReviews, NeedsRevision: l.NeedsRevision, NeedsRevisionAnswers: l.NeedsRevisionAnswers})
+		out.Lessons = append(out.Lessons, legacyDomain.CourseEnrollmentLesson{LessonID: l.LessonID, LessonVersionID: l.LessonVersionID, Position: l.Position, Title: l.Title, EnrollmentID: cloneModuleLegacyInt64(l.EnrollmentID), Status: l.Status, TotalQuestions: l.TotalQuestions, AnsweredQuestions: l.AnsweredQuestions, PendingReviews: l.PendingReviews, NeedsRevision: l.NeedsRevision, NeedsRevisionAnswers: l.NeedsRevisionAnswers})
 	}
 	return out, nil
 }
@@ -303,9 +303,9 @@ func (a *legacyCuratorLearningAdapter) ListLessonAnswers(ctx context.Context, st
 	}
 	out := make([]legacyDomain.CuratorAnswer, 0, len(values))
 	for _, v := range values {
-		item := legacyDomain.CuratorAnswer{QuestionID: v.QuestionID, QuestionNumber: v.QuestionNumber, Prompt: v.Prompt, AnswerType: v.AnswerType, ExpectedAnswer: v.ExpectedAnswer, CorrectOptions: append([]string(nil), v.CorrectOptions...), AttemptID: cloneLegacyInt64(v.AttemptID), SubmittedAnswer: v.SubmittedAnswer, SelectedOptionIDs: append([]int64(nil), v.SelectedOptionIDs...), ProcessingStatus: v.ProcessingStatus, ReviewDecision: cloneLegacyString(v.ReviewDecision), ReviewFeedback: cloneLegacyString(v.ReviewFeedback), ReviewStatus: v.ReviewStatus, ReviewedAt: cloneLegacyTime(v.ReviewedAt), ReviewerStaffID: cloneLegacyInt64(v.ReviewerStaffID), ReviewerDisplayName: cloneLegacyString(v.ReviewerDisplayName), SubmittedAt: cloneLegacyTime(v.SubmittedAt), Attempts: make([]legacyDomain.AnswerAttempt, 0, len(v.Attempts))}
+		item := legacyDomain.CuratorAnswer{QuestionID: v.QuestionID, QuestionNumber: v.QuestionNumber, Prompt: v.Prompt, AnswerType: v.AnswerType, ExpectedAnswer: v.ExpectedAnswer, CorrectOptions: append([]string(nil), v.CorrectOptions...), AttemptID: cloneModuleLegacyInt64(v.AttemptID), SubmittedAnswer: v.SubmittedAnswer, SelectedOptionIDs: append([]int64(nil), v.SelectedOptionIDs...), ProcessingStatus: v.ProcessingStatus, ReviewDecision: cloneModuleLegacyString(v.ReviewDecision), ReviewFeedback: cloneModuleLegacyString(v.ReviewFeedback), ReviewStatus: v.ReviewStatus, ReviewedAt: cloneModuleLegacyTime(v.ReviewedAt), ReviewerStaffID: cloneModuleLegacyInt64(v.ReviewerStaffID), ReviewerDisplayName: cloneModuleLegacyString(v.ReviewerDisplayName), SubmittedAt: cloneModuleLegacyTime(v.SubmittedAt), Attempts: make([]legacyDomain.AnswerAttempt, 0, len(v.Attempts))}
 		for _, x := range v.Attempts {
-			item.Attempts = append(item.Attempts, legacyDomain.AnswerAttempt{ID: x.ID, AnswerID: x.AnswerID, SubmittedAnswer: x.SubmittedAnswer, ProcessingStatus: x.ProcessingStatus, EvaluationResult: cloneLegacyString(x.EvaluationResult), Explanation: cloneLegacyString(x.Explanation), MissingPoints: append([]string(nil), x.MissingPoints...), SelectedOptionIDs: append([]int64(nil), x.SelectedOptionIDs...), CreatedAt: x.CreatedAt, CompletedAt: cloneLegacyTime(x.CompletedAt)})
+			item.Attempts = append(item.Attempts, legacyDomain.AnswerAttempt{ID: x.ID, AnswerID: x.AnswerID, SubmittedAnswer: x.SubmittedAnswer, ProcessingStatus: x.ProcessingStatus, EvaluationResult: cloneModuleLegacyString(x.EvaluationResult), Explanation: cloneModuleLegacyString(x.Explanation), MissingPoints: append([]string(nil), x.MissingPoints...), SelectedOptionIDs: append([]int64(nil), x.SelectedOptionIDs...), CreatedAt: x.CreatedAt, CompletedAt: cloneModuleLegacyTime(x.CompletedAt)})
 		}
 		out = append(out, item)
 	}
@@ -338,7 +338,7 @@ func (a *legacyNotificationsAdapter) GetBindingStatus(ctx context.Context, id in
 		return legacyDomain.StaffTelegramBindingStatus{}, legacyDomain.ErrInvalidState
 	}
 	v, e := a.module.GetBindingStatus(ctx, id)
-	return legacyDomain.StaffTelegramBindingStatus{Linked: v.Linked, TelegramUsername: cloneLegacyString(v.TelegramUsername)}, mapNotificationsError(e)
+	return legacyDomain.StaffTelegramBindingStatus{Linked: v.Linked, TelegramUsername: cloneModuleLegacyString(v.TelegramUsername)}, mapNotificationsError(e)
 }
 func (a *legacyNotificationsAdapter) IssueLinkToken(ctx context.Context, id int64) (legacyDomain.StaffTelegramLinkToken, error) {
 	if a == nil || a.module == nil {
@@ -403,7 +403,7 @@ func (a *legacyNotificationsAdapter) ListNotifications(ctx context.Context, id i
 	}
 	out := make([]legacyDomain.CuratorNotification, 0, len(values))
 	for _, v := range values {
-		out = append(out, legacyDomain.CuratorNotification{ID: v.ID, MessageID: v.MessageID, ConversationID: v.ConversationID, StudentDisplayName: v.StudentDisplayName, Channel: v.Channel, DeliveryStatus: v.DeliveryStatus, AttemptCount: v.AttemptCount, LastErrorCode: cloneLegacyString(v.LastErrorCode), LastErrorAt: cloneLegacyTime(v.LastErrorAt), SentAt: cloneLegacyTime(v.SentAt), CreatedAt: v.CreatedAt})
+		out = append(out, legacyDomain.CuratorNotification{ID: v.ID, MessageID: v.MessageID, ConversationID: v.ConversationID, StudentDisplayName: v.StudentDisplayName, Channel: v.Channel, DeliveryStatus: v.DeliveryStatus, AttemptCount: v.AttemptCount, LastErrorCode: cloneModuleLegacyString(v.LastErrorCode), LastErrorAt: cloneModuleLegacyTime(v.LastErrorAt), SentAt: cloneModuleLegacyTime(v.SentAt), CreatedAt: v.CreatedAt})
 	}
 	return out, nil
 }
@@ -498,7 +498,7 @@ func mapConversationToLegacy(v conversationsdomain.Conversation) legacyDomain.Co
 	return legacyDomain.Conversation{ID: v.ID, StudentID: v.StudentID, AssignedCuratorStaffID: v.AssignedCuratorStaffID, Status: v.Status, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
 }
 func mapConversationMessageToLegacy(v conversationsdomain.Message) legacyDomain.ConversationMessage {
-	return legacyDomain.ConversationMessage{ID: v.ID, ConversationID: v.ConversationID, SenderParticipantID: v.SenderParticipantID, SenderType: v.SenderType, MessageType: v.MessageType, BodyText: cloneLegacyString(v.BodyText), CreatedAt: v.CreatedAt, Replayed: v.Replayed, DeliveryStatus: v.DeliveryStatus, DeliveryErrorCode: cloneLegacyString(v.DeliveryErrorCode)}
+	return legacyDomain.ConversationMessage{ID: v.ID, ConversationID: v.ConversationID, SenderParticipantID: v.SenderParticipantID, SenderType: v.SenderType, MessageType: v.MessageType, BodyText: cloneModuleLegacyString(v.BodyText), CreatedAt: v.CreatedAt, Replayed: v.Replayed, DeliveryStatus: v.DeliveryStatus, DeliveryErrorCode: cloneModuleLegacyString(v.DeliveryErrorCode)}
 }
 func mapConversationMessagesToLegacy(values []conversationsdomain.Message) []legacyDomain.ConversationMessage {
 	out := make([]legacyDomain.ConversationMessage, 0, len(values))
@@ -514,7 +514,7 @@ func mapNotificationsTelegramAccount(v notificationsdomain.TelegramAccount) lega
 	return legacyDomain.StaffTelegramAccount{StaffID: v.StaffID, DisplayName: v.DisplayName, AccountStatus: v.AccountStatus, IsCurator: v.IsCurator, IsAdministrator: v.IsAdministrator}
 }
 func mapMentorshipCourseEnrollment(v mentorshipdomain.CourseEnrollment) legacyDomain.CourseEnrollment {
-	return legacyDomain.CourseEnrollment{ID: v.ID, StudentID: v.StudentID, CourseID: v.CourseID, CourseTitle: v.CourseTitle, RunNumber: v.RunNumber, Mode: v.Mode, CuratorStaffID: cloneLegacyInt64(v.CuratorStaffID), Status: v.Status, StartedAt: cloneLegacyTime(v.StartedAt), CompletedAt: cloneLegacyTime(v.CompletedAt), CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
+	return legacyDomain.CourseEnrollment{ID: v.ID, StudentID: v.StudentID, CourseID: v.CourseID, CourseTitle: v.CourseTitle, RunNumber: v.RunNumber, Mode: v.Mode, CuratorStaffID: cloneModuleLegacyInt64(v.CuratorStaffID), Status: v.Status, StartedAt: cloneModuleLegacyTime(v.StartedAt), CompletedAt: cloneModuleLegacyTime(v.CompletedAt), CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
 }
 func mapConversationError(err error) error {
 	switch {
@@ -566,21 +566,21 @@ func mapNotificationsError(err error) error {
 		return err
 	}
 }
-func cloneLegacyString(v *string) *string {
+func cloneModuleLegacyString(v *string) *string {
 	if v == nil {
 		return nil
 	}
 	x := *v
 	return &x
 }
-func cloneLegacyInt64(v *int64) *int64 {
+func cloneModuleLegacyInt64(v *int64) *int64 {
 	if v == nil {
 		return nil
 	}
 	x := *v
 	return &x
 }
-func cloneLegacyTime(v *time.Time) *time.Time {
+func cloneModuleLegacyTime(v *time.Time) *time.Time {
 	if v == nil {
 		return nil
 	}
