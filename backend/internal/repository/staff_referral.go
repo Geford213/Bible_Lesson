@@ -241,7 +241,6 @@ func (r *StaffManagementRepository) GetOrCreateReferralCode(
 	return referral, nil
 }
 
-
 // setStudentCourseModePolicyTx writes the Referrals-owned source of truth and
 // keeps the legacy students column in sync until legacy Learning is removed.
 func setStudentCourseModePolicyTx(ctx context.Context, tx pgx.Tx, studentID int64, policy string) error {

@@ -4,6 +4,6 @@ import "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/referrals/d
 
 var (
 	ErrInvalidInput            = domain.ErrInvalidStudentID
-	ErrInvalidState             = domain.ErrInvalidState
+	ErrInvalidState            = domain.ErrInvalidState
 	ErrInvalidCourseModePolicy = domain.ErrInvalidCourseModePolicy
 )
