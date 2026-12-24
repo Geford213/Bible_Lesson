@@ -118,6 +118,7 @@ func inspect(root, modulePath string, exceptions map[string]exception) ([]violat
 	usedExceptions := make(map[string]bool)
 	seenModuleDirs := make(map[string]bool)
 	filesScanned := 0
+	publicAPISources := make(map[string][]publicAPISourceFile)
 
 	err := filepath.WalkDir(root, func(filename string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -142,7 +143,7 @@ func inspect(root, modulePath string, exceptions map[string]exception) ([]violat
 		relDir := filepath.ToSlash(filepath.Dir(relFile))
 		packagePath := modulePath + "/" + relDir
 
-		parsed, err := parser.ParseFile(fset, filename, nil, parser.ImportsOnly)
+		parsed, err := parser.ParseFile(fset, filename, nil, parser.AllErrors)
 		if err != nil {
 			return fmt.Errorf("parse %s: %w", relFile, err)
 		}
@@ -160,6 +161,11 @@ func inspect(root, modulePath string, exceptions map[string]exception) ([]violat
 		}
 
 		isTest := strings.HasSuffix(filename, "_test.go")
+		if !isTest {
+			if module, ok := classifyModule(relDir); ok && module.layer == "api" {
+				publicAPISources[relDir] = append(publicAPISources[relDir], publicAPISourceFile{path: relFile, parsed: parsed})
+			}
+		}
 		graphNode := packagePath
 		if isTest && strings.HasSuffix(parsed.Name.Name, "_test") {
 			graphNode += "#external-test"
@@ -203,6 +209,10 @@ func inspect(root, modulePath string, exceptions map[string]exception) ([]violat
 	})
 	if err != nil {
 		return nil, nil, nil, filesScanned, err
+	}
+
+	for packageDir, sources := range publicAPISources {
+		violations = append(violations, checkPublicAPIPackage(modulePath, packageDir, sources, fset)...)
 	}
 
 	for node := range graph {

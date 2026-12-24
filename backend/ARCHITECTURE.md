@@ -2,13 +2,13 @@
 
 ## Status and scope
 
-This document establishes dependency rules for the gradual move toward a Modular Monolith, DDD-lite and Hexagonal Architecture. It does not claim that the current backend already follows that target architecture. Existing packages remain in place; migration is expected to happen one business capability at a time.
+This document establishes dependency rules for the backend's gradual move toward a Modular Monolith, DDD-lite and Hexagonal Architecture. The current system is a mixed architecture: three business capabilities have explicit module boundaries, while the remaining capabilities still use the legacy layered packages. This document distinguishes enforced rules from transitional implementation details; it does not claim that the entire backend has been migrated.
 
-The code baseline used for this document is the main branch at commit f0a15d1f80d01b252805f8fb77f8c0d129f0132a. The Go module is github.com/Quantum103/Telegramm-Bot/backend and targets Go 1.27.
+The Go module is github.com/Quantum103/Telegramm-Bot/backend and targets Go 1.27. The module inventory below describes the current source layout and must be kept in sync with the Composition Root and Architecture Checker.
 
 ## Current backend shape
 
-The backend is currently a layered monolith with shared technical packages, rather than a set of independently bounded business modules:
+The backend combines legacy layered packages with bounded business modules. Legacy capabilities still use the shared service/repository layout; migrated capabilities live under internal/modules/<module-name>. The Composition Root assembles both styles during the transition:
 
 - cmd/api contains the process entry point and the application wiring. The Composition Root is currently spread across files such as application.go, application_services.go, infrastructure.go, server.go, telegram.go and workers.go.
 - internal/domain contains shared business entities, value-like structures and domain errors. It is not yet split into business bounded contexts.
@@ -20,7 +20,7 @@ The backend is currently a layered monolith with shared technical packages, rath
 - internal/config is a compatibility facade over internal/platform/config so existing packages can keep importing the legacy configuration API.
 - internal/auth, internal/bootstrapadmin and internal/docximport provide supporting infrastructure or capabilities.
 
-The first migrated business capability is internal/modules/scripture. It contains the api, domain, ports, application and adapters layers; other capabilities remain in the legacy packages and are migrated incrementally. The Platform layer has also begun to emerge under internal/platform/postgres, internal/platform/redis and internal/platform/sourcehttp; internal/database/postgres.go remains a compatibility facade over the PostgreSQL Platform adapter. Do not move or rename unrelated packages as part of a capability migration.
+Three business capabilities currently use the standard module layers under internal/modules: scripture, identityaccess and contentcatalog. Each has api, domain, ports, application and adapters packages. They are in-process modules, not independently deployed services. Other capabilities remain in the legacy packages and are migrated incrementally. The Platform layer has also emerged under internal/platform/postgres, internal/platform/redis and internal/platform/sourcehttp; internal/database/postgres.go remains a compatibility facade over the PostgreSQL Platform adapter. Do not move or rename unrelated packages as part of a capability migration.
 
 ## Target module layout
 
@@ -86,6 +86,51 @@ Modules collaborate through an explicit public api or a deliberately designed in
 
 Prefer an application-level call through the other module's api for synchronous work. Use integration events for asynchronous reactions and eventual consistency. Keep event payloads stable and independent from internal aggregate representations. Avoid circular module dependencies; when two capabilities need each other, extract a neutral contract or redesign ownership rather than adding reciprocal imports.
 
+## Current module ownership and integration paths
+
+### Identity & Access
+
+The identityaccess module owns identity and access capabilities that are shared by the HTTP and Mini App delivery layers:
+
+- Staff authentication, password changes, MFA enrollment and verification, trusted-device sessions, staff sessions, account administration, roles and staff audit contracts.
+- Student identity/profile operations and Telegram Mini App session creation, validation and revocation.
+
+The public integration surface is internal/modules/identityaccess/api. Its DTOs and commands do not make Identity & Access responsible for learning progress, labels, curator assignment or course enrollment. Those remain in the existing Student Management and Learning flows until they are migrated as separate capabilities. HTTP handlers must use the module API for identity operations instead of importing its Domain, Ports or Adapters.
+
+### Content Catalog
+
+The contentcatalog module owns course and lesson catalog data, authoring, draft revisions, publication, lesson versions, question content and the associated trusted grading material.
+
+Its public API has three distinct capabilities:
+
+- Catalog: learner-safe course, lesson and question projections.
+- Authoring: authenticated staff-facing commands and DTOs for editing and publication.
+- LearningContent: a trusted in-process contract used by Learning to resolve exact published lesson versions and their grading material.
+
+Learner-facing DTOs intentionally omit expected answers, correctness flags, grading criteria and staff notes. The trusted LearningContent contract is not a learner response contract and must not be copied into HTTP/Mini App learner responses. Cross-module code must import contentcatalog/api only.
+
+The production Composition Root constructs the Content Catalog PostgreSQL and document adapters, creates its Application services, and publishes the Catalog, Authoring and LearningContent facades. The former production CatalogRepository and ContentRepository implementations were removed from internal/repository; test-only compatibility adapters remain in _test.go files to preserve repository integration coverage. Do not reintroduce production callers that reach into Content Catalog Domain, Ports or Adapters.
+
+### Scripture
+
+The scripture module owns chapter references, validation rules, source fallback, persisted chapter read models, Telegraph link publication and its background worker. Its public API provides stable chapter and verse DTOs.
+
+The public constructor accepts API-owned provider interfaces. The Composition Root adapts the Scripture Application services to those interfaces; the translation between API DTOs and Scripture Domain types stays in the Composition Root adapter. A caller of scripture/api must not need to implement a method whose signature contains scripture/domain types.
+
+### Learning and immutable course-run snapshots
+
+Learning remains in the legacy application and persistence packages. It owns course enrollment, run state, student progress, submitted answers and curator review workflows. The Content Catalog module owns the source course/lesson content and its version lifecycle; Learning does not write Content Catalog's tables through a shared repository.
+
+The Composition Root bridge in cmd/api/learning_content_adapter.go consumes contentcatalog/api and translates its DTOs into the legacy Learning contracts. This is a compatibility boundary, not permission for internal/service or internal/repository to import Content Catalog internals.
+
+When a new course run is created, Learning snapshots the selected lesson IDs, lesson version IDs and positions into course_enrollment_lessons. Resuming an existing active, paused or superseded run reads those stored snapshot rows; it does not resolve the course's latest published versions again. Publishing a later revision or extending a course therefore affects new runs without silently rewriting the content selected by an existing run. Content Catalog keeps archived lesson versions available so Learning can continue reading the exact version stored in the run snapshot.
+
+### Public API boundary
+
+The api package is the only cross-module integration surface. Public contracts should use module-owned commands, DTOs and stable errors; they must not expose Domain aggregates or Domain value objects, even indirectly through an unexported package-local interface or type alias used in an exported declaration. Domain-to-API mapping belongs inside the module or its explicit adapter boundary. Identity & Access may re-export stable error sentinel variables as `error` values so inbound adapters can use `errors.Is` without importing Domain; those values do not expose Domain types in DTOs or method signatures.
+
+The Architecture Checker verifies this exported surface in addition to import layering, forbidden legacy dependencies, stale exceptions and Go package cycles. It resolves local API type aliases and private interface references across files, so hiding a Domain type behind an unexported name does not make it an acceptable public contract.
+
 ## Platform boundary
 
 internal/platform is for reusable technical capabilities that have no business ownership: database and Redis connection management, transaction runner primitives, clocks, IDs, logging, metrics, tracing, configuration decoding, HTTP client defaults, message broker clients and common security primitives.
@@ -132,6 +177,7 @@ The architecture checker starts enforcing the module rules as soon as internal/m
 
 Run from the backend directory:
 
+- go test ./tools/architecturecheck
 - go run ./tools/architecturecheck
 - gofmt -l ./cmd ./internal ./tools
 - go vet ./...
@@ -140,22 +186,20 @@ Run from the backend directory:
 The existing CI backend-quality job runs the architecture checker in addition to its existing formatting and static-analysis steps. The existing Go test job remains the only full backend test run; no separate E2E or performance pipeline is added.
 
 
-## Scripture module transition
+## Scripture module integration
 
 `internal/modules/scripture/api` is the only supported entry point for other
 modules and inbound adapters that need chapter retrieval or Telegraph publication.
-It exposes stable chapter DTOs and lifecycle contracts while keeping Domain, Ports,
-PostgreSQL adapters and external API clients private to the module.
+It exposes stable chapter DTOs and API-owned provider interfaces while keeping
+Domain, Ports, PostgreSQL adapters and external API clients private to the module.
 
-The Telegram adapter contains bridges from this public API to the existing
-`ChapterPagePublisher` and worker `Run` contracts, keeping bot constructors
-source-compatible. The live `cmd/api/workers.go` Composition Root now constructs
-the new Scripture Application and PostgreSQL/HTTP adapters and passes the public
-API to Telegram. Legacy service, repository and Telegram Telegraph implementations
-remain deprecated compatibility code and are no longer started by the application.
-Do not add direct imports of Scripture Domain, Application, Ports or Adapters to
-legacy feature packages. Use the public API from inbound adapters, and keep
-persistence and transaction ownership inside the appropriate module boundary.
+The Composition Root in `cmd/api/workers.go` constructs the Scripture Application
+and PostgreSQL/HTTP adapters. `cmd/api/scripture_adapters.go` translates between
+the public Scripture DTOs and the Application's Domain-based ports before passing
+the public facade to Telegram. Do not add direct imports of Scripture Domain,
+Application, Ports or Adapters to legacy feature packages. Use the public API at
+integration boundaries, and keep persistence and transaction ownership inside
+the appropriate module boundary.
 
 Content & Catalog continues to enqueue preparation jobs inside its lesson publication
 transaction. Scripture's queue consumes the same durable job table, and the periodic

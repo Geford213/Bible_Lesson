@@ -2,11 +2,14 @@
 
 The `api` package is the only supported package surface for other modules and
 inbound adapters that need Scripture functionality. It exposes transport-neutral
-chapter DTOs and capability interfaces; it does not expose the module's Domain,
+chapter DTOs and provider interfaces; it does not expose the module's Domain,
 Ports, PostgreSQL models, source clients, or Telegraph HTTP client.
 
-Use `api.NewScripture` in the Composition Root with the module's application
-chapter service, Telegraph publisher, and worker. The returned facade provides:
+The Composition Root wraps the Scripture Application services with adapters
+that implement `ChapterProvider` and `TelegraphProvider` using only API-owned
+DTOs. It then passes those adapters and the worker to `api.NewScripture`. Callers
+of the public API never need to import or implement methods with Domain types.
+The returned facade provides:
 
 - `ReadChapter` for validated chapter retrieval;
 - `PublishChapterPage` for durable Telegraph publication;

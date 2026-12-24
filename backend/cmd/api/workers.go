@@ -139,7 +139,11 @@ func startPrimaryTelegramWorkers(
 		logger.Warn("ссылки на полные главы не публикуются: переменная TELEGRAPH_ACCESS_TOKEN не задана; готовые ссылки останутся доступны")
 	}
 
-	scriptureModule := scriptureapi.NewScripture(chapterService, chapterPublisherUseCase, workerUseCase)
+	scriptureModule := scriptureapi.NewScripture(
+		newScriptureChapterProviderAdapter(chapterService),
+		newScriptureTelegraphProviderAdapter(chapterPublisherUseCase),
+		workerUseCase,
+	)
 	chapterPublisher := telegrambot.NewScriptureChapterPublisher(scriptureModule)
 	if workerUseCase != nil {
 		worker := telegrambot.NewScriptureTelegraphWorker(scriptureModule)
