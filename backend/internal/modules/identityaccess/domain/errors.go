@@ -12,6 +12,7 @@ var (
 	ErrUnauthenticated       = errors.New("identity access: unauthenticated")
 	ErrInvalidCredentials    = errors.New("identity access: invalid credentials")
 	ErrInvalidSession        = errors.New("identity access: invalid session")
+	ErrInvalidMFACode        = errors.New("identity access: invalid or expired MFA code")
 	ErrInitDataReplay        = errors.New("identity access: Telegram initData has already been exchanged")
 	ErrInvalidMiniAppSession = errors.New("identity access: invalid Mini App session")
 )

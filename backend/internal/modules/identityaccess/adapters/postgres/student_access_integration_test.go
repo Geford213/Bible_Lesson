@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/domain"
+	learningdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
 	learningpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/adapters/postgres"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -63,7 +64,7 @@ func TestStudentAccessRepositoryRequiresMatchingAmbientTransactionAndLocksStuden
 		t.Fatalf("EnsureActiveStudent without Unit of Work error = %v, want ErrInvalidState", err)
 	}
 
-	err := unitOfWork.WithinStudent(ctx, studentID, func(txCtx context.Context) error {
+	err := unitOfWork.WithinStudent(ctx, learningdomain.StudentID(studentID), func(txCtx context.Context) error {
 		if err := repository.EnsureActiveStudent(txCtx, studentID); err != nil {
 			return fmt.Errorf("active student lock: %w", err)
 		}
@@ -107,7 +108,7 @@ func TestStudentAccessRepositoryRequiresMatchingAmbientTransactionAndLocksStuden
 	); err != nil {
 		t.Fatalf("deactivate locked student after Unit of Work: %v", err)
 	}
-	err = unitOfWork.WithinStudent(ctx, studentID, func(txCtx context.Context) error {
+	err = unitOfWork.WithinStudent(ctx, learningdomain.StudentID(studentID), func(txCtx context.Context) error {
 		return repository.EnsureActiveStudent(txCtx, studentID)
 	})
 	if !errors.Is(err, domain.ErrStudentInactive) {
