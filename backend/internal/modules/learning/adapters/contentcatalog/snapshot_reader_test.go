@@ -26,7 +26,7 @@ func (reader *fakeSnapshotReader) GetPublishedCourseRunSnapshot(
 func TestSnapshotReaderMapsExactPublishedLessonVersions(t *testing.T) {
 	reader := &fakeSnapshotReader{
 		snapshot: contentcatalogapi.CourseRunSnapshot{
-			CourseID: 17,
+			CourseID:    17,
 			CourseTitle: "Курс",
 			Lessons: []contentcatalogapi.CourseRunSnapshotLesson{
 				{LessonID: 22, LessonVersionID: 302, Position: 2, QuestionCount: 15},
