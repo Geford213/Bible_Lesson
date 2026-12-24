@@ -16,6 +16,12 @@ type StudentRegistrar interface {
 	EnsureByTelegramID(context.Context, domain.EnsureStudentParams) (domain.Student, error)
 }
 
+// StudentAssignmentProvisioner is the explicit Mentorship dependency used
+// after student registration. Identity owns account creation, not assignments.
+type StudentAssignmentProvisioner interface {
+	EnsureStudentAssigned(context.Context, int64) error
+}
+
 type CourseCatalog interface {
 	ListCourses(context.Context) ([]domain.Course, error)
 	GetCourse(context.Context, int64) (domain.Course, error)
@@ -57,6 +63,7 @@ type StudentLessonReferralAssigner interface {
 type Bot struct {
 	api                TelegramAPI
 	students           StudentRegistrar
+	studentAssignments StudentAssignmentProvisioner
 	catalog            CourseCatalog
 	learning           LearningNavigator
 	logger             *slog.Logger
@@ -162,4 +169,13 @@ func (b *Bot) ConfigureUpdateWorkerPool(workerCount, queueCapacity int) error {
 	b.updateWorkerCount = workerCount
 	b.updateQueueCapacity = queueCapacity
 	return nil
+}
+
+// SetStudentAssignmentProvisioner wires the Mentorship capability separately
+// from Identity so registration cannot silently own curator assignment.
+func (b *Bot) SetStudentAssignmentProvisioner(provisioner StudentAssignmentProvisioner) {
+	if b == nil {
+		return
+	}
+	b.studentAssignments = provisioner
 }

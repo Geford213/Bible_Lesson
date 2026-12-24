@@ -1953,3 +1953,31 @@ func TestStartWithLessonReferralShowsWelcomeAndOpensSelectedLessonWithCurator(t 
 		t.Fatalf("selected lesson should start one course run, got %d", learning.startCourseCalls)
 	}
 }
+
+type fakeStudentAssignmentProvisioner struct {
+	studentIDs []int64
+	err        error
+}
+
+func (f *fakeStudentAssignmentProvisioner) EnsureStudentAssigned(_ context.Context, studentID int64) error {
+	f.studentIDs = append(f.studentIDs, studentID)
+	return f.err
+}
+
+func TestAutomaticCuratorAssignmentUsesExplicitMentorshipProvisioner(t *testing.T) {
+	catalog, learning := fixture()
+	bot := NewBot(&fakeAPI{}, &fakeStudents{}, catalog, learning, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	provisioner := &fakeStudentAssignmentProvisioner{}
+	bot.SetStudentAssignmentProvisioner(provisioner)
+
+	bot.ensureAutomaticCuratorAssignment(context.Background(), 42)
+	if len(provisioner.studentIDs) != 1 || provisioner.studentIDs[0] != 42 {
+		t.Fatalf("Mentorship assignment calls = %v, want [42]", provisioner.studentIDs)
+	}
+}
+
+func TestAutomaticCuratorAssignmentDoesNothingWithoutMentorshipProvisioner(t *testing.T) {
+	catalog, learning := fixture()
+	bot := NewBot(&fakeAPI{}, &fakeStudents{}, catalog, learning, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	bot.ensureAutomaticCuratorAssignment(context.Background(), 42)
+}

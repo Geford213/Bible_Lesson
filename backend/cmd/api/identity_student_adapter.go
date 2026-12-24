@@ -7,6 +7,7 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/telegrambot"
 )
 
 // identityStudentStoreAdapter preserves the legacy service DTO boundary while
@@ -99,3 +100,5 @@ func mapIdentityStudentError(err error) error {
 }
 
 var _ service.StudentStore = (*identityStudentStoreAdapter)(nil)
+
+var _ telegrambot.StudentRegistrar = (*identityStudentStoreAdapter)(nil)

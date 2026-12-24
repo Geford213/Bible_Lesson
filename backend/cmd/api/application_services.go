@@ -20,8 +20,8 @@ import (
 )
 
 type applicationServices struct {
-	student        *service.StudentService
-	studentPrivacy *repository.StudentRepository
+	studentRegistrar  *identityStudentStoreAdapter
+	studentPrivacy    *repository.StudentRepository
 	catalog        *contentCatalogHTTPAdapter
 	authoring      *contentCatalogHTTPAdapter
 
@@ -63,7 +63,10 @@ func newApplicationServices(
 	// StudentRepository is retained only as the temporary cross-module privacy
 	// export/erasure coordinator until that workflow is moved in the final cleanup.
 	studentPrivacy := repository.NewStudentRepositoryWithPools(runtimePool, systemPool)
-	studentService := service.NewStudentService(newIdentityStudentStoreAdapter(identityAccess.StudentIdentity))
+	studentStore := newIdentityStudentStoreAdapter(identityAccess.StudentIdentity)
+	// Learning still consumes the legacy application DTO contract for fallback
+	// reads and completion workflows; registration persistence itself is Identity-owned.
+	legacyStudentService := service.NewStudentService(studentStore)
 
 	// Content & Catalog is the source of published course/lesson/question content.
 	contentCatalogStore := contentcatalogpostgres.NewStore(systemPool, newBibleChapterReferenceResolver())
@@ -89,7 +92,7 @@ func newApplicationServices(
 	learningContentAdapter := newLearningContentAdapter(catalogAPI, learningContentAPI)
 	courseEnrollmentRepository := repository.NewCourseEnrollmentRepositoryWithPools(runtimePool, systemPool)
 	learningService := service.NewLearningServiceWithContentReader(
-		studentService,
+		legacyStudentService,
 		learningContentAdapter,
 		learningContentAdapter,
 		repository.NewEnrollmentRepositoryWithPools(runtimePool, systemPool),
@@ -150,7 +153,7 @@ func newApplicationServices(
 	staffReferralService := service.NewStaffReferralService(newLegacyStaffReferralStoreAdapter(staffManagementRepository, mentorshipModule))
 
 	return &applicationServices{
-		student:            studentService,
+		studentRegistrar:   studentStore,
 		studentPrivacy:     studentPrivacy,
 		catalog:            contentCatalogHTTP,
 		authoring:          contentCatalogHTTP,

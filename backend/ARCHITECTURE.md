@@ -216,3 +216,33 @@ The Analytics PostgreSQL adapter leases events with `FOR UPDATE SKIP LOCKED`, pe
 Event payloads contain identifiers and state attributes only. They never contain student answers, message bodies, Telegram identifiers, profile names or credentials. The outbox and inbox are not accessible to `bible_runtime`; the worker uses narrowly scoped `bible_system` SELECT/UPDATE and INSERT grants. These grants do not alter RLS or the data privileges of existing business modules.
 
 The dashboard remains backed by its current live, authorization-scoped read queries. The new event stream is an integration foundation, not a claim that the dashboard projection has been migrated. Replacing those queries requires a separate projection design and explicit parity checks for existing filtering, access scope and aggregate semantics.
+
+
+## Final legacy-path audit
+
+The final audit is deliberately ownership- and consumer-based: a legacy file is removed only when every production consumer has moved to a module Public API and the replacement has behavioral, authorization, RLS and transaction-parity coverage. A compatibility adapter is not treated as a completed migration merely because it delegates to a module facade.
+
+### Cut over in this stage
+
+- Student registration/profile persistence is owned by Identity & Access. The production Telegram registrar and Mini App registrar both call Identity & Access; the legacy StudentService remains only as a temporary dependency of the unfinished Learning compatibility workflow, not as the Telegram registration entry point.
+- Telegram automatic curator assignment is provisioned explicitly by Mentorship. Identity registration no longer uses a type assertion on its registrar to discover and invoke assignment behavior.
+- Content Catalog's production repository paths have already been removed. The remaining Content Catalog compatibility aliases are test-only adapters in `_test.go` files.
+- Analytics event ingestion is owned by the Analytics module and uses the transactional outbox. The legacy dashboard queries remain in place until the event-backed projection has parity coverage.
+
+### Legacy paths intentionally retained
+
+| Capability | Remaining production compatibility path | Why deletion is not safe yet | Required cutover before removal |
+| --- | --- | --- | --- |
+| Learning | `cmd/api/learning_composition.go`, `cmd/api/learning_student_adapter.go`, `internal/service/learning*.go`, Learning-owned queries in `internal/repository` | Production still uses legacy fallback for course start/active-course projection, lesson completion and review metadata. The current Learning module APIs cover only the migrated use cases. | Move every learner/curator workflow and processing transition behind Learning/Mentorship APIs; remove fallback branches only after transaction, RLS, idempotency, progress and review parity tests pass. |
+| Conversations | `modules/conversations/adapters/legacy` and `cmd/api/module_legacy_adapters.go` backed by `ConversationRepository` | HTTP, Telegram and delivery workers still use legacy transport DTOs, while the module Store delegates persistence to the old repository. | Move SQL and delivery state into Conversations-owned PostgreSQL adapters, switch inbound consumers to API DTOs, and verify ordering, authorization, unread/read state and retry semantics. |
+| Mentorship | `modules/mentorship/adapters/legacy` backed by `StaffManagementRepository` and `CuratorLearningRepository`; legacy DTO bridge in `cmd/api/module_legacy_adapters.go` | Assignment and review operations are exposed through a module API, but the persistence implementation and parts of staff management remain legacy-owned. | Move assignment history, referral-derived assignment and curator review persistence into Mentorship adapters; cut over staff and Telegram consumers and preserve assignment locking/audit behavior. |
+| Notifications | `modules/notifications/adapters/legacy` backed by `StaffTelegramRepository` and `StaffEventNotificationRepository` | The module API exists, but delivery binding/preferences/history/outbox persistence is still delegated to legacy repositories and worker DTOs. | Move delivery and preference stores to Notifications adapters, switch worker and staff consumers to API contracts, and verify retry/lease/idempotency and Telegram-outside-transaction behavior. |
+| Referrals | `service.StaffReferralService` and `legacyStaffReferralStoreAdapter` for staff links, lesson links and attribution | The Referrals module currently exposes the course-mode policy contract; it does not yet own all referral link, attribution and assignment workflows. | Move link issuance, attribution and referral assignment into Referrals Application/API and its own persistence adapter; verify HMAC compatibility and curator-only course policy. |
+| Identity privacy | `repository.StudentRepository` through the Mini App personal-data dependency | Export/erasure spans Learning, Conversations, Mentorship and Notifications; routing the full operation through Identity alone would violate ownership and could leave partial deletion. | Introduce explicit module-owned export/erasure contracts and one privacy orchestration boundary with transactional and retry semantics, then remove the legacy aggregator. |
+| Analytics dashboard | `repository/dashboard_statistics*.go` and legacy dashboard service | The new outbox is an ingestion stream, not a replacement for currently authorization-scoped live aggregates. | Build event-backed projections and compare every role filter, time window, aggregate and recent-registration result against the existing dashboard before switching reads. |
+
+### Enforced rule for future changes
+
+New module PostgreSQL or other adapters must not import `internal/service` or `internal/repository` directly. Transitional imports are permitted only from an explicitly named `internal/modules/<module>/adapters/legacy` package. This makes the remaining legacy bridges visible and prevents new cross-module persistence dependencies from being introduced while the existing consumers are migrated.
+
+The remaining entries above are known blockers, not approved permanent architecture. The legacy packages may be deleted only when their row no longer has production consumers and the required parity coverage is green.

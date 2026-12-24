@@ -3,6 +3,7 @@ package telegrambot
 import (
 	"context"
 	"errors"
+
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
@@ -93,13 +94,10 @@ func (b *Bot) registerStudent(ctx context.Context, user User) (domain.Student, e
 }
 
 func (b *Bot) ensureAutomaticCuratorAssignment(ctx context.Context, studentID int64) {
-	assigner, ok := b.students.(interface {
-		EnsureCuratorAssigned(context.Context, int64) error
-	})
-	if !ok {
+	if b == nil || b.studentAssignments == nil {
 		return
 	}
-	if err := assigner.EnsureCuratorAssigned(ctx, studentID); err != nil {
+	if err := b.studentAssignments.EnsureStudentAssigned(ctx, studentID); err != nil {
 		b.logger.Warn("не удалось автоматически назначить куратора ученику",
 			"student_id", studentID, "error", err)
 	}

@@ -162,9 +162,10 @@ func startPrimaryTelegramWorkers(
 	}
 
 	bot := telegrambot.NewBotWithChapterPublisherAndConversationsAndStaffTelegramAndStudentReferrals(
-		api, services.student, services.catalog, services.learning,
+		api, services.studentRegistrar, services.catalog, services.learning,
 		logger, chapterPublisher, services.conversations, services.staffTelegram, services.staffReferral,
 	)
+	bot.SetStudentAssignmentProvisioner(services.mentorshipAPI)
 	bot.SetUpdateDeduplicator(repository.NewTelegramUpdateDeduplicator(systemPool))
 	if err := bot.SetWebAppURL(os.Getenv("TELEGRAM_WEBAPP_URL")); err != nil {
 		return nil, chapterWorkerDone, err
