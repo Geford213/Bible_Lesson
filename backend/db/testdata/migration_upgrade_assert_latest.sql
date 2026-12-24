@@ -399,3 +399,32 @@ BEGIN
         RAISE EXCEPTION 'unread-message interval default is %, expected 60', v_default;
     END IF;
 END $$;
+
+DO $$
+DECLARE
+    v_student_id BIGINT;
+    v_rls_enabled BOOLEAN;
+    v_rls_forced BOOLEAN;
+BEGIN
+    SELECT id INTO v_student_id
+    FROM public.students
+    WHERE telegram_id = 880000000000001;
+
+    IF v_student_id IS NULL OR NOT EXISTS (
+        SELECT 1
+        FROM public.student_course_mode_policies
+        WHERE student_id = v_student_id
+          AND course_mode_policy = 'curator_only'
+    ) THEN
+        RAISE EXCEPTION 'Referrals policy override was not backfilled from the legacy student setting';
+    END IF;
+
+    SELECT relrowsecurity, relforcerowsecurity
+    INTO v_rls_enabled, v_rls_forced
+    FROM pg_class
+    WHERE oid = 'public.student_course_mode_policies'::regclass;
+
+    IF NOT COALESCE(v_rls_enabled, FALSE) OR NOT COALESCE(v_rls_forced, FALSE) THEN
+        RAISE EXCEPTION 'Referrals policy table must have forced row-level security';
+    END IF;
+END $$;

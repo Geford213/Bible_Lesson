@@ -79,6 +79,8 @@ Application проверяет ученика до транзакции и по�
 
 **Content & Catalog** имеет domain/application/ports/adapters/api. Composition Root создаёт Catalog и LearningContent фасады. Публичный LearningContent API возвращает опубликованные course lessons с lesson/version IDs и позволяет читать точную published или archived версию урока и её вопросы.
 
+**Referrals** теперь имеет минимальный самостоятельный policy boundary: Domain value, Application service, public API и transaction-aware PostgreSQL reader для student course-mode override. Управление referral links и назначением куратора пока остаётся в legacy StaffReferralService/StaffManagementRepository; его policy write path атомарно поддерживает новую таблицу и старый compatibility mirror.
+
 **Learning** имеет Domain, Application и Ports в main; рабочие ветки добавили public API, Content Catalog snapshot adapter, student-scoped Unit of Work и PostgreSQL CourseRunStore. Последний является рабочим persistence adapter для Learning-owned course-run/snapshot tables, но не подключён в Composition Root. HTTP/Telegram пока используют legacy service/repository.
 
 **Mentorship, Conversations, Notifications и Analytics** ещё не представлены как завершённые самостоятельные модули. Их будущие границы в этом документе являются проектным решением, а не утверждением о существующем коде.
@@ -552,7 +554,7 @@ Conversations не обновляет student_curator_assignments и не выб
 
 Learning знает StudentID и verified session identity, но не хранит пароль, MFA, Telegram session token или роли. Mentorship знает StaffID/StudentID и спрашивает Identity & Access о текущем статусе и eligibility. Conversations использует verified actor и public authorization checks, не читает staff_roles напрямую.
 
-Текущая смесь fields в students следует разбирать отдельно: account/profile поля принадлежат Identity; course_mode_policy и staff_label требуют отдельных решений о Learning/Referrals и Mentorship/Staff CRM.
+Текущая смесь fields в students следует разбирать отдельно: account/profile поля принадлежат Identity; staff_label требует отдельного решения о Mentorship/Staff CRM. Владение course_mode_policy закреплено за Referrals: отдельная sparse override table содержит curator_only, отсутствие строки означает choice. Learning читает это только через Referrals public API. Legacy students.course_mode_policy пока остаётся compatibility mirror.
 
 ### 9.8. Analytics
 
@@ -582,6 +584,7 @@ Analytics не участвует в обязательной записи Learn
 - StudentUnitOfWork с ambient transaction context, runtime pool и transaction-local RLS;
 - CourseRunStore для CourseRun persistence и immutable lesson snapshot, со standalone RLS reads и запретом write без ambient UoW;
 - PostgreSQL integration tests на ownership/RLS/rollback/run lifecycle.
+- transaction-aware Referrals CourseModePolicyReader и Learning adapter; Referrals policy table хранит только curator_only override, отсутствие записи означает choice.
 
 Реализовано в этой рабочей ветке:
 - публичный Identity StudentAccessService для advisory-проверки статуса и повторной проверки в общей транзакции;
@@ -589,7 +592,7 @@ Analytics не участвует в обязательной записи Learn
 - Learning adapter зависит только от Identity public api и переводит ошибки в собственную Domain vocabulary.
 
 Остаётся:
-- CourseModePolicyReader через согласованный публичный Identity/Referral capability;
+- публичный Referrals CourseModePolicyReader и Learning adapter для чтения referral policy в ambient student UoW;
 - Mentorship CourseCoordinatorAssigner, который должен участвовать в том же transaction context;
 - Composition Root wiring и inbound HTTP/Telegram adapters;
 - удалять legacy Learning SQL только после подтверждения эквивалентного поведения.
@@ -620,7 +623,7 @@ CourseRunStore:
 - transaction-aware Identity ActiveStudentReader/StudentAccessChecker с повторной проверкой статуса и блокировкой student row в ambient UoW.
 
 Остаётся:
-- policy reader через согласованный Identity/Referrals public contract;
+- Composition Root wiring Referrals CourseModePolicyReader в Learning Application (контракт и adapter готовы);
 - Mentorship operations внутри того же UoW;
 - system-scoped UoW только для тех use cases, которым он действительно нужен;
 - реальный multi-module rollback после подключения всех peer adapters.
@@ -675,7 +678,7 @@ CourseRunStore:
 
 1. **Нет куратора при curator-mode старте:** сохраняем текущий отказ без course run или меняем продуктовую семантику на awaiting_curator? В этом документе рекомендовано сохранить текущий отказ.
 2. **Значение lesson completed:** уведомление сейчас отправляется при отправке урока, до ручного approval. Нужно выбрать термины LessonSubmitted, LessonReadyForReview и LessonApproved/Completed.
-3. **Владелец course_mode_policy:** поле добавлено referral migration 000032, но применяется при выборе mode нового course run. Возможен владелец Learning либо отдельный Referrals policy; окончательное решение зависит от будущего scope Referrals.
+3. **Владелец course_mode_policy:** решено - Referrals владеет referral-derived policy и sparse table `student_course_mode_policies`; Learning владеет правилом применения политики к будущему Course Run. `students.course_mode_policy` временно сохраняется как legacy compatibility mirror и синхронно обновляется старым referral write path.
 4. **Владелец staff_label:** сейчас это внутреннее staff-facing поле student. Предварительно Mentorship/Staff CRM, но нужен продуктовый owner.
 5. **Владелец lesson_mode_enabled:** оно хранится рядом с chat mode и влияет на routing ответов куратора, но название связано с обучением. Предварительно Conversations владеет interaction mode; Learning получает только read/policy signal.
 6. **Куратор в course_enrollments:** нужно решить, будет ли это внешний reference/projection или отдельная immutable assignment reference. Нельзя допустить второй source of truth.
