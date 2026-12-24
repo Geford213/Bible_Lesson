@@ -153,6 +153,7 @@ type LessonReferralAssignmentResult struct {
 
 // Mentorship is the public contract for curator assignment and review workflows.
 type Mentorship interface {
+	EnsureStudentAssigned(context.Context, int64) error
 	AssignCurator(context.Context, int64, int64, int64) error
 	EndCuratorAssignment(context.Context, int64, int64) error
 	ListReviewQueue(context.Context, int64) ([]ReviewQueueItem, error)
@@ -174,6 +175,10 @@ func NewMentorship(service *application.Service) Mentorship {
 		return nil
 	}
 	return &mentorship{service: service}
+}
+
+func (m *mentorship) EnsureStudentAssigned(ctx context.Context, studentID int64) error {
+	return mapError(m.service.EnsureStudentAssigned(ctx, studentID))
 }
 
 func (m *mentorship) AssignCurator(ctx context.Context, actorID, studentID, curatorID int64) error {

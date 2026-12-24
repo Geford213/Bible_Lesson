@@ -327,8 +327,8 @@ func TestEnsureCuratorAssignedSelectsLeastLoadedCurator(t *testing.T) {
 		t.Fatalf("определить наименее загруженного куратора: %v", err)
 	}
 
-	repo := NewStudentRepository(pool)
-	if err := repo.EnsureCuratorAssigned(ctx, studentID); err != nil {
+	assignmentRepo := NewStaffManagementRepository(pool)
+	if err := assignmentRepo.EnsureStudentAssigned(ctx, studentID); err != nil {
 		t.Fatalf("автоматически назначить куратора: %v", err)
 	}
 	var assignedCuratorID int64
@@ -343,7 +343,7 @@ func TestEnsureCuratorAssignedSelectsLeastLoadedCurator(t *testing.T) {
 		t.Fatalf("назначен куратор %d вместо наименее загруженного %d", assignedCuratorID, expectedCuratorID)
 	}
 
-	if err := repo.EnsureCuratorAssigned(ctx, studentID); err != nil {
+	if err := assignmentRepo.EnsureStudentAssigned(ctx, studentID); err != nil {
 		t.Fatalf("повторно проверить назначение: %v", err)
 	}
 	var stillAssignedCuratorID int64
@@ -582,8 +582,8 @@ func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
 		t.Fatalf("тестовые данные не различают глобальную нагрузку и сортировку по ID: curator_id=%d", lowestCuratorID)
 	}
 
-	repo := NewStudentRepositoryWithPools(runtimePool, systemPool)
-	if err := repo.EnsureCuratorAssigned(ctx, targetStudentID); err != nil {
+	assignmentRepo := NewStaffManagementRepositoryWithPools(runtimePool, systemPool)
+	if err := assignmentRepo.EnsureStudentAssigned(ctx, targetStudentID); err != nil {
 		t.Fatalf("автоматически назначить куратора через разделённые пулы: %v", err)
 	}
 
@@ -599,7 +599,7 @@ func TestEnsureCuratorAssignedUsesSystemPoolForGlobalLoad(t *testing.T) {
 		t.Fatalf("назначен куратор %d вместо глобально наименее загруженного %d", assignedCuratorID, expectedCuratorID)
 	}
 
-	if err := repo.EnsureCuratorAssigned(ctx, targetStudentID); err != nil {
+	if err := assignmentRepo.EnsureStudentAssigned(ctx, targetStudentID); err != nil {
 		t.Fatalf("повторно проверить назначение: %v", err)
 	}
 	var stillAssignedCuratorID int64

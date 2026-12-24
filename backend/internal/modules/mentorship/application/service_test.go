@@ -11,12 +11,17 @@ import (
 
 type mentorshipStoreFake struct {
 	ports.Store
+	ensureCalls int
 	assignCalls int
 	endCalls    int
 	reviewCalls []domain.ReviewCommand
 	answers     []domain.CuratorAnswer
 }
 
+func (f *mentorshipStoreFake) EnsureStudentAssigned(context.Context, int64) error {
+	f.ensureCalls++
+	return nil
+}
 func (f *mentorshipStoreFake) AssignStudentCurator(context.Context, int64, int64, int64) error {
 	f.assignCalls++
 	return nil
@@ -47,6 +52,21 @@ func (f *coordinatorFake) EnsureCourseCoordinator(context.Context, int64) (domai
 type eventsFake struct{ calls int }
 
 func (f *eventsFake) PublishConversationChanged() { f.calls++ }
+
+func TestEnsureStudentAssignedDelegatesAndPublishesConversationEvent(t *testing.T) {
+	store := &mentorshipStoreFake{}
+	events := &eventsFake{}
+	service := NewService(store, &coordinatorFake{}, events)
+	if err := service.EnsureStudentAssigned(context.Background(), 8); err != nil {
+		t.Fatal(err)
+	}
+	if store.ensureCalls != 1 || events.calls != 1 {
+		t.Fatalf("ensure=%d event=%d", store.ensureCalls, events.calls)
+	}
+	if err := service.EnsureStudentAssigned(context.Background(), 0); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("invalid student error = %v", err)
+	}
+}
 
 func TestAssignmentDelegatesAndPublishesConversationEvent(t *testing.T) {
 	store := &mentorshipStoreFake{}

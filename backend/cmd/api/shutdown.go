@@ -59,6 +59,7 @@ func runApplication(
 	waitForComponent(shutdownCtx, workers.deliveryDone, &shutdownErr)
 	waitForComponent(shutdownCtx, workers.staffNotificationDone, &shutdownErr)
 	waitForComponent(shutdownCtx, workers.chapterWorkerDone, &shutdownErr)
+	waitForComponent(shutdownCtx, workers.analyticsDone, &shutdownErr)
 
 	if shutdownErr != nil {
 		return fmt.Errorf("остановка приложения: %w", shutdownErr)

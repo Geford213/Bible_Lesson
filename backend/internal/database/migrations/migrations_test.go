@@ -225,6 +225,37 @@ func TestMigrationsHaveMatchingDirections(t *testing.T) {
 				t.Errorf("000040 down-миграция должна запрещать потерю HMAC старых реферальных кодов")
 			}
 
+		case strings.HasPrefix(filepath.Base(upPath), "000047_"):
+			required = []string{
+				"CREATE TABLE public.integration_events_outbox",
+				"CREATE TABLE public.analytics_events",
+				"FOR UPDATE SKIP LOCKED",
+				"SECURITY DEFINER",
+				"students_analytics_event_trg",
+				"student_curator_assignments_analytics_event_trg",
+				"course_enrollments_analytics_event_trg",
+				"lesson_enrollments_analytics_event_trg",
+				"answer_attempts_analytics_event_trg",
+				"answer_attempt_reviews_analytics_event_trg",
+				"conversation_messages_analytics_event_trg",
+				"REVOKE ALL ON TABLE public.integration_events_outbox FROM PUBLIC, bible_runtime, bible_system",
+				"GRANT UPDATE (processed_at) ON TABLE public.integration_events_outbox TO bible_system",
+				"GRANT SELECT, INSERT ON TABLE public.analytics_events TO bible_system",
+			}
+			downContent, readErr := os.ReadFile(filepath.Join(directory, "000047_analytics_integration_outbox.down.sql"))
+			if readErr != nil {
+				t.Fatalf("прочитать down-миграцию Analytics outbox: %v", readErr)
+			}
+			for _, item := range []string{
+				"DROP FUNCTION IF EXISTS public.capture_analytics_event()",
+				"DROP FUNCTION IF EXISTS public.append_integration_event",
+				"DROP TABLE IF EXISTS public.analytics_events",
+				"DROP TABLE IF EXISTS public.integration_events_outbox",
+			} {
+				if !strings.Contains(string(downContent), item) {
+					t.Errorf("000047 down-миграция не содержит %q", item)
+				}
+			}
 		}
 		for _, item := range required {
 			if !strings.Contains(string(content), item) {

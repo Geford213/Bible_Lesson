@@ -36,17 +36,17 @@ func run(logger *slog.Logger) error {
 
 	limiters := newApplicationLimiters(redisClient)
 
-	services, err := newApplicationServices(cfg, pools, keys.referralHMAC)
+	identityAccess, err := newIdentityAccessServices(cfg, pools, redisClient, keys.mfaEncryption)
+	if err != nil {
+		return err
+	}
+
+	services, err := newApplicationServices(cfg, pools, keys.referralHMAC, identityAccess)
 	if err != nil {
 		return err
 	}
 
 	telegram := newTelegramRuntime(cfg)
-
-	services.identityAccess, err = newIdentityAccessServices(cfg, pools, redisClient, keys.mfaEncryption)
-	if err != nil {
-		return err
-	}
 
 	learningModule, err := newLearningModule(
 		pools, services.identityAccess.StudentAccess, services.learningSnapshots,

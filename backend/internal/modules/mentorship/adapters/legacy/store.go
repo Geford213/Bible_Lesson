@@ -39,6 +39,12 @@ func (s *Store) EndStudentCuratorAssignment(ctx context.Context, actorID, studen
 	}
 	return s.Assignments.EndStudentCuratorAssignment(ctx, actorID, studentID)
 }
+func (s *Store) EnsureStudentAssigned(ctx context.Context, studentID int64) error {
+	if s == nil || s.Assignments == nil {
+		return domain.ErrInvalidState
+	}
+	return s.Assignments.EnsureStudentAssigned(ctx, studentID)
+}
 func (s *Store) ListReviewQueue(ctx context.Context, staffID int64) ([]domain.ReviewQueueItem, error) {
 	if s == nil || s.Reviews == nil {
 		return nil, domain.ErrInvalidState

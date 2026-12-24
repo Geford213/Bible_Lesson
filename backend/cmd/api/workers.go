@@ -28,6 +28,7 @@ type applicationWorkers struct {
 	deliveryDone          chan struct{}
 	staffNotificationDone chan struct{}
 	chapterWorkerDone     chan struct{}
+	analyticsDone         chan struct{}
 }
 
 func startBackgroundWorkers(
@@ -40,6 +41,10 @@ func startBackgroundWorkers(
 	componentErrors chan<- error,
 ) (applicationWorkers, error) {
 	var workers applicationWorkers
+
+	if services != nil && services.analytics != nil {
+		workers.analyticsDone = startAnalyticsWorker(ctx, services.analytics, logger)
+	}
 
 	if cfg.TelegramBotToken == "" {
 		logger.Info("Telegram-бот отключён: переменная TELEGRAM_BOT_TOKEN не задана")

@@ -6,6 +6,7 @@ import (
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
+	analyticsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/analytics/api"
 	contentcatalogdocx "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/adapters/docx"
 	contentcatalogpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/adapters/postgres"
 	contentcatalogapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/api"
@@ -19,9 +20,10 @@ import (
 )
 
 type applicationServices struct {
-	student   *service.StudentService
-	catalog   *contentCatalogHTTPAdapter
-	authoring *contentCatalogHTTPAdapter
+	student        *service.StudentService
+	studentPrivacy *repository.StudentRepository
+	catalog        *contentCatalogHTTPAdapter
+	authoring      *contentCatalogHTTPAdapter
 
 	learning           *productionLearningAdapter
 	legacyLearning     *service.LearningService
@@ -39,21 +41,29 @@ type applicationServices struct {
 	staffManagement *legacyStaffManagementAdapter
 
 	identityAccess *identityapi.Services
+	analytics      analyticsapi.Analytics
 }
 
 func newApplicationServices(
 	cfg config.Config,
 	pools *database.Pools,
 	staffReferralHMACKey []byte,
+	identityAccess *identityapi.Services,
 ) (*applicationServices, error) {
 	if pools == nil || pools.Runtime == nil || pools.System == nil {
 		return nil, fmt.Errorf("application services require runtime and system PostgreSQL pools")
 	}
+	if identityAccess == nil || identityAccess.StudentIdentity == nil {
+		return nil, fmt.Errorf("application services require Identity & Access student identity API")
+	}
 	runtimePool := pools.Runtime
 	systemPool := pools.System
 
-	studentRepository := repository.NewStudentRepositoryWithPools(runtimePool, systemPool)
-	studentService := service.NewStudentService(studentRepository)
+	// Student profile writes are routed through Identity & Access. The legacy
+	// StudentRepository is retained only as the temporary cross-module privacy
+	// export/erasure coordinator until that workflow is moved in the final cleanup.
+	studentPrivacy := repository.NewStudentRepositoryWithPools(runtimePool, systemPool)
+	studentService := service.NewStudentService(newIdentityStudentStoreAdapter(identityAccess.StudentIdentity))
 
 	// Content & Catalog is the source of published course/lesson/question content.
 	contentCatalogStore := contentcatalogpostgres.NewStore(systemPool, newBibleChapterReferenceResolver())
@@ -98,7 +108,7 @@ func newApplicationServices(
 		return nil, fmt.Errorf("Conversations compatibility adapter is incomplete")
 	}
 
-	staffManagementRepository, err := repository.NewStaffManagementRepositoryWithReferralHMACKey(systemPool, staffReferralHMACKey)
+	staffManagementRepository, err := repository.NewStaffManagementRepositoryWithPoolsAndReferralHMACKey(runtimePool, systemPool, staffReferralHMACKey)
 	if err != nil {
 		return nil, fmt.Errorf("настроить HMAC реферальных ссылок: %w", err)
 	}
@@ -126,6 +136,11 @@ func newApplicationServices(
 		return nil, fmt.Errorf("настроить Notifications: %w", err)
 	}
 
+	analyticsModule, err := newAnalyticsModule(pools)
+	if err != nil {
+		return nil, fmt.Errorf("configure Analytics: %w", err)
+	}
+
 	// Legacy transport DTOs remain at the inbound boundary. Business workflows
 	// are delegated to the new public APIs; these adapters perform only mapping.
 	staffManagementLegacy := service.NewStaffManagementService(staffManagementRepository)
@@ -136,6 +151,7 @@ func newApplicationServices(
 
 	return &applicationServices{
 		student:            studentService,
+		studentPrivacy:     studentPrivacy,
 		catalog:            contentCatalogHTTP,
 		authoring:          contentCatalogHTTP,
 		legacyLearning:     learningService,
@@ -149,5 +165,7 @@ func newApplicationServices(
 		staffTelegram:      staffTelegramAdapter,
 		staffReferral:      staffReferralService,
 		staffManagement:    staffManagementAdapter,
+		identityAccess:     identityAccess,
+		analytics:          analyticsModule,
 	}, nil
 }

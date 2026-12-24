@@ -35,9 +35,8 @@ func newHTTPServer(
 	auditDatabase := &identityAccessAuditDatabase{
 		Pool: pools.System, audit: services.identityAccess.StaffAudit,
 	}
-	miniAppStudents := httpserver.NewIdentityAccessMiniAppStudents(
-		services.identityAccess.StudentIdentity, services.student,
-	)
+	miniAppStudents := httpserver.NewIdentityAccessMiniAppStudents(services.identityAccess.StudentIdentity)
+	miniAppAssignments := httpserver.NewMentorshipMiniAppStudentAssignmentProvisioner(services.mentorshipAPI)
 	miniAppSessions := httpserver.NewIdentityAccessMiniAppSessionStore(
 		services.identityAccess.StudentSessions,
 	)
@@ -55,15 +54,17 @@ func newHTTPServer(
 					services.staffReferral, botUsernameProvider, limiters.login, true, limiters.staffAction,
 				),
 				httpserver.MiniAppDependencies{
-					BotToken:      cfg.TelegramBotToken,
-					Students:      miniAppStudents,
-					Cabinet:       services.learning,
-					Catalog:       services.catalog,
-					Learning:      services.learning,
-					Conversations: services.conversations,
-					Sessions:      miniAppSessions,
-					RateLimiter:   limiters.miniApp,
-					CookieSecure:  true,
+					BotToken:            cfg.TelegramBotToken,
+					Students:            miniAppStudents,
+					StudentAssignments:  miniAppAssignments,
+					PersonalData:        services.studentPrivacy,
+					Cabinet:             services.learning,
+					Catalog:             services.catalog,
+					Learning:            services.learning,
+					Conversations:       services.conversations,
+					Sessions:            miniAppSessions,
+					RateLimiter:         limiters.miniApp,
+					CookieSecure:        true,
 				},
 			),
 			cfg.TrustedProxyCIDRs,

@@ -18,6 +18,20 @@ type Service struct {
 func NewService(store ports.Store, coordinators ports.CoordinatorAssigner, events ports.ConversationChangePublisher) *Service {
 	return &Service{store: store, coordinators: coordinators, events: events}
 }
+// EnsureStudentAssigned provisions a coordinator for an active student without
+// moving assignment ownership into Identity & Access.
+func (s *Service) EnsureStudentAssigned(ctx context.Context, studentID int64) error {
+	if s == nil || s.store == nil || studentID <= 0 {
+		return domain.ErrInvalidInput
+	}
+	if err := s.store.EnsureStudentAssigned(ctx, studentID); err != nil {
+		return err
+	}
+	if s.events != nil {
+		s.events.PublishConversationChanged()
+	}
+	return nil
+}
 func (s *Service) AssignCurator(ctx context.Context, actorID, studentID, curatorID int64) error {
 	if s == nil || s.store == nil || actorID <= 0 || studentID <= 0 || curatorID <= 0 {
 		return domain.ErrInvalidInput
