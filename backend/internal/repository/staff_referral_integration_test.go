@@ -183,9 +183,22 @@ func TestReferralCodesAndAssignmentsRespectCuratorHistory(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT course_mode_policy FROM students WHERE id = $1", newStudentID).Scan(&savedPolicy); err != nil || savedPolicy != "curator_only" {
 		t.Fatalf("принудительная политика не сохранена: policy=%q err=%v", savedPolicy, err)
 	}
+	var savedOverride string
+	if err := pool.QueryRow(ctx,
+		"SELECT course_mode_policy FROM student_course_mode_policies WHERE student_id = $1",
+		newStudentID,
+	).Scan(&savedOverride); err != nil || savedOverride != "curator_only" {
+		t.Fatalf("Referrals override не сохранён: policy=%q err=%v", savedOverride, err)
+	}
 	choiceResult, err := referrals.AssignStudentByReferral(ctx, newStudentID, firstCode.Code)
 	if err != nil || !choiceResult.AlreadyAssigned || choiceResult.CourseModePolicy != "choice" {
 		t.Fatalf("ссылка с выбором не восстановила выбор режима: result=%+v err=%v", choiceResult, err)
+	}
+	var remainingOverrides int
+	if err := pool.QueryRow(ctx,
+		"SELECT count(*) FROM student_course_mode_policies WHERE student_id = $1", newStudentID,
+	).Scan(&remainingOverrides); err != nil || remainingOverrides != 0 {
+		t.Fatalf("choice должен удалять curator-only override: count=%d err=%v", remainingOverrides, err)
 	}
 
 	if err := repo.AssignStudentCurator(ctx, adminID, otherAssignedStudentID, secondCuratorID); err != nil {

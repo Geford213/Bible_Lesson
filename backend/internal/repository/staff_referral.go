@@ -241,6 +241,28 @@ func (r *StaffManagementRepository) GetOrCreateReferralCode(
 	return referral, nil
 }
 
+
+// setStudentCourseModePolicyTx writes the Referrals-owned source of truth and
+// keeps the legacy students column in sync until legacy Learning is removed.
+func setStudentCourseModePolicyTx(ctx context.Context, tx pgx.Tx, studentID int64, policy string) error {
+	switch policy {
+	case "choice":
+		if _, err := tx.Exec(ctx, "DELETE FROM public.student_course_mode_policies WHERE student_id = $1", studentID); err != nil {
+			return mapDatabaseError("сбросить реферальное ограничение режима курса", err)
+		}
+	case "curator_only":
+		if _, err := tx.Exec(ctx, "INSERT INTO public.student_course_mode_policies (student_id, course_mode_policy) VALUES ($1, 'curator_only') ON CONFLICT (student_id) DO UPDATE SET course_mode_policy = EXCLUDED.course_mode_policy, updated_at = now()", studentID); err != nil {
+			return mapDatabaseError("сохранить реферальное ограничение режима курса", err)
+		}
+	default:
+		return ErrInvalidInput
+	}
+	if _, err := tx.Exec(ctx, "UPDATE public.students SET course_mode_policy = $2 WHERE id = $1", studentID, policy); err != nil {
+		return mapDatabaseError("обновить legacy projection режима курса", err)
+	}
+	return nil
+}
+
 func (r *StaffManagementRepository) AssignStudentByReferral(
 	ctx context.Context,
 	studentID int64,
@@ -316,8 +338,8 @@ func (r *StaffManagementRepository) AssignStudentByReferral(
 	`, studentID).Scan(&previousCuratorID, &previousStatus)
 	if err == nil {
 		if previousStatus == "active" && previousCuratorID == curatorStaffID {
-			if _, err := tx.Exec(ctx, "UPDATE students SET course_mode_policy = $2 WHERE id = $1", studentID, courseModePolicy); err != nil {
-				return domain.ReferralAssignmentResult{}, mapDatabaseError("сохранить режим новых курсов по повторной ссылке", err)
+			if err := setStudentCourseModePolicyTx(ctx, tx, studentID, courseModePolicy); err != nil {
+				return domain.ReferralAssignmentResult{}, err
 			}
 			if err := tx.Commit(ctx); err != nil {
 				return domain.ReferralAssignmentResult{}, mapDatabaseError("зафиксировать повторную проверку реферального назначения", err)
@@ -335,8 +357,8 @@ func (r *StaffManagementRepository) AssignStudentByReferral(
 	if err := assignStudentCuratorTx(ctx, tx, studentID, curatorStaffID, nil, pgtype.Int8{}, "student.curator.referral_assign"); err != nil {
 		return domain.ReferralAssignmentResult{}, err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE students SET course_mode_policy = $2 WHERE id = $1", studentID, courseModePolicy); err != nil {
-		return domain.ReferralAssignmentResult{}, mapDatabaseError("сохранить режим новых курсов по реферальной ссылке", err)
+	if err := setStudentCourseModePolicyTx(ctx, tx, studentID, courseModePolicy); err != nil {
+		return domain.ReferralAssignmentResult{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.ReferralAssignmentResult{}, mapDatabaseError("зафиксировать реферальное назначение куратора", err)
