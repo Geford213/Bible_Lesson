@@ -10,6 +10,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const pendingEventsQuery = `
+	SELECT id, event_type, aggregate_type, aggregate_id, payload, occurred_at
+	FROM public.integration_events_outbox
+	WHERE processed_at IS NULL
+	ORDER BY id
+	LIMIT $1
+	FOR UPDATE SKIP LOCKED
+`
+
 type EventStore struct {
 	pool *pgxpool.Pool
 }
@@ -31,14 +40,7 @@ func (s *EventStore) ConsumePending(ctx context.Context, limit int) (int, error)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	rows, err := tx.Query(ctx, `
-		SELECT id, event_type, aggregate_type, aggregate_id, payload, occurred_at
-		FROM public.integration_events_outbox
-		WHERE processed_at IS NULL
-		ORDER BY id
-		LIMIT $1
-		FOR UPDATE SKIP LOCKED
-	`, limit)
+	rows, err := tx.Query(ctx, pendingEventsQuery, limit)
 	if err != nil {
 		return 0, fmt.Errorf("lock pending Analytics outbox events: %w", err)
 	}

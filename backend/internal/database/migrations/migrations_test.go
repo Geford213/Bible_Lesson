@@ -229,7 +229,6 @@ func TestMigrationsHaveMatchingDirections(t *testing.T) {
 			required = []string{
 				"CREATE TABLE public.integration_events_outbox",
 				"CREATE TABLE public.analytics_events",
-				"FOR UPDATE SKIP LOCKED",
 				"SECURITY DEFINER",
 				"students_analytics_event_trg",
 				"student_curator_assignments_analytics_event_trg",

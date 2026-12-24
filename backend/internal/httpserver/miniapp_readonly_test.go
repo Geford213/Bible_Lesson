@@ -97,8 +97,9 @@ func TestMiniAppGETDoesNotRegisterStudentOrAssignCurator(t *testing.T) {
 	const botToken = "miniapp-readonly-registration-test"
 	initData, token, sessions := newMiniAppReadOnlyTestSession(t, botToken, 1234567)
 	students := &miniAppIdentityCapturingStudentRegistrar{}
+	assignments := &miniAppCapturingStudentAssignmentProvisioner{}
 	handler := NewHandlerWithTelegramMiniApp(nil, MiniAppDependencies{
-		BotToken: botToken, Students: students,
+		BotToken: botToken, Students: students, StudentAssignments: assignments,
 		Conversations: miniAppTestConversationAPI{unreadCount: 2},
 		Sessions:      sessions,
 	})
@@ -109,7 +110,7 @@ func TestMiniAppGETDoesNotRegisterStudentOrAssignCurator(t *testing.T) {
 	if getResponse.Code != http.StatusOK {
 		t.Fatalf("GET unread status=%d body=%s, want 200", getResponse.Code, getResponse.Body.String())
 	}
-	if students.Calls != 0 || students.AssignmentCalls != 0 || students.LookupCalls != 1 ||
+	if students.Calls != 0 || assignments.Calls != 0 || students.LookupCalls != 1 ||
 		students.LookupTelegramID != 1234567 {
 		t.Fatalf("GET must only look up the existing student: %+v", students)
 	}
@@ -120,7 +121,7 @@ func TestMiniAppGETDoesNotRegisterStudentOrAssignCurator(t *testing.T) {
 	if registerResponse.Code != http.StatusNoContent {
 		t.Fatalf("registration POST status=%d body=%s, want 204", registerResponse.Code, registerResponse.Body.String())
 	}
-	if students.Calls != 1 || students.AssignmentCalls != 1 {
+	if students.Calls != 1 || assignments.Calls != 1 || assignments.StudentID != 42 {
 		t.Fatalf("explicit registration must ensure student and curator once: %+v", students)
 	}
 }

@@ -169,12 +169,14 @@ func TestMiniAppSessionRequiresSignedIdentityToMatchCookie(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create cookie session: %v", err)
 	}
-	students := &miniAppIdentityCapturingStudentRegistrar{AssignmentErr: domain.ErrNoCurator}
+	students := &miniAppIdentityCapturingStudentRegistrar{}
+	assignments := &miniAppCapturingStudentAssignmentProvisioner{Err: domain.ErrNoCurator}
 	handler := NewHandlerWithTelegramMiniApp(nil, MiniAppDependencies{
-		BotToken:      botToken,
-		Students:      students,
-		Conversations: miniAppTestConversationAPI{unreadCount: 3},
-		Sessions:      sessions,
+		BotToken:           botToken,
+		Students:           students,
+		StudentAssignments: assignments,
+		Conversations:      miniAppTestConversationAPI{unreadCount: 3},
+		Sessions:           sessions,
 	})
 
 	matching := httptest.NewRequest(http.MethodPost, "https://mini.example.test/api/v1/miniapp/registration", nil)
@@ -186,7 +188,7 @@ func TestMiniAppSessionRequiresSignedIdentityToMatchCookie(t *testing.T) {
 	if matchingResponse.Code != http.StatusNoContent {
 		t.Fatalf("matching identity status=%d body=%s, want 204", matchingResponse.Code, matchingResponse.Body.String())
 	}
-	if students.Calls != 1 || students.TelegramID != cookieUser.ID || students.AssignmentCalls != 1 {
+	if students.Calls != 1 || students.TelegramID != cookieUser.ID || assignments.Calls != 1 || assignments.StudentID != 42 {
 		t.Fatalf("student identity/automatic curator assignment from registration POST = %+v, want Telegram user %d and one assignment attempt", students, cookieUser.ID)
 	}
 
@@ -198,8 +200,8 @@ func TestMiniAppSessionRequiresSignedIdentityToMatchCookie(t *testing.T) {
 	if mismatchedResponse.Code != http.StatusUnauthorized {
 		t.Fatalf("mismatched identity status=%d body=%s, want 401", mismatchedResponse.Code, mismatchedResponse.Body.String())
 	}
-	if students.Calls != 1 || students.AssignmentCalls != 1 {
-		t.Fatalf("mismatched Telegram identity reached student registration/curator assignment: registrar_calls=%d assignment_calls=%d", students.Calls, students.AssignmentCalls)
+	if students.Calls != 1 || assignments.Calls != 1 {
+		t.Fatalf("mismatched Telegram identity reached student registration/curator assignment: registrar_calls=%d assignment_calls=%d", students.Calls, assignments.Calls)
 	}
 }
 
