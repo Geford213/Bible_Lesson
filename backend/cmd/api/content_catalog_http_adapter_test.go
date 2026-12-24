@@ -89,7 +89,7 @@ func TestContentCatalogHTTPAdapterMapsLearnerSafeCatalogDTOs(t *testing.T) {
 		Questions: []contentcatalogapi.LessonQuestion{{
 			ID: 20, LessonVersionID: 15, QuestionNumber: 1, Prompt: "Вопрос?",
 			AnswerType: "single_choice",
-			Options: []contentcatalogapi.QuestionOption{{ID: 21, Key: "A", Text: "Да"}},
+			Options:    []contentcatalogapi.QuestionOption{{ID: 21, Key: "A", Text: "Да"}},
 		}},
 	}
 	adapter := newContentCatalogHTTPAdapter(&catalogUseCaseStub{detail: source}, nil)
@@ -116,9 +116,9 @@ func TestContentCatalogHTTPAdapterPreservesStaffQuestionProjection(t *testing.T)
 	source := contentcatalogapi.StaffQuestion{
 		ID: 8, LessonVersionID: 9, QuestionNumber: 2, Prompt: "Что?",
 		ExpectedAnswer: "Ответ", ExpectedExplanation: &explanation, Note: &explanation,
-		AnswerType: "multiple_choice",
-		Options: []contentcatalogapi.QuestionOption{{ID: 11, Key: "A", Text: "Да", IsCorrect: true}},
-		Criteria: []contentcatalogapi.QuestionCriterion{{Key: "meaning", Description: "Смысл", Weight: 1, Required: true}},
+		AnswerType:     "multiple_choice",
+		Options:        []contentcatalogapi.QuestionOption{{ID: 11, Key: "A", Text: "Да", IsCorrect: true}},
+		Criteria:       []contentcatalogapi.QuestionCriterion{{Key: "meaning", Description: "Смысл", Weight: 1, Required: true}},
 		CommonMistakes: []contentcatalogapi.CommonMistake{{Text: "Ошибка", Explanation: "Пояснение"}},
 		BiblePassages: []contentcatalogapi.BiblePassage{{
 			ID: 12, BookName: "Иоанна", Chapter: 17, StartVerse: 17, EndVerse: 17,

@@ -348,8 +348,8 @@ func legacyContentCatalogTestLesson(value contentdomain.Lesson) legacy.Lesson {
 		ID: value.ID, CourseID: value.CourseID, CourseTitle: value.CourseTitle,
 		Position: value.Position, LessonVersionID: value.LessonVersionID,
 		VersionNumber: value.VersionNumber, Title: value.Title,
-		Description: legacyContentCatalogTestString(value.Description),
-		PublishedAt: legacyContentCatalogTestTime(value.PublishedAt),
+		Description:   legacyContentCatalogTestString(value.Description),
+		PublishedAt:   legacyContentCatalogTestTime(value.PublishedAt),
 		QuestionCount: value.QuestionCount,
 	}
 }
@@ -360,7 +360,7 @@ func legacyContentCatalogTestStaffLesson(value contentdomain.StaffLesson) legacy
 		Position: value.Position, LessonVersionID: value.LessonVersionID,
 		VersionNumber: value.VersionNumber, VersionStatus: value.VersionStatus,
 		Title: value.Title, Description: legacyContentCatalogTestString(value.Description),
-		PublishedAt: legacyContentCatalogTestTime(value.PublishedAt),
+		PublishedAt:   legacyContentCatalogTestTime(value.PublishedAt),
 		QuestionCount: value.QuestionCount,
 	}
 }
@@ -371,12 +371,12 @@ func legacyContentCatalogTestQuestion(value contentdomain.LessonQuestion) legacy
 		QuestionNumber: value.QuestionNumber, Prompt: value.Prompt,
 		ExpectedAnswer: value.ExpectedAnswer, AnswerType: value.AnswerType,
 		ExpectedExplanation: legacyContentCatalogTestString(value.ExpectedExplanation),
-		Note: legacyContentCatalogTestString(value.Note),
-		CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt,
-		Options: make([]legacy.QuestionOption, 0, len(value.Options)),
-		Criteria: make([]legacy.QuestionCriterion, 0, len(value.Criteria)),
+		Note:                legacyContentCatalogTestString(value.Note),
+		CreatedAt:           value.CreatedAt, UpdatedAt: value.UpdatedAt,
+		Options:        make([]legacy.QuestionOption, 0, len(value.Options)),
+		Criteria:       make([]legacy.QuestionCriterion, 0, len(value.Criteria)),
 		CommonMistakes: make([]legacy.CommonMistake, 0, len(value.CommonMistakes)),
-		BiblePassages: make([]legacy.BiblePassage, 0, len(value.BiblePassages)),
+		BiblePassages:  make([]legacy.BiblePassage, 0, len(value.BiblePassages)),
 	}
 	for _, option := range value.Options {
 		result.Options = append(result.Options, legacy.QuestionOption{
@@ -399,8 +399,8 @@ func legacyContentCatalogTestQuestion(value contentdomain.LessonQuestion) legacy
 			ID: passage.ID, BookName: passage.BookName, Chapter: passage.Chapter,
 			StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 			TranslationName: legacyContentCatalogTestString(passage.TranslationName),
-			PassageText: legacyContentCatalogTestString(passage.PassageText),
-			SourceNote: legacyContentCatalogTestString(passage.SourceNote),
+			PassageText:     legacyContentCatalogTestString(passage.PassageText),
+			SourceNote:      legacyContentCatalogTestString(passage.SourceNote),
 		})
 	}
 	return result
@@ -411,11 +411,11 @@ func legacyContentCatalogTestQuestionParams(value legacy.CreateQuestionParams) c
 		LessonVersionID: value.LessonVersionID, QuestionNumber: value.QuestionNumber,
 		Prompt: value.Prompt, ExpectedAnswer: value.ExpectedAnswer, AnswerType: value.AnswerType,
 		ExpectedExplanation: legacyContentCatalogTestString(value.ExpectedExplanation),
-		Note: legacyContentCatalogTestString(value.Note), CreatedByStaffID: value.CreatedByStaffID,
-		Criteria: make([]contentdomain.QuestionCriterionInput, 0, len(value.Criteria)),
-		Options: make([]contentdomain.QuestionOptionInput, 0, len(value.Options)),
+		Note:                legacyContentCatalogTestString(value.Note), CreatedByStaffID: value.CreatedByStaffID,
+		Criteria:       make([]contentdomain.QuestionCriterionInput, 0, len(value.Criteria)),
+		Options:        make([]contentdomain.QuestionOptionInput, 0, len(value.Options)),
 		CommonMistakes: make([]contentdomain.CommonMistake, 0, len(value.CommonMistakes)),
-		BiblePassages: make([]contentdomain.BiblePassageInput, 0, len(value.BiblePassages)),
+		BiblePassages:  make([]contentdomain.BiblePassageInput, 0, len(value.BiblePassages)),
 	}
 	for _, criterion := range value.Criteria {
 		result.Criteria = append(result.Criteria, contentdomain.QuestionCriterionInput{
@@ -438,8 +438,8 @@ func legacyContentCatalogTestQuestionParams(value legacy.CreateQuestionParams) c
 			BookName: passage.BookName, Chapter: passage.Chapter,
 			StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 			TranslationName: legacyContentCatalogTestString(passage.TranslationName),
-			PassageText: legacyContentCatalogTestString(passage.PassageText),
-			SourceNote: legacyContentCatalogTestString(passage.SourceNote),
+			PassageText:     legacyContentCatalogTestString(passage.PassageText),
+			SourceNote:      legacyContentCatalogTestString(passage.SourceNote),
 		})
 	}
 	return result
@@ -448,18 +448,18 @@ func legacyContentCatalogTestQuestionParams(value legacy.CreateQuestionParams) c
 func legacyContentCatalogTestImportParams(value legacy.ImportDraftLessonParams) contentdomain.ImportDraftLessonParams {
 	result := contentdomain.ImportDraftLessonParams{
 		CourseID: value.CourseID, Title: value.Title,
-		Description: legacyContentCatalogTestString(value.Description),
+		Description:      legacyContentCatalogTestString(value.Description),
 		CreatedByStaffID: value.CreatedByStaffID,
-		Questions: make([]contentdomain.ImportDraftQuestionParams, 0, len(value.Questions)),
+		Questions:        make([]contentdomain.ImportDraftQuestionParams, 0, len(value.Questions)),
 	}
 	for _, question := range value.Questions {
 		item := contentdomain.ImportDraftQuestionParams{
 			Number: question.Number, Prompt: question.Prompt, AnswerType: question.AnswerType,
-			ExpectedAnswer: question.ExpectedAnswer,
+			ExpectedAnswer:      question.ExpectedAnswer,
 			ExpectedExplanation: legacyContentCatalogTestString(question.ExpectedExplanation),
-			Note: legacyContentCatalogTestString(question.Note),
-			Options: make([]contentdomain.ImportDraftOptionInput, 0, len(question.Options)),
-			BiblePassages: make([]contentdomain.BiblePassageInput, 0, len(question.BiblePassages)),
+			Note:                legacyContentCatalogTestString(question.Note),
+			Options:             make([]contentdomain.ImportDraftOptionInput, 0, len(question.Options)),
+			BiblePassages:       make([]contentdomain.BiblePassageInput, 0, len(question.BiblePassages)),
 		}
 		for _, option := range question.Options {
 			item.Options = append(item.Options, contentdomain.ImportDraftOptionInput{
@@ -471,8 +471,8 @@ func legacyContentCatalogTestImportParams(value legacy.ImportDraftLessonParams) 
 				BookName: passage.BookName, Chapter: passage.Chapter,
 				StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 				TranslationName: legacyContentCatalogTestString(passage.TranslationName),
-				PassageText: legacyContentCatalogTestString(passage.PassageText),
-				SourceNote: legacyContentCatalogTestString(passage.SourceNote),
+				PassageText:     legacyContentCatalogTestString(passage.PassageText),
+				SourceNote:      legacyContentCatalogTestString(passage.SourceNote),
 			})
 		}
 		result.Questions = append(result.Questions, item)

@@ -51,7 +51,7 @@ func TestLearningContentFacadeReturnsRequestedArchivedVersion(t *testing.T) {
 	reader := &learningContentReaderStub{
 		version: contentdomain.LessonVersion{
 			ID: 34, LessonID: 12, VersionNumber: 1, Title: "Historical version",
-			Status: contentdomain.LessonVersionStatusArchived,
+			Status:    contentdomain.LessonVersionStatusArchived,
 			CreatedAt: createdAt, PublishedAt: &publishedAt,
 		},
 	}
@@ -77,9 +77,9 @@ func TestLearningContentFacadePreservesGradingMaterials(t *testing.T) {
 		questions: []contentdomain.LessonQuestion{{
 			ID: 20, LessonVersionID: 34, QuestionNumber: 1, Prompt: "Question?",
 			ExpectedAnswer: "expected", ExpectedExplanation: &explanation, Note: &note,
-			Criteria: []contentdomain.QuestionCriterion{{Key: "meaning", Description: "Meaning", Weight: 1, Required: true}},
+			Criteria:       []contentdomain.QuestionCriterion{{Key: "meaning", Description: "Meaning", Weight: 1, Required: true}},
 			CommonMistakes: []contentdomain.CommonMistake{{Text: "wrong", Explanation: "why"}},
-			Options: []contentdomain.QuestionOption{{ID: 22, Key: "A", Text: "Answer", IsCorrect: true}},
+			Options:        []contentdomain.QuestionOption{{ID: 22, Key: "A", Text: "Answer", IsCorrect: true}},
 		}},
 	}
 	facade := NewLearningContent(application.NewLearningContentService(reader))

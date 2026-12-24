@@ -88,10 +88,10 @@ func TestCatalogFacadeReturnsLearnerSafeDTO(t *testing.T) {
 				ID: 20, LessonVersionID: 30, QuestionNumber: 1, Prompt: "Question?",
 				ExpectedAnswer: "secret expected answer", AnswerType: contentdomain.AnswerTypeSingleChoice,
 				ExpectedExplanation: &explanation, Note: &note,
-				Criteria: []contentdomain.QuestionCriterion{{Key: "meaning", Description: "private criterion", Weight: 1, Required: true}},
+				Criteria:       []contentdomain.QuestionCriterion{{Key: "meaning", Description: "private criterion", Weight: 1, Required: true}},
 				CommonMistakes: []contentdomain.CommonMistake{{Text: "wrong", Explanation: "private mistake"}},
-				BiblePassages: []contentdomain.BiblePassage{{BookName: "Genesis", PassageText: &passageText}},
-				Options: []contentdomain.QuestionOption{{ID: 40, Key: "A", Text: "Choice", IsCorrect: true}},
+				BiblePassages:  []contentdomain.BiblePassage{{BookName: "Genesis", PassageText: &passageText}},
+				Options:        []contentdomain.QuestionOption{{ID: 40, Key: "A", Text: "Choice", IsCorrect: true}},
 			}},
 		},
 	}
@@ -148,9 +148,9 @@ func TestAuthoringFacadeMapsStaffProjection(t *testing.T) {
 		question: contentdomain.LessonQuestion{
 			ID: 8, LessonVersionID: 9, QuestionNumber: 2, Prompt: "What?",
 			ExpectedAnswer: "expected", ExpectedExplanation: &explanation, Note: &note,
-			AnswerType: contentdomain.AnswerTypeMultipleChoice,
-			Options: []contentdomain.QuestionOption{{ID: 11, Key: "A", Text: "Yes", IsCorrect: true}},
-			Criteria: []contentdomain.QuestionCriterion{{Key: "meaning", Description: "Meaning", Weight: 1, Required: true}},
+			AnswerType:     contentdomain.AnswerTypeMultipleChoice,
+			Options:        []contentdomain.QuestionOption{{ID: 11, Key: "A", Text: "Yes", IsCorrect: true}},
+			Criteria:       []contentdomain.QuestionCriterion{{Key: "meaning", Description: "Meaning", Weight: 1, Required: true}},
 			CommonMistakes: []contentdomain.CommonMistake{{Text: "mistake", Explanation: "why"}},
 			BiblePassages: []contentdomain.BiblePassage{{
 				ID: 12, BookName: "John", Chapter: 17, StartVerse: 17, EndVerse: 17,
@@ -186,7 +186,7 @@ func TestCreateQuestionCommandMapsAllAuthoringInputs(t *testing.T) {
 		Criteria: []QuestionCriterionInput{{
 			Key: "meaning", Description: "Meaning", Weight: 2, Required: &required,
 		}},
-		Options: []QuestionOptionInput{{Key: "A", Text: "Choice", IsCorrect: true}},
+		Options:        []QuestionOptionInput{{Key: "A", Text: "Choice", IsCorrect: true}},
 		CommonMistakes: []CommonMistake{{Text: "Wrong", Explanation: "Why"}},
 		BiblePassages: []BiblePassageInput{{
 			BookName: "John", Chapter: 17, StartVerse: 17, EndVerse: 17,

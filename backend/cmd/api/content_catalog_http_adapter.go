@@ -370,11 +370,11 @@ func legacyCatalogLessonQuestion(source contentcatalogapi.StaffQuestion) legacy.
 		QuestionNumber: source.QuestionNumber, Prompt: source.Prompt,
 		ExpectedAnswer: source.ExpectedAnswer, AnswerType: source.AnswerType,
 		ExpectedExplanation: cloneLegacyString(source.ExpectedExplanation),
-		Note: cloneLegacyString(source.Note), CreatedAt: source.CreatedAt, UpdatedAt: source.UpdatedAt,
-		Options: make([]legacy.QuestionOption, 0, len(source.Options)),
-		Criteria: make([]legacy.QuestionCriterion, 0, len(source.Criteria)),
+		Note:                cloneLegacyString(source.Note), CreatedAt: source.CreatedAt, UpdatedAt: source.UpdatedAt,
+		Options:        make([]legacy.QuestionOption, 0, len(source.Options)),
+		Criteria:       make([]legacy.QuestionCriterion, 0, len(source.Criteria)),
 		CommonMistakes: make([]legacy.CommonMistake, 0, len(source.CommonMistakes)),
-		BiblePassages: make([]legacy.BiblePassage, 0, len(source.BiblePassages)),
+		BiblePassages:  make([]legacy.BiblePassage, 0, len(source.BiblePassages)),
 	}
 	for _, option := range source.Options {
 		result.Options = append(result.Options, legacy.QuestionOption{
@@ -397,8 +397,8 @@ func legacyCatalogLessonQuestion(source contentcatalogapi.StaffQuestion) legacy.
 			ID: passage.ID, BookName: passage.BookName, Chapter: passage.Chapter,
 			StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 			TranslationName: cloneLegacyString(passage.TranslationName),
-			PassageText: cloneLegacyString(passage.PassageText),
-			SourceNote: cloneLegacyString(passage.SourceNote),
+			PassageText:     cloneLegacyString(passage.PassageText),
+			SourceNote:      cloneLegacyString(passage.SourceNote),
 		})
 	}
 	return result
@@ -413,11 +413,11 @@ func contentImportDraftLesson(source legacy.ImportDraftLessonParams) contentcata
 	for _, question := range source.Questions {
 		item := contentcatalogapi.ImportDraftQuestionCommand{
 			Number: question.Number, Prompt: question.Prompt, AnswerType: question.AnswerType,
-			ExpectedAnswer: question.ExpectedAnswer,
+			ExpectedAnswer:      question.ExpectedAnswer,
 			ExpectedExplanation: cloneLegacyString(question.ExpectedExplanation),
-			Note: cloneLegacyString(question.Note),
-			Options: make([]contentcatalogapi.ImportDraftOptionInput, 0, len(question.Options)),
-			BiblePassages: make([]contentcatalogapi.BiblePassageInput, 0, len(question.BiblePassages)),
+			Note:                cloneLegacyString(question.Note),
+			Options:             make([]contentcatalogapi.ImportDraftOptionInput, 0, len(question.Options)),
+			BiblePassages:       make([]contentcatalogapi.BiblePassageInput, 0, len(question.BiblePassages)),
 		}
 		for _, option := range question.Options {
 			item.Options = append(item.Options, contentcatalogapi.ImportDraftOptionInput{
@@ -429,8 +429,8 @@ func contentImportDraftLesson(source legacy.ImportDraftLessonParams) contentcata
 				BookName: passage.BookName, Chapter: passage.Chapter,
 				StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 				TranslationName: cloneLegacyString(passage.TranslationName),
-				PassageText: cloneLegacyString(passage.PassageText),
-				SourceNote: cloneLegacyString(passage.SourceNote),
+				PassageText:     cloneLegacyString(passage.PassageText),
+				SourceNote:      cloneLegacyString(passage.SourceNote),
 			})
 		}
 		result.Questions = append(result.Questions, item)
@@ -443,9 +443,9 @@ func contentCreateQuestion(source legacy.CreateQuestionParams) contentcatalogapi
 		LessonVersionID: source.LessonVersionID, QuestionNumber: source.QuestionNumber,
 		Prompt: source.Prompt, ExpectedAnswer: source.ExpectedAnswer, AnswerType: source.AnswerType,
 		ExpectedExplanation: cloneLegacyString(source.ExpectedExplanation),
-		Note: cloneLegacyString(source.Note), CreatedByStaffID: source.CreatedByStaffID,
-		Options: make([]contentcatalogapi.QuestionOptionInput, 0, len(source.Options)),
-		Criteria: make([]contentcatalogapi.QuestionCriterionInput, 0, len(source.Criteria)),
+		Note:                cloneLegacyString(source.Note), CreatedByStaffID: source.CreatedByStaffID,
+		Options:        make([]contentcatalogapi.QuestionOptionInput, 0, len(source.Options)),
+		Criteria:       make([]contentcatalogapi.QuestionCriterionInput, 0, len(source.Criteria)),
 		CommonMistakes: make([]contentcatalogapi.CommonMistake, 0, len(source.CommonMistakes)),
 		BiblePassages: make([]contentcatalogapi.BiblePassageInput, 0, len(source.BiblePassages)),
 	}
@@ -470,8 +470,8 @@ func contentCreateQuestion(source legacy.CreateQuestionParams) contentcatalogapi
 			BookName: passage.BookName, Chapter: passage.Chapter,
 			StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 			TranslationName: cloneLegacyString(passage.TranslationName),
-			PassageText: cloneLegacyString(passage.PassageText),
-			SourceNote: cloneLegacyString(passage.SourceNote),
+			PassageText:     cloneLegacyString(passage.PassageText),
+			SourceNote:      cloneLegacyString(passage.SourceNote),
 		})
 	}
 	return result

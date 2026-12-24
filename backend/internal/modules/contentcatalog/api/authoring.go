@@ -259,10 +259,10 @@ func createQuestionParams(command CreateQuestionCommand) contentdomain.CreateQue
 		Prompt: command.Prompt, ExpectedAnswer: command.ExpectedAnswer, AnswerType: command.AnswerType,
 		ExpectedExplanation: cloneString(command.ExpectedExplanation), Note: cloneString(command.Note),
 		CreatedByStaffID: command.CreatedByStaffID,
-		Criteria: make([]contentdomain.QuestionCriterionInput, 0, len(command.Criteria)),
-		Options: make([]contentdomain.QuestionOptionInput, 0, len(command.Options)),
-		CommonMistakes: make([]contentdomain.CommonMistake, 0, len(command.CommonMistakes)),
-		BiblePassages: make([]contentdomain.BiblePassageInput, 0, len(command.BiblePassages)),
+		Criteria:         make([]contentdomain.QuestionCriterionInput, 0, len(command.Criteria)),
+		Options:          make([]contentdomain.QuestionOptionInput, 0, len(command.Options)),
+		CommonMistakes:   make([]contentdomain.CommonMistake, 0, len(command.CommonMistakes)),
+		BiblePassages:    make([]contentdomain.BiblePassageInput, 0, len(command.BiblePassages)),
 	}
 	for _, criterion := range command.Criteria {
 		result.Criteria = append(result.Criteria, contentdomain.QuestionCriterionInput{
@@ -285,7 +285,7 @@ func createQuestionParams(command CreateQuestionCommand) contentdomain.CreateQue
 			BookName: passage.BookName, Chapter: passage.Chapter,
 			StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 			TranslationName: cloneString(passage.TranslationName),
-			PassageText: cloneString(passage.PassageText), SourceNote: cloneString(passage.SourceNote),
+			PassageText:     cloneString(passage.PassageText), SourceNote: cloneString(passage.SourceNote),
 		})
 	}
 	return result
@@ -300,11 +300,11 @@ func importDraftLessonParams(command ImportDraftLessonCommand) contentdomain.Imp
 	for _, question := range command.Questions {
 		item := contentdomain.ImportDraftQuestionParams{
 			Number: question.Number, Prompt: question.Prompt, AnswerType: question.AnswerType,
-			ExpectedAnswer: question.ExpectedAnswer,
+			ExpectedAnswer:      question.ExpectedAnswer,
 			ExpectedExplanation: cloneString(question.ExpectedExplanation),
-			Note: cloneString(question.Note),
-			Options: make([]contentdomain.ImportDraftOptionInput, 0, len(question.Options)),
-			BiblePassages: make([]contentdomain.BiblePassageInput, 0, len(question.BiblePassages)),
+			Note:                cloneString(question.Note),
+			Options:             make([]contentdomain.ImportDraftOptionInput, 0, len(question.Options)),
+			BiblePassages:       make([]contentdomain.BiblePassageInput, 0, len(question.BiblePassages)),
 		}
 		for _, option := range question.Options {
 			item.Options = append(item.Options, contentdomain.ImportDraftOptionInput{
@@ -316,7 +316,7 @@ func importDraftLessonParams(command ImportDraftLessonCommand) contentdomain.Imp
 				BookName: passage.BookName, Chapter: passage.Chapter,
 				StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 				TranslationName: cloneString(passage.TranslationName),
-				PassageText: cloneString(passage.PassageText), SourceNote: cloneString(passage.SourceNote),
+				PassageText:     cloneString(passage.PassageText), SourceNote: cloneString(passage.SourceNote),
 			})
 		}
 		result.Questions = append(result.Questions, item)

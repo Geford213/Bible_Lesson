@@ -91,9 +91,9 @@ func TestLearningContentAdapterMapsPublicAPIDTOsToLearningTypes(t *testing.T) {
 		questions: []contentcatalogapi.LearningQuestion{{
 			ID: 11, LessonVersionID: 8, QuestionNumber: 1, Prompt: "Вопрос?",
 			ExpectedAnswer: "Ответ", AnswerType: "single_choice", ExpectedExplanation: &explanation,
-			Note: &note,
-			Options: []contentcatalogapi.QuestionOption{{ID: 12, Key: "A", Text: "Да", IsCorrect: true}},
-			Criteria: []contentcatalogapi.QuestionCriterion{{Key: "meaning", Description: "Смысл", Weight: 1, Required: true}},
+			Note:           &note,
+			Options:        []contentcatalogapi.QuestionOption{{ID: 12, Key: "A", Text: "Да", IsCorrect: true}},
+			Criteria:       []contentcatalogapi.QuestionCriterion{{Key: "meaning", Description: "Смысл", Weight: 1, Required: true}},
 			CommonMistakes: []contentcatalogapi.CommonMistake{{Text: "Ошибка", Explanation: "Почему неверно"}},
 			BiblePassages: []contentcatalogapi.BiblePassage{{
 				ID: 13, BookName: "Бытие", Chapter: 1, StartVerse: 1, EndVerse: 2,

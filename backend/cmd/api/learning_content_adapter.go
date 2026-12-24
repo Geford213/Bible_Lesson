@@ -148,7 +148,7 @@ func (a *learningContentAdapter) ListQuestionsForVersion(
 	}
 	result := make([]domain.LessonQuestion, 0, len(questions))
 	for _, question := range questions {
-		result = append(result, legacyLessonQuestion(question))
+		result = append(result, legacyLearningQuestion(question))
 	}
 	return result, nil
 }
@@ -172,7 +172,7 @@ func legacyCatalogLesson(source contentcatalogapi.Lesson) domain.Lesson {
 	}
 }
 
-func legacyLessonQuestion(source contentcatalogapi.LearningQuestion) domain.LessonQuestion {
+func legacyLearningQuestion(source contentcatalogapi.LearningQuestion) domain.LessonQuestion {
 	result := domain.LessonQuestion{
 		ID: source.ID, LessonVersionID: source.LessonVersionID,
 		QuestionNumber: source.QuestionNumber, Prompt: source.Prompt,

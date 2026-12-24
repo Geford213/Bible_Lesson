@@ -63,11 +63,11 @@ func mapStaffQuestion(source contentdomain.LessonQuestion) StaffQuestion {
 		QuestionNumber: source.QuestionNumber, Prompt: source.Prompt,
 		ExpectedAnswer: source.ExpectedAnswer, AnswerType: source.AnswerType,
 		ExpectedExplanation: cloneString(source.ExpectedExplanation),
-		Note: cloneString(source.Note), CreatedAt: source.CreatedAt, UpdatedAt: source.UpdatedAt,
-		Options: make([]QuestionOption, 0, len(source.Options)),
-		Criteria: make([]QuestionCriterion, 0, len(source.Criteria)),
+		Note:                cloneString(source.Note), CreatedAt: source.CreatedAt, UpdatedAt: source.UpdatedAt,
+		Options:        make([]QuestionOption, 0, len(source.Options)),
+		Criteria:       make([]QuestionCriterion, 0, len(source.Criteria)),
 		CommonMistakes: make([]CommonMistake, 0, len(source.CommonMistakes)),
-		BiblePassages: make([]BiblePassage, 0, len(source.BiblePassages)),
+		BiblePassages:  make([]BiblePassage, 0, len(source.BiblePassages)),
 	}
 	for _, option := range source.Options {
 		result.Options = append(result.Options, QuestionOption{
@@ -96,13 +96,13 @@ func mapBiblePassage(source contentdomain.BiblePassage) BiblePassage {
 		ID: source.ID, BookName: source.BookName, Chapter: source.Chapter,
 		StartVerse: source.StartVerse, EndVerse: source.EndVerse,
 		TranslationName: cloneString(source.TranslationName),
-		PassageText: cloneString(source.PassageText), SourceNote: cloneString(source.SourceNote),
+		PassageText:     cloneString(source.PassageText), SourceNote: cloneString(source.SourceNote),
 	}
 }
 
 func mapLessonDetail(source contentdomain.LessonDetail) LessonDetail {
 	result := LessonDetail{
-		Lesson: mapLesson(source.Lesson),
+		Lesson:    mapLesson(source.Lesson),
 		Questions: make([]LessonQuestion, 0, len(source.Questions)),
 	}
 	for _, question := range source.Questions {

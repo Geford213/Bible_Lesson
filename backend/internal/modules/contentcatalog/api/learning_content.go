@@ -74,7 +74,7 @@ func (f *learningContentFacade) GetLessonVersionByID(
 		ID: value.ID, LessonID: value.LessonID, VersionNumber: value.VersionNumber,
 		Title: value.Title, Description: cloneString(value.Description), Status: value.Status,
 		CreatedByStaffID: cloneInt64(value.CreatedByStaffID),
-		CreatedAt: value.CreatedAt, PublishedAt: cloneTime(value.PublishedAt),
+		CreatedAt:        value.CreatedAt, PublishedAt: cloneTime(value.PublishedAt),
 	}, nil
 }
 
@@ -97,7 +97,7 @@ func (f *learningContentFacade) ListQuestionsForVersion(
 			QuestionNumber: staff.QuestionNumber, Prompt: staff.Prompt,
 			ExpectedAnswer: staff.ExpectedAnswer, AnswerType: staff.AnswerType,
 			ExpectedExplanation: cloneString(staff.ExpectedExplanation),
-			Note: cloneString(staff.Note), Criteria: staff.Criteria,
+			Note:                cloneString(staff.Note), Criteria: staff.Criteria,
 			CommonMistakes: staff.CommonMistakes, BiblePassages: staff.BiblePassages,
 			Options: staff.Options, CreatedAt: staff.CreatedAt, UpdatedAt: staff.UpdatedAt,
 		})

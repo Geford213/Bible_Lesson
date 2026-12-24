@@ -271,4 +271,3 @@ func publicAPIFieldListReferences(
 	}
 	return result
 }
-
