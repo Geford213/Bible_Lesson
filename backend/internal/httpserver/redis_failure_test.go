@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -69,7 +68,7 @@ func TestStaffSensitiveActionMiddlewareFailsClosedWhenRedisIsDown(t *testing.T) 
 		staffActionLimiter: &failedStaffActionLimiter{err: errors.New("Redis unavailable")},
 		logger:             testLogger(),
 	}
-	identity := domain.StaffSessionIdentity{StaffID: 77, Email: "staff@example.test"}
+	identity := staffSessionIdentity{StaffID: 77, Email: "staff@example.test", MFAAuthenticated: true}
 	nextCalled := false
 	handler := h.staffSensitiveActionMiddleware(staffActionCredentialReset, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		nextCalled = true

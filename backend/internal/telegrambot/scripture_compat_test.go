@@ -5,26 +5,29 @@ import (
 	"testing"
 
 	scriptureapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/api"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/scripture/domain"
 )
 
 type compatChapterQuery struct{}
 
-func (compatChapterQuery) GetChapter(_ context.Context, reference domain.ChapterReference) (domain.Chapter, error) {
-	return domain.NewChapter(reference, "Псалтирь", []domain.Verse{{Number: 1, Text: "Блажен муж."}})
+func (compatChapterQuery) GetChapter(_ context.Context, reference scriptureapi.ChapterReference) (scriptureapi.Chapter, error) {
+	return scriptureapi.Chapter{
+		Reference: reference,
+		BookName:  "Псалтирь",
+		Verses:    []scriptureapi.Verse{{Number: 1, Text: "Блажен муж."}},
+	}, nil
 }
 
 type compatTelegraphUseCase struct {
-	publishedReference domain.ChapterReference
-	cachedReference    domain.ChapterReference
+	publishedReference scriptureapi.ChapterReference
+	cachedReference    scriptureapi.ChapterReference
 }
 
-func (f *compatTelegraphUseCase) PublishChapter(_ context.Context, reference domain.ChapterReference) (string, error) {
+func (f *compatTelegraphUseCase) PublishChapter(_ context.Context, reference scriptureapi.ChapterReference) (string, error) {
 	f.publishedReference = reference
 	return "https://telegra.ph/published", nil
 }
 
-func (f *compatTelegraphUseCase) CachedChapterURL(_ context.Context, reference domain.ChapterReference) (string, error) {
+func (f *compatTelegraphUseCase) CachedChapterURL(_ context.Context, reference scriptureapi.ChapterReference) (string, error) {
 	f.cachedReference = reference
 	return "https://telegra.ph/cached", nil
 }

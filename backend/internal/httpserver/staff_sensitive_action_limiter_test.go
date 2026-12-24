@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 )
 
 func TestStaffSensitiveActionLimiterAppliesActionAndGlobalBuckets(t *testing.T) {
@@ -106,7 +105,7 @@ func TestStaffSensitiveActionLimiterRejectsUnknownActionsAndInvalidStaff(t *test
 func TestStaffSensitiveActionMiddlewareReturnsRetryAfter(t *testing.T) {
 	limiter := newStaffSensitiveActionLimiter()
 	h := handlers{staffActionLimiter: limiter, logger: testLogger()}
-	identity := domain.StaffSessionIdentity{StaffID: 101, Email: "admin@example.test"}
+	identity := staffSessionIdentity{StaffID: 101, Email: "admin@example.test", MFAAuthenticated: true}
 	var called atomic.Int64
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		called.Add(1)

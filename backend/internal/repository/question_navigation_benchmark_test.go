@@ -30,8 +30,8 @@ type navigationBenchmarkFixture struct {
 	tracer       *navigationBenchmarkTracer
 	students     *StudentRepository
 	enrollments  *EnrollmentRepository
-	content      *ContentRepository
-	catalog      *CatalogRepository
+	content      *contentCatalogRepositoryTestAdapter
+	catalog      *contentCatalogRepositoryTestAdapter
 	answers      *AnswerRepository
 	studentID    int64
 	enrollmentID int64
@@ -177,7 +177,7 @@ func (f *navigationBenchmarkFixture) legacyStep(ctx context.Context, currentID i
 	if _, err := f.enrollments.GetProgress(ctx, f.studentID, f.enrollmentID); err != nil {
 		return 0, err
 	}
-	firstRead, err := f.content.listQuestionsForVersion(ctx, f.versionID, false)
+	firstRead, err := f.content.ListQuestionsForVersion(ctx, f.versionID)
 	if err != nil {
 		return 0, err
 	}
@@ -201,7 +201,7 @@ func (f *navigationBenchmarkFixture) legacyStep(ctx context.Context, currentID i
 	if _, err := f.enrollments.GetByIDForStudent(ctx, f.studentID, f.enrollmentID); err != nil {
 		return 0, err
 	}
-	secondRead, err := f.content.listQuestionsForVersion(ctx, f.versionID, false)
+	secondRead, err := f.content.ListQuestionsForVersion(ctx, f.versionID)
 	if err != nil {
 		return 0, err
 	}
@@ -234,7 +234,7 @@ func (f *navigationBenchmarkFixture) legacyStep(ctx context.Context, currentID i
 	if err != nil {
 		return 0, err
 	}
-	if _, err := f.content.listQuestionsForVersion(ctx, lesson.LessonVersionID, false); err != nil {
+	if _, err := f.content.ListQuestionsForVersion(ctx, lesson.LessonVersionID); err != nil {
 		return 0, err
 	}
 	return targetID, nil
