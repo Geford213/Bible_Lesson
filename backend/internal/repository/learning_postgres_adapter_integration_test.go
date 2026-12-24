@@ -321,3 +321,123 @@ func TestLearningPostgresCourseRunStoreRequiresAmbientTransactionAndRollsBackSna
 		t.Fatalf("ошибка snapshot insert оставила course_enrollment row: count=%d", count)
 	}
 }
+
+func TestLearningPostgresCourseRunStoreResumesSupersededAndUpdatesCoordinatorProjection(t *testing.T) {
+	testPool := integrationPool(t)
+	runtimePool := learningRuntimePool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	studentID := createLearningAdapterStudent(t, ctx, testPool, "learning-store-superseded")
+	courseID, lessonIDs, versionIDs := createCourseForEnrollmentTest(
+		t, ctx, testPool, fmt.Sprintf("%d", time.Now().UnixNano()), "Learning adapter curator", 1,
+	)
+	lessons := learningSnapshotFromFixtures(t, lessonIDs, versionIDs)
+	uow := learningpostgres.NewStudentUnitOfWork(runtimePool)
+	store := learningpostgres.NewCourseRunStore(runtimePool)
+
+	firstRun, err := createLearningAdapterRun(
+		ctx, uow, store, studentID, courseID, learningdomain.CourseRunModeAI, lessons,
+	)
+	if err != nil {
+		t.Fatalf("создать legacy run: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `
+		UPDATE course_enrollments SET status = 'superseded', updated_at = now()
+		WHERE id = $1 AND student_id = $2
+	`, int64(firstRun.ID), studentID); err != nil {
+		t.Fatalf("пометить legacy run superseded: %v", err)
+	}
+
+	superseded, err := store.FindSupersededForCourse(
+		ctx, learningdomain.StudentID(studentID), learningdomain.CourseID(courseID),
+	)
+	if err != nil {
+		t.Fatalf("найти superseded run: %v", err)
+	}
+	if superseded.ID != firstRun.ID || superseded.Status != learningdomain.CourseRunStatusSuperseded {
+		t.Fatalf("найден неверный superseded run: %+v", superseded)
+	}
+	var resumed learningdomain.CourseRunState
+	err = uow.WithinStudent(ctx, learningdomain.StudentID(studentID), func(txCtx context.Context) error {
+		var resumeErr error
+		resumed, resumeErr = store.Resume(txCtx, learningdomain.StudentID(studentID), firstRun.ID, nil)
+		return resumeErr
+	})
+	if err != nil {
+		t.Fatalf("восстановить superseded run: %v", err)
+	}
+	if resumed.ID != firstRun.ID || resumed.RunNumber != firstRun.RunNumber ||
+		resumed.Mode != learningdomain.CourseRunModeAI ||
+		resumed.Status != learningdomain.CourseRunStatusInProgress ||
+		resumed.Lessons[0].LessonVersionID() != learningdomain.LessonVersionID(versionIDs[0]) {
+		t.Fatalf("resume изменил исходный выбор или snapshot: %+v", resumed)
+	}
+
+	if _, err := testPool.Exec(ctx, `
+		UPDATE course_enrollments
+		SET status = 'completed', completed_at = now(), updated_at = now()
+		WHERE id = $1 AND student_id = $2
+	`, int64(firstRun.ID), studentID); err != nil {
+		t.Fatalf("завершить восстановленный run: %v", err)
+	}
+
+	curatorStaffID := createStaffForCourseTest(t, ctx, testPool, "curator")
+	var curatorRun learningdomain.CourseRunState
+	err = uow.WithinStudent(ctx, learningdomain.StudentID(studentID), func(txCtx context.Context) error {
+		var createErr error
+		curatorRun, createErr = store.Create(txCtx, learningports.CreateCourseRun{
+			StudentID:      learningdomain.StudentID(studentID),
+			CourseID:       learningdomain.CourseID(courseID),
+			Mode:           learningdomain.CourseRunModeCurator,
+			CuratorStaffID: &curatorStaffID,
+			Lessons:        lessons,
+		})
+		return createErr
+	})
+	if err != nil {
+		t.Fatalf("создать curator run: %v", err)
+	}
+	if curatorRun.RunNumber != 2 || curatorRun.Mode != learningdomain.CourseRunModeCurator {
+		t.Fatalf("неверная идентичность curator run: %+v", curatorRun)
+	}
+
+	if _, err := testPool.Exec(ctx, `
+		UPDATE course_enrollments
+		SET status = 'awaiting_curator', curator_staff_id = NULL, updated_at = now()
+		WHERE id = $1 AND student_id = $2
+	`, int64(curatorRun.ID), studentID); err != nil {
+		t.Fatalf("подготовить run к назначению куратора: %v", err)
+	}
+	var updated learningdomain.CourseRunState
+	err = uow.WithinStudent(ctx, learningdomain.StudentID(studentID), func(txCtx context.Context) error {
+		var updateErr error
+		updated, updateErr = store.UpdateCuratorReference(
+			txCtx, learningdomain.StudentID(studentID), curatorRun.ID, curatorStaffID,
+		)
+		return updateErr
+	})
+	if err != nil {
+		t.Fatalf("обновить curator projection: %v", err)
+	}
+	if updated.ID != curatorRun.ID || updated.RunNumber != curatorRun.RunNumber ||
+		updated.Mode != learningdomain.CourseRunModeCurator ||
+		updated.Status != learningdomain.CourseRunStatusInProgress ||
+		updated.Lessons[0].LessonVersionID() != learningdomain.LessonVersionID(versionIDs[0]) {
+		t.Fatalf("обновление куратора изменило состояние или snapshot: %+v", updated)
+	}
+
+	var persistedCuratorID int64
+	var persistedStatus string
+	if err := testPool.QueryRow(ctx, `
+		SELECT curator_staff_id, status
+		FROM course_enrollments
+		WHERE id = $1 AND student_id = $2
+	`, int64(curatorRun.ID), studentID).Scan(&persistedCuratorID, &persistedStatus); err != nil {
+		t.Fatalf("проверить сохранённую curator projection: %v", err)
+	}
+	if persistedCuratorID != curatorStaffID || persistedStatus != string(learningdomain.CourseRunStatusInProgress) {
+		t.Fatalf("не сохранён curator projection: curator=%d status=%s", persistedCuratorID, persistedStatus)
+	}
+}
+
