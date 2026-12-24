@@ -1,14 +1,14 @@
 # Learning: границы транзакций и взаимодействие модулей
 
 **Репозиторий:** Geford213/Bible_Lesson  
-**Ветка:** refactor/learning-public-api  
+**Ветка:** refactor/learning-persistence  
 **Базовый main HEAD:** c3839fe2c16a438efdec730d2b5c78749049b032  
 **Дата снимка:** 24 декабря 2026 года  
 **Тип документа:** архитектурное решение по результатам аудита; production-код и миграции не изменялись.
 
 ## 1. Резюме решения
 
-Текущий проект является модульным монолитом на одном PostgreSQL database. В main уже добавлены Learning Domain, Application use cases и Ports. Рабочая ветка refactor/learning-public-api добавляет публичный Learning API и адаптер для атомарного Content Catalog snapshot. При этом production Composition Root пока не использует новый Learning Application: действующие HTTP/Telegram сценарии по-прежнему идут через legacy services/repositories. Mentorship и Conversations также ещё не выделены полностью.
+Текущий проект является модульным монолитом на одном PostgreSQL database. В main уже добавлены Learning Domain, Application use cases и Ports. Рабочая ветка refactor/learning-public-api добавила публичный Learning API и адаптер для атомарного Content Catalog snapshot. В текущей ветке refactor/learning-persistence добавляются student-scoped PostgreSQL Unit of Work и Learning CourseRunStore, который использует ambient transaction context и не открывает вложенные write-транзакции. При этом production Composition Root пока не использует новый Learning Application: действующие HTTP/Telegram сценарии по-прежнему идут через legacy services/repositories. Mentorship и Conversations также ещё не выделены полностью.
 
 Главная архитектурная проблема не в том, что одна функция содержит много SQL. Проблема в том, что одна бизнес-операция пересекает несколько будущих владельцев данных, а транзакция и её SQL фактически принадлежат legacy-репозиторию. Перенос функций по пакетам без изменения orchestration сохранит связанность и может разрушить атомарность.
 
@@ -53,7 +53,14 @@ Application проверяет ученика до транзакции и по�
 - стабильная публичная error vocabulary;
 - адаптер learning/adapters/contentcatalog, который переводит Content Catalog CourseRunSnapshot в Learning Domain-типы через публичный API.
 
-Learning PostgreSQL adapters и production Composition Root wiring пока отсутствуют. Производственные сценарии по-прежнему находятся в:
+В текущей ветке refactor/learning-persistence добавлены:
+- общий opaque transaction context в platform/postgres, без экспорта Commit/Begin/Rollback для модульных потребителей;
+- StudentUnitOfWork, который открывает одну runtime transaction, устанавливает transaction-local RLS identity и откатывает все изменения при ошибке callback;
+- Learning CourseRunStore для course_enrollments, course_enrollment_lessons и lesson_enrollments status reads;
+- standalone student-scoped reads и обязательный ambient transaction для write methods;
+- integration tests с RUNTIME_DATABASE_URL для round-trip snapshot, resume, run_number, RLS ownership, nested UoW rejection и rollback после snapshot FK failure.
+
+Пока не реализованы transaction-aware Identity StudentAccess/ActiveStudentReader и CourseModePolicyReader, Mentorship coordinator adapter и production Composition Root wiring. Эти границы нельзя заменять прямым SQL к чужим таблицам. Производственные HTTP/Telegram сценарии по-прежнему находятся в:
 
 - backend/internal/service/learning*.go;
 - backend/internal/service/curator_learning.go;
@@ -72,7 +79,7 @@ Learning PostgreSQL adapters и production Composition Root wiring пока от
 
 **Content & Catalog** имеет domain/application/ports/adapters/api. Composition Root создаёт Catalog и LearningContent фасады. Публичный LearningContent API возвращает опубликованные course lessons с lesson/version IDs и позволяет читать точную published или archived версию урока и её вопросы.
 
-**Learning** имеет Domain, Application и Ports в main; рабочая ветка добавляет публичный API и Content Catalog snapshot adapter. Но production HTTP/Telegram пока используют legacy service/repository: новый Learning API ещё не подключён в Composition Root.
+**Learning** имеет Domain, Application и Ports в main; рабочие ветки добавили public API, Content Catalog snapshot adapter, student-scoped Unit of Work и PostgreSQL CourseRunStore. Последний является рабочим persistence adapter для Learning-owned course-run/snapshot tables, но не подключён в Composition Root. HTTP/Telegram пока используют legacy service/repository.
 
 **Mentorship, Conversations, Notifications и Analytics** ещё не представлены как завершённые самостоятельные модули. Их будущие границы в этом документе являются проектным решением, а не утверждением о существующем коде.
 
@@ -569,13 +576,17 @@ Analytics не участвует в обязательной записи Learn
 - Ports для student-scoped Unit of Work, Identity checks, Content snapshot, Mentorship coordinator и Learning persistence;
 - unit tests для транзакционных границ, rollback и sequential lesson access.
 
-Реализовано в рабочей ветке refactor/learning-public-api:
+Реализовано в рабочих ветках:
 - стабильный public Learning API для старта Course Run и получения openable lesson;
-- адаптер Content Catalog snapshot к Learning PublishedCourseSnapshotReader.
+- адаптер Content Catalog snapshot к Learning PublishedCourseSnapshotReader;
+- StudentUnitOfWork с ambient transaction context, runtime pool и transaction-local RLS;
+- CourseRunStore для CourseRun persistence и immutable lesson snapshot, со standalone RLS reads и запретом write без ambient UoW;
+- PostgreSQL integration tests на ownership/RLS/rollback/run lifecycle.
 
 Остаётся:
-- Learning PostgreSQL adapters для CourseRunStore, CourseModePolicyReader и StudentUnitOfWork;
-- transaction-aware Identity и Mentorship adapters;
+- transaction-aware Identity ActiveStudentReader и StudentAccessChecker, включая блокировку и повторную проверку account_status внутри того же UoW;
+- CourseModePolicyReader через согласованный публичный Identity/Referral capability;
+- Mentorship CourseCoordinatorAssigner, который должен участвовать в том же transaction context;
 - Composition Root wiring и inbound HTTP/Telegram adapters;
 - удалять legacy Learning SQL только после подтверждения эквивалентного поведения.
 
@@ -593,13 +604,19 @@ Analytics не участвует в обязательной записи Learn
 
 ### Этап 3. Ввести Transaction Runner и Learning StartCourse orchestration
 
-В main определён и используется Application-контракт StudentUnitOfWork: use cases передают один opaque transaction context всем transaction-aware Ports; Application tests проверяют rollback и запрет выхода операций за UoW.
+В main определён Application-контракт StudentUnitOfWork. В текущей рабочей ветке добавлена production student-scoped реализация: runtime pool открывает ровно одну transaction, GUC app.rls_student_id/app.rls_telegram_id устанавливаются transaction-locally до запросов, context передаёт ограниченный Executor без Begin/Commit/Rollback, вложенный UoW отклоняется.
+
+CourseRunStore:
+- write methods требуют ambient student transaction и отвергают mismatch student scope;
+- reads вне UoW открывают короткую RLS-scoped transaction; reads внутри UoW используют уже открытую транзакцию;
+- course_enrollments и frozen course_enrollment_lessons создаются одной атомарной операцией;
+- Run state восстанавливается по typed IDs/mode/status и проверенному Domain snapshot.
 
 Остаётся:
-- реализовать production runtime student-scoped и system-scoped UoW adapters;
-- обеспечить применение RLS identity/GUC в той же транзакции до SQL;
-- подключить StudentAccessChecker и Mentorship operations к той же UoW;
-- проверить rollback на реальных PostgreSQL adapters.
+- transaction-aware Identity ActiveStudentReader/StudentAccessChecker и policy reader;
+- Mentorship operations внутри того же UoW;
+- system-scoped UoW только для тех use cases, которым он действительно нужен;
+- реальный multi-module rollback после подключения всех peer adapters.
 
 ### Этап 4. Выделить Mentorship
 
@@ -687,6 +704,9 @@ Analytics не участвует в обязательной записи Learn
 - backend/internal/modules/learning/ports/course_runs.go
 - backend/internal/modules/learning/api/*
 - backend/internal/modules/learning/adapters/contentcatalog/*
+- backend/internal/modules/learning/adapters/postgres/*
+- backend/internal/platform/postgres/transaction_context.go
+- backend/internal/repository/learning_postgres_adapter_integration_test.go
 - backend/internal/modules/contentcatalog/api/course_run_snapshot.go
 - backend/internal/modules/contentcatalog/api/learning_content.go
 - backend/internal/modules/contentcatalog/api/*
