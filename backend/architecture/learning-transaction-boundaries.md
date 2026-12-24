@@ -4,11 +4,11 @@
 **Ветка:** refactor/learning-persistence  
 **Базовый main HEAD:** c3839fe2c16a438efdec730d2b5c78749049b032  
 **Дата снимка:** 24 декабря 2026 года  
-**Тип документа:** архитектурное решение и журнал выполненных migration slices; в рабочей ветке добавлены production adapters, Referrals policy storage и migration 000046. Legacy HTTP/Telegram Composition Root ещё не переведён на новый Learning Application.
+**Тип документа:** архитектурное решение и журнал выполненных migration slices; production Composition Root использует новый Learning API для старта/восстановления Course Run и проверки открываемого урока. Ответы, прогресс и curator coordination пока имеют compatibility path до следующих migration slices.
 
 ## 1. Резюме решения
 
-Текущий проект является модульным монолитом на одном PostgreSQL database. В main уже добавлены Learning Domain, Application use cases и Ports. Рабочая ветка refactor/learning-public-api добавила публичный Learning API и адаптер для атомарного Content Catalog snapshot. В текущей ветке refactor/learning-persistence добавляются student-scoped PostgreSQL Unit of Work и Learning CourseRunStore, который использует ambient transaction context и не открывает вложенные write-транзакции. При этом production Composition Root пока не использует новый Learning Application: действующие HTTP/Telegram сценарии по-прежнему идут через legacy services/repositories. Mentorship и Conversations также ещё не выделены полностью.
+Текущий проект является модульным монолитом на одном PostgreSQL database. Learning Domain, Application use cases и Ports, публичный Learning API, атомарный Content Catalog snapshot reader, student-scoped PostgreSQL Unit of Work и Learning CourseRunStore подключены через Production Composition Root. HTTP Mini App и основной Telegram bot используют общий production Learning adapter: создание/восстановление Course Run и проверка последовательного доступа к snapshot lesson идут через новый Learning API. Сценарии ответов, прогресса и curator coordination пока используют совместимый legacy path; он будет удаляться после переноса соответствующих persistence и Mentorship сценариев. Mentorship и Conversations ещё не выделены полностью.
 
 Главная архитектурная проблема не в том, что одна функция содержит много SQL. Проблема в том, что одна бизнес-операция пересекает несколько будущих владельцев данных, а транзакция и её SQL фактически принадлежат legacy-репозиторию. Перенос функций по пакетам без изменения orchestration сохранит связанность и может разрушить атомарность.
 
@@ -60,7 +60,7 @@ Application проверяет ученика до транзакции и по�
 - standalone student-scoped reads и обязательный ambient transaction для write methods;
 - integration tests с RUNTIME_DATABASE_URL для round-trip snapshot, resume, run_number, RLS ownership, nested UoW rejection и rollback после snapshot FK failure.
 
-В рабочей ветке реализованы transaction-aware Identity StudentAccess/ActiveStudentReader и Referrals CourseModePolicyReader. Пока не реализован Mentorship coordinator adapter, и новый Learning Application ещё не подключён к production Composition Root. Эти границы нельзя заменять прямым SQL к чужим таблицам. Производственные HTTP/Telegram сценарии по-прежнему находятся в:
+В рабочей ветке реализованы transaction-aware Identity StudentAccess/ActiveStudentReader и Referrals CourseModePolicyReader. Production Composition Root строит Learning Application и подключает его к HTTP Mini App и Telegram через общий адаптер. Mentorship coordinator adapter пока не реализован: новые AI-mode course-run сценарии проходят через Learning UoW, а curator-mode orchestration временно делегируется прежнему атомарному сервису после rollback нового UoW. Прямой SQL к чужим таблицам в новые Learning adapters не добавляется. Остальные Learning production-сценарии пока используют:
 
 - backend/internal/service/learning*.go;
 - backend/internal/service/curator_learning.go;
@@ -71,7 +71,7 @@ Application проверяет ученика до транзакции и по�
 - backend/internal/repository/answer.go;
 - backend/internal/repository/curator_*.go.
 
-Новый Domain пока не является владельцем production persistence или транзакций.
+Новый Learning Domain/Application и CourseRunStore уже владеют production созданием/восстановлением Course Run и snapshot persistence для нового AI-mode path. Ответы, lesson enrollments, grading/progress и curator orchestration ещё используют legacy persistence; их перенос остаётся следующими этапами.
 
 ### 2.2. Уже существующие модульные границы
 
@@ -81,7 +81,7 @@ Application проверяет ученика до транзакции и по�
 
 **Referrals** теперь имеет минимальный самостоятельный policy boundary: Domain value, Application service, public API и transaction-aware PostgreSQL reader для student course-mode override. Управление referral links и назначением куратора пока остаётся в legacy StaffReferralService/StaffManagementRepository; его policy write path атомарно поддерживает новую таблицу и старый compatibility mirror.
 
-**Learning** имеет Domain, Application и Ports в main; рабочие ветки добавили public API, Content Catalog snapshot adapter, student-scoped Unit of Work и PostgreSQL CourseRunStore. Последний является рабочим persistence adapter для Learning-owned course-run/snapshot tables, но не подключён в Composition Root. HTTP/Telegram пока используют legacy service/repository.
+**Learning** имеет Domain, Application, Ports, public API, Content Catalog snapshot adapter, transaction-aware Identity/Referrals adapters, student-scoped Unit of Work и PostgreSQL CourseRunStore. Production Composition Root использует новый Learning API для Course Run start/restore и открытия lesson из frozen snapshot. Остальные lesson progress/answer и coordinator flows пока используют legacy compatibility service/repositories.
 
 **Mentorship, Conversations, Notifications и Analytics** ещё не представлены как завершённые самостоятельные модули. Их будущие границы в этом документе являются проектным решением, а не утверждением о существующем коде.
 
@@ -584,7 +584,9 @@ Analytics не участвует в обязательной записи Learn
 - StudentUnitOfWork с ambient transaction context, runtime pool и transaction-local RLS;
 - CourseRunStore для CourseRun persistence и immutable lesson snapshot, со standalone RLS reads и запретом write без ambient UoW;
 - PostgreSQL integration tests на ownership/RLS/rollback/run lifecycle.
-- transaction-aware Referrals CourseModePolicyReader и Learning adapter; Referrals policy table хранит только curator_only override, отсутствие записи означает choice.
+- transaction-aware Referrals CourseModePolicyReader и Learning adapter; Referrals policy table хранит только curator_only override, отсутствие записи означает choice;
+- Production Composition Root wiring для Learning Application/Public API в общий HTTP Mini App и Telegram dependency graph; legacy response/progress and curator paths остаются временно подключёнными;
+- fail-closed guard против старого незавершённого lesson progress без course_run, с тестами Application rollback и PostgreSQL/RLS integration.
 
 Реализовано в этой рабочей ветке:
 - публичный Identity StudentAccessService для advisory-проверки статуса и повторной проверки в общей транзакции;
@@ -611,7 +613,7 @@ Analytics не участвует в обязательной записи Learn
 
 ### Этап 3. Ввести Transaction Runner и Learning StartCourse orchestration
 
-В main определён Application-контракт StudentUnitOfWork. В текущей рабочей ветке добавлена production student-scoped реализация: runtime pool открывает ровно одну transaction, GUC app.rls_student_id/app.rls_telegram_id устанавливаются transaction-locally до запросов, context передаёт ограниченный Executor без Begin/Commit/Rollback, вложенный UoW отклоняется.
+В main определён Application-контракт StudentUnitOfWork. В текущей рабочей ветке добавлена и подключена production student-scoped реализация: runtime pool открывает ровно одну transaction, GUC app.rls_student_id/app.rls_telegram_id устанавливаются transaction-locally до запросов, context передаёт ограниченный Executor без Begin/Commit/Rollback, вложенный UoW отклоняется.
 
 CourseRunStore:
 - write methods требуют ambient student transaction и отвергают mismatch student scope;
@@ -623,7 +625,7 @@ CourseRunStore:
 - transaction-aware Identity ActiveStudentReader/StudentAccessChecker с повторной проверкой статуса и блокировкой student row в ambient UoW.
 
 Остаётся:
-- Composition Root wiring Referrals CourseModePolicyReader в Learning Application (контракт и adapter готовы);
+- Mentorship coordinator operations внутри того же UoW и удаление временного fail-closed coordinator boundary;
 - Mentorship operations внутри того же UoW;
 - system-scoped UoW только для тех use cases, которым он действительно нужен;
 - реальный multi-module rollback после подключения всех peer adapters.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
@@ -45,6 +46,15 @@ func run(logger *slog.Logger) error {
 	services.identityAccess, err = newIdentityAccessServices(cfg, pools, redisClient, keys.mfaEncryption)
 	if err != nil {
 		return err
+	}
+
+	learningModule, err := newLearningModule(pools, services.identityAccess.StudentAccess, services.learningSnapshots)
+	if err != nil {
+		return fmt.Errorf("настроить Learning: %w", err)
+	}
+	services.learning = newProductionLearningAdapter(services.legacyLearning, learningModule)
+	if services.learning == nil {
+		return fmt.Errorf("настроить Learning: production adapter is incomplete")
 	}
 
 	server := newHTTPServer(cfg, logger, pools, redisClient, services, telegram.botUsernameProvider, limiters)

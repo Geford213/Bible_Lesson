@@ -151,6 +151,15 @@ func (s *StartCourseRunService) startInsideUnitOfWork(
 	if !errors.Is(err, domain.ErrNotFound) {
 		return err
 	}
+	if legacyReader, ok := s.runs.(ports.UnmappedLegacyProgressReader); ok {
+		hasUnmappedProgress, err := legacyReader.HasUnmappedLegacyProgress(txCtx, command.StudentID)
+		if err != nil {
+			return err
+		}
+		if hasUnmappedProgress {
+			return domain.ErrLegacyProgress
+		}
+	}
 	if snapshot == nil {
 		return errCourseSnapshotRequired
 	}

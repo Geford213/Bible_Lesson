@@ -55,6 +55,13 @@ type CourseCoordinatorAssigner interface {
 	EnsureCourseCoordinator(context.Context, domain.StudentID) (CourseCoordinator, error)
 }
 
+// UnmappedLegacyProgressReader detects pre-course-run lesson progress that cannot
+// be safely attached to a newly-created run. Implementations read only Learning-owned
+// persistence and reuse the ambient student transaction when present.
+type UnmappedLegacyProgressReader interface {
+	HasUnmappedLegacyProgress(context.Context, domain.StudentID) (bool, error)
+}
+
 // CourseRunStore reads and writes Learning-owned course-run state. Every write
 // method participates in the supplied UoW and must not open a nested transaction.
 type CourseRunStore interface {

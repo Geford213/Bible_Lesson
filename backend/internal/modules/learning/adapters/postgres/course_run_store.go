@@ -25,7 +25,10 @@ func NewCourseRunStore(runtimePool *pgxpool.Pool) *CourseRunStore {
 	return &CourseRunStore{runtimePool: runtimePool}
 }
 
-var _ ports.CourseRunStore = (*CourseRunStore)(nil)
+var (
+	_ ports.CourseRunStore               = (*CourseRunStore)(nil)
+	_ ports.UnmappedLegacyProgressReader = (*CourseRunStore)(nil)
+)
 
 func (store *CourseRunStore) FindCurrentForStudent(
 	ctx context.Context,
@@ -165,6 +168,32 @@ func (store *CourseRunStore) UpdateCuratorReference(
 		return domain.CourseRunState{}, domain.ErrInvalidState
 	}
 	return loadCourseRunState(ctx, queryer, studentID, runID)
+}
+
+func (store *CourseRunStore) HasUnmappedLegacyProgress(
+	ctx context.Context,
+	studentID domain.StudentID,
+) (bool, error) {
+	if !studentID.IsValid() {
+		return false, domain.ErrInvalidIdentifier
+	}
+
+	var found bool
+	err := store.withStudentExecutor(ctx, studentID, func(queryer platformpostgres.Executor) error {
+		return queryer.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				FROM lesson_enrollments
+				WHERE student_id = $1
+				  AND course_enrollment_id IS NULL
+				  AND status IN ('not_started', 'in_progress', 'paused')
+			)
+		`, int64(studentID)).Scan(&found)
+	})
+	if err != nil {
+		return false, mapLearningPostgresError("check unmapped legacy lesson progress", err)
+	}
+	return found, nil
 }
 
 func (store *CourseRunStore) Create(

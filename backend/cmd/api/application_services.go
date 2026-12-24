@@ -19,7 +19,9 @@ type applicationServices struct {
 	student         *service.StudentService
 	catalog         *contentCatalogHTTPAdapter
 	authoring       *contentCatalogHTTPAdapter
-	learning        *service.LearningService
+	learning          *productionLearningAdapter
+	legacyLearning    *service.LearningService
+	learningSnapshots contentcatalogapi.CourseRunSnapshotReader
 	curatorLearning *service.CuratorLearningService
 	conversations   *service.ConversationService
 	staffTelegram   *service.StaffTelegramService
@@ -54,6 +56,10 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 	learningContentAPI := contentcatalogapi.NewLearningContent(
 		contentcatalogapplication.NewLearningContentService(contentCatalogStore),
 	)
+	learningSnapshots, ok := learningContentAPI.(contentcatalogapi.CourseRunSnapshotReader)
+	if !ok {
+		return nil, fmt.Errorf("Content & Catalog does not expose the atomic Learning snapshot contract")
+	}
 	learningContentAdapter := newLearningContentAdapter(catalogAPI, learningContentAPI)
 	learningService := service.NewLearningServiceWithContentReader(
 		studentService,
@@ -86,14 +92,15 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 	}
 
 	return &applicationServices{
-		student:         studentService,
-		catalog:         contentCatalogHTTP,
-		authoring:       contentCatalogHTTP,
-		learning:        learningService,
-		curatorLearning: curatorLearningService,
-		conversations:   conversationService,
-		staffTelegram:   staffTelegramService,
-		staffReferral:   service.NewStaffReferralService(staffManagementRepository, conversationService),
-		staffManagement: service.NewStaffManagementService(staffManagementRepository, conversationService),
+		student:           studentService,
+		catalog:           contentCatalogHTTP,
+		authoring:         contentCatalogHTTP,
+		legacyLearning:    learningService,
+		learningSnapshots: learningSnapshots,
+		curatorLearning:   curatorLearningService,
+		conversations:     conversationService,
+		staffTelegram:     staffTelegramService,
+		staffReferral:     service.NewStaffReferralService(staffManagementRepository, conversationService),
+		staffManagement:   service.NewStaffManagementService(staffManagementRepository, conversationService),
 	}, nil
 }

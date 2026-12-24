@@ -440,3 +440,40 @@ func TestLearningPostgresCourseRunStoreResumesSupersededAndUpdatesCoordinatorPro
 		t.Fatalf("не сохранён curator projection: curator=%d status=%s", persistedCuratorID, persistedStatus)
 	}
 }
+
+
+func TestLearningPostgresCourseRunStoreDetectsUnmappedLegacyProgress(t *testing.T) {
+	testPool := integrationPool(t)
+	runtimePool := learningRuntimePool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	studentID := createLearningAdapterStudent(t, ctx, testPool, "learning-store-legacy-progress")
+	_, lessonIDs, versionIDs := createCourseForEnrollmentTest(
+		t, ctx, testPool, fmt.Sprintf("%d", time.Now().UnixNano()), "Learning legacy progress guard", 1,
+	)
+	store := learningpostgres.NewCourseRunStore(runtimePool)
+
+	found, err := store.HasUnmappedLegacyProgress(ctx, learningdomain.StudentID(studentID))
+	if err != nil {
+		t.Fatalf("проверить отсутствие старого прогресса: %v", err)
+	}
+	if found {
+		t.Fatal("новый ученик не должен иметь несвязанный legacy progress")
+	}
+
+	_, err = NewEnrollmentRepository(runtimePool).Start(ctx, StartEnrollmentParams{
+		StudentID: studentID, LessonID: lessonIDs[0], LessonVersionID: versionIDs[0], Mode: "ai",
+	})
+	if err != nil {
+		t.Fatalf("создать legacy lesson enrollment fixture: %v", err)
+	}
+
+	found, err = store.HasUnmappedLegacyProgress(ctx, learningdomain.StudentID(studentID))
+	if err != nil {
+		t.Fatalf("повторно проверить старый прогресс: %v", err)
+	}
+	if !found {
+		t.Fatal("несвязанный незавершённый lesson enrollment должен блокировать новый course run")
+	}
+}
