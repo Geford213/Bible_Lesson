@@ -11,34 +11,51 @@ import (
 	contentcatalogapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/api"
 	contentcatalogapplication "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/application"
 	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
+	conversationsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/conversations/api"
+	mentorshipapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/api"
+	notificationsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 )
 
 type applicationServices struct {
-	student            *service.StudentService
-	catalog            *contentCatalogHTTPAdapter
-	authoring          *contentCatalogHTTPAdapter
-	learning           *productionLearningAdapter
-	legacyLearning     *service.LearningService
-	learningSnapshots  contentcatalogapi.CourseRunSnapshotReader
+	student *service.StudentService
+	catalog *contentCatalogHTTPAdapter
+	authoring *contentCatalogHTTPAdapter
+
+	learning *productionLearningAdapter
+	legacyLearning *service.LearningService
+	learningSnapshots contentcatalogapi.CourseRunSnapshotReader
 	learningContentAPI contentcatalogapi.LearningContent
-	curatorLearning    *service.CuratorLearningService
-	conversations      *service.ConversationService
-	staffTelegram      *service.StaffTelegramService
-	staffReferral      *service.StaffReferralService
-	staffManagement    *service.StaffManagementService
-	identityAccess     *identityapi.Services
+
+	conversationsAPI conversationsapi.Conversations
+	mentorshipAPI mentorshipapi.Mentorship
+	notificationsAPI notificationsapi.Notifications
+
+	conversations *legacyConversationAdapter
+	curatorLearning *legacyCuratorLearningAdapter
+	staffTelegram *legacyNotificationsAdapter
+	staffReferral *service.StaffReferralService
+	staffManagement *legacyStaffManagementAdapter
+
+	identityAccess *identityapi.Services
 }
 
-func newApplicationServices(cfg config.Config, pools *database.Pools, staffReferralHMACKey []byte) (*applicationServices, error) {
+func newApplicationServices(
+	cfg config.Config,
+	pools *database.Pools,
+	staffReferralHMACKey []byte,
+) (*applicationServices, error) {
+	if pools == nil || pools.Runtime == nil || pools.System == nil {
+		return nil, fmt.Errorf("application services require runtime and system PostgreSQL pools")
+	}
 	runtimePool := pools.Runtime
 	systemPool := pools.System
 
 	studentRepository := repository.NewStudentRepositoryWithPools(runtimePool, systemPool)
 	studentService := service.NewStudentService(studentRepository)
-	// Content & Catalog owns published content and staff authoring. Its public
-	// APIs back both HTTP and Learning; Learning keeps snapshots and progress.
+
+	// Content & Catalog is the source of published course/lesson/question content.
 	contentCatalogStore := contentcatalogpostgres.NewStore(systemPool, newBibleChapterReferenceResolver())
 	catalogUseCases := contentcatalogapplication.NewCatalogService(contentCatalogStore)
 	documentAdapter := contentcatalogdocx.NewAdapter()
@@ -52,8 +69,6 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 	authoringAPI := contentcatalogapi.NewAuthoring(authoringUseCases)
 	contentCatalogHTTP := newContentCatalogHTTPAdapter(catalogAPI, authoringAPI)
 
-	courseEnrollmentRepository := repository.NewCourseEnrollmentRepositoryWithPools(runtimePool, systemPool)
-	curatorLearningService := service.NewCuratorLearningService(repository.NewCuratorLearningRepository(systemPool))
 	learningContentAPI := contentcatalogapi.NewLearningContent(
 		contentcatalogapplication.NewLearningContentService(contentCatalogStore),
 	)
@@ -62,6 +77,7 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 		return nil, fmt.Errorf("Content & Catalog does not expose the atomic Learning snapshot contract")
 	}
 	learningContentAdapter := newLearningContentAdapter(catalogAPI, learningContentAPI)
+	courseEnrollmentRepository := repository.NewCourseEnrollmentRepositoryWithPools(runtimePool, systemPool)
 	learningService := service.NewLearningServiceWithContentReader(
 		studentService,
 		learningContentAdapter,
@@ -71,15 +87,17 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 		courseEnrollmentRepository,
 		learningContentAdapter,
 	)
-	conversationService := service.NewConversationServiceWithPolicy(
-		repository.NewConversationRepositoryWithPools(runtimePool, systemPool),
-		service.ResponseWaitPolicy{
-			FirstReminderAfter:  cfg.CuratorReminderFirstAfter,
-			SecondReminderAfter: cfg.CuratorReminderSecondAfter,
-			EscalationAfter:     cfg.CuratorEscalationAfter,
-		},
-	)
-	staffTelegramService := service.NewStaffTelegramService(repository.NewStaffTelegramRepository(systemPool))
+
+	// Conversations owns conversation workflows and both Telegram delivery outboxes.
+	conversationsModule, conversationRepository, err := newConversationsModule(pools, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("настроить Conversations: %w", err)
+	}
+	conversationsAdapter := newLegacyConversationAdapter(conversationsModule)
+	if conversationsAdapter == nil {
+		return nil, fmt.Errorf("Conversations compatibility adapter is incomplete")
+	}
+
 	staffManagementRepository, err := repository.NewStaffManagementRepositoryWithReferralHMACKey(systemPool, staffReferralHMACKey)
 	if err != nil {
 		return nil, fmt.Errorf("настроить HMAC реферальных ссылок: %w", err)
@@ -92,17 +110,44 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 		return nil, fmt.Errorf("перенести старые реферальные коды в HMAC: %w", err)
 	}
 
+	curatorLearningRepository := repository.NewCuratorLearningRepository(systemPool)
+	mentorshipModule, err := newMentorshipModule(
+		staffManagementRepository,
+		curatorLearningRepository,
+		conversationRepository,
+		conversationsModule,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("настроить Mentorship: %w", err)
+	}
+
+	notificationsModule, err := newNotificationsModule(pools)
+	if err != nil {
+		return nil, fmt.Errorf("настроить Notifications: %w", err)
+	}
+
+	// Legacy transport DTOs remain at the inbound boundary. Business workflows
+	// are delegated to the new public APIs; these adapters perform only mapping.
+	staffManagementLegacy := service.NewStaffManagementService(staffManagementRepository)
+	staffManagementAdapter := newLegacyStaffManagementAdapter(staffManagementLegacy, mentorshipModule)
+	curatorLearningAdapter := newLegacyCuratorLearningAdapter(mentorshipModule)
+	staffTelegramAdapter := newLegacyNotificationsAdapter(notificationsModule)
+	staffReferralService := service.NewStaffReferralService(newLegacyStaffReferralStoreAdapter(staffManagementRepository, mentorshipModule))
+
 	return &applicationServices{
-		student:            studentService,
-		catalog:            contentCatalogHTTP,
-		authoring:          contentCatalogHTTP,
-		legacyLearning:     learningService,
-		learningSnapshots:  learningSnapshots,
+		student: studentService,
+		catalog: contentCatalogHTTP,
+		authoring: contentCatalogHTTP,
+		legacyLearning: learningService,
+		learningSnapshots: learningSnapshots,
 		learningContentAPI: learningContentAPI,
-		curatorLearning:    curatorLearningService,
-		conversations:      conversationService,
-		staffTelegram:      staffTelegramService,
-		staffReferral:      service.NewStaffReferralService(staffManagementRepository, conversationService),
-		staffManagement:    service.NewStaffManagementService(staffManagementRepository, conversationService),
+		conversationsAPI: conversationsModule,
+		mentorshipAPI: mentorshipModule,
+		notificationsAPI: notificationsModule,
+		conversations: conversationsAdapter,
+		curatorLearning: curatorLearningAdapter,
+		staffTelegram: staffTelegramAdapter,
+		staffReferral: staffReferralService,
+		staffManagement: staffManagementAdapter,
 	}, nil
 }

@@ -48,7 +48,10 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
-	learningModule, err := newLearningModule(pools, services.identityAccess.StudentAccess, services.learningSnapshots)
+	learningModule, err := newLearningModule(
+		pools, services.identityAccess.StudentAccess, services.learningSnapshots,
+		mentorshipCourseCoordinatorAdapter{module: services.mentorshipAPI},
+	)
 	if err != nil {
 		return fmt.Errorf("настроить Learning: %w", err)
 	}

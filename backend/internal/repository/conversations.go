@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,6 +26,35 @@ func NewConversationRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *
 
 // GetOrCreateForStudent сериализует создание через блокировку строки ученика.
 // GetForStudent читает существующий активный диалог, не создавая участников и не меняя состояние.
+
+var ErrNoAvailableCoordinator = errNoAvailableCoordinator
+
+// EnsureCourseCoordinatorInTransaction allocates or restores the current
+// curator inside the caller-owned Learning StudentUnitOfWork transaction.
+// It deliberately does not begin, commit or roll back a transaction.
+func (r *ConversationRepository) EnsureCourseCoordinatorInTransaction(
+	ctx context.Context,
+	studentID int64,
+) (int64, error) {
+	if r == nil || r.pool == nil || r.pool.systemPool == nil || studentID <= 0 {
+		return 0, ErrInvalidInput
+	}
+	executor, transactionStudentID, ok := platformpostgres.StudentTransactionFromContext(ctx)
+	if !ok || transactionStudentID != studentID {
+		return 0, ErrInvalidState
+	}
+	tx, ok := executor.(pgx.Tx)
+	if !ok {
+		return 0, ErrInvalidState
+	}
+	if err := ensureCoordinatorAssignedTx(
+		ctx, tx, r.pool.systemPool, studentID, "student.curator.auto_assign",
+	); err != nil {
+		return 0, err
+	}
+	return currentCuratorTx(ctx, tx, studentID)
+}
+
 func (r *ConversationRepository) GetForStudent(ctx context.Context, studentID int64) (domain.Conversation, error) {
 	ctx = withStudentRLS(ctx, studentID)
 	if studentID <= 0 {

@@ -69,13 +69,13 @@ func startBackgroundWorkers(
 
 	if telegram.primaryAPI != nil || notificationAPI != nil {
 		workers.deliveryDone = startDeliveryWorker(
-			ctx, pools.System, telegram.primaryAPI, notificationAPI, logger, componentErrors,
+			ctx, services, telegram.primaryAPI, notificationAPI, logger, componentErrors,
 		)
 	}
 
 	if notificationAPI != nil {
 		workers.staffNotificationDone = startStaffNotificationWorker(
-			ctx, pools.System, notificationAPI, logger, componentErrors,
+			ctx, services, notificationAPI, logger, componentErrors,
 		)
 	}
 
@@ -203,7 +203,7 @@ func startNotificationTelegramBot(
 
 func startDeliveryWorker(
 	ctx context.Context,
-	systemPool *pgxpool.Pool,
+	services *applicationServices,
 	primaryAPI *telegrambot.HTTPClient,
 	notificationAPI *telegrambot.HTTPClient,
 	logger *slog.Logger,
@@ -211,7 +211,7 @@ func startDeliveryWorker(
 ) chan struct{} {
 	done := make(chan struct{})
 	worker := telegrambot.NewDeliveryWorker(
-		repository.NewConversationDeliveryRepository(systemPool), primaryAPI, logger,
+		services.conversations, primaryAPI, logger,
 	)
 	worker.SetNotificationAPI(notificationAPI)
 	worker.SetPanelURL(os.Getenv("STAFF_PANEL_URL"))
@@ -227,14 +227,14 @@ func startDeliveryWorker(
 
 func startStaffNotificationWorker(
 	ctx context.Context,
-	systemPool *pgxpool.Pool,
+	services *applicationServices,
 	notificationAPI *telegrambot.HTTPClient,
 	logger *slog.Logger,
 	componentErrors chan<- error,
 ) chan struct{} {
 	done := make(chan struct{})
 	worker := telegrambot.NewStaffNotificationWorker(
-		repository.NewStaffEventNotificationRepository(systemPool), notificationAPI, logger,
+		services.staffTelegram, notificationAPI, logger,
 	)
 	go func() {
 		defer close(done)

@@ -24,25 +24,14 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/telegrambot"
 )
 
-// legacyCourseCoordinatorBoundary fails closed until Mentorship's
-// transaction-aware coordinator contract is introduced. Its caller rolls back
-// the Learning Unit of Work before choosing the existing atomic compatibility path.
-type legacyCourseCoordinatorBoundary struct{}
-
-func (legacyCourseCoordinatorBoundary) EnsureCourseCoordinator(
-	_ context.Context,
-	_ learningdomain.StudentID,
-) (learningports.CourseCoordinator, error) {
-	return learningports.CourseCoordinator{}, learningdomain.ErrNoCurator
-}
-
 func newLearningModule(
 	pools *database.Pools,
 	identityAccess identityapi.StudentAccessService,
 	snapshots contentcatalogapi.CourseRunSnapshotReader,
+	coordinators learningports.CourseCoordinatorAssigner,
 ) (learningapi.Learning, error) {
-	if pools == nil || pools.Runtime == nil || identityAccess == nil || snapshots == nil {
-		return nil, fmt.Errorf("Learning requires runtime PostgreSQL, Identity student access and Content & Catalog snapshot adapters")
+	if pools == nil || pools.Runtime == nil || identityAccess == nil || snapshots == nil || coordinators == nil {
+		return nil, fmt.Errorf("Learning requires runtime PostgreSQL, Identity student access, Content & Catalog snapshots and Mentorship coordinator API")
 	}
 
 	studentAccess := learningidentityaccess.NewStudentAccessAdapter(identityAccess)
@@ -67,7 +56,7 @@ func newLearningModule(
 		runStore,
 		policyReader,
 		snapshotReader,
-		legacyCourseCoordinatorBoundary{},
+		coordinators,
 	)
 	openCourseRunLesson := learningapplication.NewOpenCourseRunLessonService(studentAccess, runStore)
 	module := learningapi.NewLearning(startCourseRun, openCourseRunLesson)

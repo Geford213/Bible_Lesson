@@ -1,22 +1,13 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"testing"
 
 	legacyDomain "github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	learningapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/api"
-	learningdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
-	learningports "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/ports"
 )
 
-func TestLegacyCourseCoordinatorBoundaryFailsClosed(t *testing.T) {
-	_, err := (legacyCourseCoordinatorBoundary{}).EnsureCourseCoordinator(context.Background(), learningdomain.StudentID(42))
-	if !errors.Is(err, learningdomain.ErrNoCurator) {
-		t.Fatalf("temporary coordinator boundary must fail closed, got %v", err)
-	}
-}
 
 func TestMapLearningAPIErrorPreservesLegacyCategories(t *testing.T) {
 	tests := []struct {
@@ -49,4 +40,3 @@ func TestProductionLearningAdapterRejectsIncompleteDependencies(t *testing.T) {
 	}
 }
 
-var _ learningports.CourseCoordinatorAssigner = legacyCourseCoordinatorBoundary{}
