@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"time"
 
 	legacyDomain "github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	learningapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/api"
@@ -80,7 +81,7 @@ func (adapter *productionLearningAdapter) ListLessonQuestions(
 	}
 	result := service.LessonQuestionsState{
 		Progress:          mapLearningProgressToLegacy(state.Progress),
-		LessonDescription: cloneLearningString(state.LessonDescription),
+		LessonDescription: cloneLegacyLearningString(state.LessonDescription),
 		Questions:         make([]service.NavigationState, 0, len(state.Questions)),
 	}
 	for _, question := range state.Questions {
@@ -239,7 +240,7 @@ func (adapter *productionLearningAdapter) CompleteEvaluation(
 		return legacyDomain.ErrInvalidState
 	}
 	return mapLearningAPIError(adapter.answerProcessing.CompleteEvaluation(ctx, learningapi.CompleteAnswerEvaluationCommand{
-		AttemptID: params.AttemptID, Result: params.Result, Explanation: cloneLearningString(params.Explanation),
+		AttemptID: params.AttemptID, Result: params.Result, Explanation: cloneLegacyLearningString(params.Explanation),
 		MissingPoints: append([]string(nil), params.MissingPoints...), Provider: params.Provider,
 		Model: params.Model, DurationMS: params.Duration.Milliseconds(),
 	}))
@@ -279,9 +280,9 @@ func (adapter *productionLearningAdapter) mapLearningNavigationWithLegacyReviews
 		legacyState.LatestAttempt.ID != result.LatestAttempt.ID {
 		return result
 	}
-	result.LatestAttempt.ReviewDecision = cloneLearningString(legacyState.LatestAttempt.ReviewDecision)
-	result.LatestAttempt.ReviewFeedback = cloneLearningString(legacyState.LatestAttempt.ReviewFeedback)
-	result.LatestAttempt.ReviewedAt = cloneLearningTime(legacyState.LatestAttempt.ReviewedAt)
+	result.LatestAttempt.ReviewDecision = cloneLegacyLearningString(legacyState.LatestAttempt.ReviewDecision)
+	result.LatestAttempt.ReviewFeedback = cloneLegacyLearningString(legacyState.LatestAttempt.ReviewFeedback)
+	result.LatestAttempt.ReviewedAt = cloneLegacyLearningTime(legacyState.LatestAttempt.ReviewedAt)
 	return result
 }
 
@@ -290,18 +291,18 @@ func mapLearningProgressToLegacy(source learningapi.LessonProgress) legacyDomain
 		Enrollment: legacyDomain.Enrollment{
 			ID: source.Enrollment.ID, StudentID: source.Enrollment.StudentID,
 			LessonID: source.Enrollment.LessonID, LessonVersionID: source.Enrollment.LessonVersionID,
-			CourseEnrollmentID: cloneLearningInt64(source.Enrollment.CourseEnrollmentID),
-			Mode:               source.Enrollment.Mode, CurrentQuestionID: cloneLearningInt64(source.Enrollment.CurrentQuestionID),
-			Status: source.Enrollment.Status, StartedAt: cloneLearningTime(source.Enrollment.StartedAt),
-			CompletedAt:    cloneLearningTime(source.Enrollment.CompletedAt),
-			LastActivityAt: cloneLearningTime(source.Enrollment.LastActivityAt),
+			CourseEnrollmentID: cloneLegacyLearningInt64(source.Enrollment.CourseEnrollmentID),
+			Mode:               source.Enrollment.Mode, CurrentQuestionID: cloneLegacyLearningInt64(source.Enrollment.CurrentQuestionID),
+			Status: source.Enrollment.Status, StartedAt: cloneLegacyLearningTime(source.Enrollment.StartedAt),
+			CompletedAt:    cloneLegacyLearningTime(source.Enrollment.CompletedAt),
+			LastActivityAt: cloneLegacyLearningTime(source.Enrollment.LastActivityAt),
 			CreatedAt:      source.Enrollment.CreatedAt, UpdatedAt: source.Enrollment.UpdatedAt,
 		},
 		AnsweredQuestions: source.AnsweredQuestions, TotalQuestions: source.TotalQuestions,
 		RemainingQuestions: source.RemainingQuestions, IsComplete: source.IsComplete,
-		FirstQuestionID:    cloneLearningInt64(source.FirstQuestionID),
-		PreviousQuestionID: cloneLearningInt64(source.PreviousQuestionID),
-		NextQuestionID:     cloneLearningInt64(source.NextQuestionID),
+		FirstQuestionID:    cloneLegacyLearningInt64(source.FirstQuestionID),
+		PreviousQuestionID: cloneLegacyLearningInt64(source.PreviousQuestionID),
+		NextQuestionID:     cloneLegacyLearningInt64(source.NextQuestionID),
 	}
 }
 
@@ -317,14 +318,14 @@ func mapLearningAttemptToLegacy(source learningapi.AnswerAttempt) legacyDomain.A
 	return legacyDomain.AnswerAttempt{
 		ID: source.ID, AnswerID: source.AnswerID, SubmittedAnswer: source.SubmittedAnswer,
 		ProcessingStatus:  source.ProcessingStatus,
-		EvaluationResult:  cloneLearningString(source.EvaluationResult),
-		Explanation:       cloneLearningString(source.Explanation),
+		EvaluationResult:  cloneLegacyLearningString(source.EvaluationResult),
+		Explanation:       cloneLegacyLearningString(source.Explanation),
 		MissingPoints:     append([]string(nil), source.MissingPoints...),
-		ReviewDecision:    cloneLearningString(source.ReviewDecision),
-		ReviewFeedback:    cloneLearningString(source.ReviewFeedback),
-		ReviewedAt:        cloneLearningTime(source.ReviewedAt),
+		ReviewDecision:    cloneLegacyLearningString(source.ReviewDecision),
+		ReviewFeedback:    cloneLegacyLearningString(source.ReviewFeedback),
+		ReviewedAt:        cloneLegacyLearningTime(source.ReviewedAt),
 		SelectedOptionIDs: append([]int64(nil), source.SelectedOptionIDs...),
-		CreatedAt:         source.CreatedAt, CompletedAt: cloneLearningTime(source.CompletedAt),
+		CreatedAt:         source.CreatedAt, CompletedAt: cloneLegacyLearningTime(source.CompletedAt),
 	}
 }
 
@@ -339,15 +340,15 @@ func mapLearningNavigationToLegacy(source learningapi.NavigationState) service.N
 		passages = append(passages, legacyDomain.BiblePassage{
 			ID: passage.ID, BookName: passage.BookName, Chapter: passage.Chapter,
 			StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
-			TranslationName: cloneLearningString(passage.TranslationName),
-			PassageText:     cloneLearningString(passage.PassageText),
-			SourceNote:      cloneLearningString(passage.SourceNote),
+			TranslationName: cloneLegacyLearningString(passage.TranslationName),
+			PassageText:     cloneLegacyLearningString(passage.PassageText),
+			SourceNote:      cloneLegacyLearningString(passage.SourceNote),
 		})
 	}
 	question := legacyDomain.LessonQuestion{
 		ID: source.Question.ID, LessonVersionID: source.Question.LessonVersionID,
 		QuestionNumber: source.Question.QuestionNumber, Prompt: source.Question.Prompt,
-		AnswerType: source.Question.AnswerType, Note: cloneLearningString(source.Question.Note),
+		AnswerType: source.Question.AnswerType, Note: cloneLegacyLearningString(source.Question.Note),
 		Options: options, BiblePassages: passages,
 		CreatedAt: source.Question.CreatedAt, UpdatedAt: source.Question.UpdatedAt,
 	}
@@ -379,3 +380,27 @@ var _ interface {
 	CompleteEvaluation(context.Context, legacyDomain.EvaluationParams) error
 	FailAttempt(context.Context, legacyDomain.AttemptFailureParams) error
 } = (*productionLearningAdapter)(nil)
+
+func cloneLegacyLearningString(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	copyValue := *value
+	return &copyValue
+}
+
+func cloneLegacyLearningInt64(value *int64) *int64 {
+	if value == nil {
+		return nil
+	}
+	copyValue := *value
+	return &copyValue
+}
+
+func cloneLegacyLearningTime(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	copyValue := *value
+	return &copyValue
+}
