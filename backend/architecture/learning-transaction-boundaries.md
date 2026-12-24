@@ -583,8 +583,12 @@ Analytics не участвует в обязательной записи Learn
 - CourseRunStore для CourseRun persistence и immutable lesson snapshot, со standalone RLS reads и запретом write без ambient UoW;
 - PostgreSQL integration tests на ownership/RLS/rollback/run lifecycle.
 
+Реализовано в этой рабочей ветке:
+- публичный Identity StudentAccessService для advisory-проверки статуса и повторной проверки в общей транзакции;
+- Identity PostgreSQL adapter повторно проверяет account_status под SELECT FOR UPDATE, используя ambient transaction и RLS student scope;
+- Learning adapter зависит только от Identity public api и переводит ошибки в собственную Domain vocabulary.
+
 Остаётся:
-- transaction-aware Identity ActiveStudentReader и StudentAccessChecker, включая блокировку и повторную проверку account_status внутри того же UoW;
 - CourseModePolicyReader через согласованный публичный Identity/Referral capability;
 - Mentorship CourseCoordinatorAssigner, который должен участвовать в том же transaction context;
 - Composition Root wiring и inbound HTTP/Telegram adapters;
@@ -612,8 +616,11 @@ CourseRunStore:
 - course_enrollments и frozen course_enrollment_lessons создаются одной атомарной операцией;
 - Run state восстанавливается по typed IDs/mode/status и проверенному Domain snapshot.
 
+Реализовано в этой рабочей ветке:
+- transaction-aware Identity ActiveStudentReader/StudentAccessChecker с повторной проверкой статуса и блокировкой student row в ambient UoW.
+
 Остаётся:
-- transaction-aware Identity ActiveStudentReader/StudentAccessChecker и policy reader;
+- policy reader через согласованный Identity/Referrals public contract;
 - Mentorship operations внутри того же UoW;
 - system-scoped UoW только для тех use cases, которым он действительно нужен;
 - реальный multi-module rollback после подключения всех peer adapters.
