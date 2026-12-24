@@ -144,12 +144,12 @@ func (m *notifications) GetNotificationPreferences(ctx context.Context, staffID 
 
 func (m *notifications) UpdateNotificationPreferences(ctx context.Context, staffID int64, preferences Preferences) error {
 	return m.service.UpdateNotificationPreferences(ctx, staffID, domain.Preferences{
-		RemindersEnabled: preferences.RemindersEnabled,
+		RemindersEnabled:     preferences.RemindersEnabled,
 		NotificationsEnabled: preferences.NotificationsEnabled,
-		Timezone: preferences.Timezone,
-		QuietHoursEnabled: preferences.QuietHoursEnabled,
-		QuietStart: preferences.QuietStart,
-		QuietEnd: preferences.QuietEnd,
+		Timezone:             preferences.Timezone,
+		QuietHoursEnabled:    preferences.QuietHoursEnabled,
+		QuietStart:           preferences.QuietStart,
+		QuietEnd:             preferences.QuietEnd,
 	})
 }
 
