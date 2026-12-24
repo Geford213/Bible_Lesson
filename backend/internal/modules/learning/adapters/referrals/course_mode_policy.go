@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	referralsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/referrals/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/ports"
+	referralsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/referrals/api"
 )
 
 // CourseModePolicyReader adapts Referrals' public contract to Learning's

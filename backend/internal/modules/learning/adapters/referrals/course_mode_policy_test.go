@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	referralsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/referrals/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
+	referralsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/referrals/api"
 )
 
 type courseModePolicyReaderStub struct {

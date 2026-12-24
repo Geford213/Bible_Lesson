@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	learningdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
 	learningpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/adapters/postgres"
+	learningdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/referrals/domain"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
