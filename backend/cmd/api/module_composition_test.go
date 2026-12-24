@@ -12,18 +12,18 @@ import (
 
 type coordinatorPublicAPIStub struct {
 	mentorshipapi.Mentorship
-	result    mentorshipdomain.Coordinator
+	result    mentorshipapi.Coordinator
 	err       error
 	studentID int64
 }
 
-func (s *coordinatorPublicAPIStub) EnsureCourseCoordinator(_ context.Context, studentID int64) (mentorshipdomain.Coordinator, error) {
+func (s *coordinatorPublicAPIStub) EnsureCourseCoordinator(_ context.Context, studentID int64) (mentorshipapi.Coordinator, error) {
 	s.studentID = studentID
 	return s.result, s.err
 }
 
 func TestMentorshipCourseCoordinatorAdapterUsesPublicAPI(t *testing.T) {
-	stub := &coordinatorPublicAPIStub{result: mentorshipdomain.Coordinator{StaffID: 73}}
+	stub := &coordinatorPublicAPIStub{result: mentorshipapi.Coordinator{StaffID: 73}}
 	adapter := mentorshipCourseCoordinatorAdapter{module: stub}
 	got, err := adapter.EnsureCourseCoordinator(context.Background(), learningdomain.StudentID(19))
 	if err != nil || got.StaffID != 73 || stub.studentID != 19 {
