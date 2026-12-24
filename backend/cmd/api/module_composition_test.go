@@ -5,17 +5,18 @@ import (
 	"errors"
 	"testing"
 
+	learningdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
 	mentorshipapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/api"
 	mentorshipdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/domain"
-	learningdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
 )
 
 type coordinatorPublicAPIStub struct {
 	mentorshipapi.Mentorship
-	result mentorshipdomain.Coordinator
-	err error
+	result    mentorshipdomain.Coordinator
+	err       error
 	studentID int64
 }
+
 func (s *coordinatorPublicAPIStub) EnsureCourseCoordinator(_ context.Context, studentID int64) (mentorshipdomain.Coordinator, error) {
 	s.studentID = studentID
 	return s.result, s.err

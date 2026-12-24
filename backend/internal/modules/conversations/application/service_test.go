@@ -3,8 +3,8 @@ package application
 import (
 	"context"
 	"errors"
-	"testing"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/conversations/domain"
@@ -15,8 +15,9 @@ type conversationStoreFake struct {
 	ports.Store
 	created domain.CreateStudentMessageParams
 	message domain.Message
-	err error
+	err     error
 }
+
 func (f *conversationStoreFake) CreateStudentMessage(_ context.Context, p domain.CreateStudentMessageParams) (domain.Message, error) {
 	f.created = p
 	return f.message, f.err
@@ -25,9 +26,9 @@ func (f *conversationStoreFake) CreateStudentMessage(_ context.Context, p domain
 func TestCreateStudentMessageValidatesAndAppliesResponsePolicy(t *testing.T) {
 	store := &conversationStoreFake{message: domain.Message{ID: 10}}
 	policy := ResponseWaitPolicy{
-		FirstReminderAfter: time.Hour,
+		FirstReminderAfter:  time.Hour,
 		SecondReminderAfter: 2 * time.Hour,
-		EscalationAfter: 3 * time.Hour,
+		EscalationAfter:     3 * time.Hour,
 	}
 	service := NewService(store, nil, policy)
 	if got, err := service.CreateStudentMessage(context.Background(), domain.CreateStudentMessageParams{
@@ -59,4 +60,3 @@ func TestCreateStudentMessageRejectsInvalidAndOversizedPayloads(t *testing.T) {
 		t.Fatalf("oversized body error = %v", err)
 	}
 }
-

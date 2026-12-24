@@ -8,7 +8,6 @@ import (
 	learningapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/api"
 )
 
-
 func TestMapLearningAPIErrorPreservesLegacyCategories(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -39,4 +38,3 @@ func TestProductionLearningAdapterRejectsIncompleteDependencies(t *testing.T) {
 		t.Fatalf("incomplete adapter must not be constructed: %+v", got)
 	}
 }
-

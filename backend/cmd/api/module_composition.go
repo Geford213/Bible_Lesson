@@ -1,24 +1,24 @@
 package main
 
 import (
-	"fmt"
 	"errors"
+	"fmt"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
-	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
 	conversationslegacy "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/conversations/adapters/legacy"
 	conversationsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/conversations/api"
 	conversationsapp "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/conversations/application"
-	mentorshiplegacy "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/adapters/legacy"
-	mentorshipapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/api"
-	mentorshipdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/domain"
-	mentorshipapp "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/application"
 	learningdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
 	learningports "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/ports"
+	mentorshiplegacy "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/adapters/legacy"
+	mentorshipapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/api"
+	mentorshipapp "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/application"
+	mentorshipdomain "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/domain"
 	notificationslegacy "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/adapters/legacy"
 	notificationsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/api"
 	notificationsapp "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/application"
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
 )
 
 func newConversationsModule(
@@ -32,9 +32,9 @@ func newConversationsModule(
 	deliveryRepository := repository.NewConversationDeliveryRepository(pools.System)
 	store := conversationslegacy.NewStore(conversationRepository, deliveryRepository)
 	service := conversationsapp.NewService(store, store, conversationsapp.ResponseWaitPolicy{
-		FirstReminderAfter: cfg.CuratorReminderFirstAfter,
+		FirstReminderAfter:  cfg.CuratorReminderFirstAfter,
 		SecondReminderAfter: cfg.CuratorReminderSecondAfter,
-		EscalationAfter: cfg.CuratorEscalationAfter,
+		EscalationAfter:     cfg.CuratorEscalationAfter,
 	})
 	module := conversationsapi.NewConversations(service)
 	if module == nil {

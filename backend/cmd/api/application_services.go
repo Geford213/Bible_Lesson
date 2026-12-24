@@ -10,8 +10,8 @@ import (
 	contentcatalogpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/adapters/postgres"
 	contentcatalogapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/api"
 	contentcatalogapplication "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/application"
-	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 	conversationsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/conversations/api"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 	mentorshipapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/api"
 	notificationsapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/api"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/repository"
@@ -19,23 +19,23 @@ import (
 )
 
 type applicationServices struct {
-	student *service.StudentService
-	catalog *contentCatalogHTTPAdapter
+	student   *service.StudentService
+	catalog   *contentCatalogHTTPAdapter
 	authoring *contentCatalogHTTPAdapter
 
-	learning *productionLearningAdapter
-	legacyLearning *service.LearningService
-	learningSnapshots contentcatalogapi.CourseRunSnapshotReader
+	learning           *productionLearningAdapter
+	legacyLearning     *service.LearningService
+	learningSnapshots  contentcatalogapi.CourseRunSnapshotReader
 	learningContentAPI contentcatalogapi.LearningContent
 
 	conversationsAPI conversationsapi.Conversations
-	mentorshipAPI mentorshipapi.Mentorship
+	mentorshipAPI    mentorshipapi.Mentorship
 	notificationsAPI notificationsapi.Notifications
 
-	conversations *legacyConversationAdapter
+	conversations   *legacyConversationAdapter
 	curatorLearning *legacyCuratorLearningAdapter
-	staffTelegram *legacyNotificationsAdapter
-	staffReferral *service.StaffReferralService
+	staffTelegram   *legacyNotificationsAdapter
+	staffReferral   *service.StaffReferralService
 	staffManagement *legacyStaffManagementAdapter
 
 	identityAccess *identityapi.Services
@@ -135,19 +135,19 @@ func newApplicationServices(
 	staffReferralService := service.NewStaffReferralService(newLegacyStaffReferralStoreAdapter(staffManagementRepository, mentorshipModule))
 
 	return &applicationServices{
-		student: studentService,
-		catalog: contentCatalogHTTP,
-		authoring: contentCatalogHTTP,
-		legacyLearning: learningService,
-		learningSnapshots: learningSnapshots,
+		student:            studentService,
+		catalog:            contentCatalogHTTP,
+		authoring:          contentCatalogHTTP,
+		legacyLearning:     learningService,
+		learningSnapshots:  learningSnapshots,
 		learningContentAPI: learningContentAPI,
-		conversationsAPI: conversationsModule,
-		mentorshipAPI: mentorshipModule,
-		notificationsAPI: notificationsModule,
-		conversations: conversationsAdapter,
-		curatorLearning: curatorLearningAdapter,
-		staffTelegram: staffTelegramAdapter,
-		staffReferral: staffReferralService,
-		staffManagement: staffManagementAdapter,
+		conversationsAPI:   conversationsModule,
+		mentorshipAPI:      mentorshipModule,
+		notificationsAPI:   notificationsModule,
+		conversations:      conversationsAdapter,
+		curatorLearning:    curatorLearningAdapter,
+		staffTelegram:      staffTelegramAdapter,
+		staffReferral:      staffReferralService,
+		staffManagement:    staffManagementAdapter,
 	}, nil
 }
