@@ -2,9 +2,12 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestLearningAnswerAndAttemptRLSScopesByStudent(t *testing.T) {
@@ -38,7 +41,7 @@ func TestLearningAnswerAndAttemptRLSScopesByStudent(t *testing.T) {
 		t.Fatalf("получить вопрос тестового урока: %v", err)
 	}
 
-	var answerIDs, attemptIDs [2]int64
+	var lessonRunIDs, answerIDs, attemptIDs [2]int64
 	for index, studentID := range []int64{studentA, studentB} {
 		var courseRunID int64
 		if err := adminPool.QueryRow(ctx, `
@@ -70,6 +73,7 @@ func TestLearningAnswerAndAttemptRLSScopesByStudent(t *testing.T) {
 		`, studentID, lessonIDs[0], versionIDs[0], courseRunID).Scan(&lessonRunID); err != nil {
 			t.Fatalf("создать прохождение урока ученика %d: %v", index, err)
 		}
+		lessonRunIDs[index] = lessonRunID
 		var answerID int64
 		if err := adminPool.QueryRow(ctx, `
 			INSERT INTO student_answers (
@@ -124,6 +128,65 @@ func TestLearningAnswerAndAttemptRLSScopesByStudent(t *testing.T) {
 	if foreignAnswers != 0 || foreignAttempts != 0 {
 		t.Fatalf("RLS раскрыла чужие записи по известным ID: answers=%d attempts=%d",
 			foreignAnswers, foreignAttempts)
+	}
+
+	// RLS must also reject direct writes that omit ownership predicates.
+	answerUpdate, err := scoped.Exec(studentCtx,
+		"UPDATE student_answers SET answer_text = 'tampered by another student' WHERE id = $1",
+		answerIDs[1],
+	)
+	if err != nil {
+		t.Fatalf("попытка изменить чужой ответ завершилась ошибкой: %v", err)
+	}
+	if answerUpdate.RowsAffected() != 0 {
+		t.Fatalf("RLS позволила изменить %d чужих ответов", answerUpdate.RowsAffected())
+	}
+
+	attemptUpdate, err := scoped.Exec(studentCtx,
+		"UPDATE answer_attempts SET submitted_answer_text = 'tampered by another student' WHERE id = $1",
+		attemptIDs[1],
+	)
+	if err != nil {
+		t.Fatalf("попытка изменить чужую историю завершилась ошибкой: %v", err)
+	}
+	if attemptUpdate.RowsAffected() != 0 {
+		t.Fatalf("RLS позволила изменить %d чужих попыток", attemptUpdate.RowsAffected())
+	}
+
+	_, err = scoped.Exec(studentCtx, `
+		INSERT INTO student_answers (enrollment_id, lesson_version_id, question_id, answer_text)
+		VALUES ($1, $2, $3, 'cross-student insert')
+	`, lessonRunIDs[1], versionIDs[0], questionID)
+	var postgresError *pgconn.PgError
+	if !errors.As(err, &postgresError) || postgresError.Code != "42501" {
+		t.Fatalf("RLS разрешила создать ответ для другого ученика: err=%v", err)
+	}
+
+	_, err = scoped.Exec(studentCtx, `
+		INSERT INTO answer_attempts (
+			answer_id, enrollment_id, lesson_version_id, question_id,
+			submitted_answer_text, processing_status
+		)
+		VALUES ($1, $2, $3, $4, 'cross-student attempt', 'pending')
+	`, answerIDs[1], lessonRunIDs[1], versionIDs[0], questionID)
+	if !errors.As(err, &postgresError) || postgresError.Code != "42501" {
+		t.Fatalf("RLS разрешила создать попытку для другого ученика: err=%v", err)
+	}
+
+	var unchangedAnswer, unchangedAttempt string
+	if err := systemPool.QueryRow(ctx,
+		"SELECT answer_text FROM student_answers WHERE id = $1", answerIDs[1],
+	).Scan(&unchangedAnswer); err != nil {
+		t.Fatalf("проверить исходный чужой ответ: %v", err)
+	}
+	if err := systemPool.QueryRow(ctx,
+		"SELECT submitted_answer_text FROM answer_attempts WHERE id = $1", attemptIDs[1],
+	).Scan(&unchangedAttempt); err != nil {
+		t.Fatalf("проверить исходную чужую попытку: %v", err)
+	}
+	if unchangedAnswer != "Ответ ученика 1" || unchangedAttempt != "Попытка ученика 1" {
+		t.Fatalf("записи другого ученика были изменены: answer=%q attempt=%q",
+			unchangedAnswer, unchangedAttempt)
 	}
 
 	// An unscoped runtime session must also fail closed.
