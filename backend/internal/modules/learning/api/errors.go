@@ -9,15 +9,15 @@ import (
 // Public errors are stable classifications. Callers should use errors.Is and
 // must not depend on database messages or internal application implementation.
 var (
-	ErrInvalidInput    = errors.New("learning: invalid input")
-	ErrInvalidState    = errors.New("learning: operation is invalid in the current state")
-	ErrNotFound        = errors.New("learning: resource not found")
-	ErrActiveCourse    = errors.New("learning: another course run is already active")
-	ErrNoCurator       = errors.New("learning: no curator is available for this course run")
-	ErrLegacyProgress  = errors.New("learning: legacy progress must be reconciled before starting a course")
-	ErrStudentInactive = errors.New("learning: student account is not active")
-	ErrConflict = errors.New("learning: state changed concurrently")
-	ErrNoNextQuestion = errors.New("learning: no next question")
+	ErrInvalidInput       = errors.New("learning: invalid input")
+	ErrInvalidState       = errors.New("learning: operation is invalid in the current state")
+	ErrNotFound           = errors.New("learning: resource not found")
+	ErrActiveCourse       = errors.New("learning: another course run is already active")
+	ErrNoCurator          = errors.New("learning: no curator is available for this course run")
+	ErrLegacyProgress     = errors.New("learning: legacy progress must be reconciled before starting a course")
+	ErrStudentInactive    = errors.New("learning: student account is not active")
+	ErrConflict           = errors.New("learning: state changed concurrently")
+	ErrNoNextQuestion     = errors.New("learning: no next question")
 	ErrNoPreviousQuestion = errors.New("learning: no previous question")
 )
 

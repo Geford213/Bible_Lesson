@@ -78,7 +78,7 @@ func TestLearningPostgresLessonProgressStorePersistsAnswersHistoryAndTrustedGrad
 			Submission: learningdomain.AnswerSubmission{
 				StudentID: studentID, EnrollmentID: enrollment.ID, QuestionID: questionID,
 				SelectedOptionIDs: []int64{firstOptionID},
-				IdempotencyKey: "11111111-1111-4111-8111-111111111111",
+				IdempotencyKey:    "11111111-1111-4111-8111-111111111111",
 			},
 			LessonVersionID: versionIDs[0], AnswerType: "single_choice",
 			QuestionIDs: []int64{questionID}, AllowedOptionIDs: []int64{firstOptionID, secondOptionID},
@@ -128,7 +128,7 @@ func TestLearningPostgresLessonProgressStorePersistsAnswersHistoryAndTrustedGrad
 			Submission: learningdomain.AnswerSubmission{
 				StudentID: studentID, EnrollmentID: enrollment.ID, QuestionID: questionID,
 				SelectedOptionIDs: []int64{secondOptionID},
-				IdempotencyKey: "22222222-2222-4222-8222-222222222222",
+				IdempotencyKey:    "22222222-2222-4222-8222-222222222222",
 			},
 			LessonVersionID: versionIDs[0], AnswerType: "single_choice",
 			QuestionIDs: []int64{questionID}, AllowedOptionIDs: []int64{firstOptionID, secondOptionID},

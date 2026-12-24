@@ -93,11 +93,11 @@ func (s *StudentLearningService) StartLesson(
 		}
 		var startErr error
 		enrollment, startErr = s.store.StartLessonEnrollment(txCtx, domain.StartEnrollmentParams{
-			StudentID: int64(command.StudentID),
-			LessonID: int64(lesson.LessonID()),
-			LessonVersionID: int64(lesson.LessonVersionID()),
+			StudentID:          int64(command.StudentID),
+			LessonID:           int64(lesson.LessonID()),
+			LessonVersionID:    int64(lesson.LessonVersionID()),
 			CourseEnrollmentID: int64(command.CourseRunID),
-			Mode: string(run.Mode),
+			Mode:               string(run.Mode),
 		})
 		if startErr != nil {
 			return startErr
@@ -191,10 +191,10 @@ func (s *StudentLearningService) SubmitAnswer(
 			return err
 		}
 		answer, submitErr := s.store.SubmitAnswer(txCtx, ports.SubmitAnswerCommand{
-			Submission: command,
-			LessonVersionID: enrollment.LessonVersionID,
-			AnswerType: selected.AnswerType,
-			QuestionIDs: questionIDs,
+			Submission:       command,
+			LessonVersionID:  enrollment.LessonVersionID,
+			AnswerType:       selected.AnswerType,
+			QuestionIDs:      questionIDs,
 			AllowedOptionIDs: allowedOptionIDs,
 		})
 		if submitErr != nil {
@@ -504,7 +504,6 @@ func (s *StudentLearningService) ListLessonQuestions(
 	}
 	return result, nil
 }
-
 
 func (s *StudentLearningService) ListAttemptHistory(
 	ctx context.Context,

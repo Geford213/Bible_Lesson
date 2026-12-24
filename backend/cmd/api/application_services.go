@@ -16,19 +16,19 @@ import (
 )
 
 type applicationServices struct {
-	student           *service.StudentService
-	catalog           *contentCatalogHTTPAdapter
-	authoring         *contentCatalogHTTPAdapter
-	learning          *productionLearningAdapter
-	legacyLearning    *service.LearningService
-	learningSnapshots contentcatalogapi.CourseRunSnapshotReader
+	student            *service.StudentService
+	catalog            *contentCatalogHTTPAdapter
+	authoring          *contentCatalogHTTPAdapter
+	learning           *productionLearningAdapter
+	legacyLearning     *service.LearningService
+	learningSnapshots  contentcatalogapi.CourseRunSnapshotReader
 	learningContentAPI contentcatalogapi.LearningContent
-	curatorLearning   *service.CuratorLearningService
-	conversations     *service.ConversationService
-	staffTelegram     *service.StaffTelegramService
-	staffReferral     *service.StaffReferralService
-	staffManagement   *service.StaffManagementService
-	identityAccess    *identityapi.Services
+	curatorLearning    *service.CuratorLearningService
+	conversations      *service.ConversationService
+	staffTelegram      *service.StaffTelegramService
+	staffReferral      *service.StaffReferralService
+	staffManagement    *service.StaffManagementService
+	identityAccess     *identityapi.Services
 }
 
 func newApplicationServices(cfg config.Config, pools *database.Pools, staffReferralHMACKey []byte) (*applicationServices, error) {
@@ -93,16 +93,16 @@ func newApplicationServices(cfg config.Config, pools *database.Pools, staffRefer
 	}
 
 	return &applicationServices{
-		student:           studentService,
-		catalog:           contentCatalogHTTP,
-		authoring:         contentCatalogHTTP,
-		legacyLearning:    learningService,
-		learningSnapshots: learningSnapshots,
+		student:            studentService,
+		catalog:            contentCatalogHTTP,
+		authoring:          contentCatalogHTTP,
+		legacyLearning:     learningService,
+		learningSnapshots:  learningSnapshots,
 		learningContentAPI: learningContentAPI,
-		curatorLearning:   curatorLearningService,
-		conversations:     conversationService,
-		staffTelegram:     staffTelegramService,
-		staffReferral:     service.NewStaffReferralService(staffManagementRepository, conversationService),
-		staffManagement:   service.NewStaffManagementService(staffManagementRepository, conversationService),
+		curatorLearning:    curatorLearningService,
+		conversations:      conversationService,
+		staffTelegram:      staffTelegramService,
+		staffReferral:      service.NewStaffReferralService(staffManagementRepository, conversationService),
+		staffManagement:    service.NewStaffManagementService(staffManagementRepository, conversationService),
 	}, nil
 }

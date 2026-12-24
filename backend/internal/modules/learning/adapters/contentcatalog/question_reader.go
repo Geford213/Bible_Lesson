@@ -49,9 +49,9 @@ func (reader *QuestionReader) GetLearningQuestions(
 			ID: question.ID, LessonVersionID: question.LessonVersionID,
 			QuestionNumber: question.QuestionNumber, Prompt: question.Prompt,
 			AnswerType: question.AnswerType,
-			Note: question.Note,
-			CreatedAt: question.CreatedAt, UpdatedAt: question.UpdatedAt,
-			Options: make([]domain.LearningQuestionOption, 0, len(question.Options)),
+			Note:       question.Note,
+			CreatedAt:  question.CreatedAt, UpdatedAt: question.UpdatedAt,
+			Options:       make([]domain.LearningQuestionOption, 0, len(question.Options)),
 			BiblePassages: make([]domain.LearningBiblePassage, 0),
 		}
 		for _, option := range question.Options {

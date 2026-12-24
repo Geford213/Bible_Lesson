@@ -267,11 +267,11 @@ func (store *LessonProgressStore) GetNavigationAnswerState(
 		}
 		if answerID.Valid {
 			saved = &domain.SavedAnswer{
-				AnswerID: answerID.Int64,
-				AnswerText: answerText.String,
+				AnswerID:          answerID.Int64,
+				AnswerText:        answerText.String,
 				SelectedOptionIDs: append([]int64(nil), selectedIDs...),
-				UpdatedAt: answerUpdated.Time,
-				ProcessingStatus: answerStatus.String,
+				UpdatedAt:         answerUpdated.Time,
+				ProcessingStatus:  answerStatus.String,
 			}
 			if attemptID.Valid {
 				saved.AttemptID = attemptID.Int64
@@ -279,20 +279,41 @@ func (store *LessonProgressStore) GetNavigationAnswerState(
 		}
 		if attemptID.Valid {
 			latest = &domain.AnswerAttempt{
-				ID: attemptID.Int64,
-				AnswerID: attemptAnswer.Int64,
-				SubmittedAnswer: attemptText.String,
-				ProcessingStatus: attemptStatus.String,
+				ID:                attemptID.Int64,
+				AnswerID:          attemptAnswer.Int64,
+				SubmittedAnswer:   attemptText.String,
+				ProcessingStatus:  attemptStatus.String,
 				SelectedOptionIDs: append([]int64(nil), attemptOptions...),
-				CreatedAt: attemptCreated.Time,
+				CreatedAt:         attemptCreated.Time,
 			}
-			if result.Valid { value := result.String; latest.EvaluationResult = &value }
-			if explanation.Valid { value := explanation.String; latest.Explanation = &value }
-			if provider.Valid { value := provider.String; latest.Provider = &value }
-			if model.Valid { value := model.String; latest.Model = &value }
-			if durationMS.Valid { value := durationMS.Int32; latest.DurationMS = &value }
-			if errorCode.Valid { value := errorCode.String; latest.ErrorCode = &value }
-			if completedAt.Valid { value := completedAt.Time; latest.CompletedAt = &value }
+			if result.Valid {
+				value := result.String
+				latest.EvaluationResult = &value
+			}
+			if explanation.Valid {
+				value := explanation.String
+				latest.Explanation = &value
+			}
+			if provider.Valid {
+				value := provider.String
+				latest.Provider = &value
+			}
+			if model.Valid {
+				value := model.String
+				latest.Model = &value
+			}
+			if durationMS.Valid {
+				value := durationMS.Int32
+				latest.DurationMS = &value
+			}
+			if errorCode.Valid {
+				value := errorCode.String
+				latest.ErrorCode = &value
+			}
+			if completedAt.Valid {
+				value := completedAt.Time
+				latest.CompletedAt = &value
+			}
 			if len(missingJSON) > 0 {
 				if err := json.Unmarshal(missingJSON, &latest.MissingPoints); err != nil {
 					return mapLearningPostgresError("decode latest attempt missing points", err)
@@ -303,7 +324,6 @@ func (store *LessonProgressStore) GetNavigationAnswerState(
 	})
 	return saved, latest, err
 }
-
 
 func (store *LessonProgressStore) ListAttemptHistory(
 	ctx context.Context,
@@ -372,20 +392,45 @@ func (store *LessonProgressStore) ListAttemptHistory(
 			); err != nil {
 				return mapLearningPostgresError("scan learner answer attempt history", err)
 			}
-			if result.Valid { value := result.String; attempt.EvaluationResult = &value }
-			if explanation.Valid { value := explanation.String; attempt.Explanation = &value }
-			if provider.Valid { value := provider.String; attempt.Provider = &value }
-			if model.Valid { value := model.String; attempt.Model = &value }
-			if errorCode.Valid { value := errorCode.String; attempt.ErrorCode = &value }
-			if durationMS.Valid { value := durationMS.Int32; attempt.DurationMS = &value }
-			if completedAt.Valid { value := completedAt.Time; attempt.CompletedAt = &value }
+			if result.Valid {
+				value := result.String
+				attempt.EvaluationResult = &value
+			}
+			if explanation.Valid {
+				value := explanation.String
+				attempt.Explanation = &value
+			}
+			if provider.Valid {
+				value := provider.String
+				attempt.Provider = &value
+			}
+			if model.Valid {
+				value := model.String
+				attempt.Model = &value
+			}
+			if errorCode.Valid {
+				value := errorCode.String
+				attempt.ErrorCode = &value
+			}
+			if durationMS.Valid {
+				value := durationMS.Int32
+				attempt.DurationMS = &value
+			}
+			if completedAt.Valid {
+				value := completedAt.Time
+				attempt.CompletedAt = &value
+			}
 			if len(missingJSON) > 0 {
 				if err := json.Unmarshal(missingJSON, &attempt.MissingPoints); err != nil {
 					return mapLearningPostgresError("decode learner answer attempt missing points", err)
 				}
 			}
-			if attempt.MissingPoints == nil { attempt.MissingPoints = []string{} }
-			if attempt.SelectedOptionIDs == nil { attempt.SelectedOptionIDs = []int64{} }
+			if attempt.MissingPoints == nil {
+				attempt.MissingPoints = []string{}
+			}
+			if attempt.SelectedOptionIDs == nil {
+				attempt.SelectedOptionIDs = []int64{}
+			}
 			attempts = append(attempts, attempt)
 		}
 		if err := rows.Err(); err != nil {
@@ -601,7 +646,7 @@ func (store *LessonProgressStore) SubmitAnswer(
 	return domain.SavedAnswer{
 		AnswerID: answerID, AttemptID: attemptID, AnswerText: answerText,
 		SelectedOptionIDs: append([]int64(nil), params.SelectedOptionIDs...),
-		ProcessingStatus: "pending", UpdatedAt: answerUpdatedAt.Time,
+		ProcessingStatus:  "pending", UpdatedAt: answerUpdatedAt.Time,
 	}, nil
 }
 
@@ -764,7 +809,8 @@ func changeLearningQuestionPosition(
 			return domain.Progress{}, false, domain.ErrInvalidState
 		}
 	}
-	return getLearningProgress(ctx, queryer, studentID, enrollmentID)
+	progress, err := getLearningProgress(ctx, queryer, studentID, enrollmentID)
+	return progress, false, err
 }
 
 func getLearningProgress(

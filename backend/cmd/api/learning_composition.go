@@ -83,8 +83,8 @@ func newLearningModule(
 // on the legacy atomic workflow until Notifications is moved in the next stage.
 type productionLearningAdapter struct {
 	*service.LearningService
-	module learningapi.Learning
-	studentLearning learningapi.StudentLearning
+	module           learningapi.Learning
+	studentLearning  learningapi.StudentLearning
 	answerProcessing learningapi.AnswerAttemptProcessing
 }
 
@@ -139,7 +139,6 @@ func (adapter *productionLearningAdapter) StartCourse(
 	}
 	return progress, nil
 }
-
 
 func mapLearningAPIError(err error) error {
 	switch {

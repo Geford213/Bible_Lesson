@@ -112,7 +112,6 @@ var (
 	ErrNoPreviousQuestion = errNoPreviousQuestion
 )
 
-
 type EvaluationParams struct {
 	AttemptID     int64
 	Result        string

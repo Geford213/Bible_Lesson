@@ -20,7 +20,7 @@ var (
 	ErrNotFound                  = errors.New("learning: resource not found")
 	ErrInvalidState              = errors.New("learning: operation is not valid in the current state")
 	ErrInvalidInput              = errors.New("learning: input is invalid")
-	ErrConflict                   = errors.New("learning: concurrent state changed")
+	ErrConflict                  = errors.New("learning: concurrent state changed")
 	ErrActiveCourse              = errors.New("learning: student already has an unfinished course run")
 	ErrNoCurator                 = errors.New("learning: no active curator is assigned to the student")
 	ErrLegacyProgress            = errors.New("learning: ambiguous legacy lesson progress exists")

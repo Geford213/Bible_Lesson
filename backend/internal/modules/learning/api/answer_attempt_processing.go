@@ -2,7 +2,7 @@ package api
 
 import (
 	"context"
-		"strings"
+	"strings"
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/application"
@@ -75,9 +75,9 @@ func (facade *answerAttemptProcessingFacade) CompleteEvaluation(
 	}
 	return mapError(facade.useCases.CompleteEvaluation(ctx, domain.EvaluationParams{
 		AttemptID: command.AttemptID, Result: command.Result,
-		Explanation: cloneAPIString(command.Explanation),
+		Explanation:   cloneAPIString(command.Explanation),
 		MissingPoints: append([]string(nil), command.MissingPoints...),
-		Provider: strings.TrimSpace(command.Provider), Model: strings.TrimSpace(command.Model),
+		Provider:      strings.TrimSpace(command.Provider), Model: strings.TrimSpace(command.Model),
 		Duration: duration,
 	}))
 }
@@ -99,7 +99,7 @@ func (facade *answerAttemptProcessingFacade) FailAttempt(
 	}
 	return mapError(facade.useCases.FailAttempt(ctx, domain.AttemptFailureParams{
 		AttemptID: command.AttemptID,
-		Provider: strings.TrimSpace(command.Provider), Model: strings.TrimSpace(command.Model),
+		Provider:  strings.TrimSpace(command.Provider), Model: strings.TrimSpace(command.Model),
 		ErrorCode: strings.TrimSpace(command.ErrorCode), Duration: duration,
 	}))
 }
@@ -121,7 +121,9 @@ func validAnswerEvaluationResult(value string) bool {
 }
 
 func cloneAPIString(value *string) *string {
-	if value == nil { return nil }
+	if value == nil {
+		return nil
+	}
 	copyValue := *value
 	return &copyValue
 }

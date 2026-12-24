@@ -79,9 +79,9 @@ func (adapter *productionLearningAdapter) ListLessonQuestions(
 		return service.LessonQuestionsState{}, mapLearningAPIError(err)
 	}
 	result := service.LessonQuestionsState{
-		Progress: mapLearningProgressToLegacy(state.Progress),
+		Progress:          mapLearningProgressToLegacy(state.Progress),
 		LessonDescription: cloneLearningString(state.LessonDescription),
-		Questions: make([]service.NavigationState, 0, len(state.Questions)),
+		Questions:         make([]service.NavigationState, 0, len(state.Questions)),
 	}
 	for _, question := range state.Questions {
 		result.Questions = append(result.Questions, mapLearningNavigationToLegacy(question))
@@ -100,13 +100,13 @@ func (adapter *productionLearningAdapter) SubmitAnswer(
 		StudentID: command.StudentID, EnrollmentID: command.EnrollmentID,
 		QuestionID: command.QuestionID, AnswerText: command.AnswerText,
 		SelectedOptionIDs: append([]int64(nil), command.SelectedOptionIDs...),
-		IdempotencyKey: command.IdempotencyKey,
+		IdempotencyKey:    command.IdempotencyKey,
 	})
 	if err != nil {
 		return service.SubmissionResult{}, mapLearningAPIError(err)
 	}
 	return service.SubmissionResult{
-		Answer: mapLearningSavedAnswerToLegacy(result.Answer),
+		Answer:   mapLearningSavedAnswerToLegacy(result.Answer),
 		Progress: mapLearningProgressToLegacy(result.Progress),
 	}, nil
 }
@@ -258,7 +258,6 @@ func (adapter *productionLearningAdapter) FailAttempt(
 	}))
 }
 
-
 func (adapter *productionLearningAdapter) mapLearningNavigationWithLegacyReviews(
 	ctx context.Context,
 	studentID, enrollmentID int64,
@@ -292,17 +291,17 @@ func mapLearningProgressToLegacy(source learningapi.LessonProgress) legacyDomain
 			ID: source.Enrollment.ID, StudentID: source.Enrollment.StudentID,
 			LessonID: source.Enrollment.LessonID, LessonVersionID: source.Enrollment.LessonVersionID,
 			CourseEnrollmentID: cloneLearningInt64(source.Enrollment.CourseEnrollmentID),
-			Mode: source.Enrollment.Mode, CurrentQuestionID: cloneLearningInt64(source.Enrollment.CurrentQuestionID),
+			Mode:               source.Enrollment.Mode, CurrentQuestionID: cloneLearningInt64(source.Enrollment.CurrentQuestionID),
 			Status: source.Enrollment.Status, StartedAt: cloneLearningTime(source.Enrollment.StartedAt),
-			CompletedAt: cloneLearningTime(source.Enrollment.CompletedAt),
+			CompletedAt:    cloneLearningTime(source.Enrollment.CompletedAt),
 			LastActivityAt: cloneLearningTime(source.Enrollment.LastActivityAt),
-			CreatedAt: source.Enrollment.CreatedAt, UpdatedAt: source.Enrollment.UpdatedAt,
+			CreatedAt:      source.Enrollment.CreatedAt, UpdatedAt: source.Enrollment.UpdatedAt,
 		},
 		AnsweredQuestions: source.AnsweredQuestions, TotalQuestions: source.TotalQuestions,
 		RemainingQuestions: source.RemainingQuestions, IsComplete: source.IsComplete,
-		FirstQuestionID: cloneLearningInt64(source.FirstQuestionID),
+		FirstQuestionID:    cloneLearningInt64(source.FirstQuestionID),
 		PreviousQuestionID: cloneLearningInt64(source.PreviousQuestionID),
-		NextQuestionID: cloneLearningInt64(source.NextQuestionID),
+		NextQuestionID:     cloneLearningInt64(source.NextQuestionID),
 	}
 }
 
@@ -310,22 +309,22 @@ func mapLearningSavedAnswerToLegacy(source learningapi.SavedAnswer) legacyDomain
 	return legacyDomain.SavedAnswer{
 		AnswerID: source.AnswerID, AttemptID: source.AttemptID, AnswerText: source.AnswerText,
 		SelectedOptionIDs: append([]int64(nil), source.SelectedOptionIDs...),
-		ProcessingStatus: source.ProcessingStatus, Replayed: source.Replayed, UpdatedAt: source.UpdatedAt,
+		ProcessingStatus:  source.ProcessingStatus, Replayed: source.Replayed, UpdatedAt: source.UpdatedAt,
 	}
 }
 
 func mapLearningAttemptToLegacy(source learningapi.AnswerAttempt) legacyDomain.AnswerAttempt {
 	return legacyDomain.AnswerAttempt{
 		ID: source.ID, AnswerID: source.AnswerID, SubmittedAnswer: source.SubmittedAnswer,
-		ProcessingStatus: source.ProcessingStatus,
-		EvaluationResult: cloneLearningString(source.EvaluationResult),
-		Explanation: cloneLearningString(source.Explanation),
-		MissingPoints: append([]string(nil), source.MissingPoints...),
-		ReviewDecision: cloneLearningString(source.ReviewDecision),
-		ReviewFeedback: cloneLearningString(source.ReviewFeedback),
-		ReviewedAt: cloneLearningTime(source.ReviewedAt),
+		ProcessingStatus:  source.ProcessingStatus,
+		EvaluationResult:  cloneLearningString(source.EvaluationResult),
+		Explanation:       cloneLearningString(source.Explanation),
+		MissingPoints:     append([]string(nil), source.MissingPoints...),
+		ReviewDecision:    cloneLearningString(source.ReviewDecision),
+		ReviewFeedback:    cloneLearningString(source.ReviewFeedback),
+		ReviewedAt:        cloneLearningTime(source.ReviewedAt),
 		SelectedOptionIDs: append([]int64(nil), source.SelectedOptionIDs...),
-		CreatedAt: source.CreatedAt, CompletedAt: cloneLearningTime(source.CompletedAt),
+		CreatedAt:         source.CreatedAt, CompletedAt: cloneLearningTime(source.CompletedAt),
 	}
 }
 
@@ -341,8 +340,8 @@ func mapLearningNavigationToLegacy(source learningapi.NavigationState) service.N
 			ID: passage.ID, BookName: passage.BookName, Chapter: passage.Chapter,
 			StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 			TranslationName: cloneLearningString(passage.TranslationName),
-			PassageText: cloneLearningString(passage.PassageText),
-			SourceNote: cloneLearningString(passage.SourceNote),
+			PassageText:     cloneLearningString(passage.PassageText),
+			SourceNote:      cloneLearningString(passage.SourceNote),
 		})
 	}
 	question := legacyDomain.LessonQuestion{

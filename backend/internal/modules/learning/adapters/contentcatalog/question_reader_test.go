@@ -11,9 +11,9 @@ import (
 )
 
 type learningContentStub struct {
-	version   contentcatalogapi.LessonVersion
-	questions []contentcatalogapi.LearningQuestion
-	versionErr error
+	version      contentcatalogapi.LessonVersion
+	questions    []contentcatalogapi.LearningQuestion
+	versionErr   error
 	questionsErr error
 }
 
@@ -99,6 +99,5 @@ func TestQuestionReaderRejectsVersionMismatchAndOutOfVersionQuestion(t *testing.
 		t.Fatalf("out-of-version question error = %v, want ErrInvalidState", err)
 	}
 }
-
 
 func learningQuestionTestString(value string) *string { return &value }

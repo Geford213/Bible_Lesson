@@ -35,13 +35,13 @@ type LessonEnrollment struct {
 // LessonProgress is the stable public progress projection.
 type LessonProgress struct {
 	Enrollment         LessonEnrollment `json:"enrollment"`
-	AnsweredQuestions  int               `json:"answered_questions"`
-	TotalQuestions     int               `json:"total_questions"`
-	RemainingQuestions int               `json:"remaining_questions"`
-	IsComplete         bool              `json:"is_complete"`
-	FirstQuestionID    *int64            `json:"first_question_id,omitempty"`
-	PreviousQuestionID *int64            `json:"previous_question_id,omitempty"`
-	NextQuestionID     *int64            `json:"next_question_id,omitempty"`
+	AnsweredQuestions  int              `json:"answered_questions"`
+	TotalQuestions     int              `json:"total_questions"`
+	RemainingQuestions int              `json:"remaining_questions"`
+	IsComplete         bool             `json:"is_complete"`
+	FirstQuestionID    *int64           `json:"first_question_id,omitempty"`
+	PreviousQuestionID *int64           `json:"previous_question_id,omitempty"`
+	NextQuestionID     *int64           `json:"next_question_id,omitempty"`
 }
 
 // AnswerSubmission contains only the data supplied by the learner.
@@ -117,11 +117,11 @@ type LessonQuestion struct {
 
 // NavigationState contains the current learner question, saved answer and last attempt.
 type NavigationState struct {
-	Question      LessonQuestion  `json:"question"`
-	SavedAnswer   *SavedAnswer    `json:"saved_answer,omitempty"`
-	LatestAttempt *AnswerAttempt  `json:"latest_attempt,omitempty"`
-	Progress      LessonProgress  `json:"progress"`
-	StaleCallback bool            `json:"stale_callback,omitempty"`
+	Question      LessonQuestion `json:"question"`
+	SavedAnswer   *SavedAnswer   `json:"saved_answer,omitempty"`
+	LatestAttempt *AnswerAttempt `json:"latest_attempt,omitempty"`
+	Progress      LessonProgress `json:"progress"`
+	StaleCallback bool           `json:"stale_callback,omitempty"`
 }
 
 // LessonQuestionsState is the complete learner-facing question list for one exact lesson version.
@@ -225,7 +225,7 @@ func (facade *studentLearningFacade) SubmitAnswer(
 		StudentID: command.StudentID, EnrollmentID: command.EnrollmentID,
 		QuestionID: command.QuestionID, AnswerText: command.AnswerText,
 		SelectedOptionIDs: append([]int64(nil), command.SelectedOptionIDs...),
-		IdempotencyKey: command.IdempotencyKey,
+		IdempotencyKey:    command.IdempotencyKey,
 	})
 	if err != nil {
 		return SubmissionResult{}, mapError(err)
@@ -409,33 +409,33 @@ func (facade *studentLearningFacade) ListLessonQuestions(
 		questions = append(questions, mapNavigationState(question))
 	}
 	return LessonQuestionsState{
-		Progress: mapLessonProgress(result.Progress),
+		Progress:          mapLessonProgress(result.Progress),
 		LessonDescription: cloneLearningString(result.LessonDescription),
-		Questions: questions,
+		Questions:         questions,
 	}, nil
 }
 
 func mapLessonEnrollment(source domain.Enrollment) LessonEnrollment {
 	return LessonEnrollment{
 		ID: source.ID, StudentID: source.StudentID, LessonID: source.LessonID,
-		LessonVersionID: source.LessonVersionID,
+		LessonVersionID:    source.LessonVersionID,
 		CourseEnrollmentID: cloneLearningInt64(source.CourseEnrollmentID),
-		Mode: source.Mode, CurrentQuestionID: cloneLearningInt64(source.CurrentQuestionID),
+		Mode:               source.Mode, CurrentQuestionID: cloneLearningInt64(source.CurrentQuestionID),
 		Status: source.Status, StartedAt: cloneLearningTime(source.StartedAt),
-		CompletedAt: cloneLearningTime(source.CompletedAt),
+		CompletedAt:    cloneLearningTime(source.CompletedAt),
 		LastActivityAt: cloneLearningTime(source.LastActivityAt),
-		CreatedAt: source.CreatedAt, UpdatedAt: source.UpdatedAt,
+		CreatedAt:      source.CreatedAt, UpdatedAt: source.UpdatedAt,
 	}
 }
 
 func mapLessonProgress(source domain.Progress) LessonProgress {
 	return LessonProgress{
-		Enrollment: mapLessonEnrollment(source.Enrollment),
+		Enrollment:        mapLessonEnrollment(source.Enrollment),
 		AnsweredQuestions: source.AnsweredQuestions, TotalQuestions: source.TotalQuestions,
 		RemainingQuestions: source.RemainingQuestions, IsComplete: source.IsComplete,
-		FirstQuestionID: cloneLearningInt64(source.FirstQuestionID),
+		FirstQuestionID:    cloneLearningInt64(source.FirstQuestionID),
 		PreviousQuestionID: cloneLearningInt64(source.PreviousQuestionID),
-		NextQuestionID: cloneLearningInt64(source.NextQuestionID),
+		NextQuestionID:     cloneLearningInt64(source.NextQuestionID),
 	}
 }
 
@@ -443,7 +443,7 @@ func mapSavedAnswer(source domain.SavedAnswer) SavedAnswer {
 	return SavedAnswer{
 		AnswerID: source.AnswerID, AttemptID: source.AttemptID, AnswerText: source.AnswerText,
 		SelectedOptionIDs: append([]int64(nil), source.SelectedOptionIDs...),
-		ProcessingStatus: source.ProcessingStatus, Replayed: source.Replayed,
+		ProcessingStatus:  source.ProcessingStatus, Replayed: source.Replayed,
 		UpdatedAt: source.UpdatedAt,
 	}
 }
@@ -454,15 +454,15 @@ func mapAnswerAttempt(source *domain.AnswerAttempt) *AnswerAttempt {
 	}
 	return &AnswerAttempt{
 		ID: source.ID, AnswerID: source.AnswerID, SubmittedAnswer: source.SubmittedAnswer,
-		ProcessingStatus: source.ProcessingStatus,
-		EvaluationResult: cloneLearningString(source.EvaluationResult),
-		Explanation: cloneLearningString(source.Explanation),
-		MissingPoints: append([]string(nil), source.MissingPoints...),
-		ReviewDecision: cloneLearningString(source.ReviewDecision),
-		ReviewFeedback: cloneLearningString(source.ReviewFeedback),
-		ReviewedAt: cloneLearningTime(source.ReviewedAt),
+		ProcessingStatus:  source.ProcessingStatus,
+		EvaluationResult:  cloneLearningString(source.EvaluationResult),
+		Explanation:       cloneLearningString(source.Explanation),
+		MissingPoints:     append([]string(nil), source.MissingPoints...),
+		ReviewDecision:    cloneLearningString(source.ReviewDecision),
+		ReviewFeedback:    cloneLearningString(source.ReviewFeedback),
+		ReviewedAt:        cloneLearningTime(source.ReviewedAt),
 		SelectedOptionIDs: append([]int64(nil), source.SelectedOptionIDs...),
-		CreatedAt: source.CreatedAt, CompletedAt: cloneLearningTime(source.CompletedAt),
+		CreatedAt:         source.CreatedAt, CompletedAt: cloneLearningTime(source.CompletedAt),
 	}
 }
 
@@ -477,8 +477,8 @@ func mapNavigationState(source domain.NavigationState) NavigationState {
 			ID: passage.ID, BookName: passage.BookName, Chapter: passage.Chapter,
 			StartVerse: passage.StartVerse, EndVerse: passage.EndVerse,
 			TranslationName: cloneLearningString(passage.TranslationName),
-			PassageText: cloneLearningString(passage.PassageText),
-			SourceNote: cloneLearningString(passage.SourceNote),
+			PassageText:     cloneLearningString(passage.PassageText),
+			SourceNote:      cloneLearningString(passage.SourceNote),
 		})
 	}
 	var saved *SavedAnswer
@@ -499,25 +499,33 @@ func mapNavigationState(source domain.NavigationState) NavigationState {
 }
 
 func cloneLearningInt64(value *int64) *int64 {
-	if value == nil { return nil }
+	if value == nil {
+		return nil
+	}
 	copyValue := *value
 	return &copyValue
 }
 
 func cloneLearningInt32(value *int32) *int32 {
-	if value == nil { return nil }
+	if value == nil {
+		return nil
+	}
 	copyValue := *value
 	return &copyValue
 }
 
 func cloneLearningTime(value *time.Time) *time.Time {
-	if value == nil { return nil }
+	if value == nil {
+		return nil
+	}
 	copyValue := *value
 	return &copyValue
 }
 
 func cloneLearningString(value *string) *string {
-	if value == nil { return nil }
+	if value == nil {
+		return nil
+	}
 	copyValue := *value
 	return &copyValue
 }

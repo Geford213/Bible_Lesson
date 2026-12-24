@@ -5,17 +5,17 @@ import (
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
 	contentcatalogapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/contentcatalog/api"
+	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 	learningcontentcatalog "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/adapters/contentcatalog"
 	learningidentityaccess "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/adapters/identityaccess"
 	learningpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/adapters/postgres"
 	learningapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/api"
 	learningapplication "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/application"
-	identityapi "github.com/Quantum103/Telegramm-Bot/backend/internal/modules/identityaccess/api"
 )
 
 type learningStudentModules struct {
-	student     learningapi.StudentLearning
-	processing  learningapi.AnswerAttemptProcessing
+	student    learningapi.StudentLearning
+	processing learningapi.AnswerAttemptProcessing
 }
 
 // newLearningStudentModules wires the learner-owned persistence use cases.

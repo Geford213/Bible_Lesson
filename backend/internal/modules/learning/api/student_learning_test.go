@@ -25,16 +25,20 @@ func TestLearnerAttemptProjectionOmitsWorkerAndReviewerMetadata(t *testing.T) {
 	}
 	mapped := mapAnswerAttempt(&source)
 	encoded, err := json.Marshal(mapped)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	payload := string(encoded)
-	for _, forbidden := range []string{"private-provider","private-model","internal-timeout","private reviewer","reviewer_staff_id","duration_ms","error_code"} {
-		if strings.Contains(payload, forbidden) { t.Fatalf("learner response leaked %q: %s", forbidden, payload) }
+	for _, forbidden := range []string{"private-provider", "private-model", "internal-timeout", "private reviewer", "reviewer_staff_id", "duration_ms", "error_code"} {
+		if strings.Contains(payload, forbidden) {
+			t.Fatalf("learner response leaked %q: %s", forbidden, payload)
+		}
 	}
 
 	state := mapNavigationState(domain.NavigationState{
-		Question: domain.LearningQuestion{ID:3,Note:&note,Options:[]domain.LearningQuestionOption{{ID:4,Key:"a",Text:"Option"}}},
+		Question: domain.LearningQuestion{ID: 3, Note: &note, Options: []domain.LearningQuestionOption{{ID: 4, Key: "a", Text: "Option"}}},
 	})
-	if state.Question.Note==nil||*state.Question.Note!=note||len(state.Question.Options)!=1 {
-		t.Fatalf("question note/options were not mapped: %+v",state.Question)
+	if state.Question.Note == nil || *state.Question.Note != note || len(state.Question.Options) != 1 {
+		t.Fatalf("question note/options were not mapped: %+v", state.Question)
 	}
 }
