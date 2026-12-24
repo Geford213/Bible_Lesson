@@ -12,9 +12,15 @@ import (
 type LearningContent interface {
 	GetPublishedCourseByID(context.Context, int64) (Course, error)
 	ListPublishedCourseLessons(context.Context, int64) ([]CourseLesson, error)
-	GetPublishedCourseRunSnapshot(context.Context, int64) (CourseRunSnapshot, error)
 	GetLessonVersionByID(context.Context, int64, int64) (LessonVersion, error)
 	ListQuestionsForVersion(context.Context, int64) ([]LearningQuestion, error)
+}
+
+// CourseRunSnapshotReader is an optional extension to LearningContent. Keeping
+// it separate preserves compatibility with existing LearningContent
+// implementations while exposing the atomic course-run snapshot operation.
+type CourseRunSnapshotReader interface {
+	GetPublishedCourseRunSnapshot(context.Context, int64) (CourseRunSnapshot, error)
 }
 
 type learningContentFacade struct {
@@ -142,4 +148,7 @@ func cloneInt64(value *int64) *int64 {
 	return &cloned
 }
 
-var _ LearningContent = (*learningContentFacade)(nil)
+var (
+	_ LearningContent          = (*learningContentFacade)(nil)
+	_ CourseRunSnapshotReader = (*learningContentFacade)(nil)
+)

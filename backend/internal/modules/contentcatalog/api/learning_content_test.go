@@ -126,7 +126,11 @@ func TestLearningContentFacadeReturnsMetadataOnlyCourseRunSnapshot(t *testing.T)
 		},
 	}
 	facade := NewLearningContent(application.NewLearningContentService(reader))
-	got, err := facade.GetPublishedCourseRunSnapshot(context.Background(), 91)
+	snapshotReader, ok := facade.(CourseRunSnapshotReader)
+	if !ok {
+		t.Fatal("LearningContent facade does not expose CourseRunSnapshotReader")
+	}
+	got, err := snapshotReader.GetPublishedCourseRunSnapshot(context.Background(), 91)
 	if err != nil {
 		t.Fatalf("GetPublishedCourseRunSnapshot(): %v", err)
 	}
