@@ -497,4 +497,3 @@ func TestStartCourseRunRejectsCompletedRunInActiveSlot(t *testing.T) {
 		t.Fatalf("неконсистентный active state не должен приводить к записи")
 	}
 }
-
