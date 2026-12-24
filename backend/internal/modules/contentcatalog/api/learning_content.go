@@ -12,6 +12,7 @@ import (
 type LearningContent interface {
 	GetPublishedCourseByID(context.Context, int64) (Course, error)
 	ListPublishedCourseLessons(context.Context, int64) ([]CourseLesson, error)
+	GetPublishedCourseRunSnapshot(context.Context, int64) (CourseRunSnapshot, error)
 	GetLessonVersionByID(context.Context, int64, int64) (LessonVersion, error)
 	ListQuestionsForVersion(context.Context, int64) ([]LearningQuestion, error)
 }
@@ -54,6 +55,34 @@ func (f *learningContentFacade) ListPublishedCourseLessons(ctx context.Context, 
 			CourseTitle: value.CourseTitle, LessonID: value.LessonID,
 			LessonVersionID: value.LessonVersionID, VersionNumber: value.VersionNumber,
 			Position: value.Position, Title: value.Title, PublishedAt: value.PublishedAt,
+		})
+	}
+	return result, nil
+}
+
+// GetPublishedCourseRunSnapshot returns one public metadata-only projection for
+// creating a new run. Grading materials are not part of this DTO.
+func (f *learningContentFacade) GetPublishedCourseRunSnapshot(
+	ctx context.Context,
+	courseID int64,
+) (CourseRunSnapshot, error) {
+	if f == nil || f.service == nil {
+		return CourseRunSnapshot{}, ErrInvalidState
+	}
+	course, lessons, err := f.service.GetPublishedCourseRunSnapshot(ctx, courseID)
+	if err != nil {
+		return CourseRunSnapshot{}, mapError(err)
+	}
+
+	result := CourseRunSnapshot{
+		CourseID: course.ID, CourseTitle: course.Title,
+		Lessons: make([]CourseRunSnapshotLesson, 0, len(lessons)),
+	}
+	for _, lesson := range lessons {
+		result.Lessons = append(result.Lessons, CourseRunSnapshotLesson{
+			LessonID: lesson.ID, LessonVersionID: lesson.LessonVersionID,
+			VersionNumber: lesson.VersionNumber, Position: lesson.Position,
+			Title: lesson.Title, QuestionCount: lesson.QuestionCount,
 		})
 	}
 	return result, nil

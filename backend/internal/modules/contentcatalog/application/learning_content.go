@@ -37,6 +37,19 @@ func (s *LearningContentService) ListPublishedCourseLessons(
 	return s.reader.ListPublishedCourseLessons(ctx, courseID)
 }
 
+// GetPublishedCourseRunSnapshot returns the published course and its exact
+// published lesson versions from one reader operation. The adapter owns the
+// consistency boundary; this service does not compose independent reads.
+func (s *LearningContentService) GetPublishedCourseRunSnapshot(
+	ctx context.Context,
+	courseID int64,
+) (domain.Course, []domain.Lesson, error) {
+	if s == nil || s.reader == nil {
+		return domain.Course{}, nil, domain.ErrInvalidState
+	}
+	return s.reader.GetPublishedCourseRunSnapshot(ctx, courseID)
+}
+
 // GetLessonVersionByID returns the exact requested immutable version. Archived
 // versions remain readable for existing course-run snapshots.
 func (s *LearningContentService) GetLessonVersionByID(
