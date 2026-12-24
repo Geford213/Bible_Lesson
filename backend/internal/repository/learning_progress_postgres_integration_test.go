@@ -189,7 +189,7 @@ func TestLearningPostgresLessonProgressStorePersistsAnswersHistoryAndTrustedGrad
 	`, enrollment.ID, questionID).Scan(&attemptCount); err != nil {
 		t.Fatalf("count persisted answer attempts: %v", err)
 	}
-	if attemptCount != 1 {
-		t.Fatalf("idempotent replay created duplicate attempt rows: got=%d want=1", attemptCount)
+	if attemptCount != 2 {
+		t.Fatalf("expected one initial and one distinct follow-up attempt; idempotent replay must not add another row: got=%d want=2", attemptCount)
 	}
 }
