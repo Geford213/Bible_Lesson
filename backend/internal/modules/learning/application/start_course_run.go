@@ -85,6 +85,16 @@ func (useCase *StartCourseRun) Execute(
 		return domain.CourseRun{}, err
 	}
 
+	// Content Catalog returns one internally consistent publication snapshot.
+	// Read and validate it before opening the student transaction so runtime
+	// row locks are held only while checking identity/run state and writing.
+	publishedSnapshot, snapshotReadErr := useCase.content.GetPublishedCourseRunSnapshot(ctx, courseID)
+	var snapshotLessons []domain.CourseRunLesson
+	var snapshotValidationErr error
+	if snapshotReadErr == nil {
+		snapshotLessons, snapshotValidationErr = buildCourseRunLessons(publishedSnapshot, courseID)
+	}
+
 	var result domain.CourseRun
 	var deferredError error
 
@@ -112,12 +122,18 @@ func (useCase *StartCourseRun) Execute(
 				return nil
 			}
 			if existing.Mode() == domain.CourseRunModeCurator {
-				if _, coordinatorErr := useCase.ensureCoordinator(transactionContext, studentID); coordinatorErr != nil {
+				coordinatorStaffID, coordinatorErr := useCase.ensureCoordinator(transactionContext, studentID)
+				if coordinatorErr != nil {
 					if errors.Is(coordinatorErr, ErrNoCurator) {
 						deferredError = coordinatorErr
 						return nil
 					}
 					return coordinatorErr
+				}
+				if err := useCase.courseRuns.UpdateCoordinatorProjection(
+					transactionContext, existing.ID(), coordinatorStaffID,
+				); err != nil {
+					return err
 				}
 			}
 			return nil
@@ -152,18 +168,18 @@ func (useCase *StartCourseRun) Execute(
 			return ErrLegacyProgress
 		}
 
+		// Existing runs take precedence over content lookup failures above. Only a
+		// genuinely new run requires a valid currently-published snapshot.
+		if snapshotReadErr != nil {
+			return snapshotReadErr
+		}
+		if snapshotValidationErr != nil {
+			return snapshotValidationErr
+		}
+
 		mode := requestedMode
 		if state.CourseModePolicy == ports.CourseModePolicyCuratorOnly {
 			mode = domain.CourseRunModeCurator
-		}
-
-		publishedSnapshot, err := useCase.content.GetPublishedCourseRunSnapshot(transactionContext, courseID)
-		if err != nil {
-			return err
-		}
-		lessons, err := buildCourseRunLessons(publishedSnapshot, courseID)
-		if err != nil {
-			return err
 		}
 
 		coordinatorStaffID := int64(0)
@@ -185,7 +201,7 @@ func (useCase *StartCourseRun) Execute(
 			CourseID:  courseID,
 			RunNumber: runNumber,
 			Mode:      mode,
-			Lessons:   lessons,
+			Lessons:   snapshotLessons,
 		})
 		if err != nil {
 			return err

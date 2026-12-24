@@ -77,6 +77,9 @@ type fakeCourseRunRepository struct {
 	nextCalls       int
 	createCalls     int
 	resumeCalls     int
+	updateCoordinatorCalls int
+	updatedCoordinatorStaff int64
+	updatedRunID domain.CourseRunID
 	createdRun      domain.CourseRun
 	resumedRun      domain.CourseRun
 	createdStaff    int64
@@ -125,6 +128,17 @@ func (repository *fakeCourseRunRepository) Resume(
 	repository.resumedRun = run
 	repository.resumedStaff = curatorStaffID
 	return repository.resumeErr
+}
+
+func (repository *fakeCourseRunRepository) UpdateCoordinatorProjection(
+	_ context.Context,
+	runID domain.CourseRunID,
+	curatorStaffID int64,
+) error {
+	repository.updateCoordinatorCalls++
+	repository.updatedRunID = runID
+	repository.updatedCoordinatorStaff = curatorStaffID
+	return nil
 }
 
 func newStartCourseRunFixture(t *testing.T) (
@@ -278,8 +292,13 @@ func TestStartCourseRunKeepsModeOfExistingActiveRun(t *testing.T) {
 	if run.Mode() != domain.CourseRunModeCurator {
 		t.Fatalf("режим существующего запуска был изменён: %s", run.Mode())
 	}
-	if content.calls != 0 || courseRuns.createCalls != 0 || courseRuns.resumeCalls != 0 {
-		t.Fatalf("существующий запуск не должен перечитывать контент или создаваться повторно")
+	if content.calls != 1 || courseRuns.createCalls != 0 || courseRuns.resumeCalls != 0 {
+		t.Fatalf("snapshot читается перед транзакцией, существующий запуск не должен создаваться повторно")
+	}
+	if courseRuns.updateCoordinatorCalls != 1 ||
+		courseRuns.updatedRunID != active.ID ||
+		courseRuns.updatedCoordinatorStaff != 81 {
+		t.Fatalf("проекция актуального куратора не синхронизирована")
 	}
 	if coordinators.calls != 1 {
 		t.Fatalf("для активного curator-run нужно проверить назначение: calls=%d", coordinators.calls)
@@ -299,7 +318,7 @@ func TestStartCourseRunReturnsDifferentActiveCourse(t *testing.T) {
 	if !errors.Is(err, ErrActiveCourse) {
 		t.Fatalf("ожидалась ErrActiveCourse, получено %v", err)
 	}
-	if run.CourseID() != 99 || content.calls != 0 || courseRuns.createCalls != 0 {
+	if run.CourseID() != 99 || content.calls != 1 || courseRuns.createCalls != 0 {
 		t.Fatalf("не сохранён контекст активного прохождения или выполнено лишнее создание")
 	}
 }
@@ -321,7 +340,7 @@ func TestStartCourseRunResumesPausedRunWithSavedMode(t *testing.T) {
 		t.Fatalf("при возобновлении изменились статус или исходный режим: status=%s mode=%s",
 			run.Status(), run.Mode())
 	}
-	if courseRuns.resumeCalls != 1 || courseRuns.createCalls != 0 || content.calls != 0 {
+	if courseRuns.resumeCalls != 1 || courseRuns.createCalls != 0 || content.calls != 1 {
 		t.Fatalf("неверный путь восстановления: resume=%d create=%d content=%d",
 			courseRuns.resumeCalls, courseRuns.createCalls, content.calls)
 	}
@@ -349,7 +368,7 @@ func TestStartCourseRunResumesSupersededRunWithoutReplacingSnapshot(t *testing.T
 	if run.Status() != domain.CourseRunStatusInProgress || run.Mode() != domain.CourseRunModeAI {
 		t.Fatalf("superseded run должен восстановить сохранённый статус и режим")
 	}
-	if courseRuns.resumeCalls != 1 || courseRuns.createCalls != 0 || content.calls != 0 {
+	if courseRuns.resumeCalls != 1 || courseRuns.createCalls != 0 || content.calls != 1 {
 		t.Fatalf("старый snapshot должен быть восстановлен без создания нового")
 	}
 	if run.Snapshot().Lessons()[0].LessonVersionID() != 401 {
@@ -390,8 +409,8 @@ func TestStartCourseRunRejectsUnmappedLegacyProgress(t *testing.T) {
 	if !errors.Is(err, ErrLegacyProgress) {
 		t.Fatalf("ожидалась ErrLegacyProgress, получено %v", err)
 	}
-	if content.calls != 0 || courseRuns.nextCalls != 0 || courseRuns.createCalls != 0 {
-		t.Fatalf("при legacy progress не должны читаться snapshot или создаваться run")
+	if content.calls != 1 || courseRuns.nextCalls != 0 || courseRuns.createCalls != 0 {
+		t.Fatalf("при legacy progress snapshot не должен резервировать ID или создавать run")
 	}
 }
 
@@ -441,8 +460,8 @@ func TestStartCourseRunChecksStudentBeforeLoadingRunState(t *testing.T) {
 	if err == nil {
 		t.Fatal("ожидалась ошибка неактивного ученика")
 	}
-	if courseRuns.loadCalls != 0 || content.calls != 0 {
-		t.Fatalf("после отказа Identity не должны выполняться запросы Learning")
+	if courseRuns.loadCalls != 0 || content.calls != 1 {
+		t.Fatalf("после отказа Identity persistence state не должна загружаться")
 	}
 }
 

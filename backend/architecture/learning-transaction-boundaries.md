@@ -52,7 +52,7 @@ Domain-типы делают идентичность запуска и сним
 - ports.StudentTransactionRunner, StudentAccess, CourseCoordinator, PublishedCourseRunSnapshotReader и CourseRunRepository;
 - unit tests на активный другой курс, immutable mode, восстановление, curator_only policy, legacy progress и точные lesson-version IDs.
 
-Этот код пока не подключён к production Composition Root. Нет Learning PostgreSQL adapters и публичного Learning API; действующие production-сценарии по-прежнему находятся в:
+Application/Ports и публичный Learning API теперь существуют, но пока не подключены к production Composition Root. Нет Learning PostgreSQL adapters и inbound HTTP/Telegram adapters; действующие production-сценарии по-прежнему находятся в:
 
 - backend/internal/service/learning*.go;
 - backend/internal/service/curator_learning.go;
@@ -71,7 +71,7 @@ Domain-типы делают идентичность запуска и сним
 
 **Content & Catalog** имеет domain/application/ports/adapters/api. Composition Root создаёт Catalog и LearningContent фасады. Публичный LearningContent API возвращает опубликованные course lessons с lesson/version IDs и позволяет читать точную published или archived версию урока и её вопросы.
 
-**Learning** имеет Domain и первый Application/Ports срез в рабочей ветке refactor/learning-module, но пока не подключён к Composition Root. Production HTTP/Telegram по-прежнему вызывают legacy service/repository.
+**Learning** имеет Domain, первый Application use case, consumer-owned Ports и стабильный in-process public API в рабочей ветке refactor/learning-module, но пока не подключён к Composition Root. Production HTTP/Telegram по-прежнему вызывают legacy service/repository.
 
 **Mentorship, Conversations, Notifications и Analytics** ещё не представлены как завершённые самостоятельные модули. Их будущие границы в этом документе являются проектным решением, а не утверждением о существующем коде.
 
@@ -572,8 +572,8 @@ Analytics не участвует в обязательной записи Learn
 Остаётся:
 - Реализовать Learning PostgreSQL adapters для CourseRunRepository.
 - Подключить transaction-aware Identity и Mentorship adapters; не подменять их прямым SQL из Learning.
-- Добавить Learning public API и inbound adapters.
-- Подключить новый use case в Composition Root после появления реальных adapters.
+- Добавить inbound HTTP/Telegram adapters для public Learning API.
+- Подключить новый use case в Composition Root после появления реальных PostgreSQL, Identity, Content Catalog и Mentorship adapters.
 - Сохранить schema и текущую семантику run statuses/modes.
 - Удалять legacy Learning SQL только после подтверждения эквивалентного поведения.
 
@@ -592,7 +592,7 @@ Analytics не участвует в обязательной записи Learn
 
 ### Этап 3. Ввести Transaction Runner и Learning StartCourse orchestration
 
-Пока определён только контракт StudentTransactionRunner в Learning ports: он передаёт opaque transaction context через context.Context и не раскрывает pgx.Tx. Это не готовая реализация UoW.
+Пока определён только контракт StudentTransactionRunner в Learning ports: он передаёт opaque transaction context через context.Context и не раскрывает pgx.Tx. Это не готовая реализация UoW. Public Learning API принимает только module DTO и не раскрывает Domain/pgx типы. Для активного curator-run Application вызывает Mentorship port и обновляет curator projection через Learning repository в той же UoW.
 
 Остаётся:
 - Реализовать явный runtime student-scoped и system-scoped UoW.
@@ -686,6 +686,7 @@ Analytics не участвует в обязательной записи Learn
 - backend/internal/modules/learning/domain/*
 - backend/internal/modules/learning/application/*
 - backend/internal/modules/learning/ports/*
+- backend/internal/modules/learning/api/*
 - backend/internal/modules/contentcatalog/api/course_run_snapshot.go
 - backend/internal/modules/contentcatalog/api/learning_content.go
 - backend/internal/modules/contentcatalog/api/*

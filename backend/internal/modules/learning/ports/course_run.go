@@ -86,4 +86,5 @@ type CourseRunRepository interface {
 	NextIdentity(context.Context, domain.StudentID, domain.CourseID) (domain.CourseRunID, domain.RunNumber, error)
 	Create(context.Context, domain.CourseRun, int64) error
 	Resume(context.Context, domain.CourseRun, int64) error
+	UpdateCoordinatorProjection(context.Context, domain.CourseRunID, int64) error
 }
