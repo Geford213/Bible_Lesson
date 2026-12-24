@@ -8,12 +8,13 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/application"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/domain"
 )
+
 var (
 	ErrInvalidInput = errors.New("mentorship: invalid input")
 	ErrInvalidState = errors.New("mentorship: invalid state")
-	ErrNotFound = errors.New("mentorship: not found")
-	ErrConflict = errors.New("mentorship: conflict")
-	ErrNoCurator = errors.New("mentorship: no active curator is available")
+	ErrNotFound     = errors.New("mentorship: not found")
+	ErrConflict     = errors.New("mentorship: conflict")
+	ErrNoCurator    = errors.New("mentorship: no active curator is available")
 )
 
 func mapError(err error) error {

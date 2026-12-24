@@ -8,11 +8,12 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/application"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/domain"
 )
+
 var (
 	ErrInvalidInput = errors.New("notifications: invalid input")
 	ErrInvalidState = errors.New("notifications: invalid state")
-	ErrNotFound = errors.New("notifications: not found")
-	ErrConflict = errors.New("notifications: conflict")
+	ErrNotFound     = errors.New("notifications: not found")
+	ErrConflict     = errors.New("notifications: conflict")
 )
 
 func mapError(err error) error {

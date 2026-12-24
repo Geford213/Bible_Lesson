@@ -8,11 +8,12 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/conversations/application"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/conversations/domain"
 )
+
 var (
 	ErrInvalidInput = errors.New("conversations: invalid input")
 	ErrInvalidState = errors.New("conversations: invalid state")
-	ErrNotFound = errors.New("conversations: not found")
-	ErrConflict = errors.New("conversations: conflict")
+	ErrNotFound     = errors.New("conversations: not found")
+	ErrConflict     = errors.New("conversations: conflict")
 )
 
 func mapError(err error) error {
