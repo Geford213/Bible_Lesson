@@ -479,3 +479,22 @@ func TestStartCourseRunRejectsDuplicatePublishedLessonVersions(t *testing.T) {
 		t.Fatalf("snapshot с повторяющейся версией не должен быть сохранён")
 	}
 }
+
+func TestStartCourseRunRejectsCompletedRunInActiveSlot(t *testing.T) {
+	useCase, _, _, _, courseRuns, _ := newStartCourseRunFixture(t)
+	active := courseRunState(t, 17, domain.CourseRunStatusCompleted, domain.CourseRunModeAI)
+	courseRuns.state.ActiveRun = &active
+
+	_, err := useCase.Execute(context.Background(), StartCourseRunCommand{
+		StudentID: 7,
+		CourseID:  17,
+		Mode:      "ai",
+	})
+	if !errors.Is(err, ErrInvalidCourseRunStartState) {
+		t.Fatalf("ожидалась ошибка неконсистентного start state, получено %v", err)
+	}
+	if courseRuns.createCalls != 0 || courseRuns.resumeCalls != 0 {
+		t.Fatalf("неконсистентный active state не должен приводить к записи")
+	}
+}
+

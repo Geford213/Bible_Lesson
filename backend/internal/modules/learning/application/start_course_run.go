@@ -104,6 +104,9 @@ func (useCase *StartCourseRun) Execute(
 				return restoreErr
 			}
 			result = existing
+			if !existing.Status().IsActive() {
+				return ErrInvalidCourseRunStartState
+			}
 			if existing.CourseID() != courseID {
 				deferredError = ErrActiveCourse
 				return nil
