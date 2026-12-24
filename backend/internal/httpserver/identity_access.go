@@ -453,7 +453,7 @@ type identityAccessMiniAppStudents struct {
 var (
 	_ MiniAppStudentRegistrar = (*identityAccessMiniAppStudents)(nil)
 	_ MiniAppStudentReader    = (*identityAccessMiniAppStudents)(nil)
-	_ studentLabelUpdater    = (*identityAccessStaffManagementAdapter)(nil)
+	_ studentLabelUpdater     = (*identityAccessStaffManagementAdapter)(nil)
 )
 
 func NewIdentityAccessMiniAppStudents(identity identityapi.StudentIdentityService) MiniAppStudentRegistrar {

@@ -64,17 +64,17 @@ type MiniAppConversationAPI interface {
 }
 
 type MiniAppDependencies struct {
-	BotToken            string
-	Students            MiniAppStudentRegistrar
+	BotToken           string
+	Students           MiniAppStudentRegistrar
 	StudentAssignments MiniAppStudentAssignmentProvisioner
-	PersonalData        MiniAppPersonalDataAPI
-	Cabinet             MiniAppCabinetReader
-	Catalog             CatalogAPI
-	Learning            MiniAppLearningAPI
-	Conversations       MiniAppConversationAPI
-	Sessions            MiniAppSessionStore
-	RateLimiter         MiniAppRequestRateLimiter
-	CookieSecure        bool
+	PersonalData       MiniAppPersonalDataAPI
+	Cabinet            MiniAppCabinetReader
+	Catalog            CatalogAPI
+	Learning           MiniAppLearningAPI
+	Conversations      MiniAppConversationAPI
+	Sessions           MiniAppSessionStore
+	RateLimiter        MiniAppRequestRateLimiter
+	CookieSecure       bool
 }
 
 type miniAppHandler struct {

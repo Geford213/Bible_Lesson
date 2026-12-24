@@ -18,6 +18,7 @@ type Service struct {
 func NewService(store ports.Store, coordinators ports.CoordinatorAssigner, events ports.ConversationChangePublisher) *Service {
 	return &Service{store: store, coordinators: coordinators, events: events}
 }
+
 // EnsureStudentAssigned provisions a coordinator for an active student without
 // moving assignment ownership into Identity & Access.
 func (s *Service) EnsureStudentAssigned(ctx context.Context, studentID int64) error {
