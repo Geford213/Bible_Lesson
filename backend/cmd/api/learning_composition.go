@@ -178,6 +178,6 @@ func mapLearningAPIError(err error) error {
 }
 
 var (
-	_ telegrambot.LearningNavigator          = (*productionLearningAdapter)(nil)
+	_ telegrambot.LearningNavigator         = (*productionLearningAdapter)(nil)
 	_ telegrambot.CourseEnrollmentNavigator = (*productionLearningAdapter)(nil)
 )

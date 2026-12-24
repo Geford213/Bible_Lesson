@@ -559,7 +559,6 @@ func mustSnapshot(t *testing.T, lessons []domain.CourseRunLesson) domain.CourseR
 
 func ptrState(state domain.CourseRunState) *domain.CourseRunState { return &state }
 
-
 type legacyProgressLearningPorts struct {
 	*fakeLearningPorts
 	unmapped bool

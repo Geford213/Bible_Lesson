@@ -16,18 +16,18 @@ import (
 )
 
 type applicationServices struct {
-	student         *service.StudentService
-	catalog         *contentCatalogHTTPAdapter
-	authoring       *contentCatalogHTTPAdapter
+	student           *service.StudentService
+	catalog           *contentCatalogHTTPAdapter
+	authoring         *contentCatalogHTTPAdapter
 	learning          *productionLearningAdapter
 	legacyLearning    *service.LearningService
 	learningSnapshots contentcatalogapi.CourseRunSnapshotReader
-	curatorLearning *service.CuratorLearningService
-	conversations   *service.ConversationService
-	staffTelegram   *service.StaffTelegramService
-	staffReferral   *service.StaffReferralService
-	staffManagement *service.StaffManagementService
-	identityAccess  *identityapi.Services
+	curatorLearning   *service.CuratorLearningService
+	conversations     *service.ConversationService
+	staffTelegram     *service.StaffTelegramService
+	staffReferral     *service.StaffReferralService
+	staffManagement   *service.StaffManagementService
+	identityAccess    *identityapi.Services
 }
 
 func newApplicationServices(cfg config.Config, pools *database.Pools, staffReferralHMACKey []byte) (*applicationServices, error) {

@@ -78,7 +78,7 @@ func newIdentityAccessServices(
 		StaffAuthentication: identityapi.NewStaffAuthenticationFacade(staffAuthentication),
 		StaffPasswords:      identityapi.NewStaffPasswordFacade(staffPasswordService),
 		StudentIdentity:     identityapi.NewStudentIdentityFacade(studentIdentityService),
-		StudentAccess:      identityapi.NewStudentAccessFacade(studentAccessService),
+		StudentAccess:       identityapi.NewStudentAccessFacade(studentAccessService),
 		StudentSessions:     identityapi.NewStudentSessionFacade(studentSessionService),
 		StaffAccounts:       identityapi.NewStaffAccountFacade(staffAccountService),
 		StaffRoles:          identityapi.NewStaffRoleFacade(staffRoleService),

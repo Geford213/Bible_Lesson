@@ -441,7 +441,6 @@ func TestLearningPostgresCourseRunStoreResumesSupersededAndUpdatesCoordinatorPro
 	}
 }
 
-
 func TestLearningPostgresCourseRunStoreDetectsUnmappedLegacyProgress(t *testing.T) {
 	testPool := integrationPool(t)
 	runtimePool := learningRuntimePool(t)
