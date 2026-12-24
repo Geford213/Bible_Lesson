@@ -2,11 +2,35 @@ package api
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/conversations/application"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/conversations/domain"
 )
+var (
+	ErrInvalidInput = errors.New("conversations: invalid input")
+	ErrInvalidState = errors.New("conversations: invalid state")
+	ErrNotFound = errors.New("conversations: not found")
+	ErrConflict = errors.New("conversations: conflict")
+)
+
+func mapError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, domain.ErrInvalidInput):
+		return ErrInvalidInput
+	case errors.Is(err, domain.ErrInvalidState):
+		return ErrInvalidState
+	case errors.Is(err, domain.ErrNotFound):
+		return ErrNotFound
+	case errors.Is(err, domain.ErrConflict):
+		return ErrConflict
+	default:
+		return err
+	}
+}
 
 // DTOs are owned by this package so callers cannot depend on Conversations'
 // Domain model. Keep transport-specific compatibility mapping outside Domain.
@@ -145,23 +169,23 @@ func NewConversations(service *application.Service) Conversations {
 
 func (m *conversations) GetForStudent(ctx context.Context, id int64) (Conversation, error) {
 	value, err := m.service.GetForStudent(ctx, id)
-	return conversationFromDomain(value), err
+	return conversationFromDomain(value), mapError(err)
 }
 
 func (m *conversations) GetOrCreateForStudent(ctx context.Context, id int64) (Conversation, error) {
 	value, err := m.service.GetOrCreateForStudent(ctx, id)
-	return conversationFromDomain(value), err
+	return conversationFromDomain(value), mapError(err)
 }
 
 func (m *conversations) EnsureForCurator(ctx context.Context, staffID, studentID int64) (Conversation, error) {
 	value, err := m.service.EnsureForCurator(ctx, staffID, studentID)
-	return conversationFromDomain(value), err
+	return conversationFromDomain(value), mapError(err)
 }
 
 func (m *conversations) ListForCurator(ctx context.Context, id int64) ([]Summary, error) {
 	values, err := m.service.ListForCurator(ctx, id)
 	if err != nil || values == nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	result := make([]Summary, 0, len(values))
 	for _, value := range values {
@@ -172,12 +196,12 @@ func (m *conversations) ListForCurator(ctx context.Context, id int64) ([]Summary
 
 func (m *conversations) ListMessagesForCurator(ctx context.Context, staffID, conversationID, before int64, limit int) ([]Message, error) {
 	values, err := m.service.ListMessagesForCurator(ctx, staffID, conversationID, before, limit)
-	return messagesFromDomain(values), err
+	return messagesFromDomain(values), mapError(err)
 }
 
 func (m *conversations) ListMessagesForStudent(ctx context.Context, studentID, conversationID, before int64, limit int) ([]Message, error) {
 	values, err := m.service.ListMessagesForStudent(ctx, studentID, conversationID, before, limit)
-	return messagesFromDomain(values), err
+	return messagesFromDomain(values), mapError(err)
 }
 
 func (m *conversations) CreateStudentMessage(ctx context.Context, params CreateStudentMessageParams) (Message, error) {
@@ -187,7 +211,7 @@ func (m *conversations) CreateStudentMessage(ctx context.Context, params CreateS
 		FirstReminderAfter: params.FirstReminderAfter, SecondReminderAfter: params.SecondReminderAfter,
 		EscalationAfter: params.EscalationAfter,
 	})
-	return messageFromDomain(value), err
+	return messageFromDomain(value), mapError(err)
 }
 
 func (m *conversations) CreateStudentMiniAppMessage(ctx context.Context, params CreateMiniAppMessageParams) (Message, error) {
@@ -197,61 +221,66 @@ func (m *conversations) CreateStudentMiniAppMessage(ctx context.Context, params 
 		FirstReminderAfter: params.FirstReminderAfter, SecondReminderAfter: params.SecondReminderAfter,
 		EscalationAfter: params.EscalationAfter,
 	})
-	return messageFromDomain(value), err
+	return messageFromDomain(value), mapError(err)
 }
 
 func (m *conversations) SendCuratorMessage(ctx context.Context, staffID, conversationID int64, body string) (Message, error) {
 	value, err := m.service.SendCuratorMessage(ctx, staffID, conversationID, body)
-	return messageFromDomain(value), err
+	return messageFromDomain(value), mapError(err)
 }
 
 func (m *conversations) MarkReadForCurator(ctx context.Context, staffID, conversationID int64) (int64, error) {
-	return m.service.MarkReadForCurator(ctx, staffID, conversationID)
+	value, err := m.service.MarkReadForCurator(ctx, staffID, conversationID)
+	return value, mapError(err)
 }
 
 func (m *conversations) MarkReadForStudent(ctx context.Context, studentID, conversationID int64) (int64, error) {
-	return m.service.MarkReadForStudent(ctx, studentID, conversationID)
+	value, err := m.service.MarkReadForStudent(ctx, studentID, conversationID)
+	return value, mapError(err)
 }
 
 func (m *conversations) UnreadCountForCurator(ctx context.Context, id int64) (int64, error) {
-	return m.service.UnreadCountForCurator(ctx, id)
+	value, err := m.service.UnreadCountForCurator(ctx, id)
+	return value, mapError(err)
 }
 
 func (m *conversations) UnreadCountForStudent(ctx context.Context, id int64) (int64, error) {
-	return m.service.UnreadCountForStudent(ctx, id)
+	value, err := m.service.UnreadCountForStudent(ctx, id)
+	return value, mapError(err)
 }
 
 func (m *conversations) SetStudentChatMode(ctx context.Context, id int64, enabled bool) error {
-	return m.service.SetStudentChatMode(ctx, id, enabled)
+	return mapError(m.service.SetStudentChatMode(ctx, id, enabled))
 }
 
 func (m *conversations) SetStudentLessonMode(ctx context.Context, id int64, enabled bool) error {
-	return m.service.SetStudentLessonMode(ctx, id, enabled)
+	return mapError(m.service.SetStudentLessonMode(ctx, id, enabled))
 }
 
 func (m *conversations) LeaveStudentInteraction(ctx context.Context, id int64) error {
-	return m.service.LeaveStudentInteraction(ctx, id)
+	return mapError(m.service.LeaveStudentInteraction(ctx, id))
 }
 
 func (m *conversations) IsStudentChatMode(ctx context.Context, id int64) (bool, error) {
-	return m.service.IsStudentChatMode(ctx, id)
+	value, err := m.service.IsStudentChatMode(ctx, id)
+	return value, mapError(err)
 }
 
 func (m *conversations) ClaimDueDelivery(ctx context.Context, lease time.Duration) (Delivery, error) {
 	value, err := m.service.ClaimDueDelivery(ctx, lease)
-	return deliveryFromDomain(value), err
+	return deliveryFromDomain(value), mapError(err)
 }
 
 func (m *conversations) MarkDeliverySent(ctx context.Context, id int64) error {
-	return m.service.MarkDeliverySent(ctx, id)
+	return mapError(m.service.MarkDeliverySent(ctx, id))
 }
 
 func (m *conversations) ScheduleDeliveryRetry(ctx context.Context, id int64, code string, delay time.Duration) error {
-	return m.service.ScheduleDeliveryRetry(ctx, id, code, delay)
+	return mapError(m.service.ScheduleDeliveryRetry(ctx, id, code, delay))
 }
 
 func (m *conversations) MarkDeliveryFailed(ctx context.Context, id int64, code string) error {
-	return m.service.MarkDeliveryFailed(ctx, id, code)
+	return mapError(m.service.MarkDeliveryFailed(ctx, id, code))
 }
 
 func (m *conversations) CheckCuratorDelivery(ctx context.Context, id, staffID, telegramID int64) (DeliveryAuthorization, error) {
@@ -261,19 +290,20 @@ func (m *conversations) CheckCuratorDelivery(ctx context.Context, id, staffID, t
 		RemindersEnabled: value.RemindersEnabled, QuietHoursEnabled: value.QuietHoursEnabled,
 		UnreadMessage: value.UnreadMessage, UnreadReminderIntervalMinutes: value.UnreadReminderIntervalMinutes,
 		Timezone: value.Timezone, QuietStart: value.QuietStart, QuietEnd: value.QuietEnd,
-	}, err
+	}, mapError(err)
 }
 
 func (m *conversations) IsCurrentAdminEscalation(ctx context.Context, id, staffID, telegramID int64) (bool, error) {
-	return m.service.IsCurrentAdminEscalation(ctx, id, staffID, telegramID)
+	value, err := m.service.IsCurrentAdminEscalation(ctx, id, staffID, telegramID)
+	return value, mapError(err)
 }
 
 func (m *conversations) DeferDelivery(ctx context.Context, id int64, until time.Time) error {
-	return m.service.DeferDelivery(ctx, id, until)
+	return mapError(m.service.DeferDelivery(ctx, id, until))
 }
 
 func (m *conversations) MarkDeliveryCancelled(ctx context.Context, id int64) error {
-	return m.service.MarkDeliveryCancelled(ctx, id)
+	return mapError(m.service.MarkDeliveryCancelled(ctx, id))
 }
 
 func (m *conversations) PublishConversationChanged() {

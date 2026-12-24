@@ -2,11 +2,35 @@ package api
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/application"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/notifications/domain"
 )
+var (
+	ErrInvalidInput = errors.New("notifications: invalid input")
+	ErrInvalidState = errors.New("notifications: invalid state")
+	ErrNotFound = errors.New("notifications: not found")
+	ErrConflict = errors.New("notifications: conflict")
+)
+
+func mapError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, domain.ErrInvalidInput):
+		return ErrInvalidInput
+	case errors.Is(err, domain.ErrInvalidState):
+		return ErrInvalidState
+	case errors.Is(err, domain.ErrNotFound):
+		return ErrNotFound
+	case errors.Is(err, domain.ErrConflict):
+		return ErrConflict
+	default:
+		return err
+	}
+}
 
 // Public DTOs isolate callers from the Notifications Domain model.
 type TelegramAccount struct {
@@ -107,56 +131,57 @@ func NewNotifications(service *application.Service) Notifications {
 
 func (m *notifications) GetBindingStatus(ctx context.Context, staffID int64) (BindingStatus, error) {
 	value, err := m.service.GetBindingStatus(ctx, staffID)
-	return BindingStatus{Linked: value.Linked, TelegramUsername: value.TelegramUsername}, err
+	return BindingStatus{Linked: value.Linked, TelegramUsername: value.TelegramUsername}, mapError(err)
 }
 
 func (m *notifications) IssueLinkToken(ctx context.Context, staffID int64) (LinkToken, error) {
 	value, err := m.service.IssueLinkToken(ctx, staffID)
-	return LinkToken{Token: value.Token, ExpiresAt: value.ExpiresAt}, err
+	return LinkToken{Token: value.Token, ExpiresAt: value.ExpiresAt}, mapError(err)
 }
 
 func (m *notifications) BindTelegramAccount(ctx context.Context, telegramID int64, username, token string) (TelegramAccount, error) {
 	value, err := m.service.BindTelegramAccount(ctx, telegramID, username, token)
-	return telegramAccountFromDomain(value), err
+	return telegramAccountFromDomain(value), mapError(err)
 }
 
 func (m *notifications) FindByTelegramID(ctx context.Context, telegramID int64) (TelegramAccount, error) {
 	value, err := m.service.FindByTelegramID(ctx, telegramID)
-	return telegramAccountFromDomain(value), err
+	return telegramAccountFromDomain(value), mapError(err)
 }
 
 func (m *notifications) RestoreNotifications(ctx context.Context, staffID int64) error {
-	return m.service.RestoreNotifications(ctx, staffID)
+	return mapError(m.service.RestoreNotifications(ctx, staffID))
 }
 
 func (m *notifications) GetUnreadMessageReminderInterval(ctx context.Context, staffID int64) (int, error) {
-	return m.service.GetUnreadMessageReminderInterval(ctx, staffID)
+	value, err := m.service.GetUnreadMessageReminderInterval(ctx, staffID)
+	return value, mapError(err)
 }
 
 func (m *notifications) SetUnreadMessageReminderInterval(ctx context.Context, staffID int64, minutes int) error {
-	return m.service.SetUnreadMessageReminderInterval(ctx, staffID, minutes)
+	return mapError(m.service.SetUnreadMessageReminderInterval(ctx, staffID, minutes))
 }
 
 func (m *notifications) GetNotificationPreferences(ctx context.Context, staffID int64) (Preferences, error) {
 	value, err := m.service.GetNotificationPreferences(ctx, staffID)
-	return preferencesFromDomain(value), err
+	return preferencesFromDomain(value), mapError(err)
 }
 
 func (m *notifications) UpdateNotificationPreferences(ctx context.Context, staffID int64, preferences Preferences) error {
-	return m.service.UpdateNotificationPreferences(ctx, staffID, domain.Preferences{
+	return mapError(m.service.UpdateNotificationPreferences(ctx, staffID, domain.Preferences{
 		RemindersEnabled:     preferences.RemindersEnabled,
 		NotificationsEnabled: preferences.NotificationsEnabled,
 		Timezone:             preferences.Timezone,
 		QuietHoursEnabled:    preferences.QuietHoursEnabled,
 		QuietStart:           preferences.QuietStart,
 		QuietEnd:             preferences.QuietEnd,
-	})
+	}))
 }
 
 func (m *notifications) ListNotifications(ctx context.Context, staffID int64) ([]Notification, error) {
 	values, err := m.service.ListNotifications(ctx, staffID)
 	if err != nil || values == nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	result := make([]Notification, 0, len(values))
 	for _, value := range values {
@@ -183,27 +208,27 @@ func (m *notifications) ClaimDueStaffEventNotification(ctx context.Context, leas
 		IsUnreadReminder: value.IsUnreadReminder, NotificationsEnabled: value.NotificationsEnabled,
 		QuietHoursEnabled: value.QuietHoursEnabled, Timezone: value.Timezone,
 		QuietStart: value.QuietStart, QuietEnd: value.QuietEnd,
-	}, err
+	}, mapError(err)
 }
 
 func (m *notifications) MarkStaffEventNotificationSent(ctx context.Context, id int64) error {
-	return m.service.MarkStaffEventNotificationSent(ctx, id)
+	return mapError(m.service.MarkStaffEventNotificationSent(ctx, id))
 }
 
 func (m *notifications) DeferStaffEventNotification(ctx context.Context, id int64, until time.Time) error {
-	return m.service.DeferStaffEventNotification(ctx, id, until)
+	return mapError(m.service.DeferStaffEventNotification(ctx, id, until))
 }
 
 func (m *notifications) ScheduleStaffEventNotificationRetry(ctx context.Context, id int64, code string, delay time.Duration) error {
-	return m.service.ScheduleStaffEventNotificationRetry(ctx, id, code, delay)
+	return mapError(m.service.ScheduleStaffEventNotificationRetry(ctx, id, code, delay))
 }
 
 func (m *notifications) MarkStaffEventNotificationFailed(ctx context.Context, id int64, code string) error {
-	return m.service.MarkStaffEventNotificationFailed(ctx, id, code)
+	return mapError(m.service.MarkStaffEventNotificationFailed(ctx, id, code))
 }
 
 func (m *notifications) MarkStaffEventNotificationCancelled(ctx context.Context, id int64) error {
-	return m.service.MarkStaffEventNotificationCancelled(ctx, id)
+	return mapError(m.service.MarkStaffEventNotificationCancelled(ctx, id))
 }
 
 func telegramAccountFromDomain(value domain.TelegramAccount) TelegramAccount {

@@ -2,11 +2,38 @@ package api
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/application"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/mentorship/domain"
 )
+var (
+	ErrInvalidInput = errors.New("mentorship: invalid input")
+	ErrInvalidState = errors.New("mentorship: invalid state")
+	ErrNotFound = errors.New("mentorship: not found")
+	ErrConflict = errors.New("mentorship: conflict")
+	ErrNoCurator = errors.New("mentorship: no active curator is available")
+)
+
+func mapError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, domain.ErrInvalidInput):
+		return ErrInvalidInput
+	case errors.Is(err, domain.ErrInvalidState):
+		return ErrInvalidState
+	case errors.Is(err, domain.ErrNotFound):
+		return ErrNotFound
+	case errors.Is(err, domain.ErrConflict):
+		return ErrConflict
+	case errors.Is(err, domain.ErrNoCurator):
+		return ErrNoCurator
+	default:
+		return err
+	}
+}
 
 // Public DTOs keep the Mentorship Domain model private to this module.
 type Coordinator struct {
@@ -149,17 +176,17 @@ func NewMentorship(service *application.Service) Mentorship {
 }
 
 func (m *mentorship) AssignCurator(ctx context.Context, actorID, studentID, curatorID int64) error {
-	return m.service.AssignCurator(ctx, actorID, studentID, curatorID)
+	return mapError(m.service.AssignCurator(ctx, actorID, studentID, curatorID))
 }
 
 func (m *mentorship) EndCuratorAssignment(ctx context.Context, actorID, studentID int64) error {
-	return m.service.EndCuratorAssignment(ctx, actorID, studentID)
+	return mapError(m.service.EndCuratorAssignment(ctx, actorID, studentID))
 }
 
 func (m *mentorship) ListReviewQueue(ctx context.Context, staffID int64) ([]ReviewQueueItem, error) {
 	values, err := m.service.ListReviewQueue(ctx, staffID)
 	if err != nil || values == nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	result := make([]ReviewQueueItem, 0, len(values))
 	for _, value := range values {
@@ -177,13 +204,13 @@ func (m *mentorship) ListReviewQueue(ctx context.Context, staffID int64) ([]Revi
 
 func (m *mentorship) ListCourseLessons(ctx context.Context, staffID, studentID, runID int64) (CourseAccess, error) {
 	value, err := m.service.ListCourseLessons(ctx, staffID, studentID, runID)
-	return courseAccessFromDomain(value), err
+	return courseAccessFromDomain(value), mapError(err)
 }
 
 func (m *mentorship) ListLessonAnswers(ctx context.Context, staffID, studentID, runID, lessonID int64) ([]CuratorAnswer, error) {
 	values, err := m.service.ListLessonAnswers(ctx, staffID, studentID, runID, lessonID)
 	if err != nil || values == nil {
-		return nil, err
+		return nil, mapError(err)
 	}
 	result := make([]CuratorAnswer, 0, len(values))
 	for _, value := range values {
@@ -193,17 +220,18 @@ func (m *mentorship) ListLessonAnswers(ctx context.Context, staffID, studentID, 
 }
 
 func (m *mentorship) ApproveLesson(ctx context.Context, staffID, studentID, runID, lessonID int64) (int, error) {
-	return m.service.ApproveLesson(ctx, staffID, studentID, runID, lessonID)
+	value, err := m.service.ApproveLesson(ctx, staffID, studentID, runID, lessonID)
+	return value, mapError(err)
 }
 
 func (m *mentorship) ReviewAttempt(ctx context.Context, staffID, attemptID int64, decision, feedback string) (Review, error) {
 	value, err := m.service.ReviewAttempt(ctx, staffID, attemptID, decision, feedback)
-	return reviewFromDomain(value), err
+	return reviewFromDomain(value), mapError(err)
 }
 
 func (m *mentorship) EnsureCourseCoordinator(ctx context.Context, studentID int64) (Coordinator, error) {
 	value, err := m.service.EnsureCourseCoordinator(ctx, studentID)
-	return Coordinator{StaffID: value.StaffID}, err
+	return Coordinator{StaffID: value.StaffID}, mapError(err)
 }
 
 func (m *mentorship) AssignStudentByReferral(ctx context.Context, studentID int64, code string) (ReferralAssignmentResult, error) {
@@ -211,7 +239,7 @@ func (m *mentorship) AssignStudentByReferral(ctx context.Context, studentID int6
 	return ReferralAssignmentResult{
 		CuratorStaffID: value.CuratorStaffID, Assigned: value.Assigned,
 		AlreadyAssigned: value.AlreadyAssigned, CourseModePolicy: value.CourseModePolicy,
-	}, err
+	}, mapError(err)
 }
 
 func (m *mentorship) AssignStudentByLessonReferral(ctx context.Context, studentID int64, code string) (LessonReferralAssignmentResult, error) {
@@ -220,7 +248,7 @@ func (m *mentorship) AssignStudentByLessonReferral(ctx context.Context, studentI
 		CuratorStaffID: value.CuratorStaffID, CourseID: value.CourseID, CourseTitle: value.CourseTitle,
 		LessonID: value.LessonID, LessonTitle: value.LessonTitle,
 		Assigned: value.Assigned, AlreadyAssigned: value.AlreadyAssigned,
-	}, err
+	}, mapError(err)
 }
 
 func courseAccessFromDomain(value domain.CourseAccess) CourseAccess {
