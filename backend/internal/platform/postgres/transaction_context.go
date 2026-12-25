@@ -16,6 +16,12 @@ type Executor interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+type transactionContextKey struct{}
+
+type transactionContext struct {
+	executor Executor
+}
+
 type studentTransactionContextKey struct{}
 
 type studentTransaction struct {
@@ -26,13 +32,20 @@ type studentTransaction struct {
 // WithStudentTransaction attaches an existing transaction to a context for
 // transaction-aware module adapters. The transaction remains owned by the
 // Unit of Work that created it; consumers receive only Executor.
+//
+// The generic transaction marker lets TransactionRunner join the existing
+// Student Unit of Work without opening an independent nested transaction.
 func WithStudentTransaction(ctx context.Context, executor Executor, studentID int64) context.Context {
 	if ctx == nil || executor == nil || studentID <= 0 {
 		return ctx
 	}
-	return context.WithValue(ctx, studentTransactionContextKey{}, studentTransaction{
+
+	studentCtx := context.WithValue(ctx, studentTransactionContextKey{}, studentTransaction{
 		executor:  executor,
 		studentID: studentID,
+	})
+	return context.WithValue(studentCtx, transactionContextKey{}, transactionContext{
+		executor: executor,
 	})
 }
 
@@ -49,9 +62,31 @@ func StudentTransactionFromContext(ctx context.Context) (Executor, int64, bool) 
 	return transaction.executor, transaction.studentID, true
 }
 
-// HasTransaction reports whether this context is already inside a student
-// Unit of Work. It is used to reject nested transaction runners.
+// ExecutorFromContext returns the restricted query executor associated with an
+// active Platform transaction or legacy Student Unit of Work. It never exposes
+// pgx.Tx or transaction lifecycle methods.
+func ExecutorFromContext(ctx context.Context) (Executor, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+
+	if transaction, ok := ctx.Value(transactionContextKey{}).(transactionContext); ok &&
+		transaction.executor != nil {
+		return transaction.executor, true
+	}
+
+	// Preserve compatibility with contexts created by the Student transaction
+	// marker while keeping StudentTransactionFromContext unchanged.
+	executor, _, ok := StudentTransactionFromContext(ctx)
+	if !ok {
+		return nil, false
+	}
+	return executor, true
+}
+
+// HasTransaction reports whether this context is already inside a Platform
+// transaction or a student Unit of Work. It is used to prevent nested Begin.
 func HasTransaction(ctx context.Context) bool {
-	_, _, ok := StudentTransactionFromContext(ctx)
+	_, ok := ExecutorFromContext(ctx)
 	return ok
 }
