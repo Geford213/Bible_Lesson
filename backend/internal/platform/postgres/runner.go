@@ -189,7 +189,7 @@ func (r *TransactionRunner) withinOnce(ctx context.Context, work func(context.Co
 	}()
 
 	transactionCtx := context.WithValue(ctx, transactionContextKey{}, transactionContext{
-		executor: tx,
+		executor: limitExecutor(tx),
 	})
 
 	if callbackErr := work(transactionCtx); callbackErr != nil {

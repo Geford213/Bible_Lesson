@@ -16,6 +16,34 @@ type Executor interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
+// restrictedExecutor prevents callers from recovering the underlying pgx.Tx
+// through a type assertion on the public Executor interface.
+type restrictedExecutor struct {
+	delegate Executor
+}
+
+func (e restrictedExecutor) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return e.delegate.Exec(ctx, sql, args...)
+}
+
+func (e restrictedExecutor) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	return e.delegate.Query(ctx, sql, args...)
+}
+
+func (e restrictedExecutor) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return e.delegate.QueryRow(ctx, sql, args...)
+}
+
+func limitExecutor(executor Executor) Executor {
+	if executor == nil {
+		return nil
+	}
+	if _, ok := executor.(restrictedExecutor); ok {
+		return executor
+	}
+	return restrictedExecutor{delegate: executor}
+}
+
 type transactionContextKey struct{}
 
 type transactionContext struct {
@@ -31,7 +59,7 @@ type studentTransaction struct {
 
 // WithStudentTransaction attaches an existing transaction to a context for
 // transaction-aware module adapters. The transaction remains owned by the
-// Unit of Work that created it; consumers receive only Executor.
+// Unit of Work that created it; consumers receive only a restricted Executor.
 //
 // The generic transaction marker lets TransactionRunner join the existing
 // Student Unit of Work without opening an independent nested transaction.
@@ -40,6 +68,7 @@ func WithStudentTransaction(ctx context.Context, executor Executor, studentID in
 		return ctx
 	}
 
+	executor = limitExecutor(executor)
 	studentCtx := context.WithValue(ctx, studentTransactionContextKey{}, studentTransaction{
 		executor:  executor,
 		studentID: studentID,

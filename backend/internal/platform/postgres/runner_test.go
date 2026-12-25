@@ -86,8 +86,11 @@ func TestTransactionRunnerCommitsSuccessfulCallback(t *testing.T) {
 
 	err := runner.Within(context.Background(), func(ctx context.Context) error {
 		executor, ok := ExecutorFromContext(ctx)
-		if !ok || executor != tx {
+		if !ok {
 			t.Fatal("transaction executor is missing from callback context")
+		}
+		if _, isTransaction := executor.(pgx.Tx); isTransaction {
+			t.Fatal("ExecutorFromContext exposed pgx.Tx through its dynamic type")
 		}
 		if !HasTransaction(ctx) {
 			t.Fatal("HasTransaction must recognize a runner transaction")
@@ -167,8 +170,15 @@ func TestTransactionRunnerJoinsExistingStudentUnitOfWork(t *testing.T) {
 	runner := newTestTransactionRunner(beginner)
 
 	executor, actualStudentID, ok := StudentTransactionFromContext(studentCtx)
-	if !ok || executor != tx || actualStudentID != studentID {
+	if !ok || actualStudentID != studentID {
 		t.Fatal("StudentTransactionFromContext compatibility was not preserved")
+	}
+	if _, isTransaction := executor.(pgx.Tx); isTransaction {
+		t.Fatal("StudentTransactionFromContext exposed pgx.Tx through its dynamic type")
+	}
+	contextExecutor, ok := ExecutorFromContext(studentCtx)
+	if !ok || contextExecutor != executor {
+		t.Fatal("ExecutorFromContext did not reuse the student transaction executor")
 	}
 	if !HasTransaction(studentCtx) {
 		t.Fatal("HasTransaction did not recognize the student Unit of Work")
@@ -178,7 +188,7 @@ func TestTransactionRunnerJoinsExistingStudentUnitOfWork(t *testing.T) {
 	err := runner.Within(studentCtx, func(ctx context.Context) error {
 		callbackCalls++
 		executor, ok := ExecutorFromContext(ctx)
-		if !ok || executor != tx {
+		if !ok || executor != contextExecutor {
 			t.Fatal("runner did not expose the existing student executor")
 		}
 		return nil
