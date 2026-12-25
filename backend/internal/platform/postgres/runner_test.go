@@ -11,12 +11,12 @@ import (
 )
 
 type fakeTransaction struct {
-	commitErr    error
-	rollbackErr  error
-	commitCalls  int
-	rollbackCalls int
+	commitErr          error
+	rollbackErr        error
+	commitCalls        int
+	rollbackCalls      int
 	rollbackContextErr error
-	closed       bool
+	closed             bool
 }
 
 func (tx *fakeTransaction) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -409,7 +409,6 @@ func TestTransactionRunnerDoesNotLeakTransactions(t *testing.T) {
 		}
 	}
 }
-
 
 func TestTransactionRunnerCapsRetryAttempts(t *testing.T) {
 	beginner := &fakeTransactionBeginner{}

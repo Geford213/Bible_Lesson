@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - "stage4/**"
       - "stage-2/**"
       - "stage-3/**"
       - "stage-4.1/**"
@@ -15,7 +16,9 @@ on:
     branches:
       - main
       - "stage-3/**"
+      - "stage4/**"
       - "stage-4.1/**"
+      - "stage-4.2/**"
       - "stage-4.3/**"
   workflow_dispatch:
     inputs:
