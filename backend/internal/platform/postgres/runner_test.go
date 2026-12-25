@@ -15,6 +15,7 @@ type fakeTransaction struct {
 	rollbackErr  error
 	commitCalls  int
 	rollbackCalls int
+	rollbackContextErr error
 	closed       bool
 }
 
@@ -36,8 +37,9 @@ func (tx *fakeTransaction) Commit(context.Context) error {
 	return tx.commitErr
 }
 
-func (tx *fakeTransaction) Rollback(context.Context) error {
+func (tx *fakeTransaction) Rollback(ctx context.Context) error {
 	tx.rollbackCalls++
+	tx.rollbackContextErr = ctx.Err()
 	tx.closed = true
 	return tx.rollbackErr
 }
@@ -321,6 +323,9 @@ func TestTransactionRunnerRollsBackAndRepanics(t *testing.T) {
 		t.Fatalf("begin/rollback/commit/closed = %d/%d/%d/%v, want 1/1/0/true",
 			beginner.beginCalls, tx.rollbackCalls, tx.commitCalls, tx.closed)
 	}
+	if tx.rollbackContextErr != nil {
+		t.Fatalf("rollback inherited request cancellation: %v", tx.rollbackContextErr)
+	}
 }
 
 func TestTransactionRunnerCancellationStopsRetryAndRollsBack(t *testing.T) {
@@ -401,6 +406,53 @@ func TestTransactionRunnerDoesNotLeakTransactions(t *testing.T) {
 		if tx.commitCalls+tx.rollbackCalls != 1 {
 			t.Errorf("transaction %d was finalized %d times, want exactly once",
 				i, tx.commitCalls+tx.rollbackCalls)
+		}
+	}
+}
+
+
+func TestTransactionRunnerCapsRetryAttempts(t *testing.T) {
+	beginner := &fakeTransactionBeginner{}
+	runner := newTestTransactionRunner(beginner)
+	callbackCalls := 0
+
+	err := runner.Within(context.Background(), func(context.Context) error {
+		callbackCalls++
+		return &pgconn.PgError{Code: "40001"}
+	})
+	var callbackErr *CallbackError
+	if !errors.As(err, &callbackErr) {
+		t.Fatalf("Within() error = %v, want final CallbackError", err)
+	}
+	wantAttempts := defaultTransactionMaxRetries + 1
+	if callbackCalls != wantAttempts || beginner.beginCalls != wantAttempts {
+		t.Fatalf("callback/begin attempts = %d/%d, want %d",
+			callbackCalls, beginner.beginCalls, wantAttempts)
+	}
+	for i, tx := range beginner.created {
+		if tx.rollbackCalls != 1 || tx.commitCalls != 0 || !tx.closed {
+			t.Errorf("attempt %d lifecycle = rollback:%d commit:%d closed:%v, want 1/0/true",
+				i, tx.rollbackCalls, tx.commitCalls, tx.closed)
+		}
+	}
+}
+
+func TestTransactionRunnerRetryDelayIsBounded(t *testing.T) {
+	runner := newTransactionRunner(nil)
+	runner.retryDelay = 80 * time.Millisecond
+	runner.maxRetryDelay = 100 * time.Millisecond
+
+	tests := []struct {
+		retry int
+		want  time.Duration
+	}{
+		{retry: 0, want: 80 * time.Millisecond},
+		{retry: 1, want: 100 * time.Millisecond},
+		{retry: 2, want: 100 * time.Millisecond},
+	}
+	for _, test := range tests {
+		if got := runner.retryDelayFor(test.retry); got != test.want {
+			t.Errorf("retryDelayFor(%d) = %s, want %s", test.retry, got, test.want)
 		}
 	}
 }
