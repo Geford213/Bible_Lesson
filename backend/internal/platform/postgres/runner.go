@@ -141,6 +141,9 @@ func (r *TransactionRunner) Within(ctx context.Context, work func(context.Contex
 	if work == nil {
 		return ErrNilTransactionCallback
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if _, ok := ExecutorFromContext(ctx); ok {
 		return work(ctx)

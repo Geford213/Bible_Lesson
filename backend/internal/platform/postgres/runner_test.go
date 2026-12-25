@@ -455,3 +455,29 @@ func TestTransactionRunnerRetryDelayIsBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestTransactionRunnerStopsBeforeJoiningCanceledStudentTransaction(t *testing.T) {
+	tx := &fakeTransaction{}
+	ctx, cancel := context.WithCancel(context.Background())
+	studentCtx := WithStudentTransaction(ctx, tx, 73)
+	cancel()
+
+	beginner := &fakeTransactionBeginner{}
+	runner := newTestTransactionRunner(beginner)
+	callbackCalls := 0
+
+	err := runner.Within(studentCtx, func(context.Context) error {
+		callbackCalls++
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Within() error = %v, want context cancellation", err)
+	}
+	if callbackCalls != 0 || beginner.beginCalls != 0 {
+		t.Fatalf("callback/begin calls = %d/%d, want 0/0", callbackCalls, beginner.beginCalls)
+	}
+	if tx.commitCalls != 0 || tx.rollbackCalls != 0 {
+		t.Fatalf("existing transaction lifecycle was taken over: commit=%d rollback=%d",
+			tx.commitCalls, tx.rollbackCalls)
+	}
+}
