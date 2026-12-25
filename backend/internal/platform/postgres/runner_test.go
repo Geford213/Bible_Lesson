@@ -45,11 +45,11 @@ func (tx *fakeTransaction) Rollback(ctx context.Context) error {
 }
 
 type fakeTransactionBeginner struct {
-	beginErr      error
-	beginCalls    int
-	options       []pgx.TxOptions
-	queued        []*fakeTransaction
-	created       []*fakeTransaction
+	beginErr   error
+	beginCalls int
+	options    []pgx.TxOptions
+	queued     []*fakeTransaction
+	created    []*fakeTransaction
 }
 
 func (beginner *fakeTransactionBeginner) begin(
