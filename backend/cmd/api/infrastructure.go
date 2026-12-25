@@ -3,11 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/httpserver"
+	platformredis "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/redis"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -28,19 +28,18 @@ func openDatabasePools(cfg config.Config) (*database.Pools, error) {
 }
 
 func openRedisClient(cfg config.Config) (*redis.Client, error) {
-	client := redis.NewClient(&redis.Options{
-		Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB,
-		DialTimeout: cfg.Redis.ConnectTimeout, ReadTimeout: 2 * time.Second,
-		WriteTimeout: 2 * time.Second, PoolSize: 16, MinIdleConns: 2,
-		PoolTimeout: time.Second, MaxRetries: -1,
-	})
 	redisCtx, cancelRedis := context.WithTimeout(context.Background(), cfg.Redis.ConnectTimeout)
-	if err := client.Ping(redisCtx).Err(); err != nil {
-		cancelRedis()
-		_ = client.Close()
+	defer cancelRedis()
+
+	client, err := platformredis.Open(redisCtx, platformredis.Config{
+		Addr:           cfg.Redis.Addr,
+		Password:       cfg.Redis.Password,
+		DB:             cfg.Redis.DB,
+		ConnectTimeout: cfg.Redis.ConnectTimeout,
+	})
+	if err != nil {
 		return nil, fmt.Errorf("подключиться к Redis для лимитера входа: %w", err)
 	}
-	cancelRedis()
 	return client, nil
 }
 
