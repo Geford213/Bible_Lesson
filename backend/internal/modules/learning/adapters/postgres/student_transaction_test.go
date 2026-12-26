@@ -207,8 +207,12 @@ func TestEnsureStudentTransactionContextReusesMatchingStudentScope(t *testing.T)
 	const studentID = int64(456)
 	executor := &learningExecutorStub{}
 	ambientCtx := platformpostgres.WithStudentTransaction(context.Background(), executor, studentID)
+	restrictedExecutor, ok := platformpostgres.ExecutorFromContext(ambientCtx)
+	if !ok {
+		t.Fatal("student transaction Executor is missing")
+	}
 
-	ctx, err := ensureStudentTransactionContext(ambientCtx, executor, domain.StudentID(studentID))
+	ctx, err := ensureStudentTransactionContext(ambientCtx, restrictedExecutor, domain.StudentID(studentID))
 	if err != nil {
 		t.Fatalf("ensureStudentTransactionContext() error = %v", err)
 	}
