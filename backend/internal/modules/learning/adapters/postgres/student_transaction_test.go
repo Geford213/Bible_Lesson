@@ -74,7 +74,7 @@ func TestStudentUnitOfWorkJoinsMatchingStudentTransaction(t *testing.T) {
 
 func TestStudentUnitOfWorkRejectsDifferentAmbientStudent(t *testing.T) {
 	const (
-		ambientStudentID = int64(73)
+		ambientStudentID   = int64(73)
 		requestedStudentID = int64(74)
 	)
 	executor := &learningExecutorStub{}
