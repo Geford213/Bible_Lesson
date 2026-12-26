@@ -286,26 +286,29 @@ jobs:
             -database "$MIGRATIONS_DATABASE_URL" \
             down 1
 
-          rollback_flags="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
-            psql "$TEST_DATABASE_URL" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command "
+          rollback_state="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" --set=ON_ERROR_STOP=1 --tuples-only --no-align --field-separator='|' --command "
               SELECT
-                pg_catalog.to_regnamespace('rls_private') IS NULL
-                AND pg_catalog.to_regprocedure('public.app_rls_context_is_valid()') IS NULL
-                AND pg_catalog.to_regprocedure('public.app_rls_context_actor_id()') IS NULL
-                AND pg_catalog.to_regprocedure('public.app_rls_context_actor_type()') IS NULL
-                AND pg_catalog.to_regprocedure('public.app_rls_context_scope()') IS NULL
-                AND pg_catalog.to_regprocedure('public.app_rls_context_allows_student(bigint)') IS NULL
-                AND EXISTS (
+                pg_catalog.to_regnamespace('rls_private') IS NULL,
+                pg_catalog.to_regprocedure('public.app_rls_context_is_valid()') IS NULL,
+                pg_catalog.to_regprocedure('public.app_rls_context_actor_id()') IS NULL,
+                pg_catalog.to_regprocedure('public.app_rls_context_actor_type()') IS NULL,
+                pg_catalog.to_regprocedure('public.app_rls_context_scope()') IS NULL,
+                pg_catalog.to_regprocedure('public.app_rls_context_allows_student(bigint)') IS NULL,
+                EXISTS (
                   SELECT 1
                   FROM pg_catalog.pg_extension AS extension
                   JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = extension.extnamespace
                   WHERE extension.extname = 'pgcrypto'
                     AND namespace.nspname = 'public'
-                )
-                AND (SELECT max(version) = 48 AND bool_and(NOT dirty)
-                     FROM public.schema_migrations)
+                ),
+                (SELECT max(version) FROM public.schema_migrations),
+                (SELECT bool_and(NOT dirty) FROM public.schema_migrations)
             ")"
-          test "$rollback_flags" = "t"
+          echo "Rollback catalog state: $rollback_state"
+          # 000048 is reserved for the adjacent workstream and is not applied
+          # in this branch; 000047 is therefore the expected previous version.
+          test "$rollback_state" = "t|t|t|t|t|t|t|47|t"
           test "$(policy_snapshot)" = "$policies_before"
           echo "PASS: migration down removed only signed-context objects and preserved pgcrypto and existing RLS policies."
 
