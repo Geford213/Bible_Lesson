@@ -481,3 +481,70 @@ func TestTransactionRunnerStopsBeforeJoiningCanceledStudentTransaction(t *testin
 			tx.commitCalls, tx.rollbackCalls)
 	}
 }
+func TestTransactionRunnerRollsBackWhenCanceledDuringBegin(t *testing.T) {
+	tx := &fakeTransaction{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	runner := newTransactionRunner(func(context.Context, pgx.TxOptions) (transaction, error) {
+		cancel()
+		return tx, nil
+	})
+	runner.rollbackTimeout = 100 * time.Millisecond
+	callbackCalls := 0
+
+	err := runner.Within(ctx, func(context.Context) error {
+		callbackCalls++
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Within() error = %v, want context cancellation", err)
+	}
+	if callbackCalls != 0 {
+		t.Fatalf("callback calls = %d, want 0", callbackCalls)
+	}
+	if tx.rollbackCalls != 1 || tx.commitCalls != 0 || !tx.closed {
+		t.Fatalf("rollback/commit/closed = %d/%d/%v, want 1/0/true",
+			tx.rollbackCalls, tx.commitCalls, tx.closed)
+	}
+}
+
+func TestTransactionRunnerRollsBackWhenCanceledAfterSuccessfulCallback(t *testing.T) {
+	tx := &fakeTransaction{}
+	beginner := &fakeTransactionBeginner{queued: []*fakeTransaction{tx}}
+	runner := newTestTransactionRunner(beginner)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	err := runner.Within(ctx, func(context.Context) error {
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Within() error = %v, want context cancellation", err)
+	}
+	if beginner.beginCalls != 1 || tx.rollbackCalls != 1 || tx.commitCalls != 0 || !tx.closed {
+		t.Fatalf("begin/rollback/commit/closed = %d/%d/%d/%v, want 1/1/0/true",
+			beginner.beginCalls, tx.rollbackCalls, tx.commitCalls, tx.closed)
+	}
+}
+
+func TestTransactionRunnerDoesNotRetryCommitCancellation(t *testing.T) {
+	tx := &fakeTransaction{commitErr: context.Canceled}
+	beginner := &fakeTransactionBeginner{queued: []*fakeTransaction{tx}}
+	runner := newTestTransactionRunner(beginner)
+	callbackCalls := 0
+
+	err := runner.Within(context.Background(), func(context.Context) error {
+		callbackCalls++
+		return nil
+	})
+	var unknownErr *CommitOutcomeUnknownError
+	if !errors.As(err, &unknownErr) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Within() error = %v, want CommitOutcomeUnknownError wrapping cancellation", err)
+	}
+	if callbackCalls != 1 || beginner.beginCalls != 1 || tx.commitCalls != 1 || tx.rollbackCalls != 0 {
+		t.Fatalf("callback/begin/commit/rollback = %d/%d/%d/%d, want 1/1/1/0",
+			callbackCalls, beginner.beginCalls, tx.commitCalls, tx.rollbackCalls)
+	}
+}

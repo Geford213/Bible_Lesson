@@ -191,6 +191,16 @@ func (r *TransactionRunner) withinOnce(ctx context.Context, work func(context.Co
 		}
 	}()
 
+	// Begin may complete concurrently with request cancellation. Do not invoke
+	// application work after cancellation; release the acquired transaction.
+	if contextErr := ctx.Err(); contextErr != nil {
+		finished = true
+		if rollbackErr := r.rollback(ctx, tx); rollbackErr != nil {
+			return errors.Join(contextErr, fmt.Errorf("rollback PostgreSQL transaction after begin cancellation: %w", rollbackErr))
+		}
+		return contextErr
+	}
+
 	transactionCtx := context.WithValue(ctx, transactionContextKey{}, transactionContext{
 		executor: limitExecutor(tx),
 	})
