@@ -204,6 +204,7 @@ func (r *CuratorLearningRepository) listCourseLessonsTx(
 	tx platformpostgres.Executor,
 	curatorStaffID, studentID, courseEnrollmentID int64,
 ) (domain.CuratorCourseAccess, error) {
+	var err error
 	var authorized bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (

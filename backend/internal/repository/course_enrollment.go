@@ -91,6 +91,7 @@ func (r *CourseEnrollmentRepository) startTx(
 	studentID, courseID int64,
 	mode string,
 ) (domain.CourseEnrollmentProgress, error) {
+	var err error
 	var studentStatus, courseModePolicy string
 	if err := tx.QueryRow(ctx, `
 		SELECT account_status, course_mode_policy FROM students WHERE id = $1 FOR UPDATE
