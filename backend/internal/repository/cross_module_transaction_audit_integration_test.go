@@ -20,8 +20,46 @@ func TestCrossModuleLearningWritesRejectUnscopedAmbientTransaction(t *testing.T)
 		if _, err := courses.Start(transactionCtx, 73, 91, "ai"); !errors.Is(err, ErrInvalidState) {
 			t.Errorf("CourseEnrollmentRepository.Start() error = %v, want ErrInvalidState", err)
 		}
+		if _, err := enrollments.Start(transactionCtx, StartEnrollmentParams{
+			StudentID: 73, LessonID: 91, LessonVersionID: 92, Mode: "ai",
+		}); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("EnrollmentRepository.Start() error = %v, want ErrInvalidState", err)
+		}
 		if _, err := enrollments.Complete(transactionCtx, 73, 91); !errors.Is(err, ErrInvalidState) {
 			t.Errorf("EnrollmentRepository.Complete() error = %v, want ErrInvalidState", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("outer Platform transaction failed: %v", err)
+	}
+}
+
+
+func TestEnrollmentStartReusesMatchingStudentTransaction(t *testing.T) {
+	pool := integrationPool(t)
+	repository := NewEnrollmentRepositoryWithPools(pool, pool)
+	runner := platformpostgres.NewTransactionRunner(pool)
+	studentID := int64(9_000_000_000_000_000_000)
+
+	err := runner.Within(context.Background(), func(transactionCtx context.Context) error {
+		executor, ok := platformpostgres.ExecutorFromContext(transactionCtx)
+		if !ok {
+			t.Fatal("outer transaction executor is missing")
+		}
+		if _, err := executor.Exec(transactionCtx, `
+			SELECT set_config('app.rls_student_id', $1, true),
+			       set_config('app.rls_telegram_id', '', true)
+		`, "9000000000000000000"); err != nil {
+			t.Fatalf("set test student RLS context: %v", err)
+		}
+
+		studentCtx := platformpostgres.WithStudentTransaction(transactionCtx, executor, studentID)
+		_, startErr := repository.Start(studentCtx, StartEnrollmentParams{
+			StudentID: studentID, LessonID: 1, LessonVersionID: 1, Mode: "ai",
+		})
+		if !errors.Is(startErr, ErrNotFound) {
+			t.Errorf("EnrollmentRepository.Start() error = %v, want ErrNotFound from the joined transaction", startErr)
 		}
 		return nil
 	})

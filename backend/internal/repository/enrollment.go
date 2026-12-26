@@ -33,20 +33,54 @@ type Enrollment = domain.Enrollment
 type StartEnrollmentParams = domain.StartEnrollmentParams
 
 func (r *EnrollmentRepository) Start(ctx context.Context, params StartEnrollmentParams) (Enrollment, error) {
-	ctx = withStudentRLS(ctx, params.StudentID)
-	if params.StudentID <= 0 || params.LessonID <= 0 || params.LessonVersionID <= 0 {
+	if ctx == nil || params.StudentID <= 0 || params.LessonID <= 0 || params.LessonVersionID <= 0 {
 		return Enrollment{}, ErrInvalidInput
 	}
 	if params.Mode != "ai" && params.Mode != "curator" {
 		return Enrollment{}, ErrInvalidInput
 	}
-
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return Enrollment{}, mapDatabaseError("начать транзакцию прохождения урока", err)
+	if r == nil || r.pool == nil || r.runner == nil {
+		return Enrollment{}, ErrInvalidState
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	if _, systemScoped := ctx.Value(systemRLSContextKey{}).(bool); systemScoped {
+		return Enrollment{}, ErrInvalidState
+	}
+	if ambient, hasTransaction := platformpostgres.ExecutorFromContext(ctx); hasTransaction {
+		scoped, scopedStudentID, isStudentTransaction := platformpostgres.StudentTransactionFromContext(ctx)
+		if !isStudentTransaction || scoped != ambient || scopedStudentID != params.StudentID {
+			return Enrollment{}, ErrInvalidState
+		}
+	}
+	if identity, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped &&
+		identity.studentID > 0 && identity.studentID != params.StudentID {
+		return Enrollment{}, ErrInvalidState
+	}
 
+	ctx = withStudentRLS(ctx, params.StudentID)
+	var enrollment Enrollment
+	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		enrollment = Enrollment{}
+		scopedCtx, err := withStudentTransactionScope(transactionCtx, executor, params.StudentID)
+		if err != nil {
+			return err
+		}
+		value, err := r.startTx(scopedCtx, executor, params)
+		if err == nil {
+			enrollment = value
+		}
+		return err
+	})
+	if err != nil {
+		return Enrollment{}, err
+	}
+	return enrollment, nil
+}
+
+func (r *EnrollmentRepository) startTx(
+	ctx context.Context,
+	tx platformpostgres.Executor,
+	params StartEnrollmentParams,
+) (Enrollment, error) {
 	if params.CourseEnrollmentID > 0 {
 		// Serialize lesson creation with course suspension, completion and curator transfers.
 		// A plain EXISTS check could observe an active course and insert the lesson
@@ -119,9 +153,6 @@ func (r *EnrollmentRepository) Start(ctx context.Context, params StartEnrollment
 	}
 	if err != nil {
 		return Enrollment{}, mapDatabaseError("получить прохождение урока", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Enrollment{}, mapDatabaseError("зафиксировать прохождение урока", err)
 	}
 	return enrollment, nil
 }
