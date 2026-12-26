@@ -284,6 +284,29 @@ func TestReferralCodesAndAssignmentsRespectCuratorHistory(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM student_curator_assignments WHERE student_id = $1", rollbackStudentID).Scan(&assignmentCount); err != nil || assignmentCount != 0 {
 		t.Fatalf("после rollback сохранилось %d назначений, err=%v", assignmentCount, err)
 	}
+
+	var rollbackConversationCount int
+	if err := pool.QueryRow(ctx,
+		"SELECT count(*) FROM conversations WHERE student_id = $1", rollbackStudentID,
+	).Scan(&rollbackConversationCount); err != nil {
+		t.Fatalf("проверить диалоги после rollback реферального назначения: %v", err)
+	}
+	if rollbackConversationCount != 0 {
+		t.Fatalf("после rollback сохранилось %d диалогов, want 0", rollbackConversationCount)
+	}
+
+	var rollbackParticipantCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM conversation_participants participant
+		JOIN conversations conversation ON conversation.id = participant.conversation_id
+		WHERE conversation.student_id = $1
+	`, rollbackStudentID).Scan(&rollbackParticipantCount); err != nil {
+		t.Fatalf("проверить участников диалога после rollback реферального назначения: %v", err)
+	}
+	if rollbackParticipantCount != 0 {
+		t.Fatalf("после rollback сохранилось %d участников диалога, want 0", rollbackParticipantCount)
+	}
 }
 
 func TestLessonReferralStoresOnlyHMACAndAssignsInvitingCurator(t *testing.T) {
