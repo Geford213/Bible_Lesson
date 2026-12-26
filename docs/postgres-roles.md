@@ -5,11 +5,13 @@ Compose использует три отдельные роли:
 | Роль | Назначение | Права |
 |---|---|---|
 | `bible_app` | исходная административная роль образа PostgreSQL | суперпользователь; используется только при инициализации/настройке |
-| `bible_runtime` | пользовательские операции backend | `SELECT`, `INSERT`, `UPDATE` на прикладных таблицах; `DELETE` только на таблицах, где он нужен конкретной операции; `USAGE` на последовательностях; без DDL и `BYPASSRLS` |
-| `bible_system` | доверенные операции сотрудников и фоновые задачи | отдельный LOGIN, не суперпользователь, `BYPASSRLS`; наследует DML-права `bible_runtime`, но runtime не наследует system; без доступа к `schema_migrations` |
+| `bible_runtime` | текущие пользовательские операции backend | `SELECT`, `INSERT`, `UPDATE` на прикладных таблицах; `DELETE` только для отдельных разрешённых операций; без DDL и `BYPASSRLS` |
+| `bible_staff` | новый отдельный staff login | `LOGIN NOINHERIT NOBYPASSRLS`; без членства в других ролях; доступ к данным выдаётся по explicit grants и RLS |
+| `bible_worker` | новый отдельный background-worker login | `LOGIN NOINHERIT NOBYPASSRLS`; без членства в других ролях; доступ выдаётся минимальными grants |
+| `bible_system` | временный compatibility login старых staff/worker операций | legacy `BYPASSRLS` роль; существующий пароль, атрибуты и членство bootstrap не меняет; runtime не должен наследовать system |
 | `bible_migrator` | `golang-migrate` | владелец прикладной БД, схемы `public` и её объектов; может применять миграции; не суперпользователь |
 
-Backend не получает пароль `POSTGRES_PASSWORD`. Ученические операции выполняются через `bible_runtime` с RLS-контекстом; доверенные staff/admin и фоновые операции — через отдельный `bible_system`. Миграции запускаются как `bible_migrator`. `app.rls_system_access` больше не используется как признак доверенного доступа.
+Backend не получает пароль `POSTGRES_PASSWORD`. Пока интеграция новых пулов не завершена, существующие staff/worker workflows продолжают использовать legacy `bible_system`; роли `bible_staff` и `bible_worker` на этом этапе только provisioned, без blanket table grants. Подписанный контекст проверяется DB-side через helpers миграции `000049`. Миграции запускаются как `bible_migrator`. `app.rls_system_access` больше не используется как признак доверенного доступа.
 
 `public.schema_migrations` — служебный журнал `golang-migrate`. Он принадлежит `bible_migrator`; у `bible_runtime` нет прав на таблицу или её столбцы. Bootstrap удаляет старые table-level и column-level ACL runtime-роли, а также старые глобальные и schema-specific default privileges. Будущие таблицы и последовательности не получают доступ runtime автоматически: необходимые права выдаются явными миграциями.
 
@@ -39,10 +41,17 @@ GRANT USAGE ON SEQUENCE public.new_feature_table_id_seq TO bible_runtime;
 
 - `POSTGRES_PASSWORD` — административная учётная запись;
 - `DATABASE_PASSWORD` — `bible_runtime`;
-- `DATABASE_SYSTEM_PASSWORD` — отдельный пароль `bible_system`, отличный от `DATABASE_PASSWORD`;
-- `MIGRATIONS_PASSWORD` — `bible_migrator`.
+- `DATABASE_SYSTEM_PASSWORD` — текущий пароль legacy `bible_system`; на существующей БД он должен совпадать с уже сохранённым паролем, потому что bootstrap его не меняет;
+- `STAFF_DATABASE_PASSWORD` — `bible_staff`;
+- `WORKER_DATABASE_PASSWORD` — `bible_worker`;
+- `MIGRATIONS_PASSWORD` — `bible_migrator`;
+- `RLS_CONTEXT_KEY_ID` и `RLS_CONTEXT_SIGNING_KEY_HEX` — key ID и не менее 32 случайных байт HMAC-ключа в hex.
 
 Для пароля мигратора, который входит в URI подключения, используй URI-safe пароль (буквы/цифры, `_`, `-`) либо задай `MIGRATIONS_DATABASE_URL` с percent-encoded паролем.
+
+Для новых независимых соединений также задай `STAFF_DATABASE_PASSWORD` и `WORKER_DATABASE_PASSWORD`. Роли `bible_staff` и `bible_worker` - отдельные LOGIN-роли с `NOINHERIT`, `NOSUPERUSER` и `NOBYPASSRLS`. Bootstrap выдаёт им только `CONNECT` к базе и `USAGE` на схему `public`; права на конкретные таблицы и функции выдаются отдельными миграциями по принципу минимальных привилегий.
+
+Для подписанного RLS-контекста задай `RLS_CONTEXT_KEY_ID` и `RLS_CONTEXT_SIGNING_KEY_HEX`. Сгенерируй ключ командой `openssl rand -hex 32`; используй не менее 32 случайных байт. Не помещай этот секрет в Git, логи или резервную копию БД. Секрет приложения и строка в таблице `rls_private.rls_context_signing_keys` должны соответствовать одному key ID и одному материалу ключа.
 
 **Для существующего Docker volume не меняй `POSTGRES_USER` и `POSTGRES_PASSWORD` наугад.** Они должны совпадать с исходной административной учётной записью volume. Простая смена этих переменных не меняет уже созданные PostgreSQL-роли.
 
@@ -59,7 +68,7 @@ GRANT USAGE ON SEQUENCE public.new_feature_table_id_seq TO bible_runtime;
 
    Не создавай дамп в корне проекта и не добавляй его в Git. `.gitignore` дополнительно игнорирует SQL-файлы экспорта, сохраняя исходные миграции, bootstrap SQL и тестовые SQL-фикстуры.
 
-2. Обнови проект и `.env` с четырьмя разными паролями: `POSTGRES_PASSWORD`, `DATABASE_PASSWORD`, `DATABASE_SYSTEM_PASSWORD` и `MIGRATIONS_PASSWORD`.
+2. Обнови проект и `.env` с отдельными значениями `POSTGRES_PASSWORD`, `DATABASE_PASSWORD`, `DATABASE_SYSTEM_PASSWORD`, `STAFF_DATABASE_PASSWORD`, `WORKER_DATABASE_PASSWORD` и `MIGRATIONS_PASSWORD`, а также с ключом `RLS_CONTEXT_SIGNING_KEY_HEX`.
 3. Запусти PostgreSQL и настройку ролей:
 
    ```bash
@@ -79,7 +88,7 @@ GRANT USAGE ON SEQUENCE public.new_feature_table_id_seq TO bible_runtime;
    docker compose up --build -d
    ```
 
-Сервис `db-roles` выполняется после готовности PostgreSQL. Он идемпотентно создаёт/обновляет роли `bible_runtime`, `bible_system` и `bible_migrator`, задаёт однонаправленное членство `bible_system` в `bible_runtime`, передаёт `bible_migrator` владение всеми не принадлежащими расширениям объектами схемы `public` независимо от их прежнего владельца и выдаёт `bible_runtime` необходимые права на прикладные таблицы. Это также исправляет объекты, ранее созданные от имени `bible_runtime`, `postgres` или другой исторической роли. SQL-скрипт не удаляет таблицы и строки; для объектов расширений владение не меняется. Если роль исходного администратора не совпадает с `POSTGRES_USER` в `.env`, остановись и сначала восстанови правильные учётные данные — не пытайся запускать provisioning наугад.
+Сервис `db-roles` выполняется после готовности PostgreSQL. Он идемпотентно создаёт/обновляет роли `bible_runtime`, `bible_migrator`, `bible_staff` и `bible_worker`; `bible_staff` и `bible_worker` имеют `NOINHERIT NOBYPASSRLS` и не получают blanket table grants. Если `bible_system` отсутствует, bootstrap создаёт legacy compatibility login; если он уже существует, не меняет пароль, атрибуты или membership и сохраняет ранее эффективные database privileges при отзыве ACL у `PUBLIC`. Скрипт передаёт `bible_migrator` владение всеми не принадлежащими расширениям объектами схемы `public` независимо от их прежнего владельца и выдаёт `bible_runtime` необходимые права на прикладные таблицы. Это также исправляет объекты, ранее созданные от имени `bible_runtime`, `postgres` или другой исторической роли. SQL-скрипт не удаляет таблицы и строки; для объектов расширений владение не меняется. Если роль исходного администратора не совпадает с `POSTGRES_USER` в `.env`, остановись и сначала восстанови правильные учётные данные — не пытайся запускать provisioning наугад.
 
 ## Регрессионная проверка PostgreSQL ACL
 
@@ -95,3 +104,20 @@ bash backend/db/bootstrap/tests/postgres_roles_regression.sh
 
 
 В Go integration tests также есть `TestRuntimeRoleCannotAccessMigrationLedgerAndKeepsApplicationCRUD`: он проверяет владение журналом, отсутствие table-level и column-level ACL у runtime-роли, реальные отказы на журнале, разрешённые и запрещённые операции на критических таблицах, отсутствие автоматических прав на новые таблицы и работоспособность после явной выдачи разрешений миграцией.
+
+
+## Signed RLS context verification key
+
+Миграция `000049_signed_rls_context` создаёт закрытую таблицу проверки HMAC. После применения миграций установи ключ отдельно, подключившись напрямую как `bible_migrator`. Это отдельный шаг: роль provisioning запускается до миграций, поэтому она не должна пытаться записывать ключ до появления таблицы.
+
+```bash
+docker compose run --rm --no-deps --entrypoint /bin/sh db-roles -ec '
+  PGPASSWORD="$MIGRATIONS_PASSWORD" psql --no-psqlrc \
+    --host=postgres --port=5432 --username=bible_migrator \
+    --dbname="$POSTGRES_DB" --file=/bootstrap/002_rls_context_keys.sql
+'
+```
+
+Сервис `db-roles` передаёт `RLS_CONTEXT_KEY_ID` и `RLS_CONTEXT_SIGNING_KEY_HEX` как environment variables. SQL bootstrap читает секрет непосредственно из окружения процесса, не передавая его в аргументах команды. Повторный запуск с тем же ID и тем же ключом безопасен; попытка заменить материал уже существующего ID завершится ошибкой. Для ротации добавь новый ID и новый ключ, сохрани старый ключ для проверки уже выданных контекстов, затем после истечения их TTL установи `verify_until` у старого ключа и удали его отдельным контролируемым изменением.
+
+`bible_system` остаётся временным compatibility login. Если роль уже существует, bootstrap не меняет её пароль, атрибуты или membership. При отзыве database ACL у `PUBLIC` скрипт восстанавливает ранее эффективные database privileges этой роли, чтобы не ухудшить старую интеграцию.

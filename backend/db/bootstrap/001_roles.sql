@@ -30,20 +30,27 @@ ALTER ROLE bible_runtime
     WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
     PASSWORD :'runtime_password';
 
+-- Keep a pre-existing bible_system login completely untouched. This legacy
+-- compatibility account is still BYPASSRLS by design until the later
+-- integration cutover; do not rotate its password or change memberships.
+SELECT NOT EXISTS (
+    SELECT 1 FROM pg_roles WHERE rolname = 'bible_system'
+) AS create_system_role
+\gset
+
 SELECT format(
     'CREATE ROLE bible_system LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION BYPASSRLS PASSWORD %L',
     :'system_password'
 )
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bible_system');
+WHERE :create_system_role::BOOLEAN
 \gexec
 
-ALTER ROLE bible_system
-    WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION BYPASSRLS
-    PASSWORD :'system_password';
-
--- Trusted service inherits app DML grants but uses a separate BYPASSRLS login.
+-- Only a newly-created compatibility role receives the historical membership.
+\if :create_system_role
 GRANT bible_runtime TO bible_system;
-REVOKE bible_system FROM bible_runtime;
+SELECT format('GRANT CONNECT ON DATABASE %I TO bible_system', current_database())
+\gexec
+\endif
 
 SELECT format(
     'CREATE ROLE bible_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L',
@@ -56,14 +63,76 @@ ALTER ROLE bible_migrator
     WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
     PASSWORD :'migrations_password';
 
+-- Separate authenticated sessions for staff APIs and background workers.
+-- Neither role inherits application privileges or bypasses row-level security.
+SELECT format(
+    'CREATE ROLE bible_staff LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L',
+    :'staff_password'
+)
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bible_staff');
+\gexec
+
+ALTER ROLE bible_staff
+    WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
+    PASSWORD :'staff_password';
+
+SELECT format(
+    'CREATE ROLE bible_worker LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD %L',
+    :'worker_password'
+)
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bible_worker');
+\gexec
+
+ALTER ROLE bible_worker
+    WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS
+    PASSWORD :'worker_password';
+
+-- NOINHERIT blocks automatic privilege inheritance, but a membership could
+-- still permit SET ROLE. Refuse ambiguous pre-existing memberships instead.
+DO $
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_auth_members membership
+        WHERE membership.member IN (
+            (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'bible_staff'),
+            (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'bible_worker')
+        )
+    ) THEN
+        RAISE EXCEPTION 'bible_staff and bible_worker must not inherit membership in any other role';
+    END IF;
+END
+$;
+
+-- Snapshot effective privileges first: REVOKE FROM PUBLIC must not silently
+-- remove database access the pre-existing bible_system login relied on.
+SELECT
+    has_database_privilege('bible_system', current_database(), 'CONNECT') AS system_db_connect,
+    has_database_privilege('bible_system', current_database(), 'CREATE') AS system_db_create,
+    has_database_privilege('bible_system', current_database(), 'TEMP') AS system_db_temp
+\gset
+
 SELECT format(
     'REVOKE ALL PRIVILEGES ON DATABASE %I FROM PUBLIC',
     current_database()
 )
 \gexec
 
+\if :system_db_connect
+SELECT format('GRANT CONNECT ON DATABASE %I TO bible_system', current_database())
+\gexec
+\endif
+\if :system_db_create
+SELECT format('GRANT CREATE ON DATABASE %I TO bible_system', current_database())
+\gexec
+\endif
+\if :system_db_temp
+SELECT format('GRANT TEMPORARY ON DATABASE %I TO bible_system', current_database())
+\gexec
+\endif
+
 SELECT format(
-    'GRANT CONNECT ON DATABASE %I TO bible_runtime, bible_system, bible_migrator',
+    'GRANT CONNECT ON DATABASE %I TO bible_runtime, bible_migrator, bible_staff, bible_worker',
     current_database()
 )
 \gexec
@@ -203,7 +272,7 @@ CREATE TABLE IF NOT EXISTS public.schema_migrations (
 RESET ROLE;
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO bible_runtime;
+GRANT USAGE ON SCHEMA public TO bible_runtime, bible_staff, bible_worker;
 GRANT USAGE, CREATE ON SCHEMA public TO bible_migrator;
 
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM PUBLIC;

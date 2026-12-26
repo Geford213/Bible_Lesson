@@ -34,6 +34,10 @@ services:
       DATABASE_PASSWORD: "${DATABASE_PASSWORD:?Укажите DATABASE_PASSWORD в .env}"
       DATABASE_SYSTEM_PASSWORD: "${DATABASE_SYSTEM_PASSWORD:?Укажите DATABASE_SYSTEM_PASSWORD в .env}"
       MIGRATIONS_PASSWORD: "${MIGRATIONS_PASSWORD:?Укажите MIGRATIONS_PASSWORD в .env}"
+      STAFF_DATABASE_PASSWORD: "${STAFF_DATABASE_PASSWORD:?Укажите STAFF_DATABASE_PASSWORD в .env}"
+      WORKER_DATABASE_PASSWORD: "${WORKER_DATABASE_PASSWORD:?Укажите WORKER_DATABASE_PASSWORD в .env}"
+      RLS_CONTEXT_KEY_ID: "${RLS_CONTEXT_KEY_ID:?Укажите RLS_CONTEXT_KEY_ID в .env}"
+      RLS_CONTEXT_SIGNING_KEY_HEX: "${RLS_CONTEXT_SIGNING_KEY_HEX:?Укажите RLS_CONTEXT_SIGNING_KEY_HEX в .env}"
     user: postgres
     read_only: true
     cap_drop: [ALL]
@@ -59,6 +63,8 @@ services:
           --set=runtime_password="$${DATABASE_PASSWORD}" \
           --set=system_password="$${DATABASE_SYSTEM_PASSWORD}" \
           --set=migrations_password="$${MIGRATIONS_PASSWORD}" \
+          --set=staff_password="$${STAFF_DATABASE_PASSWORD}" \
+          --set=worker_password="$${WORKER_DATABASE_PASSWORD}" \
           --file=/bootstrap/001_roles.sql
         echo "PostgreSQL role and ownership provisioning completed successfully."
 
