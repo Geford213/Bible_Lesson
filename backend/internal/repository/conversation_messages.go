@@ -400,4 +400,3 @@ func (r *ConversationRepository) SendCuratorMessage(ctx context.Context, staffID
 	}
 	return message, nil
 }
-
