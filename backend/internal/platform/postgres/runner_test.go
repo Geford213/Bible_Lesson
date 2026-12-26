@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type fakeTransaction struct {
@@ -550,5 +551,29 @@ func TestTransactionRunnerDoesNotRetryCommitCancellation(t *testing.T) {
 	if callbackCalls != 1 || beginner.beginCalls != 1 || tx.commitCalls != 1 || tx.rollbackCalls != 0 {
 		t.Fatalf("callback/begin/commit/rollback = %d/%d/%d/%d, want 1/1/1/0",
 			callbackCalls, beginner.beginCalls, tx.commitCalls, tx.rollbackCalls)
+	}
+}
+
+func TestTransactionRunnerIdentifiesItsBackingPool(t *testing.T) {
+	pool := new(pgxpool.Pool)
+	otherPool := new(pgxpool.Pool)
+	runner := NewTransactionRunner(pool)
+
+	if !runner.UsesPool(pool) {
+		t.Fatal("runner did not recognize its configured pool")
+	}
+	if runner.UsesPool(otherPool) {
+		t.Fatal("runner accepted a different pool instance")
+	}
+	if runner.UsesPool(nil) {
+		t.Fatal("runner accepted a nil pool")
+	}
+
+	var nilRunner *TransactionRunner
+	if nilRunner.UsesPool(pool) {
+		t.Fatal("nil runner reported ownership of a pool")
+	}
+	if NewTransactionRunner(nil).UsesPool(pool) {
+		t.Fatal("runner created without a pool reported a backing pool")
 	}
 }

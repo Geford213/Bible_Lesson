@@ -156,3 +156,36 @@ func TestModuleAdaptersUseLegacyPersistenceOnlyThroughLegacyAdapter(t *testing.T
 		})
 	}
 }
+
+func TestPlatformAdaptersCanUsePlatformContractsWithoutImportingModules(t *testing.T) {
+	const modulePath = "github.com/Quantum103/Telegramm-Bot/backend"
+	importer := "internal/platform/eventing/adapters/postgres"
+
+	if !isAdapterPackage(importer, modulePackage{}, false) {
+		t.Fatal("Platform adapters must be recognized as adapters")
+	}
+
+	platformViolations := checkModularBoundary(
+		modulePath,
+		importer,
+		"internal/platform/postgres",
+		modulePath+"/internal/platform/postgres",
+		"internal/platform/eventing/adapters/postgres/store.go",
+		12,
+	)
+	if len(platformViolations) != 0 {
+		t.Fatalf("Platform adapter unexpectedly violates Platform dependency boundary: %#v", platformViolations)
+	}
+
+	moduleViolations := checkModularBoundary(
+		modulePath,
+		importer,
+		"internal/modules/learning/api",
+		modulePath+"/internal/modules/learning/api",
+		"internal/platform/eventing/adapters/postgres/store.go",
+		13,
+	)
+	if len(moduleViolations) == 0 {
+		t.Fatal("Platform adapter must not import a business module")
+	}
+}

@@ -96,6 +96,7 @@ type transactionBeginFunc func(context.Context, pgx.TxOptions) (transaction, err
 // participate in this transaction; do not perform external API calls,
 // notifications, or other non-transactional side effects inside a callback.
 type TransactionRunner struct {
+	pool            *pgxpool.Pool
 	begin           transactionBeginFunc
 	maxRetries      int
 	retryDelay      time.Duration
@@ -112,10 +113,18 @@ func NewTransactionRunner(pool *pgxpool.Pool) *TransactionRunner {
 		return runner
 	}
 
+	runner.pool = pool
 	runner.begin = func(ctx context.Context, options pgx.TxOptions) (transaction, error) {
 		return pool.BeginTx(ctx, options)
 	}
 	return runner
+}
+
+// UsesPool reports whether this runner begins transactions from the exact
+// pool instance supplied by the caller. It allows adapters to reject accidental
+// cross-pool injection while keeping pgx.Tx and the Begin callback private.
+func (r *TransactionRunner) UsesPool(pool *pgxpool.Pool) bool {
+	return r != nil && pool != nil && r.pool == pool
 }
 
 func newTransactionRunner(begin transactionBeginFunc) *TransactionRunner {
