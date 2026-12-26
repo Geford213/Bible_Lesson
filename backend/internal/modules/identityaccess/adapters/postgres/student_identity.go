@@ -19,7 +19,7 @@ type StudentIdentityRepository struct {
 	runtimePool *pgxpool.Pool
 }
 
-func NewStudentIdentityRepository(runtimePool, _ *pgxpool.Pool) *StudentIdentityRepository {
+func NewStudentIdentityRepository(runtimePool *pgxpool.Pool) *StudentIdentityRepository {
 	return &StudentIdentityRepository{runtimePool: runtimePool}
 }
 
