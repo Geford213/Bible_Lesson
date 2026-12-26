@@ -1,0 +1,213 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+type transactionException struct {
+	File      string   `json:"file"`
+	Functions []string `json:"functions"`
+	Reason    string   `json:"reason"`
+}
+
+type transactionExceptionFile struct {
+	Exceptions []transactionException `json:"exceptions"`
+}
+
+type transactionCall struct {
+	method string
+	line   int
+}
+
+func readTransactionExceptions(filename string) (map[string]transactionException, error) {
+	content, err := os.ReadFile(filename)
+	if err != nil {
+		return nil, err
+	}
+
+	var config transactionExceptionFile
+	if err := json.Unmarshal(content, &config); err != nil {
+		return nil, fmt.Errorf("decode transaction exceptions: %w", err)
+	}
+
+	result := make(map[string]transactionException)
+	for _, item := range config.Exceptions {
+		item.File = filepath.ToSlash(filepath.Clean(item.File))
+		if item.File == "." || item.File == "" || strings.HasPrefix(item.File, "../") ||
+			filepath.IsAbs(item.File) || strings.TrimSpace(item.Reason) == "" || len(item.Functions) == 0 {
+			return nil, fmt.Errorf("every transaction exception requires a repository-relative file, exact functions and a non-empty reason")
+		}
+		if strings.ContainsAny(item.File, "*?") {
+			return nil, fmt.Errorf("wildcards are not allowed in transaction exception file %q", item.File)
+		}
+		for _, function := range item.Functions {
+			function = strings.TrimSpace(function)
+			if function == "" || strings.ContainsAny(function, "*?") {
+				return nil, fmt.Errorf("transaction exceptions require exact function names: %q", function)
+			}
+			key := transactionExceptionKey(item.File, function)
+			if _, exists := result[key]; exists {
+				return nil, fmt.Errorf("duplicate transaction exception: %s", key)
+			}
+			result[key] = transactionException{File: item.File, Functions: []string{function}, Reason: strings.TrimSpace(item.Reason)}
+		}
+	}
+	return result, nil
+}
+
+func transactionExceptionKey(file, function string) string {
+	return filepath.ToSlash(file) + "::" + function
+}
+
+func transactionFunctionName(declaration *ast.FuncDecl) string {
+	if declaration == nil || declaration.Name == nil {
+		return ""
+	}
+	if declaration.Recv == nil || len(declaration.Recv.List) == 0 {
+		return declaration.Name.Name
+	}
+
+	switch receiver := declaration.Recv.List[0].Type.(type) {
+	case *ast.Ident:
+		return receiver.Name + "." + declaration.Name.Name
+	case *ast.StarExpr:
+		if name, ok := receiver.X.(*ast.Ident); ok {
+			return "(*" + name.Name + ")." + declaration.Name.Name
+		}
+	}
+	return declaration.Name.Name
+}
+
+func checkTransactionSource(
+	file string,
+	parsed *ast.File,
+	fset *token.FileSet,
+	exceptions map[string]transactionException,
+	usedExceptions map[string]bool,
+) []violation {
+	if parsed == nil || isWithin(file, "internal/platform/postgres") {
+		return nil
+	}
+
+	var violations []violation
+	for _, declaration := range parsed.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Body == nil {
+			continue
+		}
+
+		functionName := transactionFunctionName(function)
+		var calls []transactionCall
+		hasBegin := false
+		hasAmbientTransactionAccess := false
+
+		ast.Inspect(function.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			selector, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+
+			method := selector.Sel.Name
+			switch method {
+			case "Begin", "BeginTx":
+				hasBegin = true
+				calls = append(calls, transactionCall{method: method, line: fset.Position(call.Pos()).Line})
+			case "Commit", "Rollback":
+				calls = append(calls, transactionCall{method: method, line: fset.Position(call.Pos()).Line})
+			case "ExecutorFromContext", "HasTransaction", "withinPlatformTransaction",
+				"withinSystemPlatformTransaction", "withinStudentTransaction":
+				hasAmbientTransactionAccess = true
+			}
+			return true
+		})
+
+		if len(calls) == 0 {
+			continue
+		}
+
+		if hasBegin && hasAmbientTransactionAccess {
+			violations = append(violations, violation{
+				file:   file,
+				line:   fset.Position(function.Pos()).Line,
+				from:   functionName,
+				reason: "possible nested transaction: this function opens a transaction while also accessing an ambient Platform transaction; reuse ExecutorFromContext instead",
+			})
+		}
+
+		key := transactionExceptionKey(file, functionName)
+		if configured, allowed := exceptions[key]; allowed && strings.TrimSpace(configured.Reason) != "" {
+			usedExceptions[key] = true
+			continue
+		}
+
+		for _, call := range calls {
+			reason := "direct PostgreSQL " + call.method + " bypasses Platform TransactionRunner; use TransactionRunner.Within and its ambient Executor"
+			if call.method == "Commit" || call.method == "Rollback" {
+				reason = "manual transaction " + call.method + " must be owned by Platform TransactionRunner, not a business repository"
+			}
+			violations = append(violations, violation{
+				file:   file,
+				line:   call.line,
+				from:   functionName,
+				reason: reason,
+			})
+		}
+	}
+	return violations
+}
+
+func checkPersistencePoolBoundary(file string, parsed *ast.File, fset *token.FileSet) []violation {
+	if parsed == nil {
+		return nil
+	}
+	module, isModule := classifyModule(filepath.ToSlash(filepath.Dir(file)))
+	if !isModule || module.layer != "adapters" {
+		return nil
+	}
+
+	var violations []violation
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		switch item := node.(type) {
+		case *ast.Ident:
+			switch item.Name {
+			case "systemPool", "systemDB", "bypassRLSPool", "privilegedPool":
+				position := fset.Position(item.Pos())
+				violations = append(violations, violation{
+					file:   file,
+					line:   position.Line,
+					from:   module.name,
+					to:     item.Name,
+					reason: "business-module persistence adapters must use the runtime pool; the BYPASSRLS/system pool is restricted to the Composition Root and the audited legacy scoped-pool boundary",
+				})
+			}
+		case *ast.BasicLit:
+			if item.Kind != token.STRING {
+				return true
+			}
+			value, err := strconv.Unquote(item.Value)
+			if err == nil && (strings.Contains(value, "bible_system") || strings.Contains(value, "BYPASSRLS")) {
+				position := fset.Position(item.Pos())
+				violations = append(violations, violation{
+					file:   file,
+					line:   position.Line,
+					from:   module.name,
+					to:     value,
+					reason: "business-module persistence adapters must not select or connect to the privileged system database role",
+				})
+			}
+		}
+		return true
+	})
+	return violations
+}
