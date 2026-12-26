@@ -136,6 +136,38 @@ func TestStaffManagementSystemWritesRejectUnscopedAmbientTransaction(t *testing.
 	}
 }
 
+func TestConversationSystemExecutorRequiresTrustedSystemTransaction(t *testing.T) {
+	pool := integrationPool(t)
+	conversations := NewConversationRepositoryWithPools(pool, pool)
+	runner := platformpostgres.NewTransactionRunner(pool)
+
+	err := runner.Within(context.Background(), func(transactionCtx context.Context) error {
+		_, _, systemErr := conversations.executorForSystem(withSystemAccess(transactionCtx))
+		if !errors.Is(systemErr, ErrInvalidState) {
+			t.Errorf("executorForSystem() on untrusted ambient Executor error = %v, want ErrInvalidState", systemErr)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("outer runtime transaction failed: %v", err)
+	}
+
+	err = withinSystemPlatformTransaction(context.Background(), runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		queryCtx, resolved, err := conversations.executorForSystem(transactionCtx)
+		if err != nil {
+			return err
+		}
+		contextExecutor, ok := platformpostgres.ExecutorFromContext(queryCtx)
+		if !ok || contextExecutor != executor || resolved != executor {
+			t.Fatal("ConversationRepository did not reuse the trusted system Executor")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("trusted system transaction failed: %v", err)
+	}
+}
+
 func TestTelegramOutboxWorkersRejectUnscopedAmbientTransaction(t *testing.T) {
 	pool := integrationPool(t)
 	conversationDeliveries := NewConversationDeliveryRepository(pool)
