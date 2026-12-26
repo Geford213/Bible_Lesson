@@ -14,53 +14,51 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// This suite is enabled only against an explicitly supplied disposable
-// PostgreSQL database. CI points it at its isolated bible_platform_test DB;
-// production DATABASE_URL is intentionally never consulted.
+// Use the real least-privilege split: business writes append through the
+// bible_runtime transaction, while worker operations run through bible_system.
+// Both URLs must point to the same explicitly disposable database.
 func TestPostgresEventingIntegration(t *testing.T) {
-	databaseURL := os.Getenv("PLATFORM_EVENTING_TEST_DATABASE_URL")
-	if databaseURL == "" {
-		t.Skip("PLATFORM_EVENTING_TEST_DATABASE_URL is not set; PostgreSQL eventing tests require a disposable database")
+	runtimeDatabaseURL := os.Getenv("PLATFORM_EVENTING_RUNTIME_TEST_DATABASE_URL")
+	systemDatabaseURL := os.Getenv("PLATFORM_EVENTING_SYSTEM_TEST_DATABASE_URL")
+	if runtimeDatabaseURL == "" || systemDatabaseURL == "" {
+		t.Skip("PLATFORM_EVENTING_RUNTIME_TEST_DATABASE_URL and PLATFORM_EVENTING_SYSTEM_TEST_DATABASE_URL are required for disposable PostgreSQL eventing tests")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, databaseURL)
+	runtimePool, err := pgxpool.New(ctx, runtimeDatabaseURL)
 	if err != nil {
-		t.Fatalf("create integration test pool: %v", err)
+		t.Fatalf("create runtime integration test pool: %v", err)
 	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		t.Fatalf("ping integration test PostgreSQL: %v", err)
+	defer runtimePool.Close()
+	systemPool, err := pgxpool.New(ctx, systemDatabaseURL)
+	if err != nil {
+		t.Fatalf("create system integration test pool: %v", err)
+	}
+	defer systemPool.Close()
+	if err := runtimePool.Ping(ctx); err != nil {
+		t.Fatalf("ping runtime integration test PostgreSQL: %v", err)
+	}
+	if err := systemPool.Ping(ctx); err != nil {
+		t.Fatalf("ping system integration test PostgreSQL: %v", err)
 	}
 
 	var migrationTable bool
-	if err := pool.QueryRow(ctx, "SELECT to_regclass('public.platform_event_outbox') IS NOT NULL").Scan(&migrationTable); err != nil {
+	if err := systemPool.QueryRow(ctx, "SELECT to_regclass('public.platform_event_outbox') IS NOT NULL").Scan(&migrationTable); err != nil {
 		t.Fatal(err)
 	}
 	if !migrationTable {
 		t.Fatal("migration 000048 is not applied to the disposable test database")
 	}
 
-	store, err := NewStore(pool)
+	systemRunner := platformpostgres.NewTransactionRunner(systemPool)
+	store, err := NewStoreWithRunner(systemPool, systemRunner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner := platformpostgres.NewTransactionRunner(pool)
-	var created []eventing.Envelope
-	defer func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cleanupCancel()
-		for _, envelope := range created {
-			_, _ = pool.Exec(cleanupCtx,
-				"DELETE FROM public.platform_event_outbox WHERE event_id = $1::uuid",
-				envelope.EventID)
-			_, _ = pool.Exec(cleanupCtx,
-				"DELETE FROM public.platform_event_aggregate_sequences WHERE aggregate_type = $1 AND aggregate_id = $2",
-				envelope.AggregateType, envelope.AggregateID)
-		}
-	}()
-
+	// The producer path must join runtime transactions; consumer processing
+	// must create transactions on the trusted system pool.
+	runner := platformpostgres.NewTransactionRunner(runtimePool)
 	newEvent := func(aggregateID string) eventing.Envelope {
 		t.Helper()
 		envelope, err := eventing.NewEnvelope(
@@ -83,7 +81,6 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("append event: %v", err)
 		}
-		created = append(created, persisted)
 		return persisted
 	}
 	// The Platform adapter must never silently open an independent transaction.
@@ -94,7 +91,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	eventCount := func(eventID string) int {
 		t.Helper()
 		var count int
-		if err := pool.QueryRow(ctx,
+		if err := systemPool.QueryRow(ctx,
 			"SELECT count(*) FROM public.platform_event_outbox WHERE event_id = $1::uuid",
 			eventID).Scan(&count); err != nil {
 			t.Fatal(err)
@@ -104,7 +101,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	deliveryStatus := func(eventID, consumer string) string {
 		t.Helper()
 		var status string
-		if err := pool.QueryRow(ctx,
+		if err := systemPool.QueryRow(ctx,
 			"SELECT status FROM public.platform_event_deliveries WHERE event_id = $1::uuid AND consumer_name = $2",
 			eventID, consumer).Scan(&status); err != nil {
 			t.Fatal(err)
@@ -115,7 +112,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	inboxStatus := func(eventID, consumer string) string {
 		t.Helper()
 		var status string
-		if err := pool.QueryRow(ctx,
+		if err := systemPool.QueryRow(ctx,
 			"SELECT status FROM public.platform_event_inbox WHERE event_id = $1::uuid AND consumer_name = $2",
 			eventID, consumer).Scan(&status); err != nil {
 			t.Fatal(err)
@@ -301,7 +298,6 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("append ordered events: %v", err)
 	}
-	created = append(created, ordered...)
 	if ordered[0].SequenceNumber != 1 || ordered[1].SequenceNumber != 2 {
 		t.Fatalf("aggregate sequence = %d,%d", ordered[0].SequenceNumber, ordered[1].SequenceNumber)
 	}
@@ -336,7 +332,6 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("append parallel events: %v", err)
 	}
-	created = append(created, concurrentEvents...)
 	if _, err := store.Dispatch(ctx, 100); err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +367,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		t.Fatalf("concurrent workers claimed %d of %d independent deliveries", len(claimedIDs), len(concurrentEvents))
 	}
 
-	// No rows are left in this test's event scope after the deferred cleanup.
+	// The disposable test database retains its rows until the CI container is removed.
 }
 
 func eventingID() string {
