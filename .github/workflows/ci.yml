@@ -530,7 +530,7 @@ jobs:
       - name: Run race tests for critical backend packages
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         working-directory: backend
-        run: go test -race -p=4 -parallel=4 ./internal/auth ./internal/httpserver ./internal/repository ./internal/service ./internal/telegrambot
+        run: go test -race -p=4 -parallel=4 ./internal/auth ./internal/httpserver ./internal/repository ./internal/service ./internal/telegrambot ./internal/platform/eventing/... ./internal/platform/postgres
 
       - name: Run full backend race suite
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
