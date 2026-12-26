@@ -977,9 +977,9 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	restartRegistry := eventing.NewRegistry()
 	var restartHandlerCalls atomic.Int32
 	if err := restartRegistry.Register(eventing.Consumer{
-		Name         : "worker-restart-consumer",
+		Name:          "worker-restart-consumer",
 		Subscriptions: []eventing.Subscription{{EventType: restartEvent.EventType, MinVersion: 1, MaxVersion: 1}},
-		Handler      : func(context.Context, eventing.Envelope) error {
+		Handler:       func(context.Context, eventing.Envelope) error {
 			restartHandlerCalls.Add(1)
 			return nil
 		},
@@ -987,12 +987,12 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	restartedWorker, err := eventing.NewWorker(store, restartRegistry, eventing.WorkerOptions{
-		ConsumerName : "worker-restart-consumer",
-		WorkerID     : "worker-after-restart",
-		BatchSize    : 1,
-		PollInterval : time.Millisecond,
+		ConsumerName:  "worker-restart-consumer",
+		WorkerID:      "worker-after-restart",
+		BatchSize:     1,
+		PollInterval:  time.Millisecond,
 		LeaseDuration: time.Minute,
-		Retry        : eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Minute, MaximumDelay: time.Minute},
+		Retry:         eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Minute, MaximumDelay: time.Minute},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1066,9 +1066,9 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	disconnectRegistry := eventing.NewRegistry()
 	var recoveredHandlerCalls atomic.Int32
 	if err := disconnectRegistry.Register(eventing.Consumer{
-		Name         : "worker-disconnect-consumer",
+		Name:          "worker-disconnect-consumer",
 		Subscriptions: []eventing.Subscription{{EventType: disconnectEvent.EventType, MinVersion: 1, MaxVersion: 1}},
-		Handler      : func(handlerCtx context.Context, event eventing.Envelope) error {
+		Handler:       func(handlerCtx context.Context, event eventing.Envelope) error {
 			recoveredHandlerCalls.Add(1)
 			executor, ok := platformpostgres.ExecutorFromContext(handlerCtx)
 			if !ok {
@@ -1091,12 +1091,12 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	recoveryWorker, err := eventing.NewWorker(store, disconnectRegistry, eventing.WorkerOptions{
-		ConsumerName : "worker-disconnect-consumer",
-		WorkerID     : "worker-after-database-reconnect",
-		BatchSize    : 1,
-		PollInterval : time.Millisecond,
+		ConsumerName:  "worker-disconnect-consumer",
+		WorkerID:      "worker-after-database-reconnect",
+		BatchSize:     1,
+		PollInterval:  time.Millisecond,
 		LeaseDuration: time.Minute,
-		Retry        : eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Minute, MaximumDelay: time.Minute},
+		Retry:         eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Minute, MaximumDelay: time.Minute},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1128,9 +1128,9 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	handlerEntered := make(chan struct{})
 	var handlerEnteredOnce sync.Once
 	if err := stopRegistry.Register(eventing.Consumer{
-		Name         : "worker-stop-consumer",
+		Name:          "worker-stop-consumer",
 		Subscriptions: []eventing.Subscription{{EventType: stopEvent.EventType, MinVersion: 1, MaxVersion: 1}},
-		Handler      : func(handlerCtx context.Context, event eventing.Envelope) error {
+		Handler:       func(handlerCtx context.Context, event eventing.Envelope) error {
 			call := stopHandlerCalls.Add(1)
 			executor, ok := platformpostgres.ExecutorFromContext(handlerCtx)
 			if !ok {
@@ -1158,12 +1158,12 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopWorker, err := eventing.NewWorker(store, stopRegistry, eventing.WorkerOptions{
-		ConsumerName : "worker-stop-consumer",
-		WorkerID     : "worker-stopped-in-handler",
-		BatchSize    : 1,
-		PollInterval : time.Millisecond,
+		ConsumerName:  "worker-stop-consumer",
+		WorkerID:      "worker-stopped-in-handler",
+		BatchSize:     1,
+		PollInterval:  time.Millisecond,
 		LeaseDuration: time.Minute,
-		Retry        : eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Hour, MaximumDelay: time.Hour},
+		Retry:         eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Hour, MaximumDelay: time.Hour},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1227,9 +1227,9 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	runHandlerDone := make(chan struct{})
 	var runHandlerOnce sync.Once
 	if err := runRegistry.Register(eventing.Consumer{
-		Name         : "worker-run-recovery-consumer",
+		Name:          "worker-run-recovery-consumer",
 		Subscriptions: []eventing.Subscription{{EventType: runRecoveryEvent.EventType, MinVersion: 1, MaxVersion: 1}},
-		Handler      : func(context.Context, eventing.Envelope) error {
+		Handler:       func(context.Context, eventing.Envelope) error {
 			runHandlerOnce.Do(func() { close(runHandlerDone) })
 			return nil
 		},
@@ -1239,13 +1239,13 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	faultStore := &transientFirstClaimStore{DeliveryStore: store}
 	reportedStoreErrors := make(chan error, 1)
 	runWorker, err := eventing.NewWorker(faultStore, runRegistry, eventing.WorkerOptions{
-		ConsumerName : "worker-run-recovery-consumer",
-		WorkerID     : "worker-run-recovers",
-		BatchSize    : 1,
-		PollInterval : time.Millisecond,
+		ConsumerName:  "worker-run-recovery-consumer",
+		WorkerID:      "worker-run-recovers",
+		BatchSize:     1,
+		PollInterval:  time.Millisecond,
 		LeaseDuration: time.Minute,
-		Retry        : eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Minute, MaximumDelay: time.Minute},
-		OnError      : func(err error) {
+		Retry:         eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Minute, MaximumDelay: time.Minute},
+		OnError:       func(err error) {
 			select {
 			case reportedStoreErrors <- err:
 			default:
