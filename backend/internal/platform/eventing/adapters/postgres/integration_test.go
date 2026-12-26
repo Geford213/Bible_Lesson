@@ -2,15 +2,21 @@ package postgres
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/platform/eventing"
 	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -20,18 +26,30 @@ import (
 func TestPostgresEventingIntegration(t *testing.T) {
 	runtimeDatabaseURL := os.Getenv("PLATFORM_EVENTING_RUNTIME_TEST_DATABASE_URL")
 	systemDatabaseURL := os.Getenv("PLATFORM_EVENTING_SYSTEM_TEST_DATABASE_URL")
-	if runtimeDatabaseURL == "" || systemDatabaseURL == "" {
-		t.Skip("PLATFORM_EVENTING_RUNTIME_TEST_DATABASE_URL and PLATFORM_EVENTING_SYSTEM_TEST_DATABASE_URL are required for disposable PostgreSQL eventing tests")
+	integrationRequired := os.Getenv("PLATFORM_EVENTING_INTEGRATION_REQUIRED")
+	if integrationRequired != "" && integrationRequired != "1" {
+		t.Fatalf("PLATFORM_EVENTING_INTEGRATION_REQUIRED must be empty or 1, got %q", integrationRequired)
 	}
+	if runtimeDatabaseURL == "" || systemDatabaseURL == "" {
+		if integrationRequired == "1" {
+			t.Fatal("required PostgreSQL eventing integration test has missing runtime/system database URLs")
+		}
+		t.Skip("disposable PostgreSQL eventing URLs are not configured outside the mandatory integration job")
+	}
+	if runtimeDatabaseURL == systemDatabaseURL {
+		t.Fatal("runtime and system integration tests must use separate role-specific connection URLs")
+	}
+	validateEventingIntegrationURL(t, runtimeDatabaseURL, "bible_runtime")
+	validateEventingIntegrationURL(t, systemDatabaseURL, "bible_system")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
-	runtimePool, err := pgxpool.New(ctx, runtimeDatabaseURL)
+	runtimePool, err := newEventingIntegrationPool(ctx, runtimeDatabaseURL)
 	if err != nil {
 		t.Fatalf("create runtime integration test pool: %v", err)
 	}
 	defer runtimePool.Close()
-	systemPool, err := pgxpool.New(ctx, systemDatabaseURL)
+	systemPool, err := newEventingIntegrationPool(ctx, systemDatabaseURL)
 	if err != nil {
 		t.Fatalf("create system integration test pool: %v", err)
 	}
@@ -43,12 +61,39 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		t.Fatalf("ping system integration test PostgreSQL: %v", err)
 	}
 
-	var migrationTable bool
-	if err := systemPool.QueryRow(ctx, "SELECT to_regclass('public.platform_event_outbox') IS NOT NULL").Scan(&migrationTable); err != nil {
-		t.Fatal(err)
+	runtimeIdentity := readEventingDatabaseIdentity(t, ctx, runtimePool)
+	systemIdentity := readEventingDatabaseIdentity(t, ctx, systemPool)
+	if runtimeIdentity.CurrentUser != "bible_runtime" || systemIdentity.CurrentUser != "bible_system" {
+		t.Fatalf("integration pools are not using the required real roles: runtime=%q system=%q",
+			runtimeIdentity.CurrentUser, systemIdentity.CurrentUser)
 	}
-	if !migrationTable {
-		t.Fatal("migration 000048 is not applied to the disposable test database")
+	if runtimeIdentity.Database != "bible_platform_eventing_test" ||
+		systemIdentity.Database != runtimeIdentity.Database ||
+		systemIdentity.DatabaseOID != runtimeIdentity.DatabaseOID ||
+		systemIdentity.ServerAddress != runtimeIdentity.ServerAddress ||
+		systemIdentity.ServerPort != runtimeIdentity.ServerPort ||
+		!systemIdentity.PostmasterStart.Equal(runtimeIdentity.PostmasterStart) {
+		t.Fatalf("runtime/system URLs do not point to the same disposable PostgreSQL database: runtime=%+v system=%+v",
+			runtimeIdentity, systemIdentity)
+	}
+	assertEventingRolesAndPrivileges(t, ctx, runtimePool, systemPool)
+
+	var readyTables int
+	if err := systemPool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM unnest(ARRAY[
+			'platform_event_aggregate_sequences',
+			'platform_event_outbox',
+			'platform_event_outbox_targets',
+			'platform_event_deliveries',
+			'platform_event_inbox'
+		]) AS required(table_name)
+		WHERE to_regclass('public.' || required.table_name) IS NOT NULL
+	`).Scan(&readyTables); err != nil {
+		t.Fatalf("verify migration 000048 tables: %v", err)
+	}
+	if readyTables != 5 {
+		t.Fatalf("migration 000048 is not fully applied: found %d of 5 required tables", readyTables)
 	}
 
 	systemRunner := platformpostgres.NewTransactionRunner(systemPool)
@@ -160,6 +205,87 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		}
 		return count
 	}
+	inboxAttemptCount := func(eventID, consumer string) int {
+		t.Helper()
+		var attempts int
+		if err := systemPool.QueryRow(ctx,
+			"SELECT attempt_count FROM public.platform_event_inbox WHERE event_id = $1::uuid AND consumer_name = $2",
+			eventID, consumer).Scan(&attempts); err != nil {
+			t.Fatal(err)
+		}
+		return attempts
+	}
+
+	// Duplicate event IDs are rejected and the failed append rolls back its
+	// aggregate sequence allocation. Duplicate consumer names are collapsed
+	// into one immutable target.
+	duplicateIngress := appendEvent(newEvent("duplicate-ingress-"+eventingID()), "duplicate-consumer", "duplicate-consumer")
+	var duplicateTargets int
+	if err := systemPool.QueryRow(ctx, `
+		SELECT count(*) FROM public.platform_event_outbox_targets
+		WHERE event_id = $1::uuid AND consumer_name = 'duplicate-consumer'
+	`, duplicateIngress.EventID).Scan(&duplicateTargets); err != nil {
+		t.Fatal(err)
+	}
+	if duplicateTargets != 1 {
+		t.Fatalf("duplicate consumer target count = %d, want 1", duplicateTargets)
+	}
+	duplicateErr := runner.Within(ctx, func(txCtx context.Context) error {
+		_, appendErr := store.Append(txCtx, duplicateIngress, []string{"duplicate-consumer"})
+		return appendErr
+	})
+	var duplicatePGError *pgconn.PgError
+	if !errors.As(duplicateErr, &duplicatePGError) || duplicatePGError.Code != "23505" {
+		t.Fatalf("repeated event UUID append error = %v, want PostgreSQL unique_violation", duplicateErr)
+	}
+	if eventCount(duplicateIngress.EventID) != 1 {
+		t.Fatalf("duplicate ingress created %d Outbox rows, want 1", eventCount(duplicateIngress.EventID))
+	}
+	duplicateSequenceProbe := appendEvent(newEvent(duplicateIngress.AggregateID), "duplicate-sequence-probe-consumer")
+	if duplicateSequenceProbe.SequenceNumber != 2 {
+		t.Fatalf("duplicate append did not roll back aggregate sequence: next sequence=%d, want 2",
+			duplicateSequenceProbe.SequenceNumber)
+	}
+	dispatched, err := store.Dispatch(ctx, 100)
+	if err != nil || dispatched != 2 {
+		t.Fatalf("dispatch duplicate-ingress and sequence-probe events = %d, %v; want two deliveries", dispatched, err)
+	}
+	dispatchedAgain, err := store.Dispatch(ctx, 100)
+	if err != nil || dispatchedAgain != 0 || deliveryCount(duplicateIngress.EventID, "duplicate-consumer") != 1 {
+		t.Fatalf("repeated dispatch was not idempotent: dispatched=%d err=%v rows=%d",
+			dispatchedAgain, err, deliveryCount(duplicateIngress.EventID, "duplicate-consumer"))
+	}
+	duplicateDelivery, err := store.Claim(ctx, "duplicate-consumer", "duplicate-worker", 1, time.Minute, 3)
+	if err != nil || len(duplicateDelivery) != 1 {
+		t.Fatalf("claim duplicate-ingress delivery = %d, %v", len(duplicateDelivery), err)
+	}
+	var duplicateHandlerCalls atomic.Int32
+	duplicateHandler := func(context.Context, eventing.Envelope) error {
+		duplicateHandlerCalls.Add(1)
+		return nil
+	}
+	if err := store.Process(ctx, duplicateDelivery[0], duplicateHandler); err != nil {
+		t.Fatalf("process duplicate-ingress delivery: %v", err)
+	}
+	if err := store.Process(ctx, duplicateDelivery[0], duplicateHandler); err != nil {
+		t.Fatalf("acknowledge redelivery of processed Inbox event: %v", err)
+	}
+	if duplicateHandlerCalls.Load() != 1 || inboxCount(duplicateIngress.EventID, "duplicate-consumer") != 1 ||
+		deliveryStatus(duplicateIngress.EventID, "duplicate-consumer") != "delivered" {
+		t.Fatalf("duplicate processing was not deduplicated: handler calls=%d Inbox rows=%d delivery=%s",
+			duplicateHandlerCalls.Load(), inboxCount(duplicateIngress.EventID, "duplicate-consumer"),
+			deliveryStatus(duplicateIngress.EventID, "duplicate-consumer"))
+	}
+	if err := store.Replay(ctx, duplicateIngress.EventID, "duplicate-consumer"); !errors.Is(err, eventing.ErrNoReplayableDelivery) {
+		t.Fatalf("Replay() accepted an already processed event: %v", err)
+	}
+	sequenceProbeDelivery, err := store.Claim(ctx, "duplicate-sequence-probe-consumer", "sequence-probe-worker", 1, time.Minute, 3)
+	if err != nil || len(sequenceProbeDelivery) != 1 || sequenceProbeDelivery[0].Event.SequenceNumber != 2 {
+		t.Fatalf("claim aggregate sequence probe = %+v, %v", sequenceProbeDelivery, err)
+	}
+	if err := store.Process(ctx, sequenceProbeDelivery[0], func(context.Context, eventing.Envelope) error { return nil }); err != nil {
+		t.Fatalf("process aggregate sequence probe: %v", err)
+	}
 
 	// TransactionRunner integration: every multi-statement store operation
 	// joins the caller's transaction. Rolling back the caller must undo all
@@ -236,6 +362,13 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	leaseAfterRollback := deliveryLeaseUntil(claimRollbackEvent.EventID, "claim-transaction-consumer")
 	if !leaseBeforeRollback.Equal(leaseAfterRollback) {
 		t.Fatalf("RenewLease() escaped outer rollback: before=%s after=%s", leaseBeforeRollback, leaseAfterRollback)
+	}
+	renewed, err := store.RenewLease(ctx, claimedForRenew[0], 2*time.Minute)
+	if err != nil || !renewed {
+		t.Fatalf("RenewLease() successful path: renewed=%v err=%v", renewed, err)
+	}
+	if leaseAfterRollback.Equal(deliveryLeaseUntil(claimRollbackEvent.EventID, "claim-transaction-consumer")) {
+		t.Fatal("RenewLease() successful call did not extend the durable lease")
 	}
 
 	processRollback := errors.New("rollback outer event processing transaction")
@@ -330,6 +463,21 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	if err == nil || eventCount(rolledBack.EventID) != 0 {
 		t.Fatalf("rollback did not remove the outbox event: err=%v rows=%d", err, eventCount(rolledBack.EventID))
 	}
+	sequenceAfterRollback := appendEvent(newEvent(rolledBack.AggregateID), "rollback-sequence-consumer")
+	if sequenceAfterRollback.SequenceNumber != 1 {
+		t.Fatalf("Append() rollback did not roll back aggregate sequence: next sequence=%d, want 1",
+			sequenceAfterRollback.SequenceNumber)
+	}
+	if _, err := store.Dispatch(ctx, 10); err != nil {
+		t.Fatalf("dispatch aggregate rollback sentinel: %v", err)
+	}
+	sequenceSentinelLease, err := store.Claim(ctx, "rollback-sequence-consumer", "rollback-sequence-worker", 1, time.Minute, 3)
+	if err != nil || len(sequenceSentinelLease) != 1 {
+		t.Fatalf("claim aggregate rollback sentinel = %d, %v", len(sequenceSentinelLease), err)
+	}
+	if err := store.Process(ctx, sequenceSentinelLease[0], func(context.Context, eventing.Envelope) error { return nil }); err != nil {
+		t.Fatalf("process aggregate rollback sentinel: %v", err)
+	}
 	committed := appendEvent(newEvent("independent-"+eventingID()), "consumer-a", "consumer-b")
 	if committed.SequenceNumber != 1 || eventCount(committed.EventID) != 1 {
 		t.Fatalf("committed outbox event missing or sequence invalid: %+v", committed)
@@ -390,8 +538,25 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	if err != nil || len(replayed) != 1 {
 		t.Fatalf("claim replayed consumer-b = %d, %v", len(replayed), err)
 	}
+	if deliveryAttemptCount(committed.EventID, "consumer-b") != 1 ||
+		inboxStatus(committed.EventID, "consumer-b") != "failed" ||
+		inboxAttemptCount(committed.EventID, "consumer-b") != 0 {
+		t.Fatalf("Replay() did not reset attempt state before processing: delivery attempts=%d Inbox attempts=%d Inbox status=%s",
+			deliveryAttemptCount(committed.EventID, "consumer-b"),
+			inboxAttemptCount(committed.EventID, "consumer-b"), inboxStatus(committed.EventID, "consumer-b"))
+	}
 	if err := store.Process(ctx, replayed[0], func(context.Context, eventing.Envelope) error { return nil }); err != nil {
 		t.Fatalf("process replayed consumer-b: %v", err)
+	}
+	if deliveryStatus(committed.EventID, "consumer-b") != "delivered" ||
+		inboxStatus(committed.EventID, "consumer-b") != "processed" ||
+		inboxAttemptCount(committed.EventID, "consumer-b") != 1 {
+		t.Fatalf("replayed delivery did not finish: delivery=%s Inbox=%s attempts=%d",
+			deliveryStatus(committed.EventID, "consumer-b"), inboxStatus(committed.EventID, "consumer-b"),
+			inboxAttemptCount(committed.EventID, "consumer-b"))
+	}
+	if err := store.Replay(ctx, committed.EventID, "consumer-b"); !errors.Is(err, eventing.ErrNoReplayableDelivery) {
+		t.Fatalf("Replay() accepted an already processed Inbox event: %v", err)
 	}
 
 	// 7-8: retry gets a finite backoff and the attempt limit transitions to
@@ -408,14 +573,14 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	if err := store.Process(ctx, firstAttempt[0], func(context.Context, eventing.Envelope) error { return retryFailure }); err == nil {
 		t.Fatal("temporary handler failure was not returned")
 	}
-	retryPolicy := eventing.RetryPolicy{MaxAttempts: 2, InitialDelay: 10 * time.Millisecond, MaximumDelay: 20 * time.Millisecond}
+	retryPolicy := eventing.RetryPolicy{MaxAttempts: 2, InitialDelay: time.Minute, MaximumDelay: time.Minute}
 	if err := store.Fail(ctx, firstAttempt[0], retryFailure, false, retryPolicy); err != nil {
 		t.Fatal(err)
 	}
 	if got := deliveryStatus(retryEvent.EventID, "retry-consumer"); got != "retry" {
 		t.Fatalf("retry status = %s, want retry", got)
 	}
-	time.Sleep(15 * time.Millisecond)
+	makeDeliveryImmediatelyAvailable(t, ctx, systemPool, retryEvent.EventID, "retry-consumer")
 	secondAttempt, err := store.Claim(ctx, "retry-consumer", "retry-worker", 1, time.Minute, 2)
 	if err != nil || len(secondAttempt) != 1 || secondAttempt[0].Attempt != 2 {
 		t.Fatalf("claim retry attempt two = %+v, %v", secondAttempt, err)
@@ -426,10 +591,58 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	if got := deliveryStatus(retryEvent.EventID, "retry-consumer"); got != "dead_letter" {
 		t.Fatalf("retry limit status = %s, want dead_letter", got)
 	}
+	if got := deliveryAttemptCount(retryEvent.EventID, "retry-consumer"); got != 2 {
+		t.Fatalf("retry limit attempt count = %d, want 2", got)
+	}
+	var retryErrorMessage string
+	if err := systemPool.QueryRow(ctx, `
+		SELECT last_error->>'message' FROM public.platform_event_inbox
+		WHERE event_id = $1::uuid AND consumer_name = 'retry-consumer'
+	`, retryEvent.EventID).Scan(&retryErrorMessage); err != nil {
+		t.Fatal(err)
+	}
+	if retryErrorMessage != retryFailure.Error() {
+		t.Fatalf("durable Inbox failure message = %q, want %q", retryErrorMessage, retryFailure.Error())
+	}
+
+	// Permanent failures enter DLQ immediately, independent of the attempt limit.
+	permanentEvent := appendEvent(newEvent("permanent-failure-"+eventingID()), "permanent-consumer")
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	permanentLease, err := store.Claim(ctx, "permanent-consumer", "permanent-worker", 1, time.Minute, 5)
+	if err != nil || len(permanentLease) != 1 {
+		t.Fatalf("claim permanent failure event = %d, %v", len(permanentLease), err)
+	}
+	if err := store.Fail(ctx, permanentLease[0], errors.New("non-retryable payload"), true,
+		eventing.RetryPolicy{MaxAttempts: 5, InitialDelay: time.Minute, MaximumDelay: time.Minute}); err != nil {
+		t.Fatalf("record permanent failure: %v", err)
+	}
+	if deliveryStatus(permanentEvent.EventID, "permanent-consumer") != "dead_letter" ||
+		deliveryAttemptCount(permanentEvent.EventID, "permanent-consumer") != 1 ||
+		inboxStatus(permanentEvent.EventID, "permanent-consumer") != "failed" {
+		t.Fatalf("permanent failure state incorrect: delivery=%s attempts=%d inbox=%s",
+			deliveryStatus(permanentEvent.EventID, "permanent-consumer"),
+			deliveryAttemptCount(permanentEvent.EventID, "permanent-consumer"),
+			inboxStatus(permanentEvent.EventID, "permanent-consumer"))
+	}
+	if err := store.Replay(ctx, permanentEvent.EventID, "permanent-consumer"); err != nil {
+		t.Fatalf("replay permanent DLQ event: %v", err)
+	}
+	if deliveryStatus(permanentEvent.EventID, "permanent-consumer") != "pending" ||
+		deliveryAttemptCount(permanentEvent.EventID, "permanent-consumer") != 0 ||
+		inboxStatus(permanentEvent.EventID, "permanent-consumer") != "failed" ||
+		inboxAttemptCount(permanentEvent.EventID, "permanent-consumer") != 0 {
+		t.Fatalf("Replay() did not reset permanent DLQ state: delivery=%s delivery attempts=%d inbox=%s inbox attempts=%d",
+			deliveryStatus(permanentEvent.EventID, "permanent-consumer"),
+			deliveryAttemptCount(permanentEvent.EventID, "permanent-consumer"),
+			inboxStatus(permanentEvent.EventID, "permanent-consumer"),
+			inboxAttemptCount(permanentEvent.EventID, "permanent-consumer"))
+	}
 
 	// 9-10, 18: a lease is fenced by its token and can be reclaimed after
 	// expiration by a newly constructed store (process restart simulation).
-	_ = appendEvent(newEvent("recovery-"+eventingID()), "recovery-consumer")
+	recoveryEvent := appendEvent(newEvent("recovery-"+eventingID()), "recovery-consumer", "stale-effect-marker")
 	if _, err := store.Dispatch(ctx, 100); err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +650,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	if err != nil || len(expiredLease) != 1 {
 		t.Fatalf("claim expiring lease = %d, %v", len(expiredLease), err)
 	}
-	time.Sleep(70 * time.Millisecond)
+	expireEventLease(t, ctx, systemPool, expiredLease[0].Event.EventID, "recovery-consumer")
 	restartedStore, err := NewStoreWithRunner(systemPool, platformpostgres.NewTransactionRunner(systemPool))
 	if err != nil {
 		t.Fatal(err)
@@ -451,6 +664,34 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	}
 	if ok, err := store.RenewLease(ctx, expiredLease[0], time.Minute); err != nil || ok {
 		t.Fatalf("stale worker renewed a reclaimed lease: ok=%v err=%v", ok, err)
+	}
+	var staleHandlerCalls atomic.Int32
+	staleProcessErr := store.Process(ctx, expiredLease[0], func(handlerCtx context.Context, event eventing.Envelope) error {
+		staleHandlerCalls.Add(1)
+		executor, ok := platformpostgres.ExecutorFromContext(handlerCtx)
+		if !ok {
+			return eventing.ErrNoActiveTransaction
+		}
+		_, updateErr := executor.Exec(handlerCtx, `
+			UPDATE public.platform_event_deliveries
+			SET attempt_count = attempt_count + 1
+			WHERE event_id = $1::uuid AND consumer_name = 'stale-effect-marker'
+		`, event.EventID)
+		return updateErr
+	})
+	if !errors.Is(staleProcessErr, eventing.ErrLeaseLost) {
+		t.Fatalf("stale worker Process() error = %v, want ErrLeaseLost", staleProcessErr)
+	}
+	var staleEffectAttempts int
+	if err := systemPool.QueryRow(ctx, `
+		SELECT attempt_count FROM public.platform_event_deliveries
+		WHERE event_id = $1::uuid AND consumer_name = 'stale-effect-marker'
+	`, recoveryEvent.EventID).Scan(&staleEffectAttempts); err != nil {
+		t.Fatal(err)
+	}
+	if staleHandlerCalls.Load() != 1 || staleEffectAttempts != 0 || inboxCount(expiredLease[0].Event.EventID, "recovery-consumer") != 0 {
+		t.Fatalf("stale Process() escaped lease-fenced rollback: handler calls=%d marker attempts=%d Inbox rows=%d",
+			staleHandlerCalls.Load(), staleEffectAttempts, inboxCount(expiredLease[0].Event.EventID, "recovery-consumer"))
 	}
 	if err := store.Fail(ctx, expiredLease[0], errors.New("stale worker failure"), false, eventing.DefaultRetryPolicy()); !errors.Is(err, eventing.ErrLeaseLost) {
 		t.Fatalf("stale worker changed a reclaimed delivery: %v", err)
@@ -466,7 +707,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	if err != nil || len(lastAttempt) != 1 || lastAttempt[0].Attempt != 1 {
 		t.Fatalf("claim final lease = %+v, %v", lastAttempt, err)
 	}
-	time.Sleep(70 * time.Millisecond)
+	expireEventLease(t, ctx, systemPool, lastAttempt[0].Event.EventID, "expired-limit-consumer")
 	afterExpiry, err := store.Claim(ctx, "expired-limit-consumer", "worker-after-expiry", 1, time.Minute, 1)
 	if err != nil || len(afterExpiry) != 0 {
 		t.Fatalf("claim after max-attempt lease expiry = %+v, %v", afterExpiry, err)
@@ -476,6 +717,146 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	}
 	if got := inboxStatus(lastAttempt[0].Event.EventID, "expired-limit-consumer"); got != "failed" {
 		t.Fatalf("expired max-attempt Inbox status = %s, want failed", got)
+	}
+	if got := deliveryAttemptCount(lastAttempt[0].Event.EventID, "expired-limit-consumer"); got != 1 {
+		t.Fatalf("expired max-attempt delivery attempts = %d, want 1", got)
+	}
+	var expiredErrorType string
+	if err := systemPool.QueryRow(ctx, `
+		SELECT last_error->>'reason'
+		FROM public.platform_event_deliveries
+		WHERE event_id = $1::uuid AND consumer_name = 'expired-limit-consumer'
+	`, lastAttempt[0].Event.EventID).Scan(&expiredErrorType); err != nil {
+		t.Fatal(err)
+	}
+	if expiredErrorType != "lease_expired_at_attempt_limit" {
+		t.Fatalf("expired lease dead-letter reason = %q", expiredErrorType)
+	}
+
+	// Concurrent Process calls with one lease must commit the Inbox handler
+	// effect once. The second transaction contends on the Inbox primary key.
+	concurrentProcessEvent := appendEvent(newEvent("concurrent-process-"+eventingID()), "concurrent-process-consumer", "concurrent-effect-marker")
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	concurrentProcessLease, err := store.Claim(ctx, "concurrent-process-consumer", "shared-worker", 1, time.Minute, 3)
+	if err != nil || len(concurrentProcessLease) != 1 {
+		t.Fatalf("claim concurrent Process event = %d, %v", len(concurrentProcessLease), err)
+	}
+	var concurrentHandlerCalls atomic.Int32
+	handlerEntered := make(chan struct{})
+	releaseHandler := make(chan struct{})
+	var handlerEnteredOnce sync.Once
+	concurrentHandler := func(handlerCtx context.Context, event eventing.Envelope) error {
+		concurrentHandlerCalls.Add(1)
+		executor, ok := platformpostgres.ExecutorFromContext(handlerCtx)
+		if !ok {
+			return eventing.ErrNoActiveTransaction
+		}
+		tag, updateErr := executor.Exec(handlerCtx, `
+			UPDATE public.platform_event_deliveries
+			SET attempt_count = attempt_count + 1
+			WHERE event_id = $1::uuid AND consumer_name = 'concurrent-effect-marker'
+		`, event.EventID)
+		if updateErr != nil {
+			return updateErr
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("concurrent handler effect updated %d aggregate rows, want 1", tag.RowsAffected())
+		}
+		handlerEnteredOnce.Do(func() { close(handlerEntered) })
+		<-releaseHandler
+		return nil
+	}
+	startConcurrentProcess := make(chan struct{})
+	processErrors := make(chan error, 2)
+	var processWG sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		processWG.Add(1)
+		go func() {
+			defer processWG.Done()
+			<-startConcurrentProcess
+			processErrors <- store.Process(ctx, concurrentProcessLease[0], concurrentHandler)
+		}()
+	}
+	close(startConcurrentProcess)
+	select {
+	case <-handlerEntered:
+	case <-ctx.Done():
+		t.Fatalf("concurrent Process handler did not start: %v", ctx.Err())
+	}
+	close(releaseHandler)
+	processWG.Wait()
+	close(processErrors)
+	for processErr := range processErrors {
+		if processErr != nil {
+			t.Errorf("concurrent duplicate Process() failed: %v", processErr)
+		}
+	}
+	var concurrentEffectCount int
+	if err := systemPool.QueryRow(ctx, `
+		SELECT attempt_count FROM public.platform_event_deliveries
+		WHERE event_id = $1::uuid AND consumer_name = 'concurrent-effect-marker'
+	`, concurrentProcessEvent.EventID).Scan(&concurrentEffectCount); err != nil {
+		t.Fatal(err)
+	}
+	if concurrentHandlerCalls.Load() != 1 || concurrentEffectCount != 1 ||
+		inboxStatus(concurrentProcessEvent.EventID, "concurrent-process-consumer") != "processed" ||
+		deliveryStatus(concurrentProcessEvent.EventID, "concurrent-process-consumer") != "delivered" {
+		t.Fatalf("concurrent Process did not deduplicate: handler calls=%d aggregate effect=%d Inbox=%s delivery=%s",
+			concurrentHandlerCalls.Load(), concurrentEffectCount,
+			inboxStatus(concurrentProcessEvent.EventID, "concurrent-process-consumer"),
+			deliveryStatus(concurrentProcessEvent.EventID, "concurrent-process-consumer"))
+	}
+
+	// Concurrent Fail/Process transitions are serialized by the Inbox and
+	// Delivery rows. Exactly one worker may commit a state transition.
+	transitionEvent := appendEvent(newEvent("concurrent-transition-"+eventingID()), "transition-consumer")
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	transitionLease, err := store.Claim(ctx, "transition-consumer", "transition-worker", 1, time.Minute, 3)
+	if err != nil || len(transitionLease) != 1 {
+		t.Fatalf("claim concurrent transition event = %d, %v", len(transitionLease), err)
+	}
+	startTransition := make(chan struct{})
+	transitionErrors := make(chan error, 2)
+	var transitionWG sync.WaitGroup
+	transitionWG.Add(2)
+	go func() {
+		defer transitionWG.Done()
+		<-startTransition
+		transitionErrors <- store.Process(ctx, transitionLease[0], func(context.Context, eventing.Envelope) error { return nil })
+	}()
+	go func() {
+		defer transitionWG.Done()
+		<-startTransition
+		transitionErrors <- store.Fail(ctx, transitionLease[0], errors.New("competing transition failure"), false,
+			eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Minute, MaximumDelay: time.Minute})
+	}()
+	close(startTransition)
+	transitionWG.Wait()
+	close(transitionErrors)
+	transitionSuccesses, transitionLeaseLost := 0, 0
+	for transitionErr := range transitionErrors {
+		if transitionErr == nil {
+			transitionSuccesses++
+		} else if errors.Is(transitionErr, eventing.ErrLeaseLost) {
+			transitionLeaseLost++
+		} else {
+			t.Errorf("unexpected concurrent transition error: %v", transitionErr)
+		}
+	}
+	if transitionSuccesses != 1 || transitionLeaseLost != 1 {
+		t.Fatalf("concurrent Process/Fail transitions: successes=%d lease_lost=%d, want 1/1",
+			transitionSuccesses, transitionLeaseLost)
+	}
+	transitionDeliveryStatus := deliveryStatus(transitionEvent.EventID, "transition-consumer")
+	transitionInboxStatus := inboxStatus(transitionEvent.EventID, "transition-consumer")
+	if (transitionDeliveryStatus == "delivered" && transitionInboxStatus != "processed") ||
+		((transitionDeliveryStatus == "retry" || transitionDeliveryStatus == "dead_letter") && transitionInboxStatus != "failed") {
+		t.Fatalf("concurrent transition left inconsistent state: delivery=%s Inbox=%s",
+			transitionDeliveryStatus, transitionInboxStatus)
 	}
 
 	// 11-12: ordering is per aggregate and consumer, not global. A later
@@ -515,9 +896,11 @@ func TestPostgresEventingIntegration(t *testing.T) {
 
 	// 13: concurrent workers use SKIP LOCKED and never receive the same
 	// active delivery lease.
+	const concurrentEventCount = 32
+	const concurrentWorkerCount = 8
 	var concurrentEvents []eventing.Envelope
 	if err := runner.Within(ctx, func(txCtx context.Context) error {
-		for i := 0; i < 8; i++ {
+		for i := 0; i < concurrentEventCount; i++ {
 			envelope := newEvent(fmt.Sprintf("parallel-%s-%d", eventingID(), i))
 			persisted, appendErr := store.Append(txCtx, envelope, []string{"parallel-consumer"})
 			if appendErr != nil {
@@ -535,12 +918,17 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	var wg sync.WaitGroup
 	var resultMu sync.Mutex
 	claimedIDs := make(map[string]bool)
-	errs := make(chan error, 2)
-	for _, workerID := range []string{"parallel-worker-a", "parallel-worker-b"} {
+	errs := make(chan error, concurrentEventCount*concurrentWorkerCount)
+	startClaims := make(chan struct{})
+	readyClaims := make(chan struct{}, concurrentWorkerCount)
+	for workerIndex := 0; workerIndex < concurrentWorkerCount; workerIndex++ {
+		workerID := fmt.Sprintf("parallel-worker-%d", workerIndex)
 		wg.Add(1)
 		go func(workerID string) {
 			defer wg.Done()
-			items, claimErr := store.Claim(ctx, "parallel-consumer", workerID, 8, time.Minute, 3)
+			readyClaims <- struct{}{}
+			<-startClaims
+			items, claimErr := store.Claim(ctx, "parallel-consumer", workerID, concurrentEventCount/concurrentWorkerCount, time.Minute, 3)
 			if claimErr != nil {
 				errs <- claimErr
 				return
@@ -555,6 +943,10 @@ func TestPostgresEventingIntegration(t *testing.T) {
 			}
 		}(workerID)
 	}
+	for workerIndex := 0; workerIndex < concurrentWorkerCount; workerIndex++ {
+		<-readyClaims
+	}
+	close(startClaims)
 	wg.Wait()
 	close(errs)
 	for err := range errs {
@@ -563,12 +955,206 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	if len(claimedIDs) != len(concurrentEvents) {
 		t.Fatalf("concurrent workers claimed %d of %d independent deliveries", len(claimedIDs), len(concurrentEvents))
 	}
+	for _, expected := range concurrentEvents {
+		if !claimedIDs[expected.EventID] {
+			t.Errorf("concurrent workers did not claim event %s", expected.EventID)
+		}
+	}
 
 	// The disposable test database retains its rows until the CI container is removed.
 }
 
+func newEventingIntegrationPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+	config, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse PostgreSQL eventing integration pool config: %w", err)
+	}
+	config.MaxConns = 16
+	config.MinConns = 1
+	return pgxpool.NewWithConfig(ctx, config)
+}
+
+func validateEventingIntegrationURL(t *testing.T, raw, expectedUser string) {
+	t.Helper()
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse %s integration database URL: %v", expectedUser, err)
+	}
+	if parsed.Scheme != "postgres" && parsed.Scheme != "postgresql" {
+		t.Fatalf("%s integration URL must use postgres/postgresql scheme", expectedUser)
+	}
+	if parsed.User == nil {
+		t.Fatalf("%s integration URL must include a dedicated role", expectedUser)
+	}
+	user := parsed.User.Username()
+	password, passwordSet := parsed.User.Password()
+	if user != expectedUser || !passwordSet || password == "" {
+		t.Fatalf("%s integration URL must authenticate as %s with a password (got user %q)",
+			expectedUser, expectedUser, user)
+	}
+	host := parsed.Hostname()
+	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
+		t.Fatalf("%s integration URL host %q is not loopback; production/dev hosts are forbidden", expectedUser, host)
+	}
+	if strings.TrimPrefix(parsed.Path, "/") != "bible_platform_eventing_test" {
+		t.Fatalf("%s integration URL must target the disposable bible_platform_eventing_test database", expectedUser)
+	}
+}
+
+type eventingDatabaseIdentity struct {
+	CurrentUser     string
+	Database        string
+	DatabaseOID     int64
+	ServerAddress   string
+	ServerPort      int32
+	PostmasterStart time.Time
+}
+
+func readEventingDatabaseIdentity(t *testing.T, ctx context.Context, pool *pgxpool.Pool) eventingDatabaseIdentity {
+	t.Helper()
+	var identity eventingDatabaseIdentity
+	err := pool.QueryRow(ctx, `
+		SELECT current_user,
+		       current_database(),
+		       (SELECT oid::bigint FROM pg_database WHERE datname = current_database()),
+		       COALESCE(inet_server_addr()::text, ''),
+		       COALESCE(inet_server_port(), 0),
+		       pg_postmaster_start_time()
+	`).Scan(
+		&identity.CurrentUser,
+		&identity.Database,
+		&identity.DatabaseOID,
+		&identity.ServerAddress,
+		&identity.ServerPort,
+		&identity.PostmasterStart,
+	)
+	if err != nil {
+		t.Fatalf("read PostgreSQL integration identity: %v", err)
+	}
+	return identity
+}
+
+func assertEventingRolesAndPrivileges(t *testing.T, ctx context.Context, runtimePool, systemPool *pgxpool.Pool) {
+	t.Helper()
+	var runtimeFlags bool
+	err := runtimePool.QueryRow(ctx, `
+		SELECT NOT role.rolsuper
+		   AND NOT role.rolbypassrls
+		   AND NOT role.rolcreatedb
+		   AND NOT role.rolcreaterole
+		   AND NOT pg_has_role('bible_runtime', 'bible_system', 'USAGE')
+		   AND has_schema_privilege('bible_runtime', 'public', 'USAGE')
+		   AND NOT has_schema_privilege('bible_runtime', 'public', 'CREATE')
+		   AND has_column_privilege('bible_runtime', 'public.platform_event_outbox', 'event_id', 'INSERT')
+		   AND has_column_privilege('bible_runtime', 'public.platform_event_outbox_targets', 'consumer_name', 'INSERT')
+		   AND has_column_privilege('bible_runtime', 'public.platform_event_aggregate_sequences', 'last_sequence', 'SELECT')
+		   AND NOT has_table_privilege('bible_runtime', 'public.platform_event_outbox', 'SELECT')
+		   AND NOT has_table_privilege('bible_runtime', 'public.platform_event_outbox_targets', 'SELECT')
+		   AND NOT has_table_privilege('bible_runtime', 'public.platform_event_deliveries', 'SELECT')
+		   AND NOT has_table_privilege('bible_runtime', 'public.platform_event_inbox', 'SELECT')
+		   AND NOT has_table_privilege('bible_runtime', 'public.platform_event_deliveries', 'INSERT')
+		   AND NOT has_table_privilege('bible_runtime', 'public.platform_event_deliveries', 'UPDATE')
+		   AND NOT has_table_privilege('bible_runtime', 'public.platform_event_inbox', 'INSERT')
+		   AND NOT has_table_privilege('bible_runtime', 'public.platform_event_inbox', 'UPDATE')
+		   AND NOT has_table_privilege('bible_runtime', 'public.schema_migrations', 'SELECT')
+		FROM pg_roles AS role
+		WHERE role.rolname = 'bible_runtime' AND role.rolname = current_user
+	`).Scan(&runtimeFlags)
+	if err != nil || !runtimeFlags {
+		t.Fatalf("bible_runtime role or least-privilege grants invalid: flags=%v err=%v", runtimeFlags, err)
+	}
+
+	var systemFlags bool
+	err = systemPool.QueryRow(ctx, `
+		SELECT NOT role.rolsuper
+		   AND role.rolbypassrls
+		   AND role.rolinherit
+		   AND pg_has_role('bible_system', 'bible_runtime', 'USAGE')
+		   AND NOT pg_has_role('bible_runtime', 'bible_system', 'USAGE')
+		   AND has_table_privilege('bible_system', 'public.platform_event_outbox', 'SELECT')
+		   AND has_table_privilege('bible_system', 'public.platform_event_outbox_targets', 'SELECT')
+		   AND has_table_privilege('bible_system', 'public.platform_event_deliveries', 'SELECT')
+		   AND has_table_privilege('bible_system', 'public.platform_event_deliveries', 'INSERT')
+		   AND has_table_privilege('bible_system', 'public.platform_event_deliveries', 'UPDATE')
+		   AND has_table_privilege('bible_system', 'public.platform_event_inbox', 'SELECT')
+		   AND has_table_privilege('bible_system', 'public.platform_event_inbox', 'INSERT')
+		   AND has_table_privilege('bible_system', 'public.platform_event_inbox', 'UPDATE')
+		   AND NOT has_table_privilege('bible_system', 'public.platform_event_outbox', 'UPDATE')
+		   AND NOT has_table_privilege('bible_system', 'public.platform_event_outbox_targets', 'UPDATE')
+		   AND NOT has_table_privilege('bible_system', 'public.platform_event_deliveries', 'DELETE')
+		   AND NOT has_table_privilege('bible_system', 'public.platform_event_inbox', 'DELETE')
+		   AND NOT has_table_privilege('bible_system', 'public.schema_migrations', 'SELECT')
+		FROM pg_roles AS role
+		WHERE role.rolname = 'bible_system' AND role.rolname = current_user
+	`).Scan(&systemFlags)
+	if err != nil || !systemFlags {
+		t.Fatalf("bible_system role or service grants invalid: flags=%v err=%v", systemFlags, err)
+	}
+
+	for _, statement := range []string{
+		"SELECT event_id FROM public.platform_event_outbox LIMIT 0",
+		"SELECT event_id FROM public.platform_event_outbox_targets LIMIT 0",
+		"SELECT event_id FROM public.platform_event_deliveries LIMIT 0",
+		"SELECT event_id FROM public.platform_event_inbox LIMIT 0",
+		"UPDATE public.platform_event_deliveries SET updated_at = updated_at WHERE FALSE",
+		"UPDATE public.platform_event_inbox SET created_at = created_at WHERE FALSE",
+	} {
+		expectEventingPermissionDenied(t, ctx, runtimePool, statement)
+	}
+	for _, statement := range []string{
+		"UPDATE public.platform_event_outbox SET created_at = created_at WHERE FALSE",
+		"UPDATE public.platform_event_outbox_targets SET created_at = created_at WHERE FALSE",
+		"DELETE FROM public.platform_event_deliveries WHERE FALSE",
+		"DELETE FROM public.platform_event_inbox WHERE FALSE",
+		"CREATE TABLE public.platform_eventing_forbidden_ddl (id integer)",
+	} {
+		expectEventingPermissionDenied(t, ctx, systemPool, statement)
+	}
+}
+
+func expectEventingPermissionDenied(t *testing.T, ctx context.Context, pool *pgxpool.Pool, statement string) {
+	t.Helper()
+	_, err := pool.Exec(ctx, statement)
+	var pgError *pgconn.PgError
+	if !errors.As(err, &pgError) || pgError.Code != "42501" {
+		t.Fatalf("statement %q error = %v, want PostgreSQL permission_denied (42501)", statement, err)
+	}
+}
+
+func makeDeliveryImmediatelyAvailable(t *testing.T, ctx context.Context, systemPool *pgxpool.Pool, eventID, consumer string) {
+	t.Helper()
+	tag, err := systemPool.Exec(ctx, `
+		UPDATE public.platform_event_deliveries
+		SET available_at = clock_timestamp() - interval '1 second'
+		WHERE event_id = $1::uuid AND consumer_name = $2 AND status = 'retry'
+	`, eventID, consumer)
+	if err != nil {
+		t.Fatalf("make retry delivery immediately available: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("make retry delivery immediately available affected %d rows, want 1", tag.RowsAffected())
+	}
+}
+
+func expireEventLease(t *testing.T, ctx context.Context, systemPool *pgxpool.Pool, eventID, consumer string) {
+	t.Helper()
+	tag, err := systemPool.Exec(ctx, `
+		UPDATE public.platform_event_deliveries
+		SET lease_until = clock_timestamp() - interval '1 second'
+		WHERE event_id = $1::uuid AND consumer_name = $2 AND status = 'leased'
+	`, eventID, consumer)
+	if err != nil {
+		t.Fatalf("expire event delivery lease: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("expire event delivery lease affected %d rows, want 1", tag.RowsAffected())
+	}
+}
+
 func eventingID() string {
-	// IDs are used only as collision-resistant test labels. Event IDs themselves
-	// are generated by eventing.NewEnvelope using crypto/rand UUIDs.
-	return fmt.Sprintf("%d", time.Now().UnixNano())
+	var value [16]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		panic(fmt.Sprintf("generate integration-test ID: %v", err))
+	}
+	return hex.EncodeToString(value[:])
 }

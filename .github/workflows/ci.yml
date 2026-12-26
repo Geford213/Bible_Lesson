@@ -554,6 +554,101 @@ jobs:
         if: always()
         run: docker rm -f ci-postgres >/dev/null 2>&1 || true
 
+  eventing-integration:
+    name: Required PostgreSQL Eventing integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CI_POSTGRES_IMAGE: telegramm-bot/postgres-db:18.7-alpine-eventing
+      CI_MIGRATE_IMAGE: telegramm-bot/migrate:4.20.1-eventing
+      EVENTING_BOOTSTRAP_DATABASE_URL: postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
+      MIGRATIONS_DATABASE_URL: postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
+      PLATFORM_EVENTING_RUNTIME_TEST_DATABASE_URL: postgres://bible_runtime:ci-runtime-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
+      PLATFORM_EVENTING_SYSTEM_TEST_DATABASE_URL: postgres://bible_system:ci-system-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
+      PLATFORM_EVENTING_INTEGRATION_REQUIRED: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check immutable supply-chain references
+        run: python3 scripts/ci/check_supply_chain_pins.py
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Build and start isolated hardened PostgreSQL test database
+        run: |
+          set -euo pipefail
+          docker rm -f ci-eventing-postgres >/dev/null 2>&1 || true
+          docker build --pull --file postgres/Dockerfile \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --tag "$CI_POSTGRES_IMAGE" postgres
+          docker run --detach --name ci-eventing-postgres --network host \
+            --env POSTGRES_DB=bible_platform_eventing_test \
+            --env POSTGRES_USER=bible_app \
+            --env POSTGRES_PASSWORD=ci-only-password \
+            "$CI_POSTGRES_IMAGE"
+          ready=false
+          for _ in $(seq 1 60); do
+            if docker exec ci-eventing-postgres pg_isready -U bible_app -d bible_platform_eventing_test; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
+
+      - name: Build hardened migration CLI image
+        run: |
+          set -euo pipefail
+          docker build --pull --file migrate/Dockerfile \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --tag "$CI_MIGRATE_IMAGE" migrate
+
+      - name: Create migration ledger at the legacy bootstrap version
+        run: |
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
+            "$CI_MIGRATE_IMAGE" \
+            -path=/migrations \
+            -database "$EVENTING_BOOTSTRAP_DATABASE_URL" \
+            goto 11
+
+      - name: Provision isolated runtime, system and migration roles
+        run: |
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/bootstrap:/bootstrap:ro" \
+            -e PGPASSWORD=ci-only-password \
+            "$CI_POSTGRES_IMAGE" \
+            psql --host=127.0.0.1 --username=bible_app --dbname=bible_platform_eventing_test \
+              --set=bootstrap_user=bible_app \
+              --set=runtime_password=ci-runtime-password \
+              --set=system_password=ci-system-password \
+              --set=migrations_password=ci-migrations-password \
+              --file=/bootstrap/001_roles.sql
+
+      - name: Apply migrations through 000048 as bible_migrator
+        run: >-
+          docker run --rm --network host --user 65532:65532
+          -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro"
+          "$CI_MIGRATE_IMAGE"
+          -path=/migrations
+          -database "$MIGRATIONS_DATABASE_URL"
+          up
+
+      - name: Verify migration and execute mandatory PostgreSQL Eventing tests
+        run: bash scripts/ci/run_platform_eventing_integration.sh
+
+      - name: Clean up isolated Eventing PostgreSQL database
+        if: always()
+        run: docker rm -f ci-eventing-postgres >/dev/null 2>&1 || true
+
   backend-quality:
     name: Go formatting, static analysis and dependency security
     runs-on: ubuntu-latest
