@@ -425,6 +425,12 @@ func (store *AnswerAttemptProcessingStore) checkAttemptState(ctx context.Context
 	if !isTrustedAnswerAttemptWorkerPoolAdapter(path, parsed) {
 		t.Fatal("exact trusted worker adapter should retain its documented System pool")
 	}
+	if violations := checkPersistencePoolBoundary(path, parsed, fset); len(violations) != 0 {
+		t.Fatalf("exact trusted worker adapter was rejected by the pool checker: %#v", violations)
+	}
+	if violations := checkPersistencePoolBoundary("internal/modules/learning/adapters/postgres/other_store.go", parsed, fset); len(violations) == 0 {
+		t.Fatal("a different persistence adapter inherited the worker System pool exception")
+	}
 	if isTrustedAnswerAttemptWorkerPoolAdapter("internal/modules/learning/adapters/postgres/other_store.go", parsed) {
 		t.Fatal("worker System pool exception must not apply to a different file")
 	}
