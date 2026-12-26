@@ -144,8 +144,8 @@ func checkTransactionSource(
 				calls = append(calls, transactionCall{method: method, line: fset.Position(call.Pos()).Line})
 			case "Commit", "Rollback":
 				calls = append(calls, transactionCall{method: method, line: fset.Position(call.Pos()).Line})
-			case "ExecutorFromContext", "HasTransaction", "withinPlatformTransaction",
-				"withinSystemPlatformTransaction", "withinStudentTransaction":
+			case "ExecutorFromContext", "StudentTransactionFromContext", "HasTransaction",
+				"withinPlatformTransaction", "withinSystemPlatformTransaction", "withinStudentTransaction":
 				hasAmbientTransactionAccess = true
 			}
 			return true
@@ -304,6 +304,51 @@ func checkStudentRLSBoundaries(file string, parsed *ast.File, fset *token.FileSe
 			to:     value,
 			reason: "Student RLS boundary regression: required transaction-local RLS context is missing",
 		})
+	}
+	return violations
+}
+
+
+func checkExecutorUsageBoundary(file string, parsed *ast.File, fset *token.FileSet) []violation {
+	if parsed == nil || !isWithin(file, "internal/modules") || !strings.Contains(file, "/adapters/") {
+		return nil
+	}
+	var violations []violation
+	for _, declaration := range parsed.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Body == nil {
+			continue
+		}
+		usesRunnerWithin, usesExecutor, usesAuditedWrapper := false, false, false
+		ast.Inspect(function.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			switch callable := call.Fun.(type) {
+			case *ast.SelectorExpr:
+				if callable.Sel.Name == "Within" {
+					usesRunnerWithin = true
+				}
+				if callable.Sel.Name == "ExecutorFromContext" {
+					usesExecutor = true
+				}
+			case *ast.Ident:
+				switch callable.Name {
+				case "withinStudentTransaction", "withinPlatformTransaction", "withinSystemPlatformTransaction":
+					usesAuditedWrapper = true
+				}
+			}
+			return true
+		})
+		if usesRunnerWithin && !usesExecutor && !usesAuditedWrapper {
+			violations = append(violations, violation{
+				file: file,
+				line: fset.Position(function.Pos()).Line,
+				from: transactionFunctionName(function),
+				reason: "TransactionRunner.Within must propagate and consume ExecutorFromContext or use an audited transaction wrapper",
+			})
+		}
 	}
 	return violations
 }
