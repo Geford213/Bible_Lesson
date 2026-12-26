@@ -48,7 +48,6 @@ func withinStudentTransaction(
 	})
 }
 
-
 // ensureStudentTransactionContext applies transaction-local RLS identity to a
 // generic ambient Executor, or verifies and reuses an existing Student scope.
 func ensureStudentTransactionContext(
