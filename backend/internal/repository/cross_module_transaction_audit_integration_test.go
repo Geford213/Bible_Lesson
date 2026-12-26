@@ -35,7 +35,6 @@ func TestCrossModuleLearningWritesRejectUnscopedAmbientTransaction(t *testing.T)
 	}
 }
 
-
 func TestEnrollmentStartReusesMatchingStudentTransaction(t *testing.T) {
 	pool := integrationPool(t)
 	repository := NewEnrollmentRepositoryWithPools(pool, pool)

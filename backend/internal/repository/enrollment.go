@@ -81,6 +81,7 @@ func (r *EnrollmentRepository) startTx(
 	tx platformpostgres.Executor,
 	params StartEnrollmentParams,
 ) (Enrollment, error) {
+	var err error
 	if params.CourseEnrollmentID > 0 {
 		// Serialize lesson creation with course suspension, completion and curator transfers.
 		// A plain EXISTS check could observe an active course and insert the lesson
