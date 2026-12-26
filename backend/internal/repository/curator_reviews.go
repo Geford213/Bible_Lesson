@@ -105,7 +105,7 @@ func (r *CuratorLearningRepository) reviewAttemptTx(
 
 	var enrollmentID, questionID, courseEnrollmentID, lessonVersionID int64
 	var enrollmentStatus, courseStatus, mode, processingStatus string
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT le.id, aa.question_id, ce.id, le.lesson_version_id,
 		       le.status, ce.status, ce.mode, aa.processing_status
 		FROM answer_attempts aa

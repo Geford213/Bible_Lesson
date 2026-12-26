@@ -47,12 +47,16 @@ func (*repositoryExecutorStub) QueryRow(context.Context, string, ...any) pgx.Row
 func TestWithinPlatformTransactionReusesAmbientExecutor(t *testing.T) {
 	executor := &repositoryExecutorStub{}
 	ambient := platformpostgres.WithStudentTransaction(context.Background(), executor, 42)
+	ambientExecutor, ok := platformpostgres.ExecutorFromContext(ambient)
+	if !ok {
+		t.Fatal("ambient transaction Executor is missing")
+	}
 	runner := &repositoryTransactionRunnerStub{ctx: ambient}
 	calls := 0
 
 	err := withinPlatformTransaction(context.Background(), runner, func(_ context.Context, actual platformpostgres.Executor) error {
 		calls++
-		if actual != executor {
+		if actual != ambientExecutor {
 			t.Fatal("transaction callback did not receive the ambient Executor")
 		}
 		return nil
@@ -86,7 +90,8 @@ func TestWithStudentTransactionScopeSetsRLSAndAttachesScope(t *testing.T) {
 		t.Fatalf("RLS arguments = %#v, want student ID", executor.queryArgs)
 	}
 	actualExecutor, actualStudentID, ok := platformpostgres.StudentTransactionFromContext(ctx)
-	if !ok || actualExecutor != executor || actualStudentID != studentID {
+	contextExecutor, hasContextExecutor := platformpostgres.ExecutorFromContext(ctx)
+	if !ok || !hasContextExecutor || actualExecutor != contextExecutor || actualStudentID != studentID {
 		t.Fatal("student transaction scope was not attached to ambient Executor")
 	}
 }
@@ -94,8 +99,12 @@ func TestWithStudentTransactionScopeSetsRLSAndAttachesScope(t *testing.T) {
 func TestWithStudentTransactionScopeRejectsDifferentStudent(t *testing.T) {
 	executor := &repositoryExecutorStub{}
 	ambient := platformpostgres.WithStudentTransaction(context.Background(), executor, 73)
+	ambientExecutor, ok := platformpostgres.ExecutorFromContext(ambient)
+	if !ok {
+		t.Fatal("ambient transaction Executor is missing")
+	}
 
-	_, err := withStudentTransactionScope(ambient, executor, 74)
+	_, err := withStudentTransactionScope(ambient, ambientExecutor, 74)
 	if err != ErrInvalidState {
 		t.Fatalf("withStudentTransactionScope() error = %v, want ErrInvalidState", err)
 	}
