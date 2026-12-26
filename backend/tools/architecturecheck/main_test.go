@@ -159,7 +159,6 @@ func TestModuleAdaptersUseLegacyPersistenceOnlyThroughLegacyAdapter(t *testing.T
 	}
 }
 
-
 func TestCrossModuleAdaptersMayOnlyImportPublicAPI(t *testing.T) {
 	const modulePath = "example.test/backend"
 	violations := checkModularBoundary(
