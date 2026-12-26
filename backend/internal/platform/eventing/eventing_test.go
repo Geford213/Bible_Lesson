@@ -29,7 +29,7 @@ func testRegistry(t *testing.T, handler Handler, maxVersion int) *Registry {
 		Name:    "test-consumer",
 		Handler: handler,
 		Subscriptions: []Subscription{{
-			EventType: "learning.lesson_completed",
+			EventType:  "learning.lesson_completed",
 			MinVersion: 1,
 			MaxVersion: maxVersion,
 		}},
@@ -119,7 +119,7 @@ func TestRegistryReturnsOnlyCompatibleConsumers(t *testing.T) {
 		{Name: "analytics", Handler: handler, Subscriptions: []Subscription{
 			{EventType: "learning.lesson_completed", MinVersion: 1, MaxVersion: 1},
 		}},
-		{Name:          "notifications", Handler: handler, Subscriptions: []Subscription{
+		{Name: "notifications", Handler: handler, Subscriptions: []Subscription{
 			{EventType: "learning.lesson_completed", MinVersion: 2, MaxVersion: 3},
 		}},
 	} {
@@ -168,7 +168,7 @@ func TestProducerUsesMatchingConsumerSnapshot(t *testing.T) {
 	appender := &memoryAppender{}
 	registry := testRegistry(t, func(context.Context, Envelope) error { return nil }, 1)
 	if err := registry.Register(Consumer{
-		Name: "notifications",
+		Name:          "notifications",
 		Handler:       func(context.Context, Envelope) error { return nil },
 		Subscriptions: []Subscription{{EventType: "learning.lesson_completed", MinVersion: 1, MaxVersion: 2}},
 	}); err != nil {
@@ -317,7 +317,7 @@ func TestWorkerExecutesOneClaimedDelivery(t *testing.T) {
 func TestWorkerPanicIsRecoveredAndRecorded(t *testing.T) {
 	store := &memoryDeliveryStore{
 		deliveries: []Delivery{{Event: testEnvelope(t, 1), Attempt: 1, LeaseToken: "lease"}},
-		renewOK: true,
+		renewOK:    true,
 	}
 	worker := newMemoryWorker(t, store, func(context.Context, Envelope) error {
 		panic("test panic")
@@ -337,7 +337,7 @@ func TestWorkerPanicIsRecoveredAndRecorded(t *testing.T) {
 func TestWorkerMarksUnknownVersionPermanent(t *testing.T) {
 	store := &memoryDeliveryStore{
 		deliveries: []Delivery{{Event: testEnvelope(t, 2), Attempt: 1, LeaseToken: "lease"}},
-		renewOK: true,
+		renewOK:    true,
 	}
 	worker := newMemoryWorker(t, store, func(context.Context, Envelope) error {
 		t.Fatal("unsupported event reached the consumer")
@@ -354,7 +354,7 @@ func TestWorkerMarksUnknownVersionPermanent(t *testing.T) {
 func TestWorkerCancellationRecordsFailureWithDetachedContext(t *testing.T) {
 	store := &memoryDeliveryStore{
 		deliveries: []Delivery{{Event: testEnvelope(t, 1), Attempt: 1, LeaseToken: "lease"}},
-		renewOK: true,
+		renewOK:    true,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	worker := newMemoryWorker(t, store, func(ctx context.Context, _ Envelope) error {
@@ -371,7 +371,7 @@ func TestWorkerCancellationRecordsFailureWithDetachedContext(t *testing.T) {
 }
 
 func TestWorkerGracefullyStopsOnCancellation(t *testing.T) {
-	store := &memoryDeliveryStore{renewOK: true}
+	store := &memoryDeliveryStore{renewOK:    true}
 	worker := newMemoryWorker(t, store, func(context.Context, Envelope) error { return nil }, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -421,7 +421,7 @@ func TestWorkerRejectsNilAndUnregisteredDependencies(t *testing.T) {
 }
 
 func TestWorkerDoesNotRunWhenAlreadyCanceled(t *testing.T) {
-	store := &memoryDeliveryStore{renewOK: true}
+	store := &memoryDeliveryStore{renewOK:    true}
 	worker := newMemoryWorker(t, store, func(context.Context, Envelope) error { return nil }, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

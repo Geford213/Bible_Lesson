@@ -410,7 +410,6 @@ func TestTransactionRunnerDoesNotLeakTransactions(t *testing.T) {
 	}
 }
 
-
 func TestTransactionRunnerCapsRetryAttempts(t *testing.T) {
 	beginner := &fakeTransactionBeginner{}
 	runner := newTestTransactionRunner(beginner)
