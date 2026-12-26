@@ -349,3 +349,16 @@ func within(ctx context.Context) error {
 		t.Fatalf("Platform Runner internals were incorrectly rejected: %#v", violations)
 	}
 }
+
+
+func TestExceptionNameValidationAllowsPointerReceiverSyntaxOnly(t *testing.T) {
+	if hasExceptionWildcard("(*scopedPool).begin") {
+		t.Fatal("canonical pointer receiver syntax must not be treated as a wildcard")
+	}
+	if !hasExceptionWildcard("(*scopedPool).begin*") {
+		t.Fatal("wildcard after a pointer receiver must be rejected")
+	}
+	if !hasExceptionWildcard("repository.Method?") {
+		t.Fatal("question-mark wildcard must be rejected")
+	}
+}
