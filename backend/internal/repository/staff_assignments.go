@@ -22,7 +22,7 @@ func (r *StaffManagementRepository) AssignStudentCurator(ctx context.Context, ac
 	if err := validateStandaloneSystemTransactionContext(ctx); err != nil {
 		return err
 	}
-	return withinPlatformTransaction(ctx, r.systemRunner, func(transactionCtx context.Context, tx platformpostgres.Executor) error {
+	return withinSystemPlatformTransaction(ctx, r.systemRunner, func(transactionCtx context.Context, tx platformpostgres.Executor) error {
 		ctx = transactionCtx
 		var adminRoleID int64
 		if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
@@ -451,7 +451,7 @@ func (r *StaffManagementRepository) EndStudentCuratorAssignment(ctx context.Cont
 	if err := validateStandaloneSystemTransactionContext(ctx); err != nil {
 		return err
 	}
-	return withinPlatformTransaction(ctx, r.systemRunner, func(transactionCtx context.Context, tx platformpostgres.Executor) error {
+	return withinSystemPlatformTransaction(ctx, r.systemRunner, func(transactionCtx context.Context, tx platformpostgres.Executor) error {
 		ctx = transactionCtx
 		var adminRoleID int64
 		if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {

@@ -32,7 +32,7 @@ func (r *CuratorLearningRepository) ReviewAttempt(
 		return domain.AnswerAttemptReview{}, err
 	}
 	var review domain.AnswerAttemptReview
-	if err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+	if err := withinSystemPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
 		var err error
 		review, err = r.reviewAttemptTx(transactionCtx, executor, params)
 		return err

@@ -27,7 +27,7 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 		return nil, ErrInvalidState
 	}
 	var answers []domain.CuratorAnswer
-	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+	err := withinSystemPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
 		answers = nil
 		value, err := r.listLessonAnswersTx(transactionCtx, executor, curatorStaffID, studentID, courseEnrollmentID, lessonID)
 		if err == nil {

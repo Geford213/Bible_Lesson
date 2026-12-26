@@ -185,7 +185,7 @@ func (r *CuratorLearningRepository) ListCourseLessons(
 		return domain.CuratorCourseAccess{}, ErrInvalidState
 	}
 	var result domain.CuratorCourseAccess
-	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+	err := withinSystemPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
 		result = domain.CuratorCourseAccess{}
 		value, err := r.listCourseLessonsTx(transactionCtx, executor, curatorStaffID, studentID, courseEnrollmentID)
 		if err == nil {

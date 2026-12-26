@@ -67,3 +67,16 @@ func validateStandaloneSystemTransactionContext(ctx context.Context) error {
 	}
 	return nil
 }
+
+// withinSystemPlatformTransaction owns a trusted system transaction and marks
+// its context so downstream repositories cannot mistake it for a Student UoW.
+func withinSystemPlatformTransaction(
+	ctx context.Context,
+	runner platformTransactionRunner,
+	work func(context.Context, platformpostgres.Executor) error,
+) error {
+	if err := validateStandaloneSystemTransactionContext(ctx); err != nil {
+		return err
+	}
+	return withinPlatformTransaction(withSystemAccess(ctx), runner, work)
+}

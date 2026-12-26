@@ -29,7 +29,7 @@ func (r *CuratorLearningRepository) ApproveLesson(
 	}
 
 	approved := 0
-	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+	err := withinSystemPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
 		// The runner may replay a callback after a deadlock/serialization error.
 		// Reset the count for every attempt and publish it only after commit.
 		approved = 0
