@@ -16,17 +16,17 @@ func lookupFrom(values map[string]string) func(string) (string, bool) {
 
 func validEnvironment() map[string]string {
 	return map[string]string{
-		"DATABASE_HOST":            "localhost",
-		"DATABASE_NAME":            "bible_platform",
-		"DATABASE_USER":            "bible_runtime",
-		"DATABASE_PASSWORD":        "test-password",
-		"DATABASE_SYSTEM_PASSWORD": "test-system-password",
-		"STAFF_DATABASE_PASSWORD":  "test-staff-password",
-		"WORKER_DATABASE_PASSWORD": "test-worker-password",
-		"RLS_CONTEXT_KEY_ID":       "test-key-2026",
+		"DATABASE_HOST":               "localhost",
+		"DATABASE_NAME":               "bible_platform",
+		"DATABASE_USER":               "bible_runtime",
+		"DATABASE_PASSWORD":           "test-password",
+		"DATABASE_SYSTEM_PASSWORD":    "test-system-password",
+		"STAFF_DATABASE_PASSWORD":     "test-staff-password",
+		"WORKER_DATABASE_PASSWORD":    "test-worker-password",
+		"RLS_CONTEXT_KEY_ID":          "test-key-2026",
 		"RLS_CONTEXT_SIGNING_KEY_HEX": strings.Repeat("11", 32),
-		"REDIS_ADDR":               "localhost:6379",
-		"REDIS_PASSWORD":           "test-redis-password",
+		"REDIS_ADDR":                  "localhost:6379",
+		"REDIS_PASSWORD":              "test-redis-password",
 	}
 }
 

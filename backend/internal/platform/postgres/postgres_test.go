@@ -110,7 +110,7 @@ func TestSplitPoolConfigsKeepsLowMinimumOnRuntimePool(t *testing.T) {
 
 func TestOpenPoolsRejectsUnsafeConfigurationBeforeOpening(t *testing.T) {
 	tests := []struct {
-		name string
+		name   string
 		mutate func(*Config)
 	}{
 		{name: "insufficient connection budget", mutate: func(cfg *Config) { cfg.MaxConns = 3 }},
