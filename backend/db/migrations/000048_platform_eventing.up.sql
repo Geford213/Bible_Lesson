@@ -190,9 +190,12 @@ REVOKE ALL PRIVILEGES ON TABLE
     public.platform_event_inbox
 FROM PUBLIC, bible_runtime, bible_system;
 
+-- ON CONFLICT reads the unique-key columns while resolving/updating the
+-- aggregate sequence row. Grant SELECT only on those key columns and the
+-- returned sequence; this is not table-level SELECT.
 GRANT INSERT (aggregate_type, aggregate_id, last_sequence),
       UPDATE (last_sequence),
-      SELECT (last_sequence)
+      SELECT (aggregate_type, aggregate_id, last_sequence)
     ON TABLE public.platform_event_aggregate_sequences
     TO bible_runtime;
 

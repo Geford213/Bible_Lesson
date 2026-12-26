@@ -112,6 +112,12 @@ BEGIN
             'last_sequence', 'SELECT')
        OR NOT has_column_privilege(
             'bible_runtime', 'public.platform_event_aggregate_sequences',
+            'aggregate_type', 'SELECT')
+       OR NOT has_column_privilege(
+            'bible_runtime', 'public.platform_event_aggregate_sequences',
+            'aggregate_id', 'SELECT')
+       OR NOT has_column_privilege(
+            'bible_runtime', 'public.platform_event_aggregate_sequences',
             'last_sequence', 'UPDATE')
        OR NOT has_column_privilege(
             'bible_runtime', 'public.platform_event_aggregate_sequences',
@@ -122,12 +128,8 @@ BEGIN
        OR NOT has_column_privilege(
             'bible_runtime', 'public.platform_event_aggregate_sequences',
             'last_sequence', 'INSERT')
-       OR has_column_privilege(
-            'bible_runtime', 'public.platform_event_aggregate_sequences',
-            'aggregate_type', 'SELECT')
-       OR has_column_privilege(
-            'bible_runtime', 'public.platform_event_aggregate_sequences',
-            'aggregate_id', 'SELECT') THEN
+       OR has_table_privilege(
+            'bible_runtime', 'public.platform_event_aggregate_sequences', 'SELECT') THEN
         RAISE EXCEPTION 'bible_runtime aggregate-sequence privileges are not least-privilege';
     END IF;
 
