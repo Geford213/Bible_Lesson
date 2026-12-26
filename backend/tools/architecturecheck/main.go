@@ -184,6 +184,7 @@ func inspect(
 			)...)
 			violations = append(violations, checkPersistencePoolBoundary(relFile, parsed, fset)...)
 			violations = append(violations, checkStudentRLSBoundaries(relFile, parsed, fset)...)
+			violations = append(violations, checkExecutorUsageBoundary(relFile, parsed, fset)...)
 			violations = append(violations, checkCompositionSystemPoolBoundary(
 				relFile, parsed, fset, systemPoolExceptions, usedSystemPoolExceptions,
 			)...)
