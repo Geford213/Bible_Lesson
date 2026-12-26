@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -308,7 +309,7 @@ func scheduleResponseWaitTasksTx(
 // using the caller's transaction. It is also used by automated review feedback.
 func (r *ConversationRepository) createCuratorMessageTx(
 	ctx context.Context,
-	tx pgx.Tx,
+	tx platformpostgres.Executor,
 	staffID, conversationID int64,
 	bodyText string,
 ) (domain.ConversationMessage, error) {

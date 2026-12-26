@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -12,11 +13,14 @@ import (
 // CuratorLearningRepository даёт куратору доступ только к ученикам, закреплённым
 // за ним прямо сейчас. Роль и назначение повторно проверяются в каждом запросе.
 type CuratorLearningRepository struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	runner *platformpostgres.TransactionRunner
 }
 
 func NewCuratorLearningRepository(pool *pgxpool.Pool) *CuratorLearningRepository {
-	return &CuratorLearningRepository{pool: pool}
+	return &CuratorLearningRepository{
+		pool: pool, runner: platformpostgres.NewTransactionRunner(pool),
+	}
 }
 
 // ListReviewQueue возвращает по одной записи на урок с актуальными попытками,

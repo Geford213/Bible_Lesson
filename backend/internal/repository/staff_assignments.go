@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -15,12 +16,11 @@ func (r *StaffManagementRepository) AssignStudentCurator(ctx context.Context, ac
 	if actorID <= 0 || studentID <= 0 || curatorStaffID <= 0 {
 		return ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return mapDatabaseError("начать назначение куратора", err)
+	if r == nil || r.pool == nil || r.systemRunner == nil {
+		return ErrInvalidState
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
+	return withinPlatformTransaction(ctx, r.systemRunner, func(transactionCtx context.Context, tx platformpostgres.Executor) error {
+		ctx = transactionCtx
 	var adminRoleID int64
 	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -87,44 +87,37 @@ func (r *StaffManagementRepository) AssignStudentCurator(ctx context.Context, ac
 	if err := assignStudentCuratorTx(ctx, tx, studentID, curatorStaffID, &actorID, previousCuratorID, action); err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return mapDatabaseError("зафиксировать назначение куратора", err)
-	}
-	return nil
+		return nil
+	})
 }
-
 // EnsureStudentAssigned preserves an existing active assignment and otherwise
 // allocates the least-loaded active curator under the same runtime transaction
 // and RLS scope used by Learning/Conversations.
 func (r *StaffManagementRepository) EnsureStudentAssigned(ctx context.Context, studentID int64) error {
-	if r == nil || r.pool == nil || r.studentPool == nil || studentID <= 0 {
+	if r == nil || r.pool == nil || r.studentRunner == nil || studentID <= 0 {
 		return ErrInvalidInput
 	}
-	ctx = withStudentRLS(ctx, studentID)
-	tx, err := r.studentPool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return mapDatabaseError("начать автоматическое назначение куратора", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	if _, err := lockActiveStudent(ctx, tx, studentID); err != nil {
-		return err
-	}
-	if err := ensureCoordinatorAssignedTx(ctx, tx, r.pool, studentID, "student.curator.auto_assign"); err != nil {
-		if errors.Is(err, errNoAvailableCoordinator) {
-			return domain.ErrNoCurator
+	return withinPlatformTransaction(ctx, r.studentRunner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		scopedCtx, err := withStudentTransactionScope(transactionCtx, executor, studentID)
+		if err != nil {
+			return err
 		}
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return mapDatabaseError("зафиксировать автоматическое назначение куратора", err)
-	}
-	return nil
+		if _, err := lockActiveStudent(scopedCtx, executor, studentID); err != nil {
+			return err
+		}
+		if err := ensureCoordinatorAssignedTx(scopedCtx, executor, r.pool, studentID, "student.curator.auto_assign"); err != nil {
+			if errors.Is(err, errNoAvailableCoordinator) {
+				return domain.ErrNoCurator
+			}
+			return err
+		}
+		return nil
+	})
 }
 
 func assignStudentCuratorTx(
 	ctx context.Context,
-	tx pgx.Tx,
+	tx platformpostgres.Executor,
 	studentID, curatorStaffID int64,
 	actorStaffID *int64,
 	previousCuratorID pgtype.Int8,
@@ -413,7 +406,7 @@ func assignStudentCuratorTx(
 // ensureStudentConversationTx creates the student's chat at assignment time.
 // The student row is already locked by the caller, so concurrent assignment paths
 // cannot create more than one active conversation for the same student.
-func ensureStudentConversationTx(ctx context.Context, tx pgx.Tx, studentID, curatorStaffID int64) error {
+func ensureStudentConversationTx(ctx context.Context, tx platformpostgres.Executor, studentID, curatorStaffID int64) error {
 	var conversationID int64
 	err := tx.QueryRow(ctx, `
 		SELECT id
@@ -448,12 +441,11 @@ func (r *StaffManagementRepository) EndStudentCuratorAssignment(ctx context.Cont
 	if actorID <= 0 || studentID <= 0 {
 		return ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return mapDatabaseError("начать завершение назначения куратора", err)
+	if r == nil || r.pool == nil || r.systemRunner == nil {
+		return ErrInvalidState
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
+	return withinPlatformTransaction(ctx, r.systemRunner, func(transactionCtx context.Context, tx platformpostgres.Executor) error {
+		ctx = transactionCtx
 	var adminRoleID int64
 	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -557,8 +549,6 @@ func (r *StaffManagementRepository) EndStudentCuratorAssignment(ctx context.Cont
 	`, studentID); err != nil {
 		return mapDatabaseError("приостановить напоминания без назначенного куратора", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return mapDatabaseError("зафиксировать завершение назначения куратора", err)
-	}
-	return nil
+		return nil
+	})
 }

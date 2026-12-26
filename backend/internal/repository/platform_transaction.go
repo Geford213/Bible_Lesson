@@ -1,0 +1,57 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"strconv"
+
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
+)
+
+var errPlatformTransactionExecutorUnavailable = errors.New("repository transaction executor is unavailable")
+
+type platformTransactionRunner interface {
+	Within(context.Context, func(context.Context) error) error
+}
+
+func withinPlatformTransaction(
+	ctx context.Context,
+	runner platformTransactionRunner,
+	work func(context.Context, platformpostgres.Executor) error,
+) error {
+	if ctx == nil || runner == nil || work == nil {
+		return errPlatformTransactionExecutorUnavailable
+	}
+	return runner.Within(ctx, func(transactionCtx context.Context) error {
+		executor, ok := platformpostgres.ExecutorFromContext(transactionCtx)
+		if !ok {
+			return errPlatformTransactionExecutorUnavailable
+		}
+		return work(transactionCtx, executor)
+	})
+}
+
+// withStudentTransactionScope reuses a matching Student scope or installs the
+// transaction-local RLS identity on the current Platform Executor.
+func withStudentTransactionScope(
+	ctx context.Context,
+	executor platformpostgres.Executor,
+	studentID int64,
+) (context.Context, error) {
+	if ctx == nil || executor == nil || studentID <= 0 {
+		return nil, ErrInvalidInput
+	}
+	if scopedExecutor, scopedStudentID, ok := platformpostgres.StudentTransactionFromContext(ctx); ok {
+		if scopedStudentID != studentID || scopedExecutor != executor {
+			return nil, ErrInvalidState
+		}
+		return ctx, nil
+	}
+	if _, err := executor.Exec(ctx, `
+		SELECT set_config('app.rls_student_id', $1, true),
+		       set_config('app.rls_telegram_id', '', true)
+	`, strconv.FormatInt(studentID, 10)); err != nil {
+		return nil, mapDatabaseError("установить контекст RLS ученика", err)
+	}
+	return platformpostgres.WithStudentTransaction(ctx, executor, studentID), nil
+}

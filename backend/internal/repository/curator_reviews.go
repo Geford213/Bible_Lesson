@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -24,12 +25,25 @@ func (r *CuratorLearningRepository) ReviewAttempt(
 		return domain.AnswerAttemptReview{}, ErrInvalidInput
 	}
 
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return domain.AnswerAttemptReview{}, mapDatabaseError("начать проверку ответа куратором", err)
+	if r == nil || r.runner == nil {
+		return domain.AnswerAttemptReview{}, ErrInvalidState
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	var review domain.AnswerAttemptReview
+	if err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		var err error
+		review, err = r.reviewAttemptTx(transactionCtx, executor, params)
+		return err
+	}); err != nil {
+		return domain.AnswerAttemptReview{}, err
+	}
+	return review, nil
+}
 
+func (r *CuratorLearningRepository) reviewAttemptTx(
+	ctx context.Context,
+	tx platformpostgres.Executor,
+	params domain.ReviewAnswerAttemptParams,
+) (domain.AnswerAttemptReview, error) {
 	// Resolve the attempt without locking first, preserving not-found behavior
 	// for nonexistent or legacy non-course attempts.
 	var studentID int64
@@ -155,9 +169,6 @@ func (r *CuratorLearningRepository) ReviewAttempt(
 			existing.Decision != params.Decision || existing.Feedback != params.Feedback {
 			return domain.AnswerAttemptReview{}, ErrConflict
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return domain.AnswerAttemptReview{}, mapDatabaseError("зафиксировать повторную проверку ответа", err)
-		}
 		existing.Replayed = true
 		return existing, nil
 	}
@@ -230,15 +241,11 @@ func (r *CuratorLearningRepository) ReviewAttempt(
 		}
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return domain.AnswerAttemptReview{}, mapDatabaseError("зафиксировать решение куратора", err)
-	}
 	return review, nil
 }
-
 func completeCuratorLessonAndCourseTx(
 	ctx context.Context,
-	tx pgx.Tx,
+	tx platformpostgres.Executor,
 	curatorStaffID, studentID, courseEnrollmentID, enrollmentID, lessonVersionID int64,
 ) error {
 	var totalQuestions, unapprovedQuestions int

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -11,6 +12,8 @@ import (
 type StaffManagementRepository struct {
 	pool            *pgxpool.Pool
 	studentPool     *scopedPool
+	systemRunner    *platformpostgres.TransactionRunner
+	studentRunner   *platformpostgres.TransactionRunner
 	referralHMACKey []byte
 }
 
@@ -25,7 +28,11 @@ var _ interface {
 // NewStaffManagementRepository keeps the one-pool constructor useful for
 // repository tests. Production wiring uses the explicit runtime/system split.
 func NewStaffManagementRepository(pool *pgxpool.Pool) *StaffManagementRepository {
-	return &StaffManagementRepository{pool: pool, studentPool: newScopedPool(pool)}
+	runner := platformpostgres.NewTransactionRunner(pool)
+	return &StaffManagementRepository{
+		pool: pool, studentPool: newScopedPool(pool),
+		systemRunner: runner, studentRunner: runner,
+	}
 }
 
 // NewStaffManagementRepositoryWithPools keeps student-scoped assignment transactions
@@ -35,8 +42,9 @@ func NewStaffManagementRepositoryWithPools(runtimePool, systemPool *pgxpool.Pool
 		return &StaffManagementRepository{}
 	}
 	return &StaffManagementRepository{
-		pool:        systemPool,
-		studentPool: newScopedPoolWithPools(runtimePool, systemPool),
+		pool: systemPool, studentPool: newScopedPoolWithPools(runtimePool, systemPool),
+		systemRunner: platformpostgres.NewTransactionRunner(systemPool),
+		studentRunner: platformpostgres.NewTransactionRunner(runtimePool),
 	}
 }
 
@@ -49,9 +57,10 @@ func NewStaffManagementRepositoryWithReferralHMACKey(
 	if pool == nil || len(referralHMACKey) != 32 {
 		return nil, ErrInvalidInput
 	}
+	runner := platformpostgres.NewTransactionRunner(pool)
 	return &StaffManagementRepository{
-		pool:            pool,
-		studentPool:     newScopedPool(pool),
+		pool: pool, studentPool: newScopedPool(pool),
+		systemRunner: runner, studentRunner: runner,
 		referralHMACKey: append([]byte(nil), referralHMACKey...),
 	}, nil
 }
@@ -67,8 +76,9 @@ func NewStaffManagementRepositoryWithPoolsAndReferralHMACKey(
 		return nil, ErrInvalidInput
 	}
 	return &StaffManagementRepository{
-		pool:            systemPool,
-		studentPool:     newScopedPoolWithPools(runtimePool, systemPool),
+		pool: systemPool, studentPool: newScopedPoolWithPools(runtimePool, systemPool),
+		systemRunner: platformpostgres.NewTransactionRunner(systemPool),
+		studentRunner: platformpostgres.NewTransactionRunner(runtimePool),
 		referralHMACKey: append([]byte(nil), referralHMACKey...),
 	}, nil
 }

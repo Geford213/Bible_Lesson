@@ -43,16 +43,12 @@ func (r *ConversationRepository) EnsureCourseCoordinatorInTransaction(
 	if !ok || transactionStudentID != studentID {
 		return 0, ErrInvalidState
 	}
-	tx, ok := executor.(pgx.Tx)
-	if !ok {
-		return 0, ErrInvalidState
-	}
 	if err := ensureCoordinatorAssignedTx(
-		ctx, tx, r.pool.systemPool, studentID, "student.curator.auto_assign",
+		ctx, executor, r.pool.systemPool, studentID, "student.curator.auto_assign",
 	); err != nil {
 		return 0, err
 	}
-	return currentCuratorTx(ctx, tx, studentID)
+	return currentCuratorTx(ctx, executor, studentID)
 }
 
 func (r *ConversationRepository) GetForStudent(ctx context.Context, studentID int64) (domain.Conversation, error) {
@@ -173,7 +169,7 @@ func (r *ConversationRepository) GetOrCreateForCurator(ctx context.Context, cura
 	return conversation, nil
 }
 
-func lockActiveStudent(ctx context.Context, tx pgx.Tx, studentID int64) (int64, error) {
+func lockActiveStudent(ctx context.Context, tx platformpostgres.Executor, studentID int64) (int64, error) {
 	var telegramID int64
 	var status string
 	err := tx.QueryRow(ctx, `
@@ -191,7 +187,7 @@ func lockActiveStudent(ctx context.Context, tx pgx.Tx, studentID int64) (int64, 
 	return telegramID, nil
 }
 
-func currentCuratorTx(ctx context.Context, tx pgx.Tx, studentID int64) (int64, error) {
+func currentCuratorTx(ctx context.Context, tx platformpostgres.Executor, studentID int64) (int64, error) {
 	var curatorID int64
 	err := tx.QueryRow(ctx, `
 		SELECT assignment.curator_staff_id
@@ -224,7 +220,7 @@ var errNoAvailableCoordinator = errors.New("no active curator")
 // automatic allocations see the committed load from the previous allocation.
 func ensureCoordinatorAssignedTx(
 	ctx context.Context,
-	tx pgx.Tx,
+	tx platformpostgres.Executor,
 	systemPool *pgxpool.Pool,
 	studentID int64,
 	auditAction string,
@@ -322,7 +318,7 @@ func ensureCoordinatorAssignedTx(
 	}
 }
 
-func assignSupportCoordinatorTx(ctx context.Context, tx pgx.Tx, systemPool *pgxpool.Pool, studentID int64) error {
+func assignSupportCoordinatorTx(ctx context.Context, tx platformpostgres.Executor, systemPool *pgxpool.Pool, studentID int64) error {
 	err := ensureCoordinatorAssignedTx(ctx, tx, systemPool, studentID, "student.curator.support_assign")
 	if errors.Is(err, errNoAvailableCoordinator) {
 		return ErrInvalidState
@@ -332,7 +328,7 @@ func assignSupportCoordinatorTx(ctx context.Context, tx pgx.Tx, systemPool *pgxp
 
 // assignCourseCoordinatorTx is used only for curator-mode course runs. It does not
 // change the student's saved learning mode; it only ensures a current coordinator.
-func assignCourseCoordinatorTx(ctx context.Context, tx pgx.Tx, systemPool *pgxpool.Pool, studentID int64) error {
+func assignCourseCoordinatorTx(ctx context.Context, tx platformpostgres.Executor, systemPool *pgxpool.Pool, studentID int64) error {
 	err := ensureCoordinatorAssignedTx(ctx, tx, systemPool, studentID, "student.curator.course_assign")
 	if errors.Is(err, errNoAvailableCoordinator) {
 		return domain.ErrNoCurator
@@ -340,7 +336,7 @@ func assignCourseCoordinatorTx(ctx context.Context, tx pgx.Tx, systemPool *pgxpo
 	return err
 }
 
-func getOrCreateConversationTx(ctx context.Context, tx pgx.Tx, studentID int64) (domain.Conversation, int64, int64, error) {
+func getOrCreateConversationTx(ctx context.Context, tx platformpostgres.Executor, studentID int64) (domain.Conversation, int64, int64, error) {
 	curatorID, err := currentCuratorTx(ctx, tx, studentID)
 	if errors.Is(err, ErrInvalidState) {
 		// Ученик может начать диалог до назначения куратора; задача уведомления останется в outbox.

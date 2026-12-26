@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -95,7 +96,7 @@ func (r *ConversationRepository) ListForCurator(ctx context.Context, curatorStaf
 	return result, nil
 }
 
-func (r *ConversationRepository) curatorParticipantTx(ctx context.Context, tx pgx.Tx, staffID, conversationID int64) (int64, error) {
+func (r *ConversationRepository) curatorParticipantTx(ctx context.Context, tx platformpostgres.Executor, staffID, conversationID int64) (int64, error) {
 	// Reject guessed conversation IDs before locking the student's row. The
 	// same predicate is checked again after the lock to serialize this access
 	// with assignment transfers.
