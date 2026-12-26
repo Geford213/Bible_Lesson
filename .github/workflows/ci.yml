@@ -60,7 +60,7 @@ jobs:
       STAFF_DATABASE_PASSWORD: ci-staff-password
       WORKER_DATABASE_PASSWORD: ci-worker-password
       RLS_CONTEXT_KEY_ID: ci-primary-2026
-      RLS_CONTEXT_SIGNING_KEY_HEX: 1111111111111111111111111111111111111111111111111111111111111111
+      RLS_CONTEXT_SIGNING_KEY_HEX: "1111111111111111111111111111111111111111111111111111111111111111"
       UPGRADE_DATABASE_URL: postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_upgrade_test?sslmode=disable
       UPGRADE_MIGRATIONS_DATABASE_URL: postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_upgrade_test?sslmode=disable
       TEST_REDIS_ADDR: 127.0.0.1:6379

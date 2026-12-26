@@ -4,21 +4,31 @@
 \getenv signing_key_hex RLS_CONTEXT_SIGNING_KEY_HEX
 
 SELECT
-    NOT has_schema_privilege(session_user, 'rls_private', 'USAGE')
-    AND NOT has_table_privilege(session_user, 'rls_private.rls_context_signing_keys', 'SELECT')
-    AS key_store_is_private
+    NOT pg_catalog.has_schema_privilege(session_user, 'rls_private', 'USAGE')
+    AND NOT pg_catalog.has_table_privilege(
+        session_user,
+        (
+            SELECT relation.oid
+            FROM pg_catalog.pg_class AS relation
+            JOIN pg_catalog.pg_namespace AS namespace
+              ON namespace.oid = relation.relnamespace
+            WHERE namespace.nspname = 'rls_private'
+              AND relation.relname = 'rls_context_signing_keys'
+        ),
+        'SELECT'
+    ) AS key_store_is_private
 \gset
 \if :key_store_is_private
 \else
     \echo 'ERROR: application login can access the RLS verification key store.'
-    \quit 10
+    SELECT 1 / 0;
 \endif
 
 SELECT public.app_rls_context_is_valid() AS initially_invalid
 \gset
 \if :initially_invalid
     \echo 'ERROR: a fresh application session unexpectedly has an RLS context.'
-    \quit 11
+    SELECT 1 / 0;
 \endif
 
 BEGIN;
@@ -69,7 +79,7 @@ SELECT
     \if :context_valid
     \else
         \echo 'ERROR: correctly signed context was rejected.'
-        \quit 12
+        SELECT 1 / 0;
     \endif
     SELECT :'context_actor_id' = :'actor_id' AS actor_id_matches,
            :'context_actor_type' = :'actor_type' AS actor_type_matches,
@@ -78,42 +88,42 @@ SELECT
     \if :actor_id_matches
     \else
         \echo 'ERROR: actor ID helper returned a different actor.'
-        \quit 13
+        SELECT 1 / 0;
     \endif
     \if :actor_type_matches
     \else
         \echo 'ERROR: actor type helper returned a different actor type.'
-        \quit 14
+        SELECT 1 / 0;
     \endif
     \if :scope_matches
     \else
         \echo 'ERROR: scope helper returned a different scope.'
-        \quit 15
+        SELECT 1 / 0;
     \endif
     \if :expect_student
         \if :allows_own_student
         \else
             \echo 'ERROR: student context cannot access its own student ID.'
-            \quit 16
+            SELECT 1 / 0;
         \endif
         \if :allows_other_student
             \echo 'ERROR: student context can access another student ID.'
-            \quit 17
+            SELECT 1 / 0;
         \endif
     \else
         \if :allows_own_student
             \echo 'ERROR: staff/worker context was accepted by the student ownership helper.'
-            \quit 18
+            SELECT 1 / 0;
         \endif
         \if :allows_other_student
             \echo 'ERROR: staff/worker context was accepted by the student ownership helper.'
-            \quit 19
+            SELECT 1 / 0;
         \endif
     \endif
 \else
     \if :context_valid
         \echo 'ERROR: a context signed for another database login was accepted.'
-        \quit 20
+        SELECT 1 / 0;
     \endif
     COMMIT;
     \echo 'PASS: a correctly signed context for another database login is rejected.'
@@ -132,7 +142,7 @@ SELECT public.app_rls_context_is_valid() AS tampered_valid
 \gset
 \if :tampered_valid
     \echo 'ERROR: a modified actor_id was accepted with the original signature.'
-    \quit 21
+    SELECT 1 / 0;
 \endif
 
 -- A correctly signed payload for another transaction must still be rejected.
@@ -157,7 +167,7 @@ SELECT public.app_rls_context_is_valid() AS wrong_transaction_valid
 \gset
 \if :wrong_transaction_valid
     \echo 'ERROR: a context signed for a different transaction was accepted.'
-    \quit 22
+    SELECT 1 / 0;
 \endif
 
 -- A correctly signed context whose lifetime exceeds five minutes must fail.
@@ -187,7 +197,7 @@ SELECT public.app_rls_context_is_valid() AS long_lived_valid
 \gset
 \if :long_lived_valid
     \echo 'ERROR: a context with a lifetime longer than five minutes was accepted.'
-    \quit 26
+    SELECT 1 / 0;
 \endif
 
 -- A correctly signed but expired payload must fail closed.
@@ -221,7 +231,7 @@ SELECT public.app_rls_context_is_valid() AS expired_valid
 \gset
 \if :expired_valid
     \echo 'ERROR: an expired context was accepted.'
-    \quit 23
+    SELECT 1 / 0;
 \endif
 
 -- Unknown key IDs must be rejected even if the HMAC is otherwise valid.
@@ -246,7 +256,7 @@ SELECT public.app_rls_context_is_valid() AS unknown_key_valid
 \gset
 \if :unknown_key_valid
     \echo 'ERROR: a context using an unknown key ID was accepted.'
-    \quit 24
+    SELECT 1 / 0;
 \endif
 
 -- Invalid JSON and an invalid signature must fail closed, not raise to RLS.
@@ -256,7 +266,7 @@ SELECT public.app_rls_context_is_valid() AS malformed_valid
 \gset
 \if :malformed_valid
     \echo 'ERROR: malformed JSON context was accepted.'
-    \quit 27
+    SELECT 1 / 0;
 \endif
 
 COMMIT;
@@ -266,7 +276,7 @@ SELECT public.app_rls_context_is_valid() AS context_survived_commit
 \gset
 \if :context_survived_commit
     \echo 'ERROR: transaction-local RLS context survived COMMIT.'
-    \quit 25
+    SELECT 1 / 0;
 \endif
 
 \echo 'PASS: signed RLS context verification, tamper rejection, transaction binding, TTL, key ID, actor/login binding, ownership helper, and transaction-local cleanup.'

@@ -14,7 +14,7 @@ SELECT session_user = 'bible_migrator' AS running_as_migrator
 \if :running_as_migrator
 \else
     \echo 'ERROR: connect directly as bible_migrator to seed RLS verification keys.'
-    \quit 3
+    SELECT 1 / 0;
 \endif
 
 SELECT
@@ -28,7 +28,7 @@ SELECT
 \if :key_input_valid
 \else
     \echo 'ERROR: RLS_CONTEXT_KEY_ID or RLS_CONTEXT_SIGNING_KEY_HEX is invalid; use a key ID and at least 32 bytes of hex key material.'
-    \quit 4
+    SELECT 1 / 0;
 \endif
 
 -- Never overwrite a key ID. This makes the script safe to repeat and prevents
@@ -51,5 +51,5 @@ SELECT EXISTS (
     \echo 'RLS context verification key is present and matches the supplied key ID.'
 \else
     \echo 'ERROR: key ID already exists with different key material; choose a new ID to rotate keys.'
-    \quit 5
+    SELECT 1 / 0;
 \endif
