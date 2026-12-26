@@ -20,7 +20,6 @@ func TestBulkApproveLessonRejectsStudentTransaction(t *testing.T) {
 	}
 }
 
-
 func TestBulkApproveLessonRejectsStudentRLSContext(t *testing.T) {
 	repo := NewCuratorLearningRepository(nil)
 	ctx := withStudentRLS(context.Background(), 73)
