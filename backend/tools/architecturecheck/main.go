@@ -171,6 +171,7 @@ func inspect(root, modulePath string, exceptions map[string]exception, transacti
 				relFile, parsed, fset, transactionExceptions, usedTransactionExceptions,
 			)...)
 			violations = append(violations, checkPersistencePoolBoundary(relFile, parsed, fset)...)
+			violations = append(violations, checkStudentRLSBoundaries(relFile, parsed, fset)...)
 		}
 		if !isTest {
 			if module, ok := classifyModule(relDir); ok && module.layer == "api" {
