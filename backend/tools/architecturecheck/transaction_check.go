@@ -140,6 +140,9 @@ func checkTransactionSource(
 
 			switch method {
 			case "Begin", "BeginTx":
+				if isRateLimiterBegin(call) {
+					return true
+				}
 				hasBegin = true
 				calls = append(calls, transactionCall{method: method, line: fset.Position(call.Pos()).Line})
 			case "Commit", "Rollback":
@@ -184,6 +187,21 @@ func checkTransactionSource(
 		}
 	}
 	return violations
+}
+
+func isRateLimiterBegin(call *ast.CallExpr) bool {
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != "Begin" {
+		return false
+	}
+	var receiverName string
+	switch receiver := selector.X.(type) {
+	case *ast.Ident:
+		receiverName = receiver.Name
+	case *ast.SelectorExpr:
+		receiverName = receiver.Sel.Name
+	}
+	return strings.Contains(strings.ToLower(receiverName), "limiter")
 }
 
 func checkPersistencePoolBoundary(file string, parsed *ast.File, fset *token.FileSet) []violation {
