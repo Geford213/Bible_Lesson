@@ -48,7 +48,7 @@ func newIdentityAccessServices(
 	staffAuthRepository := identitypostgres.NewStaffAuth(pools.System)
 	staffCredentials := identitypostgres.NewStaffCredentials(pools.System)
 	staffAccounts := identitypostgres.NewStaffAccounts(pools.System)
-	studentIdentity := identitypostgres.NewStudentIdentityRepository(pools.Runtime, pools.System)
+	studentIdentity := identitypostgres.NewStudentIdentityRepository(pools.Runtime)
 	studentAccess := identitypostgres.NewStudentAccessRepository(pools.Runtime)
 	miniAppSessions := identityredis.NewMiniAppSessions(redisClient, clock)
 
