@@ -1029,7 +1029,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 			UPDATE public.platform_event_deliveries
 			SET attempt_count = attempt_count + 1
 			WHERE event_id = $1::uuid AND consumer_name = 'worker-disconnect-effect-marker'
-		`, event.EventID)
+		`, disconnectMarker.EventID)
 		if err != nil {
 			return err
 		}
@@ -1077,7 +1077,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 				UPDATE public.platform_event_deliveries
 				SET attempt_count = attempt_count + 1
 				WHERE event_id = $1::uuid AND consumer_name = 'worker-disconnect-effect-marker'
-			`, event.EventID)
+			`, disconnectMarker.EventID)
 			if err != nil {
 				return err
 			}
@@ -1139,7 +1139,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 				UPDATE public.platform_event_deliveries
 				SET attempt_count = attempt_count + 1
 				WHERE event_id = $1::uuid AND consumer_name = 'worker-stop-effect-marker'
-			`, event.EventID)
+			`, stopMarker.EventID)
 			if err != nil {
 				return err
 			}
