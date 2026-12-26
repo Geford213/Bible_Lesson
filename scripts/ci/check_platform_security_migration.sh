@@ -167,15 +167,17 @@ $$;
 SQL
 echo "PASS: runtime/staff/worker/migrator are NOBYPASSRLS; system remains compatibility-only."
 
-up_flags="$(run_psql "$MIGRATIONS_DATABASE_URL" -Atc "
-  SELECT
+run_psql "$MIGRATIONS_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+BEGIN
+  IF NOT (
     pg_catalog.to_regnamespace('rls_private') IS NOT NULL
     AND pg_catalog.to_regprocedure('public.app_rls_context_is_valid()') IS NOT NULL
     AND pg_catalog.to_regprocedure('public.app_rls_context_actor_id()') IS NOT NULL
     AND pg_catalog.to_regprocedure('public.app_rls_context_actor_type()') IS NOT NULL
     AND pg_catalog.to_regprocedure('public.app_rls_context_scope()') IS NOT NULL
     AND pg_catalog.to_regprocedure('public.app_rls_context_allows_student(bigint)') IS NOT NULL
-    AND (SELECT count(*) = 1 FROM rls_private.rls_context_signing_keys WHERE key_id = '$RLS_CONTEXT_KEY_ID')
+    AND (SELECT count(*) = 1 FROM rls_private.rls_context_signing_keys WHERE key_id = 'ci-primary-2026')
     AND (SELECT count(*) = 5 FROM pg_catalog.pg_class c
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
          WHERE n.nspname = 'public' AND c.relkind = 'r'
@@ -183,11 +185,12 @@ up_flags="$(run_psql "$MIGRATIONS_DATABASE_URL" -Atc "
                              'platform_event_outbox_targets','platform_event_deliveries','platform_event_inbox'))
     AND EXISTS (SELECT 1 FROM pg_catalog.pg_extension
                 WHERE extname = 'pgcrypto' AND extnamespace = 'public'::regnamespace)
-")
-if [ "$up_flags" != "t" ]; then
-  echo "ERROR: migration 000049 helper, key, extension or Eventing state is incomplete."
-  exit 1
-fi
+  ) THEN
+    RAISE EXCEPTION 'migration 000049 helper, key, extension or Eventing state is incomplete';
+  END IF;
+END
+$$;
+SQL
 if [ "$(policy_snapshot)" != "$policies_before" ]; then
   echo "ERROR: applying migration 000049 changed existing RLS policies."
   exit 1
@@ -199,8 +202,10 @@ echo "Rolling migration 000049 back to migration 48."
 run_migrate down 1
 assert_ledger "48:false"
 
-down_flags="$(run_psql "$MIGRATIONS_DATABASE_URL" -Atc "
-  SELECT
+run_psql "$MIGRATIONS_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+BEGIN
+  IF NOT (
     pg_catalog.to_regnamespace('rls_private') IS NULL
     AND pg_catalog.to_regprocedure('public.app_rls_context_is_valid()') IS NULL
     AND pg_catalog.to_regprocedure('public.app_rls_context_actor_id()') IS NULL
@@ -216,11 +221,12 @@ down_flags="$(run_psql "$MIGRATIONS_DATABASE_URL" -Atc "
                 WHERE extname = 'pgcrypto' AND extnamespace = 'public'::regnamespace)
     AND (SELECT marker = 'survives-000048'
          FROM public.migration_business_data_probe WHERE id = 1)
-")
-if [ "$down_flags" != "t" ]; then
-  echo "ERROR: migration 000049 rollback removed Eventing, pgcrypto or unrelated business data."
-  exit 1
-fi
+  ) THEN
+    RAISE EXCEPTION 'migration 000049 rollback removed Eventing, pgcrypto or unrelated business data';
+  END IF;
+END
+$$;
+SQL
 if [ "$(policy_snapshot)" != "$policies_before" ]; then
   echo "ERROR: rolling back migration 000049 changed existing RLS policies."
   exit 1
@@ -232,19 +238,22 @@ assert_ledger "49:false"
 seed_verification_key
 seed_verification_key
 
-reapplied_flags="$(run_psql "$MIGRATIONS_DATABASE_URL" -Atc "
-  SELECT
+run_psql "$MIGRATIONS_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+BEGIN
+  IF NOT (
     pg_catalog.to_regnamespace('rls_private') IS NOT NULL
     AND pg_catalog.to_regprocedure('public.app_rls_context_is_valid()') IS NOT NULL
     AND pg_catalog.to_regprocedure('public.app_rls_context_allows_student(bigint)') IS NOT NULL
-    AND (SELECT count(*) = 1 FROM rls_private.rls_context_signing_keys WHERE key_id = '$RLS_CONTEXT_KEY_ID')
+    AND (SELECT count(*) = 1 FROM rls_private.rls_context_signing_keys WHERE key_id = 'ci-primary-2026')
     AND (SELECT marker = 'survives-000048'
          FROM public.migration_business_data_probe WHERE id = 1)
-")
-if [ "$reapplied_flags" != "t" ]; then
-  echo "ERROR: migration 000049 re-apply or repeated key seed failed."
-  exit 1
-fi
+  ) THEN
+    RAISE EXCEPTION 'migration 000049 re-apply or repeated key seed failed';
+  END IF;
+END
+$$;
+SQL
 if [ "$(policy_snapshot)" != "$policies_before" ]; then
   echo "ERROR: re-applying migration 000049 changed existing RLS policies."
   exit 1
