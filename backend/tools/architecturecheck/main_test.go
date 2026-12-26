@@ -361,3 +361,83 @@ func TestExceptionNameValidationAllowsPointerReceiverSyntaxOnly(t *testing.T) {
 		t.Fatal("question-mark wildcard must be rejected")
 	}
 }
+
+
+func TestExecutorUsageBoundaryRequiresAmbientExecutor(t *testing.T) {
+	fset := token.NewFileSet()
+	valid, err := parser.ParseFile(fset, "adapter.go", `package postgres
+func run(ctx context.Context, runner interface{ Within(context.Context, func(context.Context) error) error }) error {
+	return runner.Within(ctx, func(transactionCtx context.Context) error {
+		_, ok := platformpostgres.ExecutorFromContext(transactionCtx)
+		if !ok { return ErrTransactionRequired }
+		return nil
+	})
+}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse valid source: %v", err)
+	}
+	if violations := checkExecutorUsageBoundary("internal/modules/learning/adapters/postgres/adapter.go", valid, fset); len(violations) != 0 {
+		t.Fatalf("valid Executor propagation was rejected: %#v", violations)
+	}
+
+	invalid, err := parser.ParseFile(fset, "adapter_bad.go", `package postgres
+func run(ctx context.Context, runner interface{ Within(context.Context, func(context.Context) error) error }) error {
+	return runner.Within(ctx, func(transactionCtx context.Context) error { return nil })
+}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse invalid source: %v", err)
+	}
+	violations := checkExecutorUsageBoundary("internal/modules/learning/adapters/postgres/adapter_bad.go", invalid, fset)
+	if len(violations) != 1 || !strings.Contains(violations[0].reason, "ExecutorFromContext") {
+		t.Fatalf("expected missing Executor propagation violation, got %#v", violations)
+	}
+}
+
+func TestTrustedWorkerSystemPoolExceptionIsExactAndNarrow(t *testing.T) {
+	fset := token.NewFileSet()
+	source := `package postgres
+type AnswerAttemptProcessingStore struct { systemPool *pgxpool.Pool }
+func NewAnswerAttemptProcessingStore(systemPool *pgxpool.Pool) *AnswerAttemptProcessingStore {
+	return &AnswerAttemptProcessingStore{systemPool: systemPool}
+}
+func (store *AnswerAttemptProcessingStore) MarkAttemptRunning(ctx context.Context) error {
+	_, err := store.systemPool.Exec(ctx, "UPDATE answer_attempts SET processing_status = 'running'")
+	return err
+}
+func (store *AnswerAttemptProcessingStore) CompleteEvaluation(ctx context.Context) error {
+	_, err := store.systemPool.Exec(ctx, "UPDATE answer_attempts SET processing_status = 'completed'")
+	return err
+}
+func (store *AnswerAttemptProcessingStore) FailAttempt(ctx context.Context) error {
+	_, err := store.systemPool.Exec(ctx, "UPDATE answer_attempts SET processing_status = 'failed'")
+	return err
+}
+func (store *AnswerAttemptProcessingStore) checkAttemptState(ctx context.Context) error {
+	return store.systemPool.QueryRow(ctx, "SELECT processing_status FROM answer_attempts").Scan()
+}
+`
+	parsed, err := parser.ParseFile(fset, "answer_attempt_processing_store.go", source, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse trusted worker fixture: %v", err)
+	}
+	const path = "internal/modules/learning/adapters/postgres/answer_attempt_processing_store.go"
+	if !isTrustedAnswerAttemptWorkerPoolAdapter(path, parsed) {
+		t.Fatal("exact trusted worker adapter should retain its documented System pool")
+	}
+	if isTrustedAnswerAttemptWorkerPoolAdapter("internal/modules/learning/adapters/postgres/other_store.go", parsed) {
+		t.Fatal("worker System pool exception must not apply to a different file")
+	}
+	leaking, err := parser.ParseFile(fset, "answer_attempt_processing_store_leaking.go", source+`
+func (store *AnswerAttemptProcessingStore) unrelatedOperation() {
+	_ = store.systemPool
+}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse leaking worker fixture: %v", err)
+	}
+	if isTrustedAnswerAttemptWorkerPoolAdapter(path, leaking) {
+		t.Fatal("unlisted worker method must invalidate the narrow System pool exception")
+	}
+}
