@@ -113,12 +113,17 @@ func checkTransactionSource(
 			if !ok {
 				return true
 			}
-			selector, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
+			method := ""
+			switch function := call.Fun.(type) {
+			case *ast.SelectorExpr:
+				method = function.Sel.Name
+			case *ast.Ident:
+				method = function.Name
+			}
+			if method == "" {
 				return true
 			}
 
-			method := selector.Sel.Name
 			switch method {
 			case "Begin", "BeginTx":
 				hasBegin = true
