@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/platform/eventing"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestValidConsumerName(t *testing.T) {
@@ -125,5 +127,28 @@ func TestAppendRejectsNilStoreBeforeTransactionLookup(t *testing.T) {
 	_, err := store.Append(context.Background(), eventing.Envelope{}, []string{"consumer"})
 	if !errors.Is(err, eventing.ErrInvalidConfiguration) {
 		t.Fatalf("Append() on nil Store error = %v, want ErrInvalidConfiguration", err)
+	}
+}
+
+func TestNewStoreWithRunnerRejectsDifferentPool(t *testing.T) {
+	storePool := new(pgxpool.Pool)
+	runnerPool := new(pgxpool.Pool)
+
+	_, err := NewStoreWithRunner(storePool, platformpostgres.NewTransactionRunner(runnerPool))
+	if !errors.Is(err, eventing.ErrInvalidConfiguration) {
+		t.Fatalf("NewStoreWithRunner() error = %v, want ErrInvalidConfiguration", err)
+	}
+}
+
+func TestNewStoreWithRunnerAcceptsSharedPool(t *testing.T) {
+	pool := new(pgxpool.Pool)
+	runner := platformpostgres.NewTransactionRunner(pool)
+
+	store, err := NewStoreWithRunner(pool, runner)
+	if err != nil {
+		t.Fatalf("NewStoreWithRunner() error = %v", err)
+	}
+	if store.runner != runner || store.pool != pool {
+		t.Fatal("Store did not retain the supplied pool and shared TransactionRunner")
 	}
 }

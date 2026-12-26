@@ -120,6 +120,204 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		return status
 	}
 
+
+	deliveryCount := func(eventID, consumer string) int {
+		t.Helper()
+		var count int
+		if err := systemPool.QueryRow(ctx,
+			"SELECT count(*) FROM public.platform_event_deliveries WHERE event_id = $1::uuid AND consumer_name = $2",
+			eventID, consumer).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	deliveryAttemptCount := func(eventID, consumer string) int {
+		t.Helper()
+		var attempts int
+		if err := systemPool.QueryRow(ctx,
+			"SELECT attempt_count FROM public.platform_event_deliveries WHERE event_id = $1::uuid AND consumer_name = $2",
+			eventID, consumer).Scan(&attempts); err != nil {
+			t.Fatal(err)
+		}
+		return attempts
+	}
+	deliveryLeaseUntil := func(eventID, consumer string) time.Time {
+		t.Helper()
+		var leaseUntil time.Time
+		if err := systemPool.QueryRow(ctx,
+			"SELECT lease_until FROM public.platform_event_deliveries WHERE event_id = $1::uuid AND consumer_name = $2",
+			eventID, consumer).Scan(&leaseUntil); err != nil {
+			t.Fatal(err)
+		}
+		return leaseUntil
+	}
+	inboxCount := func(eventID, consumer string) int {
+		t.Helper()
+		var count int
+		if err := systemPool.QueryRow(ctx,
+			"SELECT count(*) FROM public.platform_event_inbox WHERE event_id = $1::uuid AND consumer_name = $2",
+			eventID, consumer).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+
+	// TransactionRunner integration: every multi-statement store operation
+	// joins the caller's transaction. Rolling back the caller must undo all
+	// intermediate delivery, lease, Inbox, and acknowledgement changes.
+	dispatchRollbackEvent := appendEvent(newEvent("dispatch-transaction-"+eventingID()), "dispatch-transaction-consumer")
+	dispatchRollback := errors.New("rollback outer dispatch transaction")
+	err = systemRunner.Within(ctx, func(txCtx context.Context) error {
+		count, dispatchErr := store.Dispatch(txCtx, 1)
+		if dispatchErr != nil {
+			return dispatchErr
+		}
+		if count != 1 {
+			return fmt.Errorf("Dispatch() created %d rows inside outer transaction, want 1", count)
+		}
+		return dispatchRollback
+	})
+	if !errors.Is(err, dispatchRollback) {
+		t.Fatalf("Dispatch() did not join outer transaction: %v", err)
+	}
+	if got := deliveryCount(dispatchRollbackEvent.EventID, "dispatch-transaction-consumer"); got != 0 {
+		t.Fatalf("Dispatch() escaped outer rollback: delivery count = %d, want 0", got)
+	}
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatalf("dispatch after rollback: %v", err)
+	}
+
+	claimRollbackEvent := appendEvent(newEvent("claim-transaction-"+eventingID()), "claim-transaction-consumer")
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatalf("dispatch claim rollback event: %v", err)
+	}
+	claimRollback := errors.New("rollback outer claim transaction")
+	err = systemRunner.Within(ctx, func(txCtx context.Context) error {
+		claimed, claimErr := store.Claim(txCtx, "claim-transaction-consumer", "claim-rollback-worker", 1, time.Minute, 3)
+		if claimErr != nil {
+			return claimErr
+		}
+		if len(claimed) != 1 {
+			return fmt.Errorf("Claim() returned %d rows inside outer transaction, want 1", len(claimed))
+		}
+		return claimRollback
+	})
+	if !errors.Is(err, claimRollback) {
+		t.Fatalf("Claim() did not join outer transaction: %v", err)
+	}
+	if got := deliveryStatus(claimRollbackEvent.EventID, "claim-transaction-consumer"); got != "pending" {
+		t.Fatalf("Claim() escaped outer rollback: delivery status = %s, want pending", got)
+	}
+	if got := deliveryAttemptCount(claimRollbackEvent.EventID, "claim-transaction-consumer"); got != 0 {
+		t.Fatalf("Claim() escaped outer rollback: attempt count = %d, want 0", got)
+	}
+	if got := inboxCount(claimRollbackEvent.EventID, "claim-transaction-consumer"); got != 0 {
+		t.Fatalf("Claim() escaped outer rollback: Inbox rows = %d, want 0", got)
+	}
+	claimedForRenew, err := store.Claim(ctx, "claim-transaction-consumer", "claim-worker", 1, time.Minute, 3)
+	if err != nil || len(claimedForRenew) != 1 {
+		t.Fatalf("claim after outer rollback = %d, %v", len(claimedForRenew), err)
+	}
+
+	leaseBeforeRollback := deliveryLeaseUntil(claimRollbackEvent.EventID, "claim-transaction-consumer")
+	renewRollback := errors.New("rollback outer lease renewal transaction")
+	err = systemRunner.Within(ctx, func(txCtx context.Context) error {
+		renewed, renewErr := store.RenewLease(txCtx, claimedForRenew[0], 2*time.Minute)
+		if renewErr != nil {
+			return renewErr
+		}
+		if !renewed {
+			return eventing.ErrLeaseLost
+		}
+		return renewRollback
+	})
+	if !errors.Is(err, renewRollback) {
+		t.Fatalf("RenewLease() did not join outer transaction: %v", err)
+	}
+	leaseAfterRollback := deliveryLeaseUntil(claimRollbackEvent.EventID, "claim-transaction-consumer")
+	if !leaseBeforeRollback.Equal(leaseAfterRollback) {
+		t.Fatalf("RenewLease() escaped outer rollback: before=%s after=%s", leaseBeforeRollback, leaseAfterRollback)
+	}
+
+	processRollback := errors.New("rollback outer event processing transaction")
+	err = systemRunner.Within(ctx, func(txCtx context.Context) error {
+		if processErr := store.Process(txCtx, claimedForRenew[0], func(context.Context, eventing.Envelope) error {
+			return nil
+		}); processErr != nil {
+			return processErr
+		}
+		return processRollback
+	})
+	if !errors.Is(err, processRollback) {
+		t.Fatalf("Process() did not join outer transaction: %v", err)
+	}
+	if got := deliveryStatus(claimRollbackEvent.EventID, "claim-transaction-consumer"); got != "leased" {
+		t.Fatalf("Process() escaped outer rollback: delivery status = %s, want leased", got)
+	}
+	if got := inboxCount(claimRollbackEvent.EventID, "claim-transaction-consumer"); got != 0 {
+		t.Fatalf("Process() escaped outer rollback: Inbox rows = %d, want 0", got)
+	}
+	if err := store.Process(ctx, claimedForRenew[0], func(context.Context, eventing.Envelope) error {
+		return nil
+	}); err != nil {
+		t.Fatalf("Process() after rollback: %v", err)
+	}
+	if got := deliveryStatus(claimRollbackEvent.EventID, "claim-transaction-consumer"); got != "delivered" {
+		t.Fatalf("Process() after rollback status = %s, want delivered", got)
+	}
+
+	failRollbackEvent := appendEvent(newEvent("fail-transaction-"+eventingID()), "fail-transaction-consumer")
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	failLease, err := store.Claim(ctx, "fail-transaction-consumer", "fail-worker", 1, time.Minute, 1)
+	if err != nil || len(failLease) != 1 {
+		t.Fatalf("claim fail rollback event = %d, %v", len(failLease), err)
+	}
+	failRollback := errors.New("rollback outer failure transaction")
+	err = systemRunner.Within(ctx, func(txCtx context.Context) error {
+		if failErr := store.Fail(txCtx, failLease[0], errors.New("permanent failure"), false,
+			eventing.RetryPolicy{MaxAttempts: 1, InitialDelay: time.Millisecond, MaximumDelay: time.Millisecond}); failErr != nil {
+			return failErr
+		}
+		return failRollback
+	})
+	if !errors.Is(err, failRollback) {
+		t.Fatalf("Fail() did not join outer transaction: %v", err)
+	}
+	if got := deliveryStatus(failRollbackEvent.EventID, "fail-transaction-consumer"); got != "leased" {
+		t.Fatalf("Fail() escaped outer rollback: delivery status = %s, want leased", got)
+	}
+	if got := inboxCount(failRollbackEvent.EventID, "fail-transaction-consumer"); got != 0 {
+		t.Fatalf("Fail() escaped outer rollback: Inbox rows = %d, want 0", got)
+	}
+	if err := store.Fail(ctx, failLease[0], errors.New("permanent failure"), false,
+		eventing.RetryPolicy{MaxAttempts: 1, InitialDelay: time.Millisecond, MaximumDelay: time.Millisecond}); err != nil {
+		t.Fatalf("Fail() after rollback: %v", err)
+	}
+	if got := deliveryStatus(failRollbackEvent.EventID, "fail-transaction-consumer"); got != "dead_letter" {
+		t.Fatalf("Fail() after rollback status = %s, want dead_letter", got)
+	}
+	replayRollback := errors.New("rollback outer replay transaction")
+	err = systemRunner.Within(ctx, func(txCtx context.Context) error {
+		if replayErr := store.Replay(txCtx, failRollbackEvent.EventID, "fail-transaction-consumer"); replayErr != nil {
+			return replayErr
+		}
+		return replayRollback
+	})
+	if !errors.Is(err, replayRollback) {
+		t.Fatalf("Replay() did not join outer transaction: %v", err)
+	}
+	if got := deliveryStatus(failRollbackEvent.EventID, "fail-transaction-consumer"); got != "dead_letter" {
+		t.Fatalf("Replay() escaped outer rollback: delivery status = %s, want dead_letter", got)
+	}
+	if err := store.Replay(ctx, failRollbackEvent.EventID, "fail-transaction-consumer"); err != nil {
+		t.Fatalf("Replay() after rollback: %v", err)
+	}
+	if got := deliveryStatus(failRollbackEvent.EventID, "fail-transaction-consumer"); got != "pending" {
+		t.Fatalf("Replay() after rollback status = %s, want pending", got)
+	}
+
 	// 1-3: append joins the active transaction; rollback removes both the
 	// sequence increment and outbox row, while commit preserves the envelope.
 	rolledBack := newEvent("rollback-" + eventingID())

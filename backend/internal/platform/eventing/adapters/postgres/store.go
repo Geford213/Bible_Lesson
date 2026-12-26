@@ -41,12 +41,33 @@ func NewStore(pool *pgxpool.Pool) (*Store, error) {
 }
 
 // NewStoreWithRunner allows the Composition Root to supply its shared
-// TransactionRunner. Both pool and runner must use the trusted bible_system role.
+// TransactionRunner. The runner must be backed by this exact trusted bible_system
+// pool so every Store operation uses the same connection role and transaction owner.
 func NewStoreWithRunner(pool *pgxpool.Pool, runner *platformpostgres.TransactionRunner) (*Store, error) {
-	if pool == nil || runner == nil {
-		return nil, fmt.Errorf("%w: PostgreSQL pool and TransactionRunner are required", eventing.ErrInvalidConfiguration)
+	if pool == nil || runner == nil || !runner.UsesPool(pool) {
+		return nil, fmt.Errorf("%w: Store requires a TransactionRunner backed by the supplied bible_system pool", eventing.ErrInvalidConfiguration)
 	}
 	return &Store{pool: pool, runner: runner}, nil
+}
+
+func (s *Store) withTransaction(
+	ctx context.Context,
+	work func(context.Context, platformpostgres.Executor) error,
+) error {
+	if ctx == nil {
+		return eventing.ErrNilContext
+	}
+	if s == nil || s.pool == nil || s.runner == nil || work == nil {
+		return fmt.Errorf("%w: PostgreSQL event store or transaction callback is unavailable", eventing.ErrInvalidConfiguration)
+	}
+
+	return s.runner.Within(ctx, func(txCtx context.Context) error {
+		executor, ok := platformpostgres.ExecutorFromContext(txCtx)
+		if !ok {
+			return eventing.ErrNoActiveTransaction
+		}
+		return work(txCtx, executor)
+	})
 }
 
 // Append persists the event and its consumer target snapshot using the active
@@ -133,41 +154,53 @@ func (s *Store) Append(ctx context.Context, envelope eventing.Envelope, consumer
 
 // Dispatch materializes missing deliveries from the immutable target snapshot.
 // ON CONFLICT makes the operation safe with multiple dispatcher processes.
+
 func (s *Store) Dispatch(ctx context.Context, limit int) (int64, error) {
 	if ctx == nil {
 		return 0, eventing.ErrNilContext
 	}
-	if s == nil || s.pool == nil || limit <= 0 {
-		return 0, fmt.Errorf("%w: invalid dispatcher batch or store", eventing.ErrInvalidConfiguration)
+	if limit <= 0 {
+		return 0, fmt.Errorf("%w: invalid dispatcher batch size", eventing.ErrInvalidConfiguration)
 	}
-	tag, err := s.pool.Exec(ctx, `
-		WITH candidates AS (
-			SELECT target.event_id, target.consumer_name
-			FROM public.platform_event_outbox_targets AS target
-			LEFT JOIN public.platform_event_deliveries AS delivery
-			  ON delivery.event_id = target.event_id
-			 AND delivery.consumer_name = target.consumer_name
-			JOIN public.platform_event_outbox AS event
-			  ON event.event_id = target.event_id
-			WHERE delivery.event_id IS NULL
-			ORDER BY event.occurred_at, event.aggregate_type, event.aggregate_id,
-			         event.sequence_number, target.consumer_name
-			LIMIT $1
-		)
-		INSERT INTO public.platform_event_deliveries (event_id, consumer_name)
-		SELECT event_id, consumer_name
-		FROM candidates
-		ON CONFLICT (event_id, consumer_name) DO NOTHING
-	`, limit)
+
+	var dispatched int64
+	err := s.withTransaction(ctx, func(txCtx context.Context, executor platformpostgres.Executor) error {
+		dispatched = 0
+		tag, err := executor.Exec(txCtx, `
+			WITH candidates AS (
+				SELECT target.event_id, target.consumer_name
+				FROM public.platform_event_outbox_targets AS target
+				LEFT JOIN public.platform_event_deliveries AS delivery
+				  ON delivery.event_id = target.event_id
+				 AND delivery.consumer_name = target.consumer_name
+				JOIN public.platform_event_outbox AS event
+				  ON event.event_id = target.event_id
+				WHERE delivery.event_id IS NULL
+				ORDER BY event.occurred_at, event.aggregate_type, event.aggregate_id,
+				         event.sequence_number, target.consumer_name
+				LIMIT $1
+			)
+			INSERT INTO public.platform_event_deliveries (event_id, consumer_name)
+			SELECT event_id, consumer_name
+			FROM candidates
+			ON CONFLICT (event_id, consumer_name) DO NOTHING
+		`, limit)
+		if err != nil {
+			return fmt.Errorf("dispatch platform event targets: %w", err)
+		}
+		dispatched = tag.RowsAffected()
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("dispatch platform event targets: %w", err)
+		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	return dispatched, nil
 }
 
 // Claim obtains independent leases for one consumer. Expired attempts at the
 // finite retry limit become dead letters; all other expired leases are safely
 // reclaimable after a process restart.
+
 func (s *Store) Claim(
 	ctx context.Context,
 	consumerName string,
@@ -179,193 +212,217 @@ func (s *Store) Claim(
 	if ctx == nil {
 		return nil, eventing.ErrNilContext
 	}
-	if s == nil || s.pool == nil || !validConsumerName(consumerName) ||
-		!validWorkerID(workerID) || limit <= 0 || leaseDuration.Milliseconds() < 1 || maxAttempts <= 0 {
+	if !validConsumerName(consumerName) || !validWorkerID(workerID) ||
+		limit <= 0 || leaseDuration.Milliseconds() < 1 || maxAttempts <= 0 {
 		return nil, fmt.Errorf("%w: invalid claim arguments", eventing.ErrInvalidConfiguration)
 	}
 
-	// Keep lock order consistent with Process: Inbox first, Delivery second.
-	// The Inbox upsert waits for an in-flight handler and preserves processed rows.
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO public.platform_event_inbox (
-			consumer_name, event_id, status, attempt_count, last_error
-		)
-		SELECT
-			delivery.consumer_name,
-			delivery.event_id,
-			'failed',
-			delivery.attempt_count,
-			jsonb_build_object(
-				'reason', 'lease_expired_at_attempt_limit',
-				'attempt_count', delivery.attempt_count,
-				'failed_at', clock_timestamp()
-			)
-		FROM public.platform_event_deliveries AS delivery
-		WHERE delivery.consumer_name = $1
-		  AND delivery.status = 'leased'
-		  AND delivery.lease_until <= clock_timestamp()
-		  AND delivery.attempt_count >= $2
-		ON CONFLICT (consumer_name, event_id) DO UPDATE
-		SET status = 'failed',
-		    attempt_count = GREATEST(public.platform_event_inbox.attempt_count, EXCLUDED.attempt_count),
-		    processed_at = NULL,
-		    last_error = EXCLUDED.last_error
-		WHERE public.platform_event_inbox.status <> 'processed'
-	`, consumerName, maxAttempts)
-	if err != nil {
-		return nil, fmt.Errorf("record Inbox failures for expired platform event leases: %w", err)
-	}
-
-	_, err = s.pool.Exec(ctx, `
-		UPDATE public.platform_event_deliveries
-		SET status = 'dead_letter',
-		    lease_owner = NULL,
-		    lease_token = NULL,
-		    lease_until = NULL,
-		    last_error = jsonb_build_object(
-		        'reason', 'lease_expired_at_attempt_limit',
-		        'attempt_count', attempt_count,
-		        'failed_at', clock_timestamp()
-		    ),
-		    updated_at = clock_timestamp()
-		WHERE consumer_name = $1
-		  AND status = 'leased'
-		  AND lease_until <= clock_timestamp()
-		  AND attempt_count >= $2
-	`, consumerName, maxAttempts)
-	if err != nil {
-		return nil, fmt.Errorf("dead-letter expired platform event leases: %w", err)
-	}
-	rows, err := s.pool.Query(ctx, `
-		WITH candidates AS (
-			SELECT delivery.event_id, delivery.consumer_name
-			FROM public.platform_event_deliveries AS delivery
-			JOIN public.platform_event_outbox AS event
-			  ON event.event_id = delivery.event_id
-			WHERE delivery.consumer_name = $1
-			  AND delivery.attempt_count < $5
-			  AND (
-			      (delivery.status IN ('pending', 'retry')
-			       AND delivery.available_at <= clock_timestamp())
-			      OR
-			      (delivery.status = 'leased'
-			       AND delivery.lease_until <= clock_timestamp())
-			  )
-			  -- Do not overtake any earlier event targeted to this consumer,
-			  -- including a target that the dispatcher has not materialized yet.
-			  AND NOT EXISTS (
-			      SELECT 1
-			      FROM public.platform_event_outbox AS earlier_event
-			      JOIN public.platform_event_outbox_targets AS earlier_target
-			        ON earlier_target.event_id = earlier_event.event_id
-			       AND earlier_target.consumer_name = delivery.consumer_name
-			      LEFT JOIN public.platform_event_deliveries AS earlier_delivery
-			        ON earlier_delivery.event_id = earlier_target.event_id
-			       AND earlier_delivery.consumer_name = earlier_target.consumer_name
-			      WHERE earlier_event.aggregate_type = event.aggregate_type
-			        AND earlier_event.aggregate_id = event.aggregate_id
-			        AND earlier_event.sequence_number < event.sequence_number
-			        AND COALESCE(earlier_delivery.status, 'pending') <> 'delivered'
-			  )
-			ORDER BY event.aggregate_type, event.aggregate_id,
-			         event.sequence_number, event.occurred_at
-			LIMIT $3
-			FOR UPDATE OF delivery SKIP LOCKED
-		),
-		claimed AS (
-			UPDATE public.platform_event_deliveries AS delivery
-			SET status = 'leased',
-			    attempt_count = delivery.attempt_count + 1,
-			    lease_owner = $2,
-			    lease_token = gen_random_uuid(),
-			    lease_until = clock_timestamp() + ($4::bigint * interval '1 millisecond'),
-			    updated_at = clock_timestamp()
-			FROM candidates
-			WHERE delivery.event_id = candidates.event_id
-			  AND delivery.consumer_name = candidates.consumer_name
-			RETURNING delivery.event_id, delivery.consumer_name,
-			          delivery.attempt_count, delivery.lease_owner,
-			          delivery.lease_token, delivery.lease_until
-		)
-		SELECT claimed.event_id::text, claimed.consumer_name,
-		       claimed.attempt_count, claimed.lease_owner,
-		       claimed.lease_token::text, claimed.lease_until,
-		       event.envelope::text
-		FROM claimed
-		JOIN public.platform_event_outbox AS event
-		  ON event.event_id = claimed.event_id
-		ORDER BY event.aggregate_type, event.aggregate_id, event.sequence_number
-	`, consumerName, workerID, limit, leaseDuration.Milliseconds(), maxAttempts)
-	if err != nil {
-		return nil, fmt.Errorf("claim platform event deliveries: %w", err)
-	}
-	defer rows.Close()
-
 	deliveries := make([]eventing.Delivery, 0)
-	for rows.Next() {
-		var delivery eventing.Delivery
-		var envelopeJSON string
-		if err := rows.Scan(
-			&delivery.Event.EventID,
-			&delivery.ConsumerName,
-			&delivery.Attempt,
-			&delivery.WorkerID,
-			&delivery.LeaseToken,
-			&delivery.LeaseUntil,
-			&envelopeJSON,
-		); err != nil {
-			return nil, fmt.Errorf("scan claimed platform event: %w", err)
+	err := s.withTransaction(ctx, func(txCtx context.Context, executor platformpostgres.Executor) error {
+		// TransactionRunner may retry the callback after a deadlock or
+		// serialization failure. Never leak results from an aborted attempt.
+		deliveries = deliveries[:0]
+
+		// Keep lock order consistent with Process, Fail, and Replay:
+		// Inbox first, Delivery second. This entire recovery+claim sequence is
+		// committed or rolled back as one transaction.
+		_, err := executor.Exec(txCtx, `
+			INSERT INTO public.platform_event_inbox (
+				consumer_name, event_id, status, attempt_count, last_error
+			)
+			SELECT
+				delivery.consumer_name,
+				delivery.event_id,
+				'failed',
+				delivery.attempt_count,
+				jsonb_build_object(
+					'reason', 'lease_expired_at_attempt_limit',
+					'attempt_count', delivery.attempt_count,
+					'failed_at', clock_timestamp()
+				)
+			FROM public.platform_event_deliveries AS delivery
+			WHERE delivery.consumer_name = $1
+			  AND delivery.status = 'leased'
+			  AND delivery.lease_until <= clock_timestamp()
+			  AND delivery.attempt_count >= $2
+			ON CONFLICT (consumer_name, event_id) DO UPDATE
+			SET status = 'failed',
+			    attempt_count = GREATEST(public.platform_event_inbox.attempt_count, EXCLUDED.attempt_count),
+			    processed_at = NULL,
+			    last_error = EXCLUDED.last_error
+			WHERE public.platform_event_inbox.status <> 'processed'
+		`, consumerName, maxAttempts)
+		if err != nil {
+			return fmt.Errorf("record Inbox failures for expired platform event leases: %w", err)
 		}
-		if err := json.Unmarshal([]byte(envelopeJSON), &delivery.Event); err != nil {
-			return nil, fmt.Errorf("decode claimed event envelope %s: %w", delivery.Event.EventID, err)
+
+		_, err = executor.Exec(txCtx, `
+			UPDATE public.platform_event_deliveries
+			SET status = 'dead_letter',
+			    lease_owner = NULL,
+			    lease_token = NULL,
+			    lease_until = NULL,
+			    last_error = jsonb_build_object(
+			        'reason', 'lease_expired_at_attempt_limit',
+			        'attempt_count', attempt_count,
+			        'failed_at', clock_timestamp()
+			    ),
+			    updated_at = clock_timestamp()
+			WHERE consumer_name = $1
+			  AND status = 'leased'
+			  AND lease_until <= clock_timestamp()
+			  AND attempt_count >= $2
+		`, consumerName, maxAttempts)
+		if err != nil {
+			return fmt.Errorf("dead-letter expired platform event leases: %w", err)
 		}
-		if err := delivery.Event.Validate(); err != nil {
-			return nil, fmt.Errorf("validate claimed event envelope: %w", err)
+
+		rows, err := executor.Query(txCtx, `
+			WITH candidates AS (
+				SELECT delivery.event_id, delivery.consumer_name
+				FROM public.platform_event_deliveries AS delivery
+				JOIN public.platform_event_outbox AS event
+				  ON event.event_id = delivery.event_id
+				WHERE delivery.consumer_name = $1
+				  AND delivery.attempt_count < $5
+				  AND (
+				      (delivery.status IN ('pending', 'retry')
+				       AND delivery.available_at <= clock_timestamp())
+				      OR
+				      (delivery.status = 'leased'
+				       AND delivery.lease_until <= clock_timestamp())
+				  )
+				  -- Do not overtake any earlier event targeted to this consumer,
+				  -- including a target that the dispatcher has not materialized yet.
+				  AND NOT EXISTS (
+				      SELECT 1
+				      FROM public.platform_event_outbox AS earlier_event
+				      JOIN public.platform_event_outbox_targets AS earlier_target
+				        ON earlier_target.event_id = earlier_event.event_id
+				       AND earlier_target.consumer_name = delivery.consumer_name
+				      LEFT JOIN public.platform_event_deliveries AS earlier_delivery
+				        ON earlier_delivery.event_id = earlier_target.event_id
+				       AND earlier_delivery.consumer_name = earlier_target.consumer_name
+				      WHERE earlier_event.aggregate_type = event.aggregate_type
+				        AND earlier_event.aggregate_id = event.aggregate_id
+				        AND earlier_event.sequence_number < event.sequence_number
+				        AND COALESCE(earlier_delivery.status, 'pending') <> 'delivered'
+				  )
+				ORDER BY event.aggregate_type, event.aggregate_id,
+				         event.sequence_number, event.occurred_at
+				LIMIT $3
+				FOR UPDATE OF delivery SKIP LOCKED
+			),
+			claimed AS (
+				UPDATE public.platform_event_deliveries AS delivery
+				SET status = 'leased',
+				    attempt_count = delivery.attempt_count + 1,
+				    lease_owner = $2,
+				    lease_token = gen_random_uuid(),
+				    lease_until = clock_timestamp() + ($4::bigint * interval '1 millisecond'),
+				    updated_at = clock_timestamp()
+				FROM candidates
+				WHERE delivery.event_id = candidates.event_id
+				  AND delivery.consumer_name = candidates.consumer_name
+				RETURNING delivery.event_id, delivery.consumer_name,
+				          delivery.attempt_count, delivery.lease_owner,
+				          delivery.lease_token, delivery.lease_until
+			)
+			SELECT claimed.event_id::text, claimed.consumer_name,
+			       claimed.attempt_count, claimed.lease_owner,
+			       claimed.lease_token::text, claimed.lease_until,
+			       event.envelope::text
+			FROM claimed
+			JOIN public.platform_event_outbox AS event
+			  ON event.event_id = claimed.event_id
+			ORDER BY event.aggregate_type, event.aggregate_id, event.sequence_number
+		`, consumerName, workerID, limit, leaseDuration.Milliseconds(), maxAttempts)
+		if err != nil {
+			return fmt.Errorf("claim platform event deliveries: %w", err)
 		}
-		delivery.WorkerID = workerID
-		deliveries = append(deliveries, delivery)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read claimed platform events: %w", err)
+		defer rows.Close()
+
+		for rows.Next() {
+			var delivery eventing.Delivery
+			var envelopeJSON string
+			if err := rows.Scan(
+				&delivery.Event.EventID,
+				&delivery.ConsumerName,
+				&delivery.Attempt,
+				&delivery.WorkerID,
+				&delivery.LeaseToken,
+				&delivery.LeaseUntil,
+				&envelopeJSON,
+			); err != nil {
+				return fmt.Errorf("scan claimed platform event: %w", err)
+			}
+			if err := json.Unmarshal([]byte(envelopeJSON), &delivery.Event); err != nil {
+				return fmt.Errorf("decode claimed event envelope %s: %w", delivery.Event.EventID, err)
+			}
+			if err := delivery.Event.Validate(); err != nil {
+				return fmt.Errorf("validate claimed event envelope: %w", err)
+			}
+			delivery.WorkerID = workerID
+			deliveries = append(deliveries, delivery)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("read claimed platform events: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return deliveries, nil
 }
 
 // RenewLease extends a lease only while its current token is still active.
 // A stale worker cannot renew a lease that another process has reclaimed.
+
 func (s *Store) RenewLease(ctx context.Context, delivery eventing.Delivery, leaseDuration time.Duration) (bool, error) {
 	if ctx == nil {
 		return false, eventing.ErrNilContext
 	}
-	if s == nil || s.pool == nil || leaseDuration.Milliseconds() < 1 {
-		return false, eventing.ErrInvalidConfiguration
+	if leaseDuration.Milliseconds() < 1 {
+		return false, fmt.Errorf("%w: lease duration must be at least one millisecond", eventing.ErrInvalidConfiguration)
 	}
 	if err := validateLeaseDelivery(delivery); err != nil {
 		return false, err
 	}
-	var renewed time.Time
-	err := s.pool.QueryRow(ctx, `
-		UPDATE public.platform_event_deliveries
-		SET lease_until = clock_timestamp() + ($5::bigint * interval '1 millisecond'),
-		    updated_at = clock_timestamp()
-		WHERE event_id = $1::uuid
-		  AND consumer_name = $2
-		  AND status = 'leased'
-		  AND lease_owner = $3
-		  AND lease_token = $4::uuid
-		  AND lease_until > clock_timestamp()
-		RETURNING lease_until
-	`,
-		delivery.Event.EventID, delivery.ConsumerName, delivery.WorkerID,
-		delivery.LeaseToken, leaseDuration.Milliseconds(),
-	).Scan(&renewed)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
+
+	renewed := false
+	err := s.withTransaction(ctx, func(txCtx context.Context, executor platformpostgres.Executor) error {
+		renewed = false
+		var leaseUntil time.Time
+		err := executor.QueryRow(txCtx, `
+			UPDATE public.platform_event_deliveries
+			SET lease_until = clock_timestamp() + ($5::bigint * interval '1 millisecond'),
+			    updated_at = clock_timestamp()
+			WHERE event_id = $1::uuid
+			  AND consumer_name = $2
+			  AND status = 'leased'
+			  AND lease_owner = $3
+			  AND lease_token = $4::uuid
+			  AND lease_until > clock_timestamp()
+			RETURNING lease_until
+		`,
+			delivery.Event.EventID, delivery.ConsumerName, delivery.WorkerID,
+			delivery.LeaseToken, leaseDuration.Milliseconds(),
+		).Scan(&leaseUntil)
+		if errors.Is(err, pgx.ErrNoRows) {
+			renewed = false
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("renew platform event lease: %w", err)
+		}
+		renewed = true
+		return nil
+	})
 	if err != nil {
-		return false, fmt.Errorf("renew platform event lease: %w", err)
+		return false, err
 	}
-	return true, nil
+	return renewed, nil
 }
 
 // Process runs handler database writes, marks Inbox processed, and acknowledges
@@ -382,11 +439,7 @@ func (s *Store) Process(ctx context.Context, delivery eventing.Delivery, handler
 		return err
 	}
 
-	return s.runner.Within(ctx, func(txCtx context.Context) error {
-		executor, ok := platformpostgres.ExecutorFromContext(txCtx)
-		if !ok {
-			return eventing.ErrNoActiveTransaction
-		}
+	return s.withTransaction(ctx, func(txCtx context.Context, executor platformpostgres.Executor) error {
 		var insertedEventID string
 		err := executor.QueryRow(txCtx, `
 			INSERT INTO public.platform_event_inbox (
@@ -512,11 +565,7 @@ func (s *Store) Fail(
 	}
 	delay := policy.Delay(attempt)
 
-	return s.runner.Within(ctx, func(txCtx context.Context) error {
-		executor, ok := platformpostgres.ExecutorFromContext(txCtx)
-		if !ok {
-			return eventing.ErrNoActiveTransaction
-		}
+	return s.withTransaction(ctx, func(txCtx context.Context, executor platformpostgres.Executor) error {
 		inboxTag, err := executor.Exec(txCtx, `
 			INSERT INTO public.platform_event_inbox (
 				consumer_name, event_id, status, attempt_count, last_error
@@ -589,11 +638,7 @@ func (s *Store) Replay(ctx context.Context, eventID, consumerName string) error 
 	if !uuidPattern.MatchString(eventID) || !validConsumerName(consumerName) {
 		return fmt.Errorf("%w: invalid event ID or consumer name", eventing.ErrInvalidConfiguration)
 	}
-	return s.runner.Within(ctx, func(txCtx context.Context) error {
-		executor, ok := platformpostgres.ExecutorFromContext(txCtx)
-		if !ok {
-			return eventing.ErrNoActiveTransaction
-		}
+	return s.withTransaction(ctx, func(txCtx context.Context, executor platformpostgres.Executor) error {
 		inboxTag, err := executor.Exec(txCtx, `
 			UPDATE public.platform_event_inbox
 			SET status = 'failed',

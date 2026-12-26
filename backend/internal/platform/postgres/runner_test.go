@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type fakeTransaction struct {
@@ -453,5 +454,29 @@ func TestTransactionRunnerRetryDelayIsBounded(t *testing.T) {
 		if got := runner.retryDelayFor(test.retry); got != test.want {
 			t.Errorf("retryDelayFor(%d) = %s, want %s", test.retry, got, test.want)
 		}
+	}
+}
+
+func TestTransactionRunnerIdentifiesItsBackingPool(t *testing.T) {
+	pool := new(pgxpool.Pool)
+	otherPool := new(pgxpool.Pool)
+	runner := NewTransactionRunner(pool)
+
+	if !runner.UsesPool(pool) {
+		t.Fatal("runner did not recognize its configured pool")
+	}
+	if runner.UsesPool(otherPool) {
+		t.Fatal("runner accepted a different pool instance")
+	}
+	if runner.UsesPool(nil) {
+		t.Fatal("runner accepted a nil pool")
+	}
+
+	var nilRunner *TransactionRunner
+	if nilRunner.UsesPool(pool) {
+		t.Fatal("nil runner reported ownership of a pool")
+	}
+	if NewTransactionRunner(nil).UsesPool(pool) {
+		t.Fatal("runner created without a pool reported a backing pool")
 	}
 }
