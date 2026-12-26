@@ -189,6 +189,9 @@ jobs:
           -database "$MIGRATIONS_DATABASE_URL"
           up
 
+      - name: Verify Platform Eventing migration and rollback
+        run: bash scripts/ci/check_platform_eventing_migration.sh
+
       - name: Verify PostgreSQL backup archive and isolated restore
         run: |
           set -euo pipefail
