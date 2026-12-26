@@ -56,14 +56,26 @@ fi
 echo "Checking migration 000048 schema and role grants."
 assert_schema_and_privileges
 
+echo "Creating an unrelated business-data probe before rolling back 000048."
+run_psql "$MIGRATIONS_DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -c "CREATE TABLE IF NOT EXISTS public.migration_business_data_probe (id INTEGER PRIMARY KEY, marker TEXT NOT NULL)" \
+  -c "INSERT INTO public.migration_business_data_probe(id, marker) VALUES (1, 'survives-000048') ON CONFLICT (id) DO UPDATE SET marker = EXCLUDED.marker"
+
 echo "Rolling migration 000048 back on the disposable PostgreSQL database."
 run_migrate down 1
 version_after_down="$(run_psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
-  "SELECT version FROM public.schema_migrations")"
-if [ "$version_after_down" != "47" ]; then
-  echo "ERROR: expected migration version 47 after rollback, got $version_after_down"
+  "SELECT version::text || ':' || dirty::text FROM public.schema_migrations")"
+if [ "$version_after_down" != "47:false" ]; then
+  echo "ERROR: expected clean migration state 47:false after rollback, got $version_after_down"
   exit 1
 fi
+business_probe_after_down="$(run_psql "$MIGRATIONS_DATABASE_URL" -Atc \
+  "SELECT marker FROM public.migration_business_data_probe WHERE id = 1")"
+if [ "$business_probe_after_down" != "survives-000048" ]; then
+  echo "ERROR: migration 000048 rollback changed unrelated business data: $business_probe_after_down"
+  exit 1
+fi
+
 remaining_tables="$(run_psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
   "SELECT count(*) FROM pg_class
    WHERE relnamespace = 'public'::regnamespace
@@ -89,5 +101,11 @@ if [ "$version_after_reapply" != "48:false" ]; then
   exit 1
 fi
 assert_schema_and_privileges
+business_probe_after_reapply="$(run_psql "$MIGRATIONS_DATABASE_URL" -Atc \
+  "SELECT marker FROM public.migration_business_data_probe WHERE id = 1")"
+if [ "$business_probe_after_reapply" != "survives-000048" ]; then
+  echo "ERROR: migration 000048 re-apply changed unrelated business data: $business_probe_after_reapply"
+  exit 1
+fi
 
-echo "Platform Eventing migration 000048 apply, privilege, rollback and re-apply checks passed."
+echo "Platform Eventing migration 000048 apply, privilege, rollback, business-data preservation and re-apply checks passed."

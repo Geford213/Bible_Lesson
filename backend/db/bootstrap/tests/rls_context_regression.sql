@@ -295,6 +295,34 @@ SELECT public.app_rls_context_is_valid() AS malformed_valid
     SELECT 1 / 0;
 \endif
 
+
+-- Forged legacy custom GUCs are not a signed RLS context. An untrusted caller
+-- may set these values, but the signed helpers must continue to fail closed.
+SELECT pg_catalog.set_config('app.rls_context_payload', '', TRUE);
+SELECT pg_catalog.set_config('app.rls_context_signature', '', TRUE);
+SELECT pg_catalog.set_config('app.rls_student_id', :'actor_id', TRUE);
+SELECT pg_catalog.set_config('app.rls_telegram_id', '42424242', TRUE);
+SELECT
+    NOT public.app_rls_context_is_valid() AS forged_legacy_context_invalid,
+    NOT public.app_rls_context_allows_student(:'actor_id'::BIGINT) AS forged_legacy_student_denied,
+    public.app_rls_context_actor_id() IS NULL AS forged_legacy_actor_missing
+\gset
+\if :forged_legacy_context_invalid
+\else
+    \echo 'ERROR: forged unsigned legacy GUCs produced a valid signed context.'
+    SELECT 1 / 0;
+\endif
+\if :forged_legacy_student_denied
+\else
+    \echo 'ERROR: forged unsigned legacy GUCs authorized a student row.'
+    SELECT 1 / 0;
+\endif
+\if :forged_legacy_actor_missing
+\else
+    \echo 'ERROR: forged unsigned legacy GUCs produced a signed actor identity.'
+    SELECT 1 / 0;
+\endif
+
 COMMIT;
 
 -- SET LOCAL must discard both context values when the transaction ends.

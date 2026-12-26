@@ -827,6 +827,10 @@ jobs:
       TEST_DATABASE_URL: postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
       RUNTIME_DATABASE_URL: postgres://bible_runtime:ci-runtime-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
       SYSTEM_DATABASE_URL: postgres://bible_system:ci-system-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
+      STAFF_DATABASE_URL: postgres://bible_staff:ci-staff-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
+      WORKER_DATABASE_URL: postgres://bible_worker:ci-worker-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
+      RLS_CONTEXT_KEY_ID: ci-primary-2026
+      RLS_CONTEXT_SIGNING_KEY_HEX: "1111111111111111111111111111111111111111111111111111111111111111"
       PLATFORM_EVENTING_RUNTIME_TEST_DATABASE_URL: postgres://bible_runtime:ci-runtime-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
       PLATFORM_EVENTING_SYSTEM_TEST_DATABASE_URL: postgres://bible_system:ci-system-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
       PLATFORM_EVENTING_INTEGRATION_REQUIRED: "1"
@@ -908,6 +912,13 @@ jobs:
           -database "$MIGRATIONS_DATABASE_URL"
           goto 47
 
+      - name: Verify clean migration ledger at 000047 before Eventing
+        run: |
+          ledger="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$MIGRATIONS_DATABASE_URL" -X -v ON_ERROR_STOP=1 -Atc \
+            "SELECT version::text || ':' || dirty::text FROM public.schema_migrations")"
+          test "$ledger" = "47:false"
+
       - name: Apply Eventing migration 000048 on the isolated database
         run: >-
           docker run --rm --network host --user 65532:65532
@@ -922,6 +933,9 @@ jobs:
 
       - name: Verify migration and execute mandatory PostgreSQL Eventing tests
         run: bash scripts/ci/run_platform_eventing_integration.sh
+
+      - name: Verify complete 000047 to 000049 migration and signed RLS lifecycle
+        run: bash scripts/ci/check_platform_security_migration.sh
 
       - name: Clean up isolated Eventing PostgreSQL database
         if: always()
