@@ -13,8 +13,12 @@ func (r *ConversationRepository) SetStudentChatMode(ctx context.Context, student
 		return ErrInvalidInput
 	}
 
+	queryCtx, executor, err := r.executorForStudent(ctx, studentID)
+	if err != nil {
+		return err
+	}
 	var active bool
-	err := r.pool.QueryRow(ctx, `
+	err = executor.QueryRow(queryCtx, `
 		WITH eligible_student AS MATERIALIZED (
 			SELECT id
 			FROM students
@@ -59,7 +63,7 @@ func (r *ConversationRepository) SetStudentChatMode(ctx context.Context, student
 	// Сохраняем прежний побочный эффект и для повторного включения режима:
 	// отложенные ответы куратора должны быть разбужены независимо от UPDATE.
 	if enabled {
-		return r.wakeStudentCuratorReplies(ctx, studentID)
+		return r.wakeStudentCuratorReplies(queryCtx, studentID)
 	}
 	return nil
 }
@@ -73,8 +77,12 @@ func (r *ConversationRepository) SetStudentLessonMode(ctx context.Context, stude
 		return ErrInvalidInput
 	}
 
+	queryCtx, executor, err := r.executorForStudent(ctx, studentID)
+	if err != nil {
+		return err
+	}
 	var active bool
-	err := r.pool.QueryRow(ctx, `
+	err = executor.QueryRow(queryCtx, `
 		WITH eligible_student AS MATERIALIZED (
 			SELECT id
 			FROM students
@@ -119,7 +127,7 @@ func (r *ConversationRepository) SetStudentLessonMode(ctx context.Context, stude
 	// Выход с экрана урока должен разбуждать ожидающие ответы даже тогда,
 	// когда режим уже был выключен предыдущим callback.
 	if !enabled {
-		return r.wakeStudentCuratorReplies(ctx, studentID)
+		return r.wakeStudentCuratorReplies(queryCtx, studentID)
 	}
 	return nil
 }
@@ -133,8 +141,12 @@ func (r *ConversationRepository) LeaveStudentInteraction(ctx context.Context, st
 		return ErrInvalidInput
 	}
 
+	queryCtx, executor, err := r.executorForStudent(ctx, studentID)
+	if err != nil {
+		return err
+	}
 	var active bool
-	err := r.pool.QueryRow(ctx, `
+	err = executor.QueryRow(queryCtx, `
 		WITH active_student AS MATERIALIZED (
 			SELECT id
 			FROM students
@@ -177,8 +189,11 @@ func (r *ConversationRepository) LeaveStudentInteraction(ctx context.Context, st
 }
 
 func (r *ConversationRepository) wakeStudentCuratorReplies(ctx context.Context, studentID int64) error {
-	ctx = withStudentRLS(ctx, studentID)
-	_, err := r.pool.Exec(ctx, `
+	queryCtx, executor, err := r.executorForStudent(ctx, studentID)
+	if err != nil {
+		return err
+	}
+	_, err = executor.Exec(queryCtx, `
 		UPDATE conversation_message_deliveries delivery
 		SET next_attempt_at = now(), updated_at = now()
 		FROM conversation_messages message
@@ -200,8 +215,12 @@ func (r *ConversationRepository) IsStudentChatMode(ctx context.Context, studentI
 	if studentID <= 0 {
 		return false, ErrInvalidInput
 	}
+	queryCtx, executor, err := r.executorForStudent(ctx, studentID)
+	if err != nil {
+		return false, err
+	}
 	var enabled bool
-	err := r.pool.QueryRow(ctx, `
+	err = executor.QueryRow(queryCtx, `
 		SELECT COALESCE(
 			(SELECT chat_mode_enabled FROM student_chat_modes WHERE student_id = $1),
 			FALSE

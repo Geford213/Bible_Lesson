@@ -17,78 +17,80 @@ func (r *ConversationRepository) CreateStudentMessage(ctx context.Context, param
 	if params.StudentID <= 0 || params.TelegramChatID <= 0 || params.TelegramMessageID <= 0 || body == "" {
 		return domain.ConversationMessage{}, ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("начать сохранение сообщения ученика", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	telegramID, err := lockActiveStudent(ctx, tx, params.StudentID)
-	if err != nil {
-		return domain.ConversationMessage{}, err
-	}
-	if telegramID != params.TelegramChatID {
-		return domain.ConversationMessage{}, ErrInvalidState
-	}
-	if err := assignSupportCoordinatorTx(ctx, tx, r.pool.systemPool, params.StudentID); err != nil {
-		return domain.ConversationMessage{}, err
-	}
-	conversation, studentParticipantID, _, err := getOrCreateConversationTx(ctx, tx, params.StudentID)
-	if err != nil {
-		return domain.ConversationMessage{}, err
-	}
 	var message domain.ConversationMessage
-	message.SenderType, message.MessageType, message.BodyText = "student", "text", &body
-	err = tx.QueryRow(ctx, `
-		INSERT INTO conversation_messages
-			(conversation_id, sender_participant_id, message_type, body_text, telegram_chat_id, telegram_message_id)
-		VALUES ($1, $2, 'text', $3, $4, $5)
-		ON CONFLICT (telegram_chat_id, telegram_message_id)
-		WHERE telegram_chat_id IS NOT NULL AND telegram_message_id IS NOT NULL
-		DO NOTHING
-		RETURNING id, created_at
-	`, conversation.ID, studentParticipantID, body, params.TelegramChatID, params.TelegramMessageID).Scan(&message.ID, &message.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		var existingConversationID, existingSenderID int64
-		err = tx.QueryRow(ctx, `
-			SELECT id, conversation_id, sender_participant_id, created_at
-			FROM conversation_messages
-			WHERE telegram_chat_id = $1 AND telegram_message_id = $2
-		`, params.TelegramChatID, params.TelegramMessageID).Scan(&message.ID, &existingConversationID, &existingSenderID, &message.CreatedAt)
+	err := withinPlatformTransaction(ctx, r.transactionRunner(ctx), func(transactionCtx context.Context, _ platformpostgres.Executor) error {
+		queryCtx, executor, err := r.executorForStudent(transactionCtx, params.StudentID)
 		if err != nil {
-			return domain.ConversationMessage{}, mapDatabaseError("прочитать ранее сохранённое сообщение", err)
+			return err
 		}
-		if existingConversationID != conversation.ID || existingSenderID != studentParticipantID {
-			return domain.ConversationMessage{}, ErrConflict
+		message = domain.ConversationMessage{}
+		telegramID, err := lockActiveStudent(queryCtx, executor, params.StudentID)
+		if err != nil {
+			return err
 		}
-		message.Replayed = true
-	} else if err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("сохранить сообщение ученика", err)
-	} else {
-		if _, err := tx.Exec(ctx, "UPDATE conversations SET updated_at = now() WHERE id = $1", conversation.ID); err != nil {
-			return domain.ConversationMessage{}, mapDatabaseError("обновить активность диалога", err)
+		if telegramID != params.TelegramChatID {
+			return ErrInvalidState
 		}
-		// Сообщение и намерение уведомить назначенного куратора фиксируются атомарно.
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO conversation_message_deliveries
-				(message_id, channel, recipient_staff_id, delivery_status, next_attempt_at)
-			VALUES ($1, 'curator_telegram', NULLIF($2, 0), 'pending', now())
-			ON CONFLICT (message_id, channel) DO NOTHING
-		`, message.ID, conversation.AssignedCuratorStaffID); err != nil {
-			return domain.ConversationMessage{}, mapDatabaseError("создать задачу уведомления куратора", err)
+		if err := assignSupportCoordinatorTx(queryCtx, executor, r.pool.systemPool, params.StudentID); err != nil {
+			return err
 		}
-		if err := enqueueAdminStudentMessageNotificationDeliveriesTx(ctx, tx, params.StudentID, conversation.ID, message.ID); err != nil {
-			return domain.ConversationMessage{}, err
+		conversation, studentParticipantID, _, err := getOrCreateConversationTx(queryCtx, executor, params.StudentID)
+		if err != nil {
+			return err
 		}
-		if err := scheduleResponseWaitTasksTx(
-			ctx, tx, conversation.ID, message.ID, conversation.AssignedCuratorStaffID,
-			params.FirstReminderAfter, params.SecondReminderAfter, params.EscalationAfter,
-		); err != nil {
-			return domain.ConversationMessage{}, err
+		message.SenderType, message.MessageType, message.BodyText = "student", "text", &body
+		err = executor.QueryRow(queryCtx, `
+			INSERT INTO conversation_messages
+				(conversation_id, sender_participant_id, message_type, body_text, telegram_chat_id, telegram_message_id)
+			VALUES ($1, $2, 'text', $3, $4, $5)
+			ON CONFLICT (telegram_chat_id, telegram_message_id)
+			WHERE telegram_chat_id IS NOT NULL AND telegram_message_id IS NOT NULL
+			DO NOTHING
+			RETURNING id, created_at
+		`, conversation.ID, studentParticipantID, body, params.TelegramChatID, params.TelegramMessageID).Scan(&message.ID, &message.CreatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			var existingConversationID, existingSenderID int64
+			err = executor.QueryRow(queryCtx, `
+				SELECT id, conversation_id, sender_participant_id, created_at
+				FROM conversation_messages
+				WHERE telegram_chat_id = $1 AND telegram_message_id = $2
+			`, params.TelegramChatID, params.TelegramMessageID).Scan(&message.ID, &existingConversationID, &existingSenderID, &message.CreatedAt)
+			if err != nil {
+				return mapDatabaseError("прочитать ранее сохранённое сообщение", err)
+			}
+			if existingConversationID != conversation.ID || existingSenderID != studentParticipantID {
+				return ErrConflict
+			}
+			message.Replayed = true
+		} else if err != nil {
+			return mapDatabaseError("сохранить сообщение ученика", err)
+		} else {
+			if _, err := executor.Exec(queryCtx, "UPDATE conversations SET updated_at = now() WHERE id = $1", conversation.ID); err != nil {
+				return mapDatabaseError("обновить активность диалога", err)
+			}
+			if _, err := executor.Exec(queryCtx, `
+				INSERT INTO conversation_message_deliveries
+					(message_id, channel, recipient_staff_id, delivery_status, next_attempt_at)
+				VALUES ($1, 'curator_telegram', NULLIF($2, 0), 'pending', now())
+				ON CONFLICT (message_id, channel) DO NOTHING
+			`, message.ID, conversation.AssignedCuratorStaffID); err != nil {
+				return mapDatabaseError("создать задачу уведомления куратора", err)
+			}
+			if err := enqueueAdminStudentMessageNotificationDeliveriesTx(queryCtx, executor, params.StudentID, conversation.ID, message.ID); err != nil {
+				return err
+			}
+			if err := scheduleResponseWaitTasksTx(
+				queryCtx, executor, conversation.ID, message.ID, conversation.AssignedCuratorStaffID,
+				params.FirstReminderAfter, params.SecondReminderAfter, params.EscalationAfter,
+			); err != nil {
+				return err
+			}
 		}
-	}
-	message.ConversationID, message.SenderParticipantID = conversation.ID, studentParticipantID
-	if err := tx.Commit(ctx); err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("зафиксировать сообщение ученика", err)
+		message.ConversationID, message.SenderParticipantID = conversation.ID, studentParticipantID
+		return nil
+	})
+	if err != nil {
+		return domain.ConversationMessage{}, err
 	}
 	return message, nil
 }
@@ -104,87 +106,89 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 		clientMessageID == "" || len(clientMessageID) > 128 || body == "" {
 		return domain.ConversationMessage{}, ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("начать сохранение сообщения Mini App", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := lockActiveStudent(ctx, tx, params.StudentID); err != nil {
-		return domain.ConversationMessage{}, err
-	}
-	if err := assignSupportCoordinatorTx(ctx, tx, r.pool.systemPool, params.StudentID); err != nil {
-		return domain.ConversationMessage{}, err
-	}
-	conversation, studentParticipantID, _, err := getOrCreateConversationTx(ctx, tx, params.StudentID)
-	if err != nil {
-		return domain.ConversationMessage{}, err
-	}
-	if conversation.ID != params.ConversationID {
-		return domain.ConversationMessage{}, ErrNotFound
-	}
-
 	var message domain.ConversationMessage
-	message.SenderType, message.MessageType, message.BodyText = "student", "text", &body
-	err = tx.QueryRow(ctx, `
-		INSERT INTO conversation_messages
-			(conversation_id, sender_participant_id, message_type, body_text, client_message_id)
-		VALUES ($1, $2, 'text', $3, $4)
-		ON CONFLICT (conversation_id, sender_participant_id, client_message_id)
-		WHERE client_message_id IS NOT NULL
-		DO NOTHING
-		RETURNING id, created_at
-	`, conversation.ID, studentParticipantID, body, clientMessageID).Scan(&message.ID, &message.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		var existingConversationID, existingSenderID int64
-		var existingBody string
-		err = tx.QueryRow(ctx, `
-			SELECT id, conversation_id, sender_participant_id, body_text, created_at
-			FROM conversation_messages
-			WHERE conversation_id = $1 AND sender_participant_id = $2 AND client_message_id = $3
-		`, conversation.ID, studentParticipantID, clientMessageID).Scan(
-			&message.ID, &existingConversationID, &existingSenderID, &existingBody, &message.CreatedAt,
-		)
+	err := withinPlatformTransaction(ctx, r.transactionRunner(ctx), func(transactionCtx context.Context, _ platformpostgres.Executor) error {
+		queryCtx, executor, err := r.executorForStudent(transactionCtx, params.StudentID)
 		if err != nil {
-			return domain.ConversationMessage{}, mapDatabaseError("прочитать повторное сообщение Mini App", err)
+			return err
 		}
-		if existingConversationID != conversation.ID || existingSenderID != studentParticipantID || existingBody != body {
-			return domain.ConversationMessage{}, ErrConflict
+		message = domain.ConversationMessage{}
+		if _, err := lockActiveStudent(queryCtx, executor, params.StudentID); err != nil {
+			return err
 		}
-		message.Replayed = true
-	} else if err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("сохранить сообщение Mini App", err)
-	} else {
-		if _, err := tx.Exec(ctx, "UPDATE conversations SET updated_at = now() WHERE id = $1", conversation.ID); err != nil {
-			return domain.ConversationMessage{}, mapDatabaseError("обновить активность диалога", err)
+		if err := assignSupportCoordinatorTx(queryCtx, executor, r.pool.systemPool, params.StudentID); err != nil {
+			return err
 		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO conversation_message_deliveries
-				(message_id, channel, recipient_staff_id, delivery_status, next_attempt_at)
-			VALUES ($1, 'curator_telegram', NULLIF($2, 0), 'pending', now())
-			ON CONFLICT (message_id, channel) DO NOTHING
-		`, message.ID, conversation.AssignedCuratorStaffID); err != nil {
-			return domain.ConversationMessage{}, mapDatabaseError("создать задачу уведомления куратора", err)
+		conversation, studentParticipantID, _, err := getOrCreateConversationTx(queryCtx, executor, params.StudentID)
+		if err != nil {
+			return err
 		}
-		if err := enqueueAdminStudentMessageNotificationDeliveriesTx(ctx, tx, params.StudentID, conversation.ID, message.ID); err != nil {
-			return domain.ConversationMessage{}, err
+		if conversation.ID != params.ConversationID {
+			return ErrNotFound
 		}
-		if err := scheduleResponseWaitTasksTx(
-			ctx, tx, conversation.ID, message.ID, conversation.AssignedCuratorStaffID,
-			params.FirstReminderAfter, params.SecondReminderAfter, params.EscalationAfter,
-		); err != nil {
-			return domain.ConversationMessage{}, err
+		message.SenderType, message.MessageType, message.BodyText = "student", "text", &body
+		err = executor.QueryRow(queryCtx, `
+			INSERT INTO conversation_messages
+				(conversation_id, sender_participant_id, message_type, body_text, client_message_id)
+			VALUES ($1, $2, 'text', $3, $4)
+			ON CONFLICT (conversation_id, sender_participant_id, client_message_id)
+			WHERE client_message_id IS NOT NULL
+			DO NOTHING
+			RETURNING id, created_at
+		`, conversation.ID, studentParticipantID, body, clientMessageID).Scan(&message.ID, &message.CreatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			var existingConversationID, existingSenderID int64
+			var existingBody string
+			err = executor.QueryRow(queryCtx, `
+				SELECT id, conversation_id, sender_participant_id, body_text, created_at
+				FROM conversation_messages
+				WHERE conversation_id = $1 AND sender_participant_id = $2 AND client_message_id = $3
+			`, conversation.ID, studentParticipantID, clientMessageID).Scan(
+				&message.ID, &existingConversationID, &existingSenderID, &existingBody, &message.CreatedAt,
+			)
+			if err != nil {
+				return mapDatabaseError("прочитать повторное сообщение Mini App", err)
+			}
+			if existingConversationID != conversation.ID || existingSenderID != studentParticipantID || existingBody != body {
+				return ErrConflict
+			}
+			message.Replayed = true
+		} else if err != nil {
+			return mapDatabaseError("сохранить сообщение Mini App", err)
+		} else {
+			if _, err := executor.Exec(queryCtx, "UPDATE conversations SET updated_at = now() WHERE id = $1", conversation.ID); err != nil {
+				return mapDatabaseError("обновить активность диалога", err)
+			}
+			if _, err := executor.Exec(queryCtx, `
+				INSERT INTO conversation_message_deliveries
+					(message_id, channel, recipient_staff_id, delivery_status, next_attempt_at)
+				VALUES ($1, 'curator_telegram', NULLIF($2, 0), 'pending', now())
+				ON CONFLICT (message_id, channel) DO NOTHING
+			`, message.ID, conversation.AssignedCuratorStaffID); err != nil {
+				return mapDatabaseError("создать задачу уведомления куратора", err)
+			}
+			if err := enqueueAdminStudentMessageNotificationDeliveriesTx(queryCtx, executor, params.StudentID, conversation.ID, message.ID); err != nil {
+				return err
+			}
+			if err := scheduleResponseWaitTasksTx(
+				queryCtx, executor, conversation.ID, message.ID, conversation.AssignedCuratorStaffID,
+				params.FirstReminderAfter, params.SecondReminderAfter, params.EscalationAfter,
+			); err != nil {
+				return err
+			}
 		}
-	}
-	message.ConversationID, message.SenderParticipantID = conversation.ID, studentParticipantID
-	if err := tx.Commit(ctx); err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("зафиксировать сообщение Mini App", err)
+		message.ConversationID, message.SenderParticipantID = conversation.ID, studentParticipantID
+		return nil
+	})
+	if err != nil {
+		return domain.ConversationMessage{}, err
 	}
 	return message, nil
 }
 
 func enqueueAdminStudentMessageNotificationDeliveriesTx(
 	ctx context.Context,
-	tx pgx.Tx,
+	tx platformpostgres.Executor,
 	studentID, conversationID, messageID int64,
 ) error {
 	_, err := tx.Exec(ctx, `
@@ -212,7 +216,7 @@ func enqueueAdminStudentMessageNotificationDeliveriesTx(
 
 func scheduleResponseWaitTasksTx(
 	ctx context.Context,
-	tx pgx.Tx,
+	tx platformpostgres.Executor,
 	conversationID, messageID, curatorStaffID int64,
 	firstReminderAfter, secondReminderAfter, escalationAfter time.Duration,
 ) error {
@@ -361,36 +365,39 @@ func (r *ConversationRepository) SendCuratorMessage(ctx context.Context, staffID
 	if staffID <= 0 || conversationID <= 0 || body == "" {
 		return domain.ConversationMessage{}, ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("начать отправку ответа куратора", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	message, err := r.createCuratorMessageTx(ctx, tx, staffID, conversationID, body)
+	var message domain.ConversationMessage
+	err := withinPlatformTransaction(ctx, r.transactionRunner(ctx), func(transactionCtx context.Context, _ platformpostgres.Executor) error {
+		queryCtx, executor, err := r.executorForSystem(transactionCtx)
+		if err != nil {
+			return err
+		}
+		message, err = r.createCuratorMessageTx(queryCtx, executor, staffID, conversationID, body)
+		if err != nil {
+			return err
+		}
+		if _, err := executor.Exec(queryCtx, `
+			UPDATE conversation_response_waits
+			SET responded_at = now(), updated_at = now()
+			WHERE conversation_id = $1 AND responded_at IS NULL
+		`, conversationID); err != nil {
+			return mapDatabaseError("закрыть ожидание ответа ученика", err)
+		}
+		if _, err := executor.Exec(queryCtx, `
+			UPDATE conversation_message_deliveries delivery
+			SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now()
+			FROM conversation_response_waits wait
+			WHERE wait.conversation_id = $1 AND delivery.response_wait_id = wait.id
+			  AND delivery.response_wait_generation = wait.generation
+			  AND delivery.channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation')
+			  AND delivery.delivery_status IN ('pending', 'processing', 'retry', 'failed')
+		`, conversationID); err != nil {
+			return mapDatabaseError("отменить напоминания после ответа куратора", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return domain.ConversationMessage{}, err
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE conversation_response_waits
-		SET responded_at = now(), updated_at = now()
-		WHERE conversation_id = $1 AND responded_at IS NULL
-	`, conversationID); err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("закрыть ожидание ответа ученика", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE conversation_message_deliveries delivery
-		SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now()
-		FROM conversation_response_waits wait
-		WHERE wait.conversation_id = $1 AND delivery.response_wait_id = wait.id
-		  AND delivery.response_wait_generation = wait.generation
-		  AND delivery.channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation')
-		  AND delivery.delivery_status IN ('pending', 'processing', 'retry', 'failed')
-		`, conversationID); err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("отменить напоминания после ответа куратора", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("зафиксировать ответ куратора", err)
-	}
 	return message, nil
 }
+

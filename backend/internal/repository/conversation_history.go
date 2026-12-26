@@ -14,7 +14,11 @@ func (r *ConversationRepository) ListForCurator(ctx context.Context, curatorStaf
 	if curatorStaffID <= 0 {
 		return nil, ErrInvalidInput
 	}
-	rows, err := r.pool.Query(ctx, `
+	queryCtx, executor, err := r.executorForSystem(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := executor.Query(queryCtx, `
 		SELECT c.id, c.student_id,
 		       COALESCE(NULLIF(BTRIM(student.staff_label), ''), NULLIF(BTRIM(student.preferred_name), ''), student.display_name),
 		       c.status, c.updated_at,
@@ -170,20 +174,24 @@ func (r *ConversationRepository) ListMessagesForCurator(ctx context.Context, sta
 	if staffID <= 0 || conversationID <= 0 || beforeID < 0 {
 		return nil, ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	var messages []domain.ConversationMessage
+	err := withinPlatformTransaction(ctx, r.transactionRunner(ctx), func(transactionCtx context.Context, _ platformpostgres.Executor) error {
+		queryCtx, executor, err := r.executorForSystem(transactionCtx)
+		if err != nil {
+			return err
+		}
+		if _, err := r.curatorParticipantTx(queryCtx, executor, staffID, conversationID); err != nil {
+			return err
+		}
+		value, err := listConversationMessagesTx(queryCtx, executor, conversationID, beforeID, normalizeConversationLimit(limit))
+		if err != nil {
+			return err
+		}
+		messages = value
+		return nil
+	})
 	if err != nil {
-		return nil, mapDatabaseError("начать чтение истории куратора", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := r.curatorParticipantTx(ctx, tx, staffID, conversationID); err != nil {
 		return nil, err
-	}
-	messages, err := listConversationMessagesTx(ctx, tx, conversationID, beforeID, normalizeConversationLimit(limit))
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, mapDatabaseError("зафиксировать чтение истории куратора", err)
 	}
 	return messages, nil
 }
@@ -193,36 +201,40 @@ func (r *ConversationRepository) ListMessagesForStudent(ctx context.Context, stu
 	if studentID <= 0 || conversationID <= 0 || beforeID < 0 {
 		return nil, ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, mapDatabaseError("начать чтение истории ученика", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var participantID int64
-	err = tx.QueryRow(ctx, `
-		SELECT participant.id
-		FROM conversation_participants participant
-		JOIN conversations c ON c.id = participant.conversation_id
-		WHERE c.id = $1 AND c.student_id = $2 AND participant.student_id = $2
-	`, conversationID, studentID).Scan(&participantID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, mapDatabaseError("проверить владельца истории", err)
-	}
-	messages, err := listConversationMessagesTx(ctx, tx, conversationID, beforeID, normalizeConversationLimit(limit))
+	var messages []domain.ConversationMessage
+	err := withinPlatformTransaction(ctx, r.transactionRunner(ctx), func(transactionCtx context.Context, _ platformpostgres.Executor) error {
+		queryCtx, executor, err := r.executorForStudent(transactionCtx, studentID)
+		if err != nil {
+			return err
+		}
+		var participantID int64
+		err = executor.QueryRow(queryCtx, `
+			SELECT participant.id
+			FROM conversation_participants participant
+			JOIN conversations c ON c.id = participant.conversation_id
+			WHERE c.id = $1 AND c.student_id = $2 AND participant.student_id = $2
+		`, conversationID, studentID).Scan(&participantID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return mapDatabaseError("проверить владельца истории", err)
+		}
+		value, err := listConversationMessagesTx(queryCtx, executor, conversationID, beforeID, normalizeConversationLimit(limit))
+		if err != nil {
+			return err
+		}
+		messages = value
+		_ = participantID
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, mapDatabaseError("зафиксировать чтение истории ученика", err)
-	}
-	_ = participantID
 	return messages, nil
 }
 
-func listConversationMessagesTx(ctx context.Context, tx pgx.Tx, conversationID, beforeID int64, limit int) ([]domain.ConversationMessage, error) {
+func listConversationMessagesTx(ctx context.Context, tx platformpostgres.Executor, conversationID, beforeID int64, limit int) ([]domain.ConversationMessage, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT message.id, message.conversation_id, message.sender_participant_id,
 		       CASE WHEN sender.student_id IS NOT NULL THEN 'student' ELSE 'curator' END,
