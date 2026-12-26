@@ -1,0 +1,346 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/platform/eventing"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// This suite is enabled only against an explicitly supplied disposable
+// PostgreSQL database. CI points it at its isolated bible_platform_test DB;
+// production DATABASE_URL is intentionally never consulted.
+func TestPostgresEventingIntegration(t *testing.T) {
+	databaseURL := os.Getenv("PLATFORM_EVENTING_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("PLATFORM_EVENTING_TEST_DATABASE_URL is not set; PostgreSQL eventing tests require a disposable database")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		t.Fatalf("create integration test pool: %v", err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		t.Fatalf("ping integration test PostgreSQL: %v", err)
+	}
+
+	var migrationTable bool
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('public.platform_event_outbox') IS NOT NULL").Scan(&migrationTable); err != nil {
+		t.Fatal(err)
+	}
+	if !migrationTable {
+		t.Fatal("migration 000048 is not applied to the disposable test database")
+	}
+
+	store, err := NewStore(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := platformpostgres.NewTransactionRunner(pool)
+	var created []eventing.Envelope
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanupCancel()
+		for _, envelope := range created {
+			_, _ = pool.Exec(cleanupCtx,
+				"DELETE FROM public.platform_event_outbox WHERE event_id = $1::uuid",
+				envelope.EventID)
+			_, _ = pool.Exec(cleanupCtx,
+				"DELETE FROM public.platform_event_aggregate_sequences WHERE aggregate_type = $1 AND aggregate_id = $2",
+				envelope.AggregateType, envelope.AggregateID)
+		}
+	}()
+
+	newEvent := func(aggregateID string) eventing.Envelope {
+		t.Helper()
+		envelope, err := eventing.NewEnvelope(
+			"learning.lesson_completed", 1, "learning", "student",
+			aggregateID, map[string]any{"student_id": aggregateID, "lesson_id": 7},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return envelope
+	}
+	appendEvent := func(envelope eventing.Envelope, consumers ...string) eventing.Envelope {
+		t.Helper()
+		var persisted eventing.Envelope
+		err := runner.Within(ctx, func(txCtx context.Context) error {
+			var appendErr error
+			persisted, appendErr = store.Append(txCtx, envelope, consumers)
+			return appendErr
+		})
+		if err != nil {
+			t.Fatalf("append event: %v", err)
+		}
+		created = append(created, persisted)
+		return persisted
+	}
+	// The Platform adapter must never silently open an independent transaction.
+	if _, err := store.Append(context.Background(), newEvent("outside-transaction-"+eventingID()), []string{"consumer"}); !errors.Is(err, eventing.ErrNoActiveTransaction) {
+		t.Fatalf("Append() outside TransactionRunner error = %v, want ErrNoActiveTransaction", err)
+	}
+
+	eventCount := func(eventID string) int {
+		t.Helper()
+		var count int
+		if err := pool.QueryRow(ctx,
+			"SELECT count(*) FROM public.platform_event_outbox WHERE event_id = $1::uuid",
+			eventID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	deliveryStatus := func(eventID, consumer string) string {
+		t.Helper()
+		var status string
+		if err := pool.QueryRow(ctx,
+			"SELECT status FROM public.platform_event_deliveries WHERE event_id = $1::uuid AND consumer_name = $2",
+			eventID, consumer).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		return status
+	}
+
+	// 1-3: append joins the active transaction; rollback removes both the
+	// sequence increment and outbox row, while commit preserves the envelope.
+	rolledBack := newEvent("rollback-" + eventingID())
+	marker := errors.New("force source transaction rollback")
+	err = runner.Within(ctx, func(txCtx context.Context) error {
+		if _, appendErr := store.Append(txCtx, rolledBack, []string{"rollback-consumer"}); appendErr != nil {
+			return appendErr
+		}
+		return marker
+	})
+	if err == nil || eventCount(rolledBack.EventID) != 0 {
+		t.Fatalf("rollback did not remove the outbox event: err=%v rows=%d", err, eventCount(rolledBack.EventID))
+	}
+	committed := appendEvent(newEvent("independent-" + eventingID()), "consumer-a", "consumer-b")
+	if committed.SequenceNumber != 1 || eventCount(committed.EventID) != 1 {
+		t.Fatalf("committed outbox event missing or sequence invalid: %+v", committed)
+	}
+
+	// 4-6: each consumer gets its own delivery and Inbox key. A failed
+	// consumer does not alter the acknowledgement state of its sibling.
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatalf("dispatch committed event: %v", err)
+	}
+	consumerA, err := store.Claim(ctx, "consumer-a", "worker-a", 10, time.Minute, 3)
+	if err != nil || len(consumerA) != 1 {
+		t.Fatalf("claim consumer-a = %d, %v", len(consumerA), err)
+	}
+	consumerB, err := store.Claim(ctx, "consumer-b", "worker-b", 10, time.Minute, 3)
+	if err != nil || len(consumerB) != 1 {
+		t.Fatalf("claim consumer-b = %d, %v", len(consumerB), err)
+	}
+	handlerCalls := 0
+	if err := store.Process(ctx, consumerA[0], func(context.Context, eventing.Envelope) error {
+		handlerCalls++
+		return nil
+	}); err != nil {
+		t.Fatalf("process consumer-a: %v", err)
+	}
+	// Redelivery of an already processed Inbox event is acknowledged without
+	// applying the consumer's business operation for a second time.
+	if err := store.Process(ctx, consumerA[0], func(context.Context, eventing.Envelope) error {
+		handlerCalls++
+		return nil
+	}); err != nil {
+		t.Fatalf("deduplicate consumer-a: %v", err)
+	}
+	if handlerCalls != 1 {
+		t.Fatalf("Inbox deduplication invoked handler %d times", handlerCalls)
+	}
+	failure := errors.New("consumer-b simulated failure")
+	if err := store.Process(ctx, consumerB[0], func(context.Context, eventing.Envelope) error {
+		return failure
+	}); err == nil {
+		t.Fatal("consumer-b failure was not returned")
+	}
+	if err := store.Fail(ctx, consumerB[0], failure, false, eventing.RetryPolicy{
+		MaxAttempts: 1, InitialDelay: time.Millisecond, MaximumDelay: time.Millisecond,
+	}); err != nil {
+		t.Fatalf("record consumer-b failure: %v", err)
+	}
+	if got := deliveryStatus(committed.EventID, "consumer-a"); got != "delivered" {
+		t.Fatalf("consumer-a status = %s, want delivered", got)
+	}
+	if got := deliveryStatus(committed.EventID, "consumer-b"); got != "dead_letter" {
+		t.Fatalf("consumer-b status = %s, want dead_letter", got)
+	}
+	if err := store.Replay(ctx, committed.EventID, "consumer-b"); err != nil {
+		t.Fatalf("replay consumer-b dead letter: %v", err)
+	}
+	replayed, err := store.Claim(ctx, "consumer-b", "worker-b-restarted", 1, time.Minute, 3)
+	if err != nil || len(replayed) != 1 {
+		t.Fatalf("claim replayed consumer-b = %d, %v", len(replayed), err)
+	}
+	if err := store.Process(ctx, replayed[0], func(context.Context, eventing.Envelope) error { return nil }); err != nil {
+		t.Fatalf("process replayed consumer-b: %v", err)
+	}
+
+	// 7-8: retry gets a finite backoff and the attempt limit transitions to
+	// dead-letter. Failure metadata is recorded in the Inbox independently.
+	retryEvent := appendEvent(newEvent("retry-" + eventingID()), "retry-consumer")
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	firstAttempt, err := store.Claim(ctx, "retry-consumer", "retry-worker", 1, time.Minute, 2)
+	if err != nil || len(firstAttempt) != 1 {
+		t.Fatalf("claim retry attempt one = %d, %v", len(firstAttempt), err)
+	}
+	retryFailure := errors.New("temporary database dependency failure")
+	if err := store.Process(ctx, firstAttempt[0], func(context.Context, eventing.Envelope) error { return retryFailure }); err == nil {
+		t.Fatal("temporary handler failure was not returned")
+	}
+	retryPolicy := eventing.RetryPolicy{MaxAttempts: 2, InitialDelay: 10 * time.Millisecond, MaximumDelay: 20 * time.Millisecond}
+	if err := store.Fail(ctx, firstAttempt[0], retryFailure, false, retryPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if got := deliveryStatus(retryEvent.EventID, "retry-consumer"); got != "retry" {
+		t.Fatalf("retry status = %s, want retry", got)
+	}
+	time.Sleep(15 * time.Millisecond)
+	secondAttempt, err := store.Claim(ctx, "retry-consumer", "retry-worker", 1, time.Minute, 2)
+	if err != nil || len(secondAttempt) != 1 || secondAttempt[0].Attempt != 2 {
+		t.Fatalf("claim retry attempt two = %+v, %v", secondAttempt, err)
+	}
+	if err := store.Fail(ctx, secondAttempt[0], retryFailure, false, retryPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if got := deliveryStatus(retryEvent.EventID, "retry-consumer"); got != "dead_letter" {
+		t.Fatalf("retry limit status = %s, want dead_letter", got)
+	}
+
+	// 9-10, 18: a lease is fenced by its token and can be reclaimed after
+	// expiration by a newly constructed store (process restart simulation).
+	_ = appendEvent(newEvent("recovery-" + eventingID()), "recovery-consumer")
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	expiredLease, err := store.Claim(ctx, "recovery-consumer", "worker-before-restart", 1, 50*time.Millisecond, 3)
+	if err != nil || len(expiredLease) != 1 {
+		t.Fatalf("claim expiring lease = %d, %v", len(expiredLease), err)
+	}
+	time.Sleep(70 * time.Millisecond)
+	restartedStore, err := NewStore(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reclaimed, err := restartedStore.Claim(ctx, "recovery-consumer", "worker-after-restart", 1, time.Minute, 3)
+	if err != nil || len(reclaimed) != 1 {
+		t.Fatalf("reclaim expired lease = %d, %v", len(reclaimed), err)
+	}
+	if reclaimed[0].LeaseToken == expiredLease[0].LeaseToken || reclaimed[0].Attempt != 2 {
+		t.Fatalf("reclaimed lease did not receive a new fence/attempt: before=%+v after=%+v", expiredLease[0], reclaimed[0])
+	}
+	if ok, err := store.RenewLease(ctx, expiredLease[0], time.Minute); err != nil || ok {
+		t.Fatalf("stale worker renewed a reclaimed lease: ok=%v err=%v", ok, err)
+	}
+
+	// 11-12: ordering is per aggregate and consumer, not global. A later
+	// sequence cannot be claimed until the earlier sequence is acknowledged.
+	orderingAggregate := "ordered-" + eventingID()
+	var ordered []eventing.Envelope
+	if err := runner.Within(ctx, func(txCtx context.Context) error {
+		for i := 0; i < 2; i++ {
+			envelope := newEvent(orderingAggregate)
+			persisted, appendErr := store.Append(txCtx, envelope, []string{"ordered-consumer"})
+			if appendErr != nil {
+				return appendErr
+			}
+			ordered = append(ordered, persisted)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("append ordered events: %v", err)
+	}
+	created = append(created, ordered...)
+	if ordered[0].SequenceNumber != 1 || ordered[1].SequenceNumber != 2 {
+		t.Fatalf("aggregate sequence = %d,%d", ordered[0].SequenceNumber, ordered[1].SequenceNumber)
+	}
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	firstOrdered, err := store.Claim(ctx, "ordered-consumer", "ordered-worker", 10, time.Minute, 3)
+	if err != nil || len(firstOrdered) != 1 || firstOrdered[0].Event.SequenceNumber != 1 {
+		t.Fatalf("first ordered claim = %+v, %v", firstOrdered, err)
+	}
+	if err := store.Process(ctx, firstOrdered[0], func(context.Context, eventing.Envelope) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	secondOrdered, err := store.Claim(ctx, "ordered-consumer", "ordered-worker", 10, time.Minute, 3)
+	if err != nil || len(secondOrdered) != 1 || secondOrdered[0].Event.SequenceNumber != 2 {
+		t.Fatalf("second ordered claim = %+v, %v", secondOrdered, err)
+	}
+
+	// 13: concurrent workers use SKIP LOCKED and never receive the same
+	// active delivery lease.
+	var concurrentEvents []eventing.Envelope
+	if err := runner.Within(ctx, func(txCtx context.Context) error {
+		for i := 0; i < 8; i++ {
+			envelope := newEvent(fmt.Sprintf("parallel-%s-%d", eventingID(), i))
+			persisted, appendErr := store.Append(txCtx, envelope, []string{"parallel-consumer"})
+			if appendErr != nil {
+				return appendErr
+			}
+			concurrentEvents = append(concurrentEvents, persisted)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("append parallel events: %v", err)
+	}
+	created = append(created, concurrentEvents...)
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var resultMu sync.Mutex
+	claimedIDs := make(map[string]bool)
+	errs := make(chan error, 2)
+	for _, workerID := range []string{"parallel-worker-a", "parallel-worker-b"} {
+		wg.Add(1)
+		go func(workerID string) {
+			defer wg.Done()
+			items, claimErr := store.Claim(ctx, "parallel-consumer", workerID, 8, time.Minute, 3)
+			if claimErr != nil {
+				errs <- claimErr
+				return
+			}
+			resultMu.Lock()
+			defer resultMu.Unlock()
+			for _, item := range items {
+				if claimedIDs[item.Event.EventID] {
+					errs <- fmt.Errorf("event %s was leased twice", item.Event.EventID)
+				}
+				claimedIDs[item.Event.EventID] = true
+			}
+		}(workerID)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+	if len(claimedIDs) != len(concurrentEvents) {
+		t.Fatalf("concurrent workers claimed %d of %d independent deliveries", len(claimedIDs), len(concurrentEvents))
+	}
+
+	// No rows are left in this test's event scope after the deferred cleanup.
+}
+
+func eventingID() string {
+	// IDs are used only as collision-resistant test labels. Event IDs themselves
+	// are generated by eventing.NewEnvelope using crypto/rand UUIDs.
+	return fmt.Sprintf("%d", time.Now().UnixNano())
+}
