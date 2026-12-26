@@ -51,7 +51,7 @@ GRANT USAGE ON SEQUENCE public.new_feature_table_id_seq TO bible_runtime;
 
 Для новых независимых соединений также задай `STAFF_DATABASE_PASSWORD` и `WORKER_DATABASE_PASSWORD`. Роли `bible_staff` и `bible_worker` - отдельные LOGIN-роли с `NOINHERIT`, `NOSUPERUSER` и `NOBYPASSRLS`. Bootstrap выдаёт им только `CONNECT` к базе и `USAGE` на схему `public`; права на конкретные таблицы и функции выдаются отдельными миграциями по принципу минимальных привилегий.
 
-Для подписанного RLS-контекста задай `RLS_CONTEXT_KEY_ID` и `RLS_CONTEXT_SIGNING_KEY_HEX`. Сгенерируй ключ командой `openssl rand -hex 32`; используй не менее 32 случайных байт. Не помещай этот секрет в Git, логи или резервную копию БД. Секрет приложения и строка в таблице `rls_private.rls_context_signing_keys` должны соответствовать одному key ID и одному материалу ключа.
+Для подписанного RLS-контекста задай `RLS_CONTEXT_KEY_ID` и `RLS_CONTEXT_SIGNING_KEY_HEX`. Сгенерируй ключ командой `openssl rand -hex 32`; используй не менее 32 случайных байт. Не помещай этот секрет в Git или логи. Проверочная копия хранится в `rls_private`; резервные копии БД содержат её, поэтому резервные копии должны быть зашифрованы и иметь ограниченный доступ. Секрет приложения и строка в таблице `rls_private.rls_context_signing_keys` должны соответствовать одному key ID и одному материалу ключа.
 
 **Для существующего Docker volume не меняй `POSTGRES_USER` и `POSTGRES_PASSWORD` наугад.** Они должны совпадать с исходной административной учётной записью volume. Простая смена этих переменных не меняет уже созданные PostgreSQL-роли.
 
