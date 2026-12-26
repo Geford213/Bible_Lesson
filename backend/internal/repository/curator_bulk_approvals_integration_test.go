@@ -115,15 +115,15 @@ func TestBulkApproveLessonIsAtomicIdempotentAndSerialized(t *testing.T) {
 	triggerName := fmt.Sprintf("bulk_approval_audit_guard_trigger_%d", time.Now().UnixNano())
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		CREATE FUNCTION public.%s() RETURNS trigger
-		LANGUAGE plpgsql AS $
+		LANGUAGE plpgsql AS '
 		BEGIN
-		    IF NEW.action = 'answer_attempt.curator_review'
-		       AND NEW.entity_id::text = '%d' THEN
-		        RAISE EXCEPTION 'forced bulk approval audit failure';
+		    IF NEW.action = ''answer_attempt.curator_review''
+		       AND NEW.entity_id::text = ''%d'' THEN
+		        RAISE EXCEPTION ''forced bulk approval audit failure'';
 		    END IF;
 		    RETURN NEW;
 		END;
-		$
+		'
 	`, functionName, attemptIDs[2])); err != nil {
 		t.Fatalf("создать функцию ошибки аудита: %v", err)
 	}
