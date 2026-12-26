@@ -38,7 +38,7 @@ func openRedisClient(cfg config.Config) (*redis.Client, error) {
 		ConnectTimeout: cfg.Redis.ConnectTimeout,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("подключиться к Redis для лимитера входа: %w", err)
+		return nil, fmt.Errorf("подключиться к Redis: %w", err)
 	}
 	return client, nil
 }
