@@ -70,7 +70,6 @@ func (r *ConversationDeliveryRepository) MarkDeliveryCancelled(ctx context.Conte
 	return err
 }
 
-
 // execUpdate applies each outbox state transition through the shared Platform
 // runner. A worker must own its short DB transaction; an ambient transaction
 // is rejected so the Telegram API call never runs while a DB transaction is

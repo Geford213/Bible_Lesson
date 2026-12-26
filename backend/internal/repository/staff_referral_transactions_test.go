@@ -101,4 +101,3 @@ func TestReferralSystemTransactionReusesTrustedAmbientExecutor(t *testing.T) {
 		t.Fatalf("trusted referral transaction failed: %v", err)
 	}
 }
-
