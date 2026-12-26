@@ -10,7 +10,7 @@ import (
 )
 
 func TestReferralSystemTransactionRejectsStudentScopedContext(t *testing.T) {
-	runner := &repositoryTransactionRunnerStub{}
+	runner := platformpostgres.NewTransactionRunner(nil)
 	repo := &StaffManagementRepository{
 		pool:         &pgxpool.Pool{},
 		systemRunner: runner,
@@ -26,16 +26,13 @@ func TestReferralSystemTransactionRejectsStudentScopedContext(t *testing.T) {
 	if !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("withinReferralSystemTransaction() error = %v, want ErrInvalidState", err)
 	}
-	if runner.calls != 0 {
-		t.Fatalf("system runner was called %d times for a Student transaction", runner.calls)
-	}
 	if workCalled {
 		t.Fatal("referral redemption ran inside a Student-scoped transaction")
 	}
 }
 
 func TestReferralSystemTransactionRejectsStudentRLSMarker(t *testing.T) {
-	runner := &repositoryTransactionRunnerStub{}
+	runner := platformpostgres.NewTransactionRunner(nil)
 	repo := &StaffManagementRepository{
 		pool:         &pgxpool.Pool{},
 		systemRunner: runner,
@@ -50,7 +47,30 @@ func TestReferralSystemTransactionRejectsStudentRLSMarker(t *testing.T) {
 	if !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("withinReferralSystemTransaction() error = %v, want ErrInvalidState", err)
 	}
-	if runner.calls != 0 || workCalled {
+	if workCalled {
 		t.Fatal("student RLS context reached the system transaction runner")
+	}
+}
+
+
+func TestReferralSystemTransactionRejectsAmbientPlatformTransaction(t *testing.T) {
+	pool := integrationPool(t)
+	repo := NewStaffManagementRepository(pool)
+	workCalled := false
+
+	err := repo.systemRunner.Within(context.Background(), func(transactionCtx context.Context) error {
+		return repo.withinReferralSystemTransaction(
+			transactionCtx,
+			func(context.Context, platformpostgres.Executor) error {
+				workCalled = true
+				return nil
+			},
+		)
+	})
+	if !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("withinReferralSystemTransaction() error = %v, want ErrInvalidState", err)
+	}
+	if workCalled {
+		t.Fatal("referral redemption joined an ambient non-system Platform transaction")
 	}
 }

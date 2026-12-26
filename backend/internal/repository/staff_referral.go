@@ -522,7 +522,7 @@ func (r *StaffManagementRepository) AssignStudentByLessonReferral(
 				  SELECT 1 FROM lesson_questions question
 				  WHERE question.lesson_version_id = published.id
 			  )
-			FOR UPDATE OF staff
+			FOR UPDATE OF staff, referral
 		`, digest).Scan(
 			&result.CuratorStaffID, &result.CourseID, &result.LessonID,
 			&result.CourseTitle, &result.LessonTitle,
