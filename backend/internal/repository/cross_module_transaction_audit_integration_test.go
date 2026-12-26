@@ -50,3 +50,23 @@ func TestCreateLessonReferralCodeRejectsUnscopedAmbientTransaction(t *testing.T)
 		t.Fatalf("outer Platform transaction failed: %v", err)
 	}
 }
+
+
+func TestCuratorLearningSystemReadsRejectUnscopedAmbientTransaction(t *testing.T) {
+	pool := integrationPool(t)
+	repository := NewCuratorLearningRepository(pool)
+	runner := platformpostgres.NewTransactionRunner(pool)
+
+	err := runner.Within(context.Background(), func(transactionCtx context.Context) error {
+		if _, err := repository.ListCourseLessons(transactionCtx, 1, 2, 3); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("ListCourseLessons() error = %v, want ErrInvalidState", err)
+		}
+		if _, err := repository.ListLessonAnswers(transactionCtx, 1, 2, 3, 4); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("ListLessonAnswers() error = %v, want ErrInvalidState", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("outer Platform transaction failed: %v", err)
+	}
+}

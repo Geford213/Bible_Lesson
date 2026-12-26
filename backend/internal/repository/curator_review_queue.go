@@ -175,16 +175,35 @@ func (r *CuratorLearningRepository) ListCourseLessons(
 	if curatorStaffID <= 0 || studentID <= 0 || courseEnrollmentID <= 0 {
 		return domain.CuratorCourseAccess{}, ErrInvalidInput
 	}
-
-	// Check access before taking a row lock so an authenticated curator cannot
-	// lock arbitrary students by guessing IDs. The check is repeated after the
-	// lock below to serialize this read with curator transfers.
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return domain.CuratorCourseAccess{}, mapDatabaseError("начать чтение курса куратора", err)
+	if ctx == nil || r == nil || r.pool == nil || r.runner == nil {
+		return domain.CuratorCourseAccess{}, ErrInvalidState
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	if platformpostgres.HasTransaction(ctx) {
+		return domain.CuratorCourseAccess{}, ErrInvalidState
+	}
+	if _, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped {
+		return domain.CuratorCourseAccess{}, ErrInvalidState
+	}
+	var result domain.CuratorCourseAccess
+	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		result = domain.CuratorCourseAccess{}
+		value, err := r.listCourseLessonsTx(transactionCtx, executor, curatorStaffID, studentID, courseEnrollmentID)
+		if err == nil {
+			result = value
+		}
+		return err
+	})
+	if err != nil {
+		return domain.CuratorCourseAccess{}, err
+	}
+	return result, nil
+}
 
+func (r *CuratorLearningRepository) listCourseLessonsTx(
+	ctx context.Context,
+	tx platformpostgres.Executor,
+	curatorStaffID, studentID, courseEnrollmentID int64,
+) (domain.CuratorCourseAccess, error) {
 	var authorized bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -403,9 +422,6 @@ func (r *CuratorLearningRepository) ListCourseLessons(
 	}
 	if err := rows.Err(); err != nil {
 		return domain.CuratorCourseAccess{}, mapDatabaseError("обойти уроки закреплённого курса", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.CuratorCourseAccess{}, mapDatabaseError("зафиксировать чтение курса куратора", err)
 	}
 	return result, nil
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -16,16 +17,35 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 	if curatorStaffID <= 0 || studentID <= 0 || courseEnrollmentID <= 0 || lessonID <= 0 {
 		return nil, ErrInvalidInput
 	}
-
-	// Serialize the answer/history read with curator transfers. Check access
-	// before acquiring the student lock, then let the data query re-check the
-	// same assignment predicate after the lock is held.
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return nil, mapDatabaseError("начать чтение ответов ученика для куратора", err)
+	if ctx == nil || r == nil || r.pool == nil || r.runner == nil {
+		return nil, ErrInvalidState
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	if platformpostgres.HasTransaction(ctx) {
+		return nil, ErrInvalidState
+	}
+	if _, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped {
+		return nil, ErrInvalidState
+	}
+	var answers []domain.CuratorAnswer
+	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		answers = nil
+		value, err := r.listLessonAnswersTx(transactionCtx, executor, curatorStaffID, studentID, courseEnrollmentID, lessonID)
+		if err == nil {
+			answers = value
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return answers, nil
+}
 
+func (r *CuratorLearningRepository) listLessonAnswersTx(
+	ctx context.Context,
+	tx platformpostgres.Executor,
+	curatorStaffID, studentID, courseEnrollmentID, lessonID int64,
+) ([]domain.CuratorAnswer, error) {
 	var authorized bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -282,9 +302,6 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 	rows.Close()
 	if len(answers) == 0 {
 		return nil, ErrNotFound
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, mapDatabaseError("зафиксировать чтение ответов ученика для куратора", err)
 	}
 	return answers, nil
 }
