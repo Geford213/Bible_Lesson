@@ -62,7 +62,6 @@ func readTransactionExceptions(filename string) (map[string]transactionException
 	return result, nil
 }
 
-
 func hasExceptionWildcard(value string) bool {
 	if strings.Contains(value, "?") {
 		return true
