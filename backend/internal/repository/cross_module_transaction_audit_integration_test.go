@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"strconv"
 	"testing"
 	"time"
 
@@ -36,35 +37,57 @@ func TestCrossModuleLearningWritesRejectUnscopedAmbientTransaction(t *testing.T)
 	}
 }
 
-func TestEnrollmentStartReusesMatchingStudentTransaction(t *testing.T) {
+func TestEnrollmentStartReusesMatchingStudentTransactionAndRollsBackWithOwner(t *testing.T) {
 	pool := integrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	student, err := NewStudentRepository(pool).Create(ctx, CreateStudentParams{
+		TelegramID: time.Now().UnixNano(), DisplayName: "ambient-enrollment-start",
+	})
+	if err != nil {
+		t.Fatalf("create student: %v", err)
+	}
+	_, lessonIDs, versionIDs := createCourseForEnrollmentTest(
+		t, ctx, pool, strconv.FormatInt(time.Now().UnixNano(), 10), "Ambient enrollment start", 1,
+	)
 	repository := NewEnrollmentRepositoryWithPools(pool, pool)
 	runner := platformpostgres.NewTransactionRunner(pool)
-	studentID := int64(9_000_000_000_000_000_000)
+	rollbackErr := errors.New("rollback owner transaction")
 
-	err := runner.Within(context.Background(), func(transactionCtx context.Context) error {
+	err = runner.Within(withStudentRLS(ctx, student.ID), func(transactionCtx context.Context) error {
 		executor, ok := platformpostgres.ExecutorFromContext(transactionCtx)
 		if !ok {
 			t.Fatal("outer transaction executor is missing")
 		}
-		if _, err := executor.Exec(transactionCtx, `
-			SELECT set_config('app.rls_student_id', $1, true),
-			       set_config('app.rls_telegram_id', '', true)
-		`, "9000000000000000000"); err != nil {
-			t.Fatalf("set test student RLS context: %v", err)
+		studentCtx, err := withStudentTransactionScope(transactionCtx, executor, student.ID)
+		if err != nil {
+			return err
 		}
-
-		studentCtx := platformpostgres.WithStudentTransaction(transactionCtx, executor, studentID)
-		_, startErr := repository.Start(studentCtx, StartEnrollmentParams{
-			StudentID: studentID, LessonID: 1, LessonVersionID: 1, Mode: "ai",
+		enrollment, err := repository.Start(studentCtx, StartEnrollmentParams{
+			StudentID: student.ID, LessonID: lessonIDs[0], LessonVersionID: versionIDs[0], Mode: "ai",
 		})
-		if !errors.Is(startErr, ErrNotFound) {
-			t.Errorf("EnrollmentRepository.Start() error = %v, want ErrNotFound from the joined transaction", startErr)
+		if err != nil {
+			return err
 		}
-		return nil
+		if enrollment.ID <= 0 {
+			t.Fatal("EnrollmentRepository.Start() did not return the inserted enrollment")
+		}
+		return rollbackErr
 	})
-	if err != nil {
-		t.Fatalf("outer Platform transaction failed: %v", err)
+	if !errors.Is(err, rollbackErr) {
+		t.Fatalf("outer transaction error = %v, want rollback sentinel", err)
+	}
+
+	var persisted int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM lesson_enrollments
+		WHERE student_id = $1 AND lesson_id = $2 AND lesson_version_id = $3
+	`, student.ID, lessonIDs[0], versionIDs[0]).Scan(&persisted); err != nil {
+		t.Fatalf("check enrollment after owner rollback: %v", err)
+	}
+	if persisted != 0 {
+		t.Fatalf("nested EnrollmentRepository.Start() committed outside its owner transaction: rows=%d", persisted)
 	}
 }
 
