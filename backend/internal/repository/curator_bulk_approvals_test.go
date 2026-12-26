@@ -19,4 +19,3 @@ func TestBulkApproveLessonRejectsStudentTransaction(t *testing.T) {
 		t.Fatalf("ApproveLesson() error = %v, want ErrInvalidState", err)
 	}
 }
-
