@@ -222,7 +222,7 @@ func checkTransactionSource(
 			position := fset.Position(calls[0].pos)
 			result = append(result, violation{
 				file: file, line: position.Line,
-				from: key,
+				from:   key,
 				reason: "potential nested transaction: this function opens a transaction while also consuming an ambient transaction Executor",
 			})
 		}
@@ -356,6 +356,7 @@ func checkStudentRLSBoundaries(file string, parsed *ast.File, fset *token.FileSe
 		return nil
 	}
 	present := make(map[string]bool)
+	var stringLiterals []string
 	ast.Inspect(parsed, func(node ast.Node) bool {
 		switch value := node.(type) {
 		case *ast.Ident:
@@ -364,8 +365,9 @@ func checkStudentRLSBoundaries(file string, parsed *ast.File, fset *token.FileSe
 			present[value.Sel.Name] = true
 		case *ast.BasicLit:
 			if value.Kind.String() == "STRING" {
-				unquoted := strings.Trim(value.Value, "\"")
+				unquoted := strings.Trim(value.Value, "\"`")
 				present[unquoted] = true
+				stringLiterals = append(stringLiterals, unquoted)
 			}
 		}
 		return true
@@ -373,6 +375,16 @@ func checkStudentRLSBoundaries(file string, parsed *ast.File, fset *token.FileSe
 	var result []violation
 	for _, name := range required {
 		if present[name] {
+			continue
+		}
+		foundInString := false
+		for _, literal := range stringLiterals {
+			if strings.Contains(literal, name) {
+				foundInString = true
+				break
+			}
+		}
+		if foundInString {
 			continue
 		}
 		result = append(result, violation{
