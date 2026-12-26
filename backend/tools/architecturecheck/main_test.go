@@ -362,7 +362,6 @@ func TestExceptionNameValidationAllowsPointerReceiverSyntaxOnly(t *testing.T) {
 	}
 }
 
-
 func TestExecutorUsageBoundaryRequiresAmbientExecutor(t *testing.T) {
 	fset := token.NewFileSet()
 	valid, err := parser.ParseFile(fset, "adapter.go", `package postgres
