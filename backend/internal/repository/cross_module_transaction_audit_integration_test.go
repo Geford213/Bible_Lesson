@@ -161,7 +161,21 @@ func TestConversationSystemExecutorRequiresTrustedSystemTransaction(t *testing.T
 		if !ok || contextExecutor != executor || resolved != executor {
 			t.Fatal("ConversationRepository did not reuse the trusted system Executor")
 		}
-		return nil
+
+		return withinSystemPlatformTransaction(transactionCtx, runner, func(nestedCtx context.Context, nestedExecutor platformpostgres.Executor) error {
+			if nestedExecutor != executor {
+				t.Fatal("nested trusted system transaction created a different Executor")
+			}
+			nestedQueryCtx, actualExecutor, err := conversations.executorForSystem(nestedCtx)
+			if err != nil {
+				return err
+			}
+			nestedContextExecutor, ok := platformpostgres.ExecutorFromContext(nestedQueryCtx)
+			if !ok || actualExecutor != executor || nestedContextExecutor != executor {
+				t.Fatal("nested Conversations operation did not reuse the outer system Executor")
+			}
+			return nil
+		})
 	})
 	if err != nil {
 		t.Fatalf("trusted system transaction failed: %v", err)

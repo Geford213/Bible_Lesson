@@ -58,14 +58,25 @@ func withStudentTransactionScope(
 	return platformpostgres.WithStudentTransaction(ctx, executor, studentID), nil
 }
 
-// validateStandaloneSystemTransactionContext prevents trusted system workflows
-// from inheriting an Executor whose pool and RLS scope were chosen by a caller.
+// validateSystemTransactionContext prevents system workflows from inheriting
+// an arbitrary ambient Executor. A nested call may join only a transaction
+// already marked as trusted by withinSystemPlatformTransaction.
 func validateStandaloneSystemTransactionContext(ctx context.Context) error {
-	if ctx == nil || platformpostgres.HasTransaction(ctx) {
+	if ctx == nil {
 		return ErrInvalidState
 	}
 	if _, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped {
 		return ErrInvalidState
+	}
+	if _, _, studentTransaction := platformpostgres.StudentTransactionFromContext(ctx); studentTransaction {
+		return ErrInvalidState
+	}
+	if platformpostgres.HasTransaction(ctx) {
+		trusted, _ := ctx.Value(trustedSystemTransactionContextKey{}).(bool)
+		systemScoped, _ := ctx.Value(systemRLSContextKey{}).(bool)
+		if !trusted || !systemScoped {
+			return ErrInvalidState
+		}
 	}
 	return nil
 }
