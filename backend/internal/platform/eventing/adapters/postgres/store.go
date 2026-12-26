@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -16,16 +18,21 @@ import (
 
 const maxStoredErrorBytes = 2048
 
-// Store is the PostgreSQL adapter for the Platform Eventing contracts. The
-// runtime pool is used for claims/dispatch and must have the platform worker
-// grants. Append deliberately uses only ExecutorFromContext and never opens a
-// separate connection or transaction.
+var (
+	consumerNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
+	uuidPattern         = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+)
+
+// Store is the PostgreSQL adapter for the Platform Eventing contracts. Its
+// pool must use the trusted bible_system role for dispatch, claims, Inbox, and
+// delivery state. Append deliberately uses only ExecutorFromContext, so source
+// events still join the caller's bible_runtime business transaction.
 type Store struct {
 	pool   *pgxpool.Pool
 	runner *platformpostgres.TransactionRunner
 }
 
-// NewStore creates a store whose consumer execution transactions use pool.
+// NewStore creates a store backed by the trusted bible_system pool.
 func NewStore(pool *pgxpool.Pool) (*Store, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("%w: PostgreSQL pool is nil", eventing.ErrInvalidConfiguration)
@@ -34,7 +41,7 @@ func NewStore(pool *pgxpool.Pool) (*Store, error) {
 }
 
 // NewStoreWithRunner allows the Composition Root to supply its shared
-// TransactionRunner. The runner must be backed by the same trusted worker pool.
+// TransactionRunner. Both pool and runner must use the trusted bible_system role.
 func NewStoreWithRunner(pool *pgxpool.Pool, runner *platformpostgres.TransactionRunner) (*Store, error) {
 	if pool == nil || runner == nil {
 		return nil, fmt.Errorf("%w: PostgreSQL pool and TransactionRunner are required", eventing.ErrInvalidConfiguration)
@@ -49,6 +56,9 @@ func (s *Store) Append(ctx context.Context, envelope eventing.Envelope, consumer
 	if ctx == nil {
 		return eventing.Envelope{}, eventing.ErrNilContext
 	}
+	if s == nil {
+		return eventing.Envelope{}, fmt.Errorf("%w: PostgreSQL event store is nil", eventing.ErrInvalidConfiguration)
+	}
 	executor, ok := platformpostgres.ExecutorFromContext(ctx)
 	if !ok {
 		return eventing.Envelope{}, eventing.ErrNoActiveTransaction
@@ -62,9 +72,8 @@ func (s *Store) Append(ctx context.Context, envelope eventing.Envelope, consumer
 	consumerNames := make([]string, 0, len(consumers))
 	seen := make(map[string]struct{}, len(consumers))
 	for _, name := range consumers {
-		name = strings.TrimSpace(name)
-		if name == "" || len(name) > 128 {
-			return eventing.Envelope{}, fmt.Errorf("%w: invalid consumer name", eventing.ErrInvalidConfiguration)
+		if name != strings.TrimSpace(name) || !validConsumerName(name) {
+			return eventing.Envelope{}, fmt.Errorf("%w: consumer name must be a canonical lowercase identifier", eventing.ErrInvalidConfiguration)
 		}
 		if _, exists := seen[name]; exists {
 			continue
@@ -75,6 +84,7 @@ func (s *Store) Append(ctx context.Context, envelope eventing.Envelope, consumer
 	if len(consumerNames) == 0 {
 		return eventing.Envelope{}, eventing.ErrNoConsumers
 	}
+	sort.Strings(consumerNames)
 
 	// The aggregate counter is locked and incremented in the same transaction
 	// as the source business write and outbox insert. Rollback reuses the number.
@@ -110,14 +120,13 @@ func (s *Store) Append(ctx context.Context, envelope eventing.Envelope, consumer
 		return eventing.Envelope{}, fmt.Errorf("insert platform event outbox row: %w", err)
 	}
 
-	for _, consumerName := range consumerNames {
-		_, err := executor.Exec(ctx, `
-			INSERT INTO public.platform_event_outbox_targets (event_id, consumer_name)
-			VALUES ($1::uuid, $2)
-		`, envelope.EventID, consumerName)
-		if err != nil {
-			return eventing.Envelope{}, fmt.Errorf("insert event target for consumer %q: %w", consumerName, err)
-		}
+	_, err = executor.Exec(ctx, `
+		INSERT INTO public.platform_event_outbox_targets (event_id, consumer_name)
+		SELECT $1::uuid, target.consumer_name
+		FROM unnest($2::text[]) AS target(consumer_name)
+	`, envelope.EventID, consumerNames)
+	if err != nil {
+		return eventing.Envelope{}, fmt.Errorf("insert platform event consumer targets: %w", err)
 	}
 	return envelope, nil
 }
@@ -170,45 +179,63 @@ func (s *Store) Claim(
 	if ctx == nil {
 		return nil, eventing.ErrNilContext
 	}
-	if s == nil || s.pool == nil || consumerName == "" || workerID == "" ||
-		limit <= 0 || leaseDuration <= 0 || maxAttempts <= 0 {
+	if s == nil || s.pool == nil || !validConsumerName(consumerName) ||
+		!validWorkerID(workerID) || limit <= 0 || leaseDuration.Milliseconds() < 1 || maxAttempts <= 0 {
 		return nil, fmt.Errorf("%w: invalid claim arguments", eventing.ErrInvalidConfiguration)
 	}
 
+	// Keep lock order consistent with Process: Inbox first, Delivery second.
+	// The Inbox upsert waits for an in-flight handler and preserves processed rows.
 	_, err := s.pool.Exec(ctx, `
-		WITH expired AS (
-			UPDATE public.platform_event_deliveries
-			SET status = 'dead_letter',
-			    lease_owner = NULL,
-			    lease_token = NULL,
-			    lease_until = NULL,
-			    last_error = jsonb_build_object(
-			        'reason', 'lease_expired_at_attempt_limit',
-			        'attempt_count', attempt_count,
-			        'failed_at', clock_timestamp()
-			    ),
-			    updated_at = clock_timestamp()
-			WHERE consumer_name = $1
-			  AND status = 'leased'
-			  AND lease_until <= clock_timestamp()
-			  AND attempt_count >= $2
-			RETURNING event_id, consumer_name, attempt_count, last_error
-		)
 		INSERT INTO public.platform_event_inbox (
 			consumer_name, event_id, status, attempt_count, last_error
 		)
-		SELECT consumer_name, event_id, 'failed', attempt_count, last_error
-		FROM expired
+		SELECT
+			delivery.consumer_name,
+			delivery.event_id,
+			'failed',
+			delivery.attempt_count,
+			jsonb_build_object(
+				'reason', 'lease_expired_at_attempt_limit',
+				'attempt_count', delivery.attempt_count,
+				'failed_at', clock_timestamp()
+			)
+		FROM public.platform_event_deliveries AS delivery
+		WHERE delivery.consumer_name = $1
+		  AND delivery.status = 'leased'
+		  AND delivery.lease_until <= clock_timestamp()
+		  AND delivery.attempt_count >= $2
 		ON CONFLICT (consumer_name, event_id) DO UPDATE
 		SET status = 'failed',
 		    attempt_count = GREATEST(public.platform_event_inbox.attempt_count, EXCLUDED.attempt_count),
+		    processed_at = NULL,
 		    last_error = EXCLUDED.last_error
 		WHERE public.platform_event_inbox.status <> 'processed'
 	`, consumerName, maxAttempts)
 	if err != nil {
-		return nil, fmt.Errorf("dead-letter expired platform event leases: %w", err)
+		return nil, fmt.Errorf("record Inbox failures for expired platform event leases: %w", err)
 	}
 
+	_, err = s.pool.Exec(ctx, `
+		UPDATE public.platform_event_deliveries
+		SET status = 'dead_letter',
+		    lease_owner = NULL,
+		    lease_token = NULL,
+		    lease_until = NULL,
+		    last_error = jsonb_build_object(
+		        'reason', 'lease_expired_at_attempt_limit',
+		        'attempt_count', attempt_count,
+		        'failed_at', clock_timestamp()
+		    ),
+		    updated_at = clock_timestamp()
+		WHERE consumer_name = $1
+		  AND status = 'leased'
+		  AND lease_until <= clock_timestamp()
+		  AND attempt_count >= $2
+	`, consumerName, maxAttempts)
+	if err != nil {
+		return nil, fmt.Errorf("dead-letter expired platform event leases: %w", err)
+	}
 	rows, err := s.pool.Query(ctx, `
 		WITH candidates AS (
 			SELECT delivery.event_id, delivery.consumer_name
@@ -310,8 +337,11 @@ func (s *Store) RenewLease(ctx context.Context, delivery eventing.Delivery, leas
 	if ctx == nil {
 		return false, eventing.ErrNilContext
 	}
-	if s == nil || s.pool == nil || delivery.LeaseToken == "" || leaseDuration <= 0 {
-		return false, eventing.ErrInvalidLease
+	if s == nil || s.pool == nil || leaseDuration.Milliseconds() < 1 {
+		return false, eventing.ErrInvalidConfiguration
+	}
+	if err := validateLeaseDelivery(delivery); err != nil {
+		return false, err
 	}
 	var renewed time.Time
 	err := s.pool.QueryRow(ctx, `
@@ -348,14 +378,8 @@ func (s *Store) Process(ctx context.Context, delivery eventing.Delivery, handler
 	if s == nil || s.runner == nil || handler == nil {
 		return fmt.Errorf("%w: invalid event processing arguments", eventing.ErrInvalidConfiguration)
 	}
-	if delivery.LeaseToken == "" || delivery.Event.EventID == "" || delivery.ConsumerName == "" {
-		return eventing.ErrInvalidLease
-	}
-	if err := delivery.Event.Validate(); err != nil {
+	if err := validateLeaseDelivery(delivery); err != nil {
 		return err
-	}
-	if delivery.Event.SequenceNumber <= 0 {
-		return fmt.Errorf("%w: persisted event has no aggregate sequence", eventing.ErrInvalidEnvelope)
 	}
 
 	return s.runner.Within(ctx, func(txCtx context.Context) error {
@@ -459,8 +483,11 @@ func (s *Store) Fail(
 	if ctx == nil {
 		return eventing.ErrNilContext
 	}
-	if s == nil || s.runner == nil || delivery.LeaseToken == "" {
-		return eventing.ErrInvalidLease
+	if s == nil || s.runner == nil {
+		return fmt.Errorf("%w: PostgreSQL event store is unavailable", eventing.ErrInvalidConfiguration)
+	}
+	if err := validateLeaseDelivery(delivery); err != nil {
+		return err
 	}
 	if cause == nil {
 		cause = errors.New("consumer failed without an error")
@@ -552,8 +579,11 @@ func (s *Store) Replay(ctx context.Context, eventID, consumerName string) error 
 	if ctx == nil {
 		return eventing.ErrNilContext
 	}
-	if s == nil || s.runner == nil || eventID == "" || consumerName == "" {
-		return eventing.ErrInvalidConfiguration
+	if s == nil || s.runner == nil {
+		return fmt.Errorf("%w: PostgreSQL event store is unavailable", eventing.ErrInvalidConfiguration)
+	}
+	if !uuidPattern.MatchString(eventID) || !validConsumerName(consumerName) {
+		return fmt.Errorf("%w: invalid event ID or consumer name", eventing.ErrInvalidConfiguration)
 	}
 	return s.runner.Within(ctx, func(txCtx context.Context) error {
 		executor, ok := platformpostgres.ExecutorFromContext(txCtx)
@@ -593,4 +623,27 @@ func (s *Store) Replay(ctx context.Context, eventID, consumerName string) error 
 		}
 		return nil
 	})
+}
+
+func validConsumerName(name string) bool {
+	return consumerNamePattern.MatchString(name)
+}
+
+func validWorkerID(workerID string) bool {
+	return workerID != "" && workerID == strings.TrimSpace(workerID) &&
+		len(workerID) <= 128 && !strings.ContainsRune(workerID, 0)
+}
+
+func validateLeaseDelivery(delivery eventing.Delivery) error {
+	if !validConsumerName(delivery.ConsumerName) || !validWorkerID(delivery.WorkerID) ||
+		!uuidPattern.MatchString(delivery.LeaseToken) {
+		return eventing.ErrInvalidLease
+	}
+	if err := delivery.Event.Validate(); err != nil {
+		return err
+	}
+	if delivery.Event.SequenceNumber <= 0 {
+		return fmt.Errorf("%w: persisted event has no aggregate sequence", eventing.ErrInvalidEnvelope)
+	}
+	return nil
 }

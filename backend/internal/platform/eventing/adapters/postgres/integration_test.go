@@ -112,6 +112,17 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		return status
 	}
 
+	inboxStatus := func(eventID, consumer string) string {
+		t.Helper()
+		var status string
+		if err := pool.QueryRow(ctx,
+			"SELECT status FROM public.platform_event_inbox WHERE event_id = $1::uuid AND consumer_name = $2",
+			eventID, consumer).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		return status
+	}
+
 	// 1-3: append joins the active transaction; rollback removes both the
 	// sequence increment and outbox row, while commit preserves the envelope.
 	rolledBack := newEvent("rollback-" + eventingID())
@@ -246,6 +257,31 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	}
 	if ok, err := store.RenewLease(ctx, expiredLease[0], time.Minute); err != nil || ok {
 		t.Fatalf("stale worker renewed a reclaimed lease: ok=%v err=%v", ok, err)
+	}
+	if err := store.Fail(ctx, expiredLease[0], errors.New("stale worker failure"), false, eventing.DefaultRetryPolicy()); !errors.Is(err, eventing.ErrLeaseLost) {
+		t.Fatalf("stale worker changed a reclaimed delivery: %v", err)
+	}
+
+	// An expired lease at the finite attempt limit must become a dead letter,
+	// and the worker restart must leave durable failure metadata in the Inbox.
+	_ = appendEvent(newEvent("expired-limit-"+eventingID()), "expired-limit-consumer")
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	lastAttempt, err := store.Claim(ctx, "expired-limit-consumer", "worker-last-attempt", 1, 50*time.Millisecond, 1)
+	if err != nil || len(lastAttempt) != 1 || lastAttempt[0].Attempt != 1 {
+		t.Fatalf("claim final lease = %+v, %v", lastAttempt, err)
+	}
+	time.Sleep(70 * time.Millisecond)
+	afterExpiry, err := store.Claim(ctx, "expired-limit-consumer", "worker-after-expiry", 1, time.Minute, 1)
+	if err != nil || len(afterExpiry) != 0 {
+		t.Fatalf("claim after max-attempt lease expiry = %+v, %v", afterExpiry, err)
+	}
+	if got := deliveryStatus(lastAttempt[0].Event.EventID, "expired-limit-consumer"); got != "dead_letter" {
+		t.Fatalf("expired max-attempt delivery status = %s, want dead_letter", got)
+	}
+	if got := inboxStatus(lastAttempt[0].Event.EventID, "expired-limit-consumer"); got != "failed" {
+		t.Fatalf("expired max-attempt Inbox status = %s, want failed", got)
 	}
 
 	// 11-12: ordering is per aggregate and consumer, not global. A later
