@@ -97,7 +97,7 @@
       "reason": "Worker lifecycle transaction: advisory concurrency lock, active-job count and lease claim must be atomic. The transaction is committed before the worker performs an external Telegraph request."
     },
     {
-      "file": "modules/contentcatalog/adapters/postgres/course_authoring.go",
+      "file": "internal/modules/contentcatalog/adapters/postgres/course_authoring.go",
       "functions": [
         "(*CatalogRepository).CreateDraftCourse",
         "(*CatalogRepository).CreateCourseCategory"
@@ -105,7 +105,7 @@
       "reason": "Content Catalog-owned standalone authoring commands create related catalog rows atomically. They do not coordinate writes owned by another business module."
     },
     {
-      "file": "modules/contentcatalog/adapters/postgres/lesson_authoring.go",
+      "file": "internal/modules/contentcatalog/adapters/postgres/lesson_authoring.go",
       "functions": [
         "(*CatalogRepository).CreateDraftLesson",
         "(*CatalogRepository).ImportDraftLesson",
@@ -115,7 +115,7 @@
       "reason": "Content Catalog-owned lesson authoring/revision commands update a lesson aggregate and its version/material rows atomically. These are module-local transactions, not cross-module Unit of Work paths."
     },
     {
-      "file": "modules/contentcatalog/adapters/postgres/lesson_publication.go",
+      "file": "internal/modules/contentcatalog/adapters/postgres/lesson_publication.go",
       "functions": [
         "(*CatalogRepository).PublishLessonVersion",
         "(*CatalogRepository).PublishCourse"
@@ -123,7 +123,7 @@
       "reason": "Publishing changes version/course state and related publication timestamps as one Content Catalog aggregate transition. The current module-local invariant requires atomicity."
     },
     {
-      "file": "modules/contentcatalog/adapters/postgres/lesson_questions.go",
+      "file": "internal/modules/contentcatalog/adapters/postgres/lesson_questions.go",
       "functions": [
         "(*CatalogRepository).CreateQuestionWithMaterials",
         "(*CatalogRepository).UpdateQuestionWithMaterials"
@@ -131,7 +131,7 @@
       "reason": "Question authoring updates the question, options/materials and version consistency together inside the Content Catalog module; a partial write would leave an invalid aggregate."
     },
     {
-      "file": "modules/identityaccess/adapters/postgres/student_identity.go",
+      "file": "internal/modules/identityaccess/adapters/postgres/student_identity.go",
       "functions": [
         "(*StudentIdentityRepository).beginScoped",
         "(*StudentIdentityRepository).EnsureByTelegramID",
@@ -142,14 +142,14 @@
       "reason": "Identity-owned Student identity operations use a short runtime-pool transaction and set transaction-local Student/Telegram RLS identity before any students query. These are standalone adapter operations; any future ambient-UoW composition must add explicit join behavior rather than nest this helper."
     },
     {
-      "file": "modules/identityaccess/adapters/postgres/student_access.go",
+      "file": "internal/modules/identityaccess/adapters/postgres/student_access.go",
       "functions": [
         "(*StudentAccessRepository).CheckActiveStudent"
       ],
       "reason": "Advisory Student access read reuses a matching ambient Student transaction when present; otherwise it opens a short runtime-pool transaction and sets app.rls_student_id before querying. It never uses the privileged system pool."
     },
     {
-      "file": "modules/identityaccess/adapters/postgres/staff_accounts.go",
+      "file": "internal/modules/identityaccess/adapters/postgres/staff_accounts.go",
       "functions": [
         "(*StaffAccounts).CreateStaffAccount",
         "(*StaffAccounts).SetStaffAccountStatus",
@@ -160,14 +160,14 @@
       "reason": "Identity-owned staff account, credential and status operations atomically update security state and associated sessions/audit records within the Identity adapter. No cross-module write coordination is performed here."
     },
     {
-      "file": "modules/identityaccess/adapters/postgres/staff_audit.go",
+      "file": "internal/modules/identityaccess/adapters/postgres/staff_audit.go",
       "functions": [
         "(*StaffAudit).ListStaffAuditEvents"
       ],
       "reason": "A standalone staff audit read uses a bounded database snapshot for one Identity query operation; it does not participate in a business write transaction."
     },
     {
-      "file": "modules/identityaccess/adapters/postgres/staff_auth.go",
+      "file": "internal/modules/identityaccess/adapters/postgres/staff_auth.go",
       "functions": [
         "(*StaffAuth).RevokeSessionByID",
         "(*StaffAuth).RevokeOtherSessions"
@@ -175,7 +175,7 @@
       "reason": "Identity-owned session revocation updates session state atomically and must remain isolated from unrelated business persistence adapters."
     },
     {
-      "file": "modules/identityaccess/adapters/postgres/staff_mfa.go",
+      "file": "internal/modules/identityaccess/adapters/postgres/staff_mfa.go",
       "functions": [
         "(*StaffAuth).CompleteMFAEnrollment",
         "(*StaffAuth).CompleteMFALogin",
@@ -190,7 +190,7 @@
       "reason": "Identity-owned MFA enrollment, challenge, recovery-code and device-rotation operations preserve credential/challenge/session invariants atomically. GetStaffMFAStatus and GetStaffMFADeviceRotation are short read-only transactions; these methods do not coordinate another module's writes."
     },
     {
-      "file": "modules/identityaccess/adapters/postgres/staff_roles.go",
+      "file": "internal/modules/identityaccess/adapters/postgres/staff_roles.go",
       "functions": [
         "(*StaffRoles).AssignStaffRole",
         "(*StaffRoles).RevokeStaffRole"
@@ -198,14 +198,14 @@
       "reason": "Identity owns staff role assignments. Role grant/revocation and their audit/security state changes are committed as one module-local command."
     },
     {
-      "file": "modules/analytics/adapters/postgres/events.go",
+      "file": "internal/modules/analytics/adapters/postgres/events.go",
       "functions": [
         "(*EventStore).ConsumePending"
       ],
       "reason": "Analytics worker batch transaction locks outbox rows with SKIP LOCKED, inserts idempotent projections and acknowledges source events together; the batch must be all-or-nothing."
     },
     {
-      "file": "modules/scripture/adapters/postgres/telegraph_queue.go",
+      "file": "internal/modules/scripture/adapters/postgres/telegraph_queue.go",
       "functions": [
         "(*TelegraphQueue).Claim"
       ],
