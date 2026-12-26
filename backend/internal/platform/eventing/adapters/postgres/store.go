@@ -517,8 +517,30 @@ func (s *Store) Fail(
 		if !ok {
 			return eventing.ErrNoActiveTransaction
 		}
+		inboxTag, err := executor.Exec(txCtx, `
+			INSERT INTO public.platform_event_inbox (
+				consumer_name, event_id, status, attempt_count, last_error
+			)
+			VALUES ($1, $2::uuid, 'failed', $3, $4::jsonb)
+			ON CONFLICT (consumer_name, event_id) DO UPDATE
+			SET status = 'failed',
+			    attempt_count = GREATEST(
+			        public.platform_event_inbox.attempt_count,
+			        EXCLUDED.attempt_count
+			    ),
+			    processed_at = NULL,
+			    last_error = EXCLUDED.last_error
+			WHERE public.platform_event_inbox.status <> 'processed'
+		`, delivery.ConsumerName, delivery.Event.EventID, attempt, string(errorJSON))
+		if err != nil {
+			return fmt.Errorf("record platform event Inbox failure: %w", err)
+		}
+		if inboxTag.RowsAffected() != 1 {
+			return eventing.ErrLeaseLost
+		}
+
 		var status string
-		err := executor.QueryRow(txCtx, `
+		err = executor.QueryRow(txCtx, `
 			UPDATE public.platform_event_deliveries
 			SET status = CASE
 			        WHEN $5::boolean OR attempt_count >= $6::integer THEN 'dead_letter'
@@ -551,24 +573,6 @@ func (s *Store) Fail(
 		if err != nil {
 			return fmt.Errorf("record platform event delivery failure: %w", err)
 		}
-		_, err = executor.Exec(txCtx, `
-			INSERT INTO public.platform_event_inbox (
-				consumer_name, event_id, status, attempt_count, last_error
-			)
-			VALUES ($1, $2::uuid, 'failed', $3, $4::jsonb)
-			ON CONFLICT (consumer_name, event_id) DO UPDATE
-			SET status = 'failed',
-			    attempt_count = GREATEST(
-			        public.platform_event_inbox.attempt_count,
-			        EXCLUDED.attempt_count
-			    ),
-			    processed_at = NULL,
-			    last_error = EXCLUDED.last_error
-			WHERE public.platform_event_inbox.status <> 'processed'
-		`, delivery.ConsumerName, delivery.Event.EventID, attempt, string(errorJSON))
-		if err != nil {
-			return fmt.Errorf("record platform event Inbox failure: %w", err)
-		}
 		return nil
 	})
 }
@@ -590,6 +594,23 @@ func (s *Store) Replay(ctx context.Context, eventID, consumerName string) error 
 		if !ok {
 			return eventing.ErrNoActiveTransaction
 		}
+		inboxTag, err := executor.Exec(txCtx, `
+			UPDATE public.platform_event_inbox
+			SET status = 'failed',
+			    attempt_count = 0,
+			    processed_at = NULL,
+			    last_error = NULL
+			WHERE event_id = $1::uuid
+			  AND consumer_name = $2
+			  AND status <> 'processed'
+		`, eventID, consumerName)
+		if err != nil {
+			return fmt.Errorf("reset Inbox metadata for replay: %w", err)
+		}
+		if inboxTag.RowsAffected() != 1 {
+			return eventing.ErrNoReplayableDelivery
+		}
+
 		tag, err := executor.Exec(txCtx, `
 			UPDATE public.platform_event_deliveries
 			SET status = 'pending',
@@ -610,16 +631,6 @@ func (s *Store) Replay(ctx context.Context, eventID, consumerName string) error 
 		}
 		if tag.RowsAffected() != 1 {
 			return eventing.ErrNoReplayableDelivery
-		}
-		_, err = executor.Exec(txCtx, `
-			UPDATE public.platform_event_inbox
-			SET status = 'failed', attempt_count = 0, processed_at = NULL, last_error = NULL
-			WHERE event_id = $1::uuid
-			  AND consumer_name = $2
-			  AND status <> 'processed'
-		`, eventID, consumerName)
-		if err != nil {
-			return fmt.Errorf("reset Inbox metadata for replay: %w", err)
 		}
 		return nil
 	})
