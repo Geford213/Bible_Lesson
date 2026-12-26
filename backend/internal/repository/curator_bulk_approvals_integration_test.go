@@ -115,7 +115,7 @@ func TestBulkApproveLessonIsAtomicIdempotentAndSerialized(t *testing.T) {
 	triggerName := fmt.Sprintf("bulk_approval_audit_guard_trigger_%d", time.Now().UnixNano())
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		CREATE FUNCTION public.%s() RETURNS trigger
-		LANGUAGE plpgsql AS $$
+		LANGUAGE plpgsql AS $
 		BEGIN
 		    IF NEW.action = 'answer_attempt.curator_review'
 		       AND NEW.entity_id::text = '%d' THEN
@@ -123,12 +123,9 @@ func TestBulkApproveLessonIsAtomicIdempotentAndSerialized(t *testing.T) {
 		    END IF;
 		    RETURN NEW;
 		END;
-		$$;
-		CREATE TRIGGER %s
-		BEFORE INSERT ON audit_events
-		FOR EACH ROW EXECUTE FUNCTION public.%s();
-	`, functionName, attemptIDs[2], triggerName, functionName)); err != nil {
-		t.Fatalf("установить триггер ошибки аудита: %v", err)
+		$
+	`, functionName, attemptIDs[2])); err != nil {
+		t.Fatalf("создать функцию ошибки аудита: %v", err)
 	}
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -136,6 +133,13 @@ func TestBulkApproveLessonIsAtomicIdempotentAndSerialized(t *testing.T) {
 		_, _ = pool.Exec(cleanupCtx, fmt.Sprintf("DROP TRIGGER IF EXISTS %s ON audit_events", triggerName))
 		_, _ = pool.Exec(cleanupCtx, fmt.Sprintf("DROP FUNCTION IF EXISTS public.%s()", functionName))
 	})
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`
+		CREATE TRIGGER %s
+		BEFORE INSERT ON audit_events
+		FOR EACH ROW EXECUTE FUNCTION public.%s()
+	`, triggerName, functionName)); err != nil {
+		t.Fatalf("установить триггер ошибки аудита: %v", err)
+	}
 
 	if approved, err := repository.ApproveLesson(ctx, curatorAdminID, student.ID, run.Enrollment.ID, lessonIDs[0]); err == nil || approved != 0 {
 		t.Fatalf("ошибка в середине batch должна откатить весь batch: approved=%d err=%v", approved, err)
