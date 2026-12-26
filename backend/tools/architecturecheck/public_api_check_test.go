@@ -134,7 +134,6 @@ var ErrNotFound = ordersdomain.ErrNotFound
 	}
 }
 
-
 func TestPublicAPIRejectsDatabaseDriverImports(t *testing.T) {
 	fset := token.NewFileSet()
 	source := parsePublicAPITestFile(t, fset, "api.go", `package api
