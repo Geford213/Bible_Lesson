@@ -22,7 +22,6 @@ func validateSystemWorkerTransactionContext(ctx context.Context) error {
 	return nil
 }
 
-
 type ConversationDeliveryRepository struct {
 	pool   *pgxpool.Pool
 	runner *platformpostgres.TransactionRunner

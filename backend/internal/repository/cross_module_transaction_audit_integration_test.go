@@ -71,7 +71,6 @@ func TestCuratorLearningSystemReadsRejectUnscopedAmbientTransaction(t *testing.T
 	}
 }
 
-
 func TestTelegramOutboxWorkersRejectUnscopedAmbientTransaction(t *testing.T) {
 	pool := integrationPool(t)
 	conversationDeliveries := NewConversationDeliveryRepository(pool)
