@@ -20,12 +20,6 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 	if ctx == nil || r == nil || r.pool == nil || r.runner == nil {
 		return nil, ErrInvalidState
 	}
-	if platformpostgres.HasTransaction(ctx) {
-		return nil, ErrInvalidState
-	}
-	if _, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped {
-		return nil, ErrInvalidState
-	}
 	var answers []domain.CuratorAnswer
 	err := withinSystemPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
 		answers = nil

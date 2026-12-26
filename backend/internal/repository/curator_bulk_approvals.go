@@ -22,11 +22,6 @@ func (r *CuratorLearningRepository) ApproveLesson(
 	if r == nil || r.runner == nil || ctx == nil {
 		return 0, ErrInvalidState
 	}
-	// Bulk approval is a trusted system workflow and must own the outer
-	// transaction; an ambient Executor may have been created from the runtime pool.
-	if err := validateStandaloneSystemTransactionContext(ctx); err != nil {
-		return 0, err
-	}
 
 	approved := 0
 	err := withinSystemPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {

@@ -178,12 +178,6 @@ func (r *CuratorLearningRepository) ListCourseLessons(
 	if ctx == nil || r == nil || r.pool == nil || r.runner == nil {
 		return domain.CuratorCourseAccess{}, ErrInvalidState
 	}
-	if platformpostgres.HasTransaction(ctx) {
-		return domain.CuratorCourseAccess{}, ErrInvalidState
-	}
-	if _, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped {
-		return domain.CuratorCourseAccess{}, ErrInvalidState
-	}
 	var result domain.CuratorCourseAccess
 	err := withinSystemPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
 		result = domain.CuratorCourseAccess{}

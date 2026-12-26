@@ -28,9 +28,6 @@ func (r *CuratorLearningRepository) ReviewAttempt(
 	if r == nil || r.runner == nil {
 		return domain.AnswerAttemptReview{}, ErrInvalidState
 	}
-	if err := validateStandaloneSystemTransactionContext(ctx); err != nil {
-		return domain.AnswerAttemptReview{}, err
-	}
 	var review domain.AnswerAttemptReview
 	if err := withinSystemPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
 		var err error

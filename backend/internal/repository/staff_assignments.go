@@ -19,9 +19,6 @@ func (r *StaffManagementRepository) AssignStudentCurator(ctx context.Context, ac
 	if r == nil || r.pool == nil || r.systemRunner == nil {
 		return ErrInvalidState
 	}
-	if err := validateStandaloneSystemTransactionContext(ctx); err != nil {
-		return err
-	}
 	return withinSystemPlatformTransaction(ctx, r.systemRunner, func(transactionCtx context.Context, tx platformpostgres.Executor) error {
 		ctx = transactionCtx
 		var adminRoleID int64
@@ -447,9 +444,6 @@ func (r *StaffManagementRepository) EndStudentCuratorAssignment(ctx context.Cont
 	}
 	if r == nil || r.pool == nil || r.systemRunner == nil {
 		return ErrInvalidState
-	}
-	if err := validateStandaloneSystemTransactionContext(ctx); err != nil {
-		return err
 	}
 	return withinSystemPlatformTransaction(ctx, r.systemRunner, func(transactionCtx context.Context, tx platformpostgres.Executor) error {
 		ctx = transactionCtx
