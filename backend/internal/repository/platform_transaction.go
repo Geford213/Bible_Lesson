@@ -10,6 +10,8 @@ import (
 
 var errPlatformTransactionExecutorUnavailable = errors.New("repository transaction executor is unavailable")
 
+type trustedSystemTransactionContextKey struct{}
+
 type platformTransactionRunner interface {
 	Within(context.Context, func(context.Context) error) error
 }
@@ -78,5 +80,8 @@ func withinSystemPlatformTransaction(
 	if err := validateStandaloneSystemTransactionContext(ctx); err != nil {
 		return err
 	}
-	return withinPlatformTransaction(withSystemAccess(ctx), runner, work)
+	return withinPlatformTransaction(withSystemAccess(ctx), runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		trustedCtx := context.WithValue(transactionCtx, trustedSystemTransactionContextKey{}, true)
+		return work(trustedCtx, executor)
+	})
 }

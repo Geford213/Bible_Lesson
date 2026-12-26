@@ -174,8 +174,11 @@ func (r *ConversationRepository) ListMessagesForCurator(ctx context.Context, sta
 	if staffID <= 0 || conversationID <= 0 || beforeID < 0 {
 		return nil, ErrInvalidInput
 	}
+	if r == nil || r.pool == nil || r.systemRunner == nil {
+		return nil, ErrInvalidState
+	}
 	var messages []domain.ConversationMessage
-	err := withinPlatformTransaction(ctx, r.transactionRunner(ctx), func(transactionCtx context.Context, _ platformpostgres.Executor) error {
+	err := withinSystemPlatformTransaction(ctx, r.systemRunner, func(transactionCtx context.Context, _ platformpostgres.Executor) error {
 		queryCtx, executor, err := r.executorForSystem(transactionCtx)
 		if err != nil {
 			return err

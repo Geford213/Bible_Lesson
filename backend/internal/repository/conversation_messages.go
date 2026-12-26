@@ -365,8 +365,11 @@ func (r *ConversationRepository) SendCuratorMessage(ctx context.Context, staffID
 	if staffID <= 0 || conversationID <= 0 || body == "" {
 		return domain.ConversationMessage{}, ErrInvalidInput
 	}
+	if r == nil || r.pool == nil || r.systemRunner == nil {
+		return domain.ConversationMessage{}, ErrInvalidState
+	}
 	var message domain.ConversationMessage
-	err := withinPlatformTransaction(ctx, r.transactionRunner(ctx), func(transactionCtx context.Context, _ platformpostgres.Executor) error {
+	err := withinSystemPlatformTransaction(ctx, r.systemRunner, func(transactionCtx context.Context, _ platformpostgres.Executor) error {
 		queryCtx, executor, err := r.executorForSystem(transactionCtx)
 		if err != nil {
 			return err

@@ -17,15 +17,5 @@ func (r *StaffManagementRepository) withinReferralSystemTransaction(
 	if r == nil || r.pool == nil || r.systemRunner == nil || ctx == nil || work == nil {
 		return ErrInvalidState
 	}
-	// TransactionRunner joins any ambient Platform transaction, regardless
-	// of which runner originally created it. Redemption must start on the
-	// trusted system pool rather than inheriting a runtime/student executor.
-	if platformpostgres.HasTransaction(ctx) {
-		return ErrInvalidState
-	}
-	if _, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped {
-		return ErrInvalidState
-	}
-
-	return withinPlatformTransaction(withSystemAccess(ctx), r.systemRunner, work)
+	return withinSystemPlatformTransaction(ctx, r.systemRunner, work)
 }

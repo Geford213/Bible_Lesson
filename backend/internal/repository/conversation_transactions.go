@@ -40,7 +40,15 @@ func (r *ConversationRepository) executorForSystem(ctx context.Context) (context
 	if _, _, studentTransaction := platformpostgres.StudentTransactionFromContext(ctx); studentTransaction {
 		return nil, nil, ErrInvalidState
 	}
+	systemScoped, _ := ctx.Value(systemRLSContextKey{}).(bool)
+	if !systemScoped {
+		return nil, nil, ErrInvalidState
+	}
 	if executor, ok := platformpostgres.ExecutorFromContext(ctx); ok {
+		trusted, _ := ctx.Value(trustedSystemTransactionContextKey{}).(bool)
+		if !trusted {
+			return nil, nil, ErrInvalidState
+		}
 		return ctx, executor, nil
 	}
 	return ctx, r.pool, nil

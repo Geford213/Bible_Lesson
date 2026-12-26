@@ -41,8 +41,11 @@ func (r *ConversationRepository) MarkReadForStudent(ctx context.Context, student
 }
 
 func (r *ConversationRepository) markRead(ctx context.Context, conversationID, studentID int64, resolve func(context.Context, platformpostgres.Executor) (int64, error)) (int64, error) {
+	if r == nil || r.pool == nil {
+		return 0, ErrInvalidState
+	}
 	var marked int64
-	err := withinPlatformTransaction(ctx, r.transactionRunner(ctx), func(transactionCtx context.Context, _ platformpostgres.Executor) error {
+	work := func(transactionCtx context.Context, _ platformpostgres.Executor) error {
 		queryCtx := transactionCtx
 		var executor platformpostgres.Executor
 		var err error
@@ -73,7 +76,16 @@ func (r *ConversationRepository) markRead(ctx context.Context, conversationID, s
 		}
 		marked = tag.RowsAffected()
 		return nil
-	})
+	}
+	var err error
+	if studentID > 0 {
+		err = withinPlatformTransaction(ctx, r.runtimeRunner, work)
+	} else {
+		if r.systemRunner == nil {
+			return 0, ErrInvalidState
+		}
+		err = withinSystemPlatformTransaction(ctx, r.systemRunner, work)
+	}
 	if err != nil {
 		return 0, err
 	}
