@@ -56,13 +56,17 @@ func TestStudentUnitOfWorkJoinsMatchingStudentTransaction(t *testing.T) {
 		runner:      runner,
 	}
 	ambientCtx := platformpostgres.WithStudentTransaction(context.Background(), executor, studentID)
+	expectedExecutor, ok := platformpostgres.ExecutorFromContext(ambientCtx)
+	if !ok {
+		t.Fatal("ambient transaction Executor is missing")
+	}
 
 	workCalls := 0
 	err := uow.WithinStudent(ambientCtx, domain.StudentID(studentID), func(ctx context.Context) error {
 		workCalls++
 		actualExecutor, actualStudentID, ok := platformpostgres.StudentTransactionFromContext(ctx)
-		if !ok || actualStudentID != studentID || actualExecutor != executor {
-			t.Fatal("student Unit of Work did not preserve the ambient transaction scope")
+		if !ok || actualStudentID != studentID || actualExecutor != expectedExecutor {
+			t.Fatal("student Unit of Work did not preserve the ambient restricted transaction scope")
 		}
 		return nil
 	})
@@ -115,11 +119,15 @@ func TestCourseRunStoreJoinsMatchingStudentTransaction(t *testing.T) {
 		runner:      runner,
 	}
 	ambientCtx := platformpostgres.WithStudentTransaction(context.Background(), executor, studentID)
+	expectedExecutor, ok := platformpostgres.ExecutorFromContext(ambientCtx)
+	if !ok {
+		t.Fatal("ambient transaction Executor is missing")
+	}
 
 	workCalls := 0
 	err := store.withStudentExecutor(ambientCtx, domain.StudentID(studentID), func(actual platformpostgres.Executor) error {
 		workCalls++
-		if actual != executor {
+		if actual != expectedExecutor {
 			t.Fatal("CourseRunStore did not reuse the ambient restricted Executor")
 		}
 		return nil
@@ -174,8 +182,9 @@ func TestEnsureStudentTransactionContextSetsRLSForAmbientExecutor(t *testing.T) 
 	}
 
 	actualExecutor, actualStudentID, ok := platformpostgres.StudentTransactionFromContext(ctx)
-	if !ok || actualStudentID != studentID || actualExecutor != executor {
-		t.Fatal("student transaction context was not attached to the ambient Executor")
+	contextExecutor, hasContextExecutor := platformpostgres.ExecutorFromContext(ctx)
+	if !ok || !hasContextExecutor || actualStudentID != studentID || actualExecutor != contextExecutor {
+		t.Fatal("student transaction context was not attached to the ambient restricted Executor")
 	}
 }
 

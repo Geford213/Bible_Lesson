@@ -30,15 +30,19 @@ func TestConversationStudentExecutorReusesAndValidatesAmbientScope(t *testing.T)
 	executor := &repositoryExecutorStub{}
 	repo := &ConversationRepository{pool: newScopedPoolWithPools(nil, nil)}
 	ambient := platformpostgres.WithStudentTransaction(context.Background(), executor, 73)
+	expectedExecutor, ok := platformpostgres.ExecutorFromContext(ambient)
+	if !ok {
+		t.Fatal("ambient transaction Executor is missing")
+	}
 	queryCtx, actualExecutor, err := repo.executorForStudent(ambient, 73)
 	if err != nil {
 		t.Fatalf("executorForStudent() error = %v", err)
 	}
-	if actualExecutor != executor {
-		t.Fatal("student operation did not reuse the ambient Executor")
+	if actualExecutor != expectedExecutor {
+		t.Fatal("student operation did not reuse the ambient restricted Executor")
 	}
 	contextExecutor, ok := platformpostgres.ExecutorFromContext(queryCtx)
-	if !ok || contextExecutor != executor {
+	if !ok || contextExecutor != expectedExecutor {
 		t.Fatal("student operation did not preserve the ambient transaction context")
 	}
 	if executor.execCalls != 0 {
