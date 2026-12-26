@@ -229,6 +229,7 @@ jobs:
               psql --no-psqlrc --host=127.0.0.1 \
                 --username="$database_user" --dbname=bible_platform_test \
                 --set=ON_ERROR_STOP=1 \
+                --set=key_id="$RLS_CONTEXT_KEY_ID" \
                 --set=actor_id=42 \
                 --set=actor_type="$actor_type" \
                 --set=scope="$scope" \

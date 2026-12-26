@@ -43,7 +43,7 @@ SELECT
 
 SELECT pg_catalog.json_build_object(
     'version', 1,
-    'key_id', 'regression-key-2026',
+    'key_id', :'key_id',
     'actor_id', :'actor_id'::BIGINT,
     'actor_type', :'actor_type',
     'scope', :'scope',
@@ -72,7 +72,7 @@ SELECT
     current_user AS effective_login,
     pg_catalog.txid_current() = :'context_txid'::BIGINT AS transaction_id_matches,
     :'valid_payload'::JSONB ->> 'version' = '1' AS version_matches,
-    :'valid_payload'::JSONB ->> 'key_id' = 'regression-key-2026' AS key_id_matches,
+    :'valid_payload'::JSONB ->> 'key_id' = :'key_id' AS key_id_matches,
     :'valid_payload'::JSONB ->> 'actor_type' = :'actor_type' AS actor_type_matches,
     :'valid_payload'::JSONB ->> 'scope' = :'scope' AS scope_matches,
     (:'valid_payload'::JSONB ->> 'actor_id') ~ '^[1-9][0-9]{0,18}$' AS actor_id_format_valid,
@@ -199,7 +199,7 @@ SELECT public.app_rls_context_is_valid() AS wrong_transaction_valid
 -- A correctly signed context whose lifetime exceeds five minutes must fail.
 SELECT pg_catalog.json_build_object(
     'version', 1,
-    'key_id', 'regression-key-2026',
+    'key_id', :'key_id',
     'actor_id', :'actor_id'::BIGINT,
     'actor_type', :'actor_type',
     'scope', :'scope',
@@ -232,7 +232,7 @@ WITH expired_clock AS (
 )
 SELECT pg_catalog.json_build_object(
     'version', 1,
-    'key_id', 'regression-key-2026',
+    'key_id', :'key_id',
     'actor_id', :'actor_id'::BIGINT,
     'actor_type', :'actor_type',
     'scope', :'scope',
