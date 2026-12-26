@@ -3,13 +3,15 @@ package repository
 import (
 	"context"
 	"time"
+
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 )
 
 func (r *ConversationDeliveryRepository) DeferDelivery(ctx context.Context, deliveryID int64, nextAttemptAt time.Time) error {
 	if deliveryID <= 0 || nextAttemptAt.IsZero() {
 		return ErrInvalidInput
 	}
-	tag, err := r.pool.Exec(ctx, `
+	rowsAffected, err := r.execUpdate(ctx, "перенести Telegram-доставку на разрешённое время", `
 		UPDATE conversation_message_deliveries delivery
 		SET delivery_status = 'pending', attempt_count = GREATEST(0, attempt_count - 1),
 		    next_attempt_at = CASE
@@ -27,9 +29,9 @@ func (r *ConversationDeliveryRepository) DeferDelivery(ctx context.Context, deli
 		WHERE delivery.id = $1 AND delivery.delivery_status = 'processing'
 	`, deliveryID, nextAttemptAt)
 	if err != nil {
-		return mapDatabaseError("перенести Telegram-доставку на разрешённое время", err)
+		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if rowsAffected == 0 {
 		return ErrInvalidState
 	}
 	return nil
@@ -39,7 +41,7 @@ func (r *ConversationDeliveryRepository) MarkDeliveryCancelled(ctx context.Conte
 	if deliveryID <= 0 {
 		return ErrInvalidInput
 	}
-	_, err := r.pool.Exec(ctx, `
+	_, err := r.execUpdate(ctx, "отменить неактуальную Telegram-доставку", `
 		UPDATE conversation_message_deliveries
 		SET delivery_status = 'cancelled', locked_at = NULL,
 		    last_error_code = CASE
@@ -65,8 +67,36 @@ func (r *ConversationDeliveryRepository) MarkDeliveryCancelled(ctx context.Conte
 		    updated_at = now()
 		WHERE id = $1 AND delivery_status IN ('pending', 'processing', 'retry')
 	`, deliveryID)
-	if err != nil {
-		return mapDatabaseError("отменить неактуальную Telegram-доставку", err)
+	return err
+}
+
+
+// execUpdate applies each outbox state transition through the shared Platform
+// runner. A worker must own its short DB transaction; an ambient transaction
+// is rejected so the Telegram API call never runs while a DB transaction is
+// accidentally held open.
+func (r *ConversationDeliveryRepository) execUpdate(
+	ctx context.Context,
+	operation, query string,
+	args ...any,
+) (int64, error) {
+	if r == nil || r.pool == nil || r.runner == nil {
+		return 0, ErrInvalidState
 	}
-	return nil
+	if err := validateSystemWorkerTransactionContext(ctx); err != nil {
+		return 0, err
+	}
+	var rowsAffected int64
+	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		tag, err := executor.Exec(transactionCtx, query, args...)
+		if err != nil {
+			return mapDatabaseError(operation, err)
+		}
+		rowsAffected = tag.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return rowsAffected, nil
 }
