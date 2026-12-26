@@ -144,8 +144,10 @@ echo "Seeding the signed RLS verification key."
 seed_verification_key
 seed_verification_key
 
-role_flags="$(run_psql "$MIGRATIONS_DATABASE_URL" -Atc "
-  SELECT
+run_psql "$MIGRATIONS_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+BEGIN
+  IF NOT (
     NOT (SELECT rolsuper OR rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = 'bible_runtime')
     AND NOT (SELECT rolsuper OR rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = 'bible_staff')
     AND NOT (SELECT rolsuper OR rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = 'bible_worker')
@@ -157,11 +159,12 @@ role_flags="$(run_psql "$MIGRATIONS_DATABASE_URL" -Atc "
     AND NOT pg_catalog.pg_has_role('bible_worker', 'bible_system', 'MEMBER')
     AND NOT pg_catalog.has_table_privilege('bible_runtime', 'public.schema_migrations', 'SELECT')
     AND NOT pg_catalog.has_table_privilege('bible_system', 'public.schema_migrations', 'SELECT')
-")
-if [ "$role_flags" != "t" ]; then
-  echo "ERROR: database role attributes, compatibility membership or migration-ledger privileges regressed."
-  exit 1
-fi
+  ) THEN
+    RAISE EXCEPTION 'database role attributes, compatibility membership or migration-ledger privileges regressed';
+  END IF;
+END
+$$;
+SQL
 echo "PASS: runtime/staff/worker/migrator are NOBYPASSRLS; system remains compatibility-only."
 
 up_flags="$(run_psql "$MIGRATIONS_DATABASE_URL" -Atc "
