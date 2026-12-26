@@ -379,6 +379,11 @@ func isAdapterPackage(importerRel string, source modulePackage, sourceIsModule b
 	if sourceIsModule {
 		return source.layer == "adapters"
 	}
+	if isWithin(importerRel, "internal/platform") {
+		platformRelative := strings.TrimPrefix(importerRel, "internal/platform/")
+		parts := strings.Split(platformRelative, "/")
+		return len(parts) >= 3 && parts[1] == "adapters"
+	}
 	return isWithin(importerRel, "internal/config") ||
 		isWithin(importerRel, "internal/database") ||
 		isWithin(importerRel, "internal/repository") ||
