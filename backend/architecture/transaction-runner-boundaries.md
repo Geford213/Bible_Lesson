@@ -10,7 +10,8 @@ go run ./tools/architecturecheck
 
 - Platform `TransactionRunner.Within` owns `Begin`, `Commit` and `Rollback` for cross-module business operations.
 - A repository that participates in an ambient transaction must obtain the restricted `Executor` from `ExecutorFromContext`. It must not open another transaction.
-- The checker rejects direct transaction lifecycle calls in production code unless the exact file and function are listed in `architecture/transaction_exceptions.json`.
+- The checker rejects direct `Begin`/`BeginTx` and manual `Commit`/`Rollback` calls in production code unless the exact file and function are listed in `architecture/transaction_exceptions.json`.
+- It reports a possible nested path when a function both opens a transaction and accesses an ambient Platform transaction. For module adapters that call `TransactionRunner.Within` directly, it also requires the callback to retrieve `ExecutorFromContext` (or use an audited transaction wrapper). Rate-limiter reservation methods named `Begin` are not database transactions and are excluded by receiver classification.
 - Exception entries require a non-empty reason, exact function names (no wildcards), and become errors when the transaction calls disappear. This prevents a legacy exception from silently becoming permanent.
 - Test files and Platform PostgreSQL implementation files are excluded from the direct-call rule: tests may construct isolated transactions, while Platform is the sole infrastructure owner.
 
@@ -23,7 +24,8 @@ The exception file intentionally retains module-local operations that have a con
 - Content Catalog authoring/publication methods keep changes to a course, lesson version, question and related materials atomic within the owning module.
 - Identity Access staff account, credential, session, MFA, role and audit operations preserve their own security invariants within Identity.
 - Analytics outbox batches and Scripture/Telegraph lease claims are worker lifecycle transactions. They lock/claim a bounded batch, commit before external processing, and do not wrap an external API call.
-- The legacy `scoped_pool` facade remains the explicit compatibility boundary for runtime-by-default selection, guarded system access and transaction-local Student RLS. It is not a model for new repositories.
+- The legacy `scoped_pool` facade remains the explicit compatibility boundary for runtime-by-default selection, guarded system access and transaction-local Student RLS. Its `Query` path keeps a short transaction open only for the lifetime of the returned rows; it is not a model for new repositories.
+- `bootstrapadmin.EnsureInitialAdministrator` retains one startup-lifecycle transaction: a transaction-scoped advisory lock serializes first-admin creation, and the staff account, administrator assignment and audit event must commit together. It runs before the business module graph is available and is not a business-repository transaction.
 
 These are not blanket directory-level allowances. Each exception names the exact method and rationale. When the operation is migrated to Platform Runner or removed, the unused exception fails the checker and must be deleted.
 
@@ -31,7 +33,8 @@ These are not blanket directory-level allowances. Each exception names the exact
 
 - Student-facing Learning and Identity persistence receives the runtime pool and applies Student RLS using transaction-local `app.rls_student_id` (and `app.rls_telegram_id` where Telegram identity is the scope).
 - The Student Identity repository accepts only the runtime pool. It no longer accepts an unused system-pool argument.
-- Business-module PostgreSQL adapters may not reference system/BYPASSRLS pool identifiers or connect to the `bible_system` role directly.
+- Business-module PostgreSQL adapters may not reference system/BYPASSRLS pool identifiers or connect to the `bible_system` role directly, except for the exact trusted-worker boundary described below.
+- `learning/adapters/postgres/answer_attempt_processing_store.go` is the only module-adapter exception: the trusted grading worker updates answer-attempt processing state across students using the privileged pool. Its constructor and four processing methods are explicitly checked as an exact allowlist; new system-pool consumers in that file or another adapter fail closed.
 - Any System pool use in the Composition Root must be listed by exact function in `architecture/system_pool_exceptions.json` with its purpose. The current allowlist covers audited staff-only repositories, the legacy compatibility graph, cross-student worker queues/outbox processing and the staff audit compatibility adapter. New System wiring fails closed by default.
 - In the legacy repository compatibility pool, an unmarked call remains on Runtime. Only explicitly trusted system context selects System, and Student and System markers cannot be combined.
 
