@@ -22,14 +22,10 @@ func (r *CuratorLearningRepository) ApproveLesson(
 	if r == nil || r.runner == nil || ctx == nil {
 		return 0, ErrInvalidState
 	}
-	// Bulk review is a staff/system workflow. Never join a Student Unit of Work
-	// or inherit a legacy Student RLS scope: the repository runs on the trusted
-	// system pool, which must not silently widen a student-scoped request.
-	if _, _, studentTransaction := platformpostgres.StudentTransactionFromContext(ctx); studentTransaction {
-		return 0, ErrInvalidState
-	}
-	if _, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped {
-		return 0, ErrInvalidState
+	// Bulk approval is a trusted system workflow and must own the outer
+	// transaction; an ambient Executor may have been created from the runtime pool.
+	if err := validateStandaloneSystemTransactionContext(ctx); err != nil {
+		return 0, err
 	}
 
 	approved := 0

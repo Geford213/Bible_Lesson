@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
 	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 )
 
@@ -100,6 +101,33 @@ func TestCuratorLearningSystemReadsRejectUnscopedAmbientTransaction(t *testing.T
 		}
 		if _, err := repository.ListLessonAnswers(transactionCtx, 1, 2, 3, 4); !errors.Is(err, ErrInvalidState) {
 			t.Errorf("ListLessonAnswers() error = %v, want ErrInvalidState", err)
+		}
+		if _, err := repository.ReviewAttempt(transactionCtx, domain.ReviewAnswerAttemptParams{
+			CuratorStaffID: 1, AttemptID: 2, Decision: "approved",
+		}); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("ReviewAttempt() error = %v, want ErrInvalidState", err)
+		}
+		if _, err := repository.ApproveLesson(transactionCtx, 1, 2, 3, 4); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("ApproveLesson() error = %v, want ErrInvalidState", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("outer Platform transaction failed: %v", err)
+	}
+}
+
+func TestStaffManagementSystemWritesRejectUnscopedAmbientTransaction(t *testing.T) {
+	pool := integrationPool(t)
+	repository := NewStaffManagementRepository(pool)
+	runner := platformpostgres.NewTransactionRunner(pool)
+
+	err := runner.Within(context.Background(), func(transactionCtx context.Context) error {
+		if err := repository.AssignStudentCurator(transactionCtx, 1, 2, 3); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("AssignStudentCurator() error = %v, want ErrInvalidState", err)
+		}
+		if err := repository.EndStudentCuratorAssignment(transactionCtx, 1, 2); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("EndStudentCuratorAssignment() error = %v, want ErrInvalidState", err)
 		}
 		return nil
 	})

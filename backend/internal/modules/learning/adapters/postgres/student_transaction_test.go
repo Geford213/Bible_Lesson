@@ -188,6 +188,21 @@ func TestEnsureStudentTransactionContextSetsRLSForAmbientExecutor(t *testing.T) 
 	}
 }
 
+func TestEnsureStudentTransactionContextRejectsDifferentExecutor(t *testing.T) {
+	const studentID = int64(789)
+	scopedExecutor := &learningExecutorStub{}
+	otherExecutor := &learningExecutorStub{}
+	ambientCtx := platformpostgres.WithStudentTransaction(context.Background(), scopedExecutor, studentID)
+
+	_, err := ensureStudentTransactionContext(ambientCtx, otherExecutor, domain.StudentID(studentID))
+	if !errors.Is(err, ErrTransactionScope) {
+		t.Fatalf("ensureStudentTransactionContext() error = %v, want ErrTransactionScope", err)
+	}
+	if scopedExecutor.execCalls != 0 || otherExecutor.execCalls != 0 {
+		t.Fatalf("unexpected RLS setup calls: scoped=%d other=%d", scopedExecutor.execCalls, otherExecutor.execCalls)
+	}
+}
+
 func TestEnsureStudentTransactionContextReusesMatchingStudentScope(t *testing.T) {
 	const studentID = int64(456)
 	executor := &learningExecutorStub{}

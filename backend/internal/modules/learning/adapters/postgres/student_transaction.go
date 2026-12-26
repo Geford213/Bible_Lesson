@@ -61,8 +61,8 @@ func ensureStudentTransactionContext(
 	if !studentID.IsValid() {
 		return nil, domain.ErrInvalidIdentifier
 	}
-	if _, scopedStudentID, ok := platformpostgres.StudentTransactionFromContext(ctx); ok {
-		if scopedStudentID != int64(studentID) {
+	if scopedExecutor, scopedStudentID, ok := platformpostgres.StudentTransactionFromContext(ctx); ok {
+		if scopedStudentID != int64(studentID) || scopedExecutor != executor {
 			return nil, ErrTransactionScope
 		}
 		return ctx, nil
