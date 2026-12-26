@@ -19,3 +19,12 @@ func TestBulkApproveLessonRejectsStudentTransaction(t *testing.T) {
 		t.Fatalf("ApproveLesson() error = %v, want ErrInvalidState", err)
 	}
 }
+
+
+func TestBulkApproveLessonRejectsStudentRLSContext(t *testing.T) {
+	repo := NewCuratorLearningRepository(nil)
+	ctx := withStudentRLS(context.Background(), 73)
+	if _, err := repo.ApproveLesson(ctx, 1, 2, 3, 4); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("ApproveLesson() error = %v, want ErrInvalidState", err)
+	}
+}

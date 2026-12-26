@@ -19,12 +19,16 @@ func (r *CuratorLearningRepository) ApproveLesson(
 	if curatorStaffID <= 0 || studentID <= 0 || courseEnrollmentID <= 0 || lessonID <= 0 {
 		return 0, ErrInvalidInput
 	}
-	if r == nil || r.runner == nil {
+	if r == nil || r.runner == nil || ctx == nil {
 		return 0, ErrInvalidState
 	}
 	// Bulk review is a staff/system workflow. Never join a Student Unit of Work
-	// whose runtime role and RLS identity are narrower than the staff command.
+	// or inherit a legacy Student RLS scope: the repository runs on the trusted
+	// system pool, which must not silently widen a student-scoped request.
 	if _, _, studentTransaction := platformpostgres.StudentTransactionFromContext(ctx); studentTransaction {
+		return 0, ErrInvalidState
+	}
+	if _, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped {
 		return 0, ErrInvalidState
 	}
 
