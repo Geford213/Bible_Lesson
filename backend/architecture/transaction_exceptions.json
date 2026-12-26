@@ -5,10 +5,18 @@
       "functions": [
         "(*scopedPool).begin",
         "(*scopedPool).Exec",
+        "(*scopedPool).Query",
         "scopedRow.Scan",
         "(*scopedRows).finish"
       ],
       "reason": "Legacy pgxpool compatibility facade: owns short statement/read transactions so existing repository methods keep runtime-by-default pool selection, explicit system access and transaction-local Student RLS. This is the audited compatibility boundary, not a business use-case transaction."
+    },
+    {
+      "file": "internal/bootstrapadmin/admin.go",
+      "functions": [
+        "EnsureInitialAdministrator"
+      ],
+      "reason": "One-time startup bootstrap runs before the business module graph is available. A transaction-scoped advisory lock serializes concurrent backend starts, and the initial staff account, administrator role assignment and bootstrap audit event must commit together. The credential delivery file is persisted before commit to preserve recovery after an ambiguous commit; this is startup lifecycle infrastructure, not a business-module repository."
     },
     {
       "file": "internal/repository/staff_referral.go",
