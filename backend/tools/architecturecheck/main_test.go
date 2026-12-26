@@ -441,7 +441,6 @@ func (store *AnswerAttemptProcessingStore) unrelatedOperation() {
 	}
 }
 
-
 func TestTransactionCheckerIgnoresLoginRateLimiterBegin(t *testing.T) {
 	fset := token.NewFileSet()
 	parsed, err := parser.ParseFile(fset, "login_limiter.go", `package httpserver
@@ -478,7 +477,7 @@ func EnsureInitialAdministrator(ctx context.Context, pool *pgxpool.Pool) error {
 	key := transactionExceptionKey("internal/bootstrapadmin/admin.go", "EnsureInitialAdministrator")
 	exceptions := map[string]transactionException{
 		key: {
-			File: "internal/bootstrapadmin/admin.go",
+			File:   "internal/bootstrapadmin/admin.go",
 			Reason: "one-time startup lifecycle and transaction-scoped lock",
 		},
 	}
