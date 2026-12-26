@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -209,16 +210,52 @@ func getProgress(ctx context.Context, queryer progressQueryRower, studentID, enr
 
 // Complete фиксирует отправку урока после сохранения ответа на каждый вопрос.
 // Для режима curator проверка ответов выполняется отдельно после отправки.
+// Complete runs lesson completion and the notification outbox in one Student transaction.
 func (r *EnrollmentRepository) Complete(ctx context.Context, studentID, enrollmentID int64) (Enrollment, error) {
-	ctx = withStudentRLS(ctx, studentID)
-	if studentID <= 0 || enrollmentID <= 0 {
+	if ctx == nil || studentID <= 0 || enrollmentID <= 0 {
 		return Enrollment{}, ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return Enrollment{}, mapDatabaseError("начать транзакцию завершения урока", err)
+	if r == nil || r.pool == nil || r.runner == nil {
+		return Enrollment{}, ErrInvalidState
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	if _, systemScoped := ctx.Value(systemRLSContextKey{}).(bool); systemScoped {
+		return Enrollment{}, ErrInvalidState
+	}
+	if ambient, hasTransaction := platformpostgres.ExecutorFromContext(ctx); hasTransaction {
+		scoped, scopedStudentID, isStudentTransaction := platformpostgres.StudentTransactionFromContext(ctx)
+		if !isStudentTransaction || scoped != ambient || scopedStudentID != studentID {
+			return Enrollment{}, ErrInvalidState
+		}
+	}
+	if identity, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped &&
+		identity.studentID > 0 && identity.studentID != studentID {
+		return Enrollment{}, ErrInvalidState
+	}
+	ctx = withStudentRLS(ctx, studentID)
+	var enrollment Enrollment
+	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		enrollment = Enrollment{}
+		scopedCtx, err := withStudentTransactionScope(transactionCtx, executor, studentID)
+		if err != nil {
+			return err
+		}
+		value, err := r.completeTx(scopedCtx, executor, studentID, enrollmentID)
+		if err == nil {
+			enrollment = value
+		}
+		return err
+	})
+	if err != nil {
+		return Enrollment{}, err
+	}
+	return enrollment, nil
+}
+
+func (r *EnrollmentRepository) completeTx(
+	ctx context.Context,
+	tx platformpostgres.Executor,
+	studentID, enrollmentID int64,
+) (Enrollment, error) {
 
 	enrollment, err := scanEnrollment(tx.QueryRow(ctx, `
 		SELECT id, student_id, lesson_id, lesson_version_id, course_enrollment_id, mode,
@@ -238,9 +275,6 @@ func (r *EnrollmentRepository) Complete(ctx context.Context, studentID, enrollme
 		return Enrollment{}, ErrInvalidState
 	}
 	if enrollment.Status == "completed" {
-		if err := tx.Commit(ctx); err != nil {
-			return Enrollment{}, mapDatabaseError("завершить повторный запрос", err)
-		}
 		return enrollment, nil
 	}
 	if enrollment.CourseEnrollmentID != nil {
@@ -325,13 +359,10 @@ func (r *EnrollmentRepository) Complete(ctx context.Context, studentID, enrollme
 	if err := enqueueLessonCompletionNotificationDeliveries(ctx, tx, studentID, enrollmentID); err != nil {
 		return Enrollment{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return Enrollment{}, mapDatabaseError("зафиксировать завершение урока", err)
-	}
 	return enrollment, nil
 }
 
-func enqueueLessonCompletionNotificationDeliveries(ctx context.Context, tx pgx.Tx, studentID, enrollmentID int64) error {
+func enqueueLessonCompletionNotificationDeliveries(ctx context.Context, tx platformpostgres.Executor, studentID, enrollmentID int64) error {
 	_, err := tx.Exec(ctx, `
 		WITH recipients AS (
 			SELECT assignment.curator_staff_id AS staff_id

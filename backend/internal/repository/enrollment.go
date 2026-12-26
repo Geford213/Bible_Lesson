@@ -5,13 +5,15 @@ import (
 	"errors"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type EnrollmentRepository struct {
-	pool *scopedPool
+	pool   *scopedPool
+	runner *platformpostgres.TransactionRunner
 }
 
 func NewEnrollmentRepository(pool *pgxpool.Pool) *EnrollmentRepository {
@@ -21,7 +23,10 @@ func NewEnrollmentRepository(pool *pgxpool.Pool) *EnrollmentRepository {
 // NewEnrollmentRepositoryWithPools uses the runtime role for student-owned work;
 // unmarked operations remain on the deny-by-default runtime pool.
 func NewEnrollmentRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *EnrollmentRepository {
-	return &EnrollmentRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
+	return &EnrollmentRepository{
+		pool:   newScopedPoolWithPools(studentPool, systemPool),
+		runner: platformpostgres.NewTransactionRunner(studentPool),
+	}
 }
 
 type Enrollment = domain.Enrollment

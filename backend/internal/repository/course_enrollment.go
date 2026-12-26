@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -17,7 +18,8 @@ const courseEnrollmentSelect = `
 `
 
 type CourseEnrollmentRepository struct {
-	pool *scopedPool
+	pool   *scopedPool
+	runner *platformpostgres.TransactionRunner
 }
 
 func NewCourseEnrollmentRepository(pool *pgxpool.Pool) *CourseEnrollmentRepository {
@@ -27,7 +29,10 @@ func NewCourseEnrollmentRepository(pool *pgxpool.Pool) *CourseEnrollmentReposito
 // NewCourseEnrollmentRepositoryWithPools uses the runtime role for student-owned work;
 // unmarked operations remain on the deny-by-default runtime pool.
 func NewCourseEnrollmentRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *CourseEnrollmentRepository {
-	return &CourseEnrollmentRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
+	return &CourseEnrollmentRepository{
+		pool:   newScopedPoolWithPools(studentPool, systemPool),
+		runner: platformpostgres.NewTransactionRunner(studentPool),
+	}
 }
 
 // Start возвращает существующий запуск того же курса или создаёт новый.
@@ -38,16 +43,54 @@ func (r *CourseEnrollmentRepository) Start(
 	studentID, courseID int64,
 	mode string,
 ) (domain.CourseEnrollmentProgress, error) {
-	ctx = withStudentRLS(ctx, studentID)
-	if studentID <= 0 || courseID <= 0 || (mode != "ai" && mode != "curator") {
+	if ctx == nil || studentID <= 0 || courseID <= 0 || (mode != "ai" && mode != "curator") {
 		return domain.CourseEnrollmentProgress{}, ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return domain.CourseEnrollmentProgress{}, mapDatabaseError("начать запуск курса", err)
+	if r == nil || r.pool == nil || r.runner == nil {
+		return domain.CourseEnrollmentProgress{}, ErrInvalidState
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	if _, systemScoped := ctx.Value(systemRLSContextKey{}).(bool); systemScoped {
+		return domain.CourseEnrollmentProgress{}, ErrInvalidState
+	}
+	if ambient, hasTransaction := platformpostgres.ExecutorFromContext(ctx); hasTransaction {
+		scoped, scopedStudentID, isStudentTransaction := platformpostgres.StudentTransactionFromContext(ctx)
+		if !isStudentTransaction || scoped != ambient || scopedStudentID != studentID {
+			return domain.CourseEnrollmentProgress{}, ErrInvalidState
+		}
+	}
+	if identity, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped &&
+		identity.studentID > 0 && identity.studentID != studentID {
+		return domain.CourseEnrollmentProgress{}, ErrInvalidState
+	}
+	ctx = withStudentRLS(ctx, studentID)
+	var progress domain.CourseEnrollmentProgress
+	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		progress = domain.CourseEnrollmentProgress{}
+		scopedCtx, err := withStudentTransactionScope(transactionCtx, executor, studentID)
+		if err != nil {
+			return err
+		}
+		value, err := r.startTx(scopedCtx, executor, studentID, courseID, mode)
+		if err == nil || errors.Is(err, domain.ErrActiveCourse) || errors.Is(err, domain.ErrNoCurator) {
+			progress = value
+		}
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, domain.ErrActiveCourse) || errors.Is(err, domain.ErrNoCurator) {
+			return progress, err
+		}
+		return domain.CourseEnrollmentProgress{}, err
+	}
+	return progress, nil
+}
 
+func (r *CourseEnrollmentRepository) startTx(
+	ctx context.Context,
+	tx platformpostgres.Executor,
+	studentID, courseID int64,
+	mode string,
+) (domain.CourseEnrollmentProgress, error) {
 	var studentStatus, courseModePolicy string
 	if err := tx.QueryRow(ctx, `
 		SELECT account_status, course_mode_policy FROM students WHERE id = $1 FOR UPDATE
@@ -74,9 +117,6 @@ func (r *CourseEnrollmentRepository) Start(
 			if progressErr != nil {
 				return domain.CourseEnrollmentProgress{}, progressErr
 			}
-			if err := tx.Commit(ctx); err != nil {
-				return domain.CourseEnrollmentProgress{}, mapDatabaseError("зафиксировать восстановление активного курса", err)
-			}
 			return progress, domain.ErrActiveCourse
 		}
 
@@ -89,9 +129,6 @@ func (r *CourseEnrollmentRepository) Start(
 				if progressErr != nil {
 					return domain.CourseEnrollmentProgress{}, progressErr
 				}
-				if commitErr := tx.Commit(ctx); commitErr != nil {
-					return domain.CourseEnrollmentProgress{}, mapDatabaseError("зафиксировать состояние курса без координатора", commitErr)
-				}
 				return progress, domain.ErrNoCurator
 			}
 		}
@@ -99,9 +136,6 @@ func (r *CourseEnrollmentRepository) Start(
 		progress, progressErr := r.getProgress(ctx, tx, studentID, active.ID)
 		if progressErr != nil {
 			return domain.CourseEnrollmentProgress{}, progressErr
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return domain.CourseEnrollmentProgress{}, mapDatabaseError("зафиксировать восстановление активного курса", err)
 		}
 		return progress, nil
 	}
@@ -120,9 +154,6 @@ func (r *CourseEnrollmentRepository) Start(
 			progress, progressErr := r.getProgress(ctx, tx, studentID, paused.ID)
 			if progressErr != nil {
 				return domain.CourseEnrollmentProgress{}, progressErr
-			}
-			if err := tx.Commit(ctx); err != nil {
-				return domain.CourseEnrollmentProgress{}, mapDatabaseError("зафиксировать приостановленное прохождение", err)
 			}
 			return progress, domain.ErrActiveCourse
 		}
@@ -149,9 +180,6 @@ func (r *CourseEnrollmentRepository) Start(
 		progress, progressErr := r.getProgress(ctx, tx, studentID, paused.ID)
 		if progressErr != nil {
 			return domain.CourseEnrollmentProgress{}, progressErr
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return domain.CourseEnrollmentProgress{}, mapDatabaseError("зафиксировать возобновление курса", err)
 		}
 		return progress, nil
 	}
@@ -194,9 +222,6 @@ func (r *CourseEnrollmentRepository) Start(
 		progress, progressErr := r.getProgress(ctx, tx, studentID, superseded.ID)
 		if progressErr != nil {
 			return domain.CourseEnrollmentProgress{}, progressErr
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return domain.CourseEnrollmentProgress{}, mapDatabaseError("зафиксировать возобновление старого курса", err)
 		}
 		return progress, nil
 	}
@@ -310,9 +335,6 @@ func (r *CourseEnrollmentRepository) Start(
 	progress, err := r.getProgress(ctx, tx, studentID, enrollmentID)
 	if err != nil {
 		return domain.CourseEnrollmentProgress{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.CourseEnrollmentProgress{}, mapDatabaseError("зафиксировать запуск курса", err)
 	}
 	return progress, nil
 }
