@@ -202,7 +202,7 @@ func checkTransactionSource(
 				position := fset.Position(call.pos)
 				result = append(result, violation{
 					file: file, line: position.Line,
-					from: key,
+					from:   key,
 					reason: "direct Begin/BeginTx is outside Platform TransactionRunner; use Within and the context Executor",
 				})
 			}
@@ -214,7 +214,7 @@ func checkTransactionSource(
 			position := fset.Position(call.pos)
 			result = append(result, violation{
 				file: file, line: position.Line,
-				from: key,
+				from:   key,
 				reason: "manual Commit/Rollback is outside Platform TransactionRunner; transaction lifecycle must be runner-owned",
 			})
 		}
@@ -279,8 +279,8 @@ func checkPersistencePoolBoundary(file string, parsed *ast.File, fset *token.Fil
 		position := fset.Position(identifier.Pos())
 		result = append(result, violation{
 			file: file, line: position.Line,
-			from: module.name,
-			to: identifier.Name,
+			from:   module.name,
+			to:     identifier.Name,
 			reason: "business persistence adapters must use the runtime pool; privileged system-pool selection belongs in reviewed Composition Root wiring",
 		})
 		return true
@@ -332,7 +332,7 @@ func checkCompositionSystemPoolBoundary(
 		position := fset.Position(function.Pos())
 		result = append(result, violation{
 			file: file, line: position.Line,
-			from: key,
+			from:   key,
 			reason: "System pool may be selected only by an exact, documented Composition Root exception",
 		})
 	}
@@ -376,8 +376,8 @@ func checkStudentRLSBoundaries(file string, parsed *ast.File, fset *token.FileSe
 			continue
 		}
 		result = append(result, violation{
-			file: file,
-			from: file,
+			file:   file,
+			from:   file,
 			reason: "Student RLS propagation boundary is incomplete: required scope/executor marker " + name + " is missing",
 		})
 	}
@@ -422,7 +422,7 @@ func checkExecutorUsageBoundary(file string, parsed *ast.File, fset *token.FileS
 			position := fset.Position(function.Pos())
 			result = append(result, violation{
 				file: file, line: position.Line,
-				from: declaredFunctionName(function),
+				from:   declaredFunctionName(function),
 				reason: "TransactionRunner.Within must propagate and consume ExecutorFromContext or use an audited transaction wrapper",
 			})
 		}
