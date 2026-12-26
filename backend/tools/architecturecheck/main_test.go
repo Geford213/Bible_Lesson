@@ -156,3 +156,195 @@ func TestModuleAdaptersUseLegacyPersistenceOnlyThroughLegacyAdapter(t *testing.T
 		})
 	}
 }
+
+
+func TestCrossModuleAdaptersMayOnlyImportPublicAPI(t *testing.T) {
+	const modulePath = "example.test/backend"
+	violations := checkModularBoundary(
+		modulePath,
+		"internal/modules/learning/adapters/postgres",
+		"internal/modules/identityaccess/adapters/postgres",
+		modulePath+"/internal/modules/identityaccess/adapters/postgres",
+		"internal/modules/learning/adapters/postgres/store.go",
+		17,
+	)
+	if len(violations) == 0 {
+		t.Fatal("expected cross-module adapter import to be rejected")
+	}
+	if !strings.Contains(violations[0].reason, "public api") {
+		t.Fatalf("unexpected boundary reason: %#v", violations)
+	}
+}
+
+func TestPersistenceAdapterCannotReceiveSystemPool(t *testing.T) {
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, "store.go", `package postgres
+func New(runtimePool, systemPool any) {
+	_ = runtimePool
+	_ = systemPool
+}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse test source: %v", err)
+	}
+	violations := checkPersistencePoolBoundary(
+		"internal/modules/learning/adapters/postgres/store.go", parsed, fset,
+	)
+	if len(violations) == 0 {
+		t.Fatal("expected system pool use in a business adapter to be rejected")
+	}
+	if !strings.Contains(violations[0].reason, "runtime pool") {
+		t.Fatalf("unexpected pool-boundary reason: %#v", violations)
+	}
+}
+
+func TestPersistenceAdapterAllowsRuntimePool(t *testing.T) {
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, "store.go", `package postgres
+func New(runtimePool any) {
+	_ = runtimePool
+}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse test source: %v", err)
+	}
+	if violations := checkPersistencePoolBoundary(
+		"internal/modules/learning/adapters/postgres/store.go", parsed, fset,
+	); len(violations) != 0 {
+		t.Fatalf("runtime pool was incorrectly rejected: %#v", violations)
+	}
+}
+
+func TestStudentRLSBoundaryRequiresAmbientExecutorAndScope(t *testing.T) {
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, "student_transaction.go", `package postgres
+func run(ctx context.Context) {
+	_, _ = platformpostgres.ExecutorFromContext(ctx)
+	_, _, _ = platformpostgres.StudentTransactionFromContext(ctx)
+	_ = platformpostgres.WithStudentTransaction
+	_ = setStudentRLS
+}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse test source: %v", err)
+	}
+	if violations := checkStudentRLSBoundaries(
+		"internal/modules/learning/adapters/postgres/student_transaction.go", parsed, fset,
+	); len(violations) != 0 {
+		t.Fatalf("valid Student transaction propagation was rejected: %#v", violations)
+	}
+
+	parsedWithoutPropagation, err := parser.ParseFile(fset, "student_transaction_bad.go", `package postgres
+func run(ctx context.Context) {}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse incomplete test source: %v", err)
+	}
+	violations := checkStudentRLSBoundaries(
+		"internal/modules/learning/adapters/postgres/student_transaction.go", parsedWithoutPropagation, fset,
+	)
+	if len(violations) == 0 {
+		t.Fatal("expected missing Student RLS propagation to be rejected")
+	}
+}
+
+func TestTransactionCheckerRejectsDirectLifecycleCalls(t *testing.T) {
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, "repository.go", `package repository
+func (r *repo) save(ctx context.Context) error {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil { return err }
+	defer tx.Rollback(ctx)
+	return tx.Commit(ctx)
+}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse test source: %v", err)
+	}
+	violations := checkTransactionSource(
+		"internal/repository/repository.go", parsed, fset,
+		map[string]transactionException{}, map[string]bool{},
+	)
+	if len(violations) != 3 {
+		t.Fatalf("expected BeginTx, Rollback and Commit violations, got %#v", violations)
+	}
+}
+
+func TestTransactionCheckerAcceptsOnlyExactDocumentedException(t *testing.T) {
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, "repository.go", `package repository
+func (r *repo) save(ctx context.Context) error {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil { return err }
+	defer tx.Rollback(ctx)
+	return tx.Commit(ctx)
+}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse test source: %v", err)
+	}
+	key := transactionExceptionKey("internal/repository/repository.go", "(*repo).save")
+	exceptions := map[string]transactionException{
+		key: {File: "internal/repository/repository.go", Reason: "single aggregate transaction"},
+	}
+	used := make(map[string]bool)
+	if violations := checkTransactionSource(
+		"internal/repository/repository.go", parsed, fset, exceptions, used,
+	); len(violations) != 0 {
+		t.Fatalf("documented exact transaction exception was rejected: %#v", violations)
+	}
+	if !used[key] {
+		t.Fatal("transaction exception was not marked as used")
+	}
+}
+
+func TestTransactionCheckerDetectsPotentialNestedTransaction(t *testing.T) {
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, "repository.go", `package repository
+func save(ctx context.Context) error {
+	_, _ = platformpostgres.ExecutorFromContext(ctx)
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil { return err }
+	defer tx.Rollback(ctx)
+	return tx.Commit(ctx)
+}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse test source: %v", err)
+	}
+	violations := checkTransactionSource(
+		"internal/repository/repository.go", parsed, fset,
+		map[string]transactionException{}, map[string]bool{},
+	)
+	foundNested := false
+	for _, item := range violations {
+		if strings.Contains(item.reason, "nested transaction") {
+			foundNested = true
+			break
+		}
+	}
+	if !foundNested {
+		t.Fatalf("expected nested transaction violation, got %#v", violations)
+	}
+}
+
+func TestTransactionCheckerDoesNotPolicePlatformRunnerInternals(t *testing.T) {
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, "runner.go", `package postgres
+func within(ctx context.Context) error {
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil { return err }
+	defer tx.Rollback(ctx)
+	return tx.Commit(ctx)
+}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse test source: %v", err)
+	}
+	if violations := checkTransactionSource(
+		"internal/platform/postgres/runner.go", parsed, fset,
+		map[string]transactionException{}, map[string]bool{},
+	); len(violations) != 0 {
+		t.Fatalf("Platform Runner internals were incorrectly rejected: %#v", violations)
+	}
+}
