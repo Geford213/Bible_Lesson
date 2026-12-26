@@ -169,18 +169,10 @@ func TestGetOrCreateForStudentJoinsAmbientStudentTransaction(t *testing.T) {
 	rollbackErr := errors.New("rollback ambient conversation transaction")
 
 	err := runner.Within(withStudentRLS(ctx, fixture.studentID), func(transactionCtx context.Context) error {
-		executor, ok := platformpostgres.ExecutorFromContext(transactionCtx)
-		if !ok {
-			return errors.New("ambient transaction Executor is missing")
-		}
-		scopedCtx, err := withStudentTransactionScope(transactionCtx, executor, fixture.studentID)
-		if err != nil {
+		if _, err := repo.GetOrCreateForStudent(transactionCtx, fixture.studentID); err != nil {
 			return err
 		}
-		if _, err := repo.GetOrCreateForStudent(scopedCtx, fixture.studentID); err != nil {
-			return err
-		}
-		if _, err := repo.GetForStudent(scopedCtx, fixture.studentID); err != nil {
+		if _, err := repo.GetForStudent(transactionCtx, fixture.studentID); err != nil {
 			return err
 		}
 		return rollbackErr
