@@ -249,6 +249,128 @@ jobs:
           run_context_test bible_staff ci-staff-password worker worker:delivery false false
           run_context_test bible_worker ci-worker-password student student:self false false
 
+      - name: Verify signed RLS migration rollback and re-apply
+        run: |
+          set -euo pipefail
+
+          policy_snapshot() {
+            docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+              psql "$TEST_DATABASE_URL" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command "
+                SELECT
+                  count(*)::text || ':' ||
+                  md5(COALESCE(string_agg(
+                    concat_ws('|',
+                      namespace.nspname,
+                      relation.relname,
+                      policy.polname,
+                      policy.polcmd,
+                      policy.polpermissive::text,
+                      policy.polroles::text,
+                      COALESCE(pg_catalog.pg_get_expr(policy.polqual, policy.polrelid), ''),
+                      COALESCE(pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid), '')
+                    ),
+                    E'\\n' ORDER BY namespace.nspname, relation.relname, policy.polname
+                  ), ''))
+                FROM pg_catalog.pg_policy AS policy
+                JOIN pg_catalog.pg_class AS relation ON relation.oid = policy.polrelid
+                JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+              "
+          }
+
+          policies_before="$(policy_snapshot)"
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
+            "$CI_MIGRATE_IMAGE" \
+            -path=/migrations \
+            -database "$MIGRATIONS_DATABASE_URL" \
+            down 1
+
+          rollback_flags="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command "
+              SELECT
+                pg_catalog.to_regnamespace('rls_private') IS NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_is_valid()') IS NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_actor_id()') IS NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_actor_type()') IS NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_scope()') IS NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_allows_student(bigint)') IS NULL
+                AND EXISTS (
+                  SELECT 1
+                  FROM pg_catalog.pg_extension AS extension
+                  JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = extension.extnamespace
+                  WHERE extension.extname = 'pgcrypto'
+                    AND namespace.nspname = 'public'
+                )
+                AND (SELECT max(version) = 48 AND bool_and(NOT dirty)
+                     FROM public.schema_migrations)
+            ")"
+          test "$rollback_flags" = "t"
+          test "$(policy_snapshot)" = "$policies_before"
+          echo "PASS: migration down removed only signed-context objects and preserved pgcrypto and existing RLS policies."
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
+            "$CI_MIGRATE_IMAGE" \
+            -path=/migrations \
+            -database "$MIGRATIONS_DATABASE_URL" \
+            up
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/bootstrap:/bootstrap:ro" \
+            -e PGPASSWORD=ci-migrations-password \
+            -e RLS_CONTEXT_KEY_ID="$RLS_CONTEXT_KEY_ID" \
+            -e RLS_CONTEXT_SIGNING_KEY_HEX="$RLS_CONTEXT_SIGNING_KEY_HEX" \
+            "$CI_POSTGRES_IMAGE" \
+            psql --no-psqlrc --host=127.0.0.1 \
+              --username=bible_migrator --dbname=bible_platform_test \
+              --set=ON_ERROR_STOP=1 \
+              --file=/bootstrap/002_rls_context_keys.sql
+
+          up_flags="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command "
+              SELECT
+                (SELECT max(version) = 49 AND bool_and(NOT dirty)
+                 FROM public.schema_migrations)
+                AND pg_catalog.to_regnamespace('rls_private') IS NOT NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_is_valid()') IS NOT NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_actor_id()') IS NOT NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_actor_type()') IS NOT NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_scope()') IS NOT NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_allows_student(bigint)') IS NOT NULL
+                AND (
+                  SELECT count(*) = 1
+                  FROM rls_private.rls_context_signing_keys
+                  WHERE key_id = '$RLS_CONTEXT_KEY_ID'
+                )
+                AND EXISTS (
+                  SELECT 1
+                  FROM pg_catalog.pg_extension AS extension
+                  JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = extension.extnamespace
+                  WHERE extension.extname = 'pgcrypto'
+                    AND namespace.nspname = 'public'
+                )
+            ")"
+          test "$up_flags" = "t"
+          test "$(policy_snapshot)" = "$policies_before"
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/bootstrap/tests:/tests:ro" \
+            -e PGPASSWORD=ci-runtime-password \
+            -e RLS_CONTEXT_SIGNING_KEY_HEX="$RLS_CONTEXT_SIGNING_KEY_HEX" \
+            "$CI_POSTGRES_IMAGE" \
+            psql --no-psqlrc --host=127.0.0.1 \
+              --username=bible_runtime --dbname=bible_platform_test \
+              --set=ON_ERROR_STOP=1 \
+              --set=key_id="$RLS_CONTEXT_KEY_ID" \
+              --set=actor_id=42 \
+              --set=actor_type=student \
+              --set=scope=student:self \
+              --set=expect_valid=true \
+              --set=expect_student=true \
+              --file=/tests/rls_context_regression.sql
+
+          echo "PASS: migration up restored v49, the signing key, verifier helpers and signed-context behavior."
       - name: Verify PostgreSQL backup archive and isolated restore
         run: |
           set -euo pipefail
