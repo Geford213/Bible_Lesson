@@ -39,6 +39,33 @@ func checkPublicAPIPackage(
 	importsByFile := make(map[*ast.File]map[string]string)
 	var violations []violation
 
+	// A public Module API is a business contract, not a persistence boundary.
+	// Keep database drivers and local persistence adapters private to adapters.
+	for _, source := range sources {
+		for _, spec := range source.parsed.Imports {
+			importPath, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				continue
+			}
+			isDatabaseDriver := importPath == "database/sql" ||
+				strings.HasPrefix(importPath, "github.com/jackc/pgx")
+			isLocalAdapter := strings.HasPrefix(
+				importPath,
+				modulePath+"/internal/modules/"+module.name+"/adapters/",
+			)
+			if !isDatabaseDriver && !isLocalAdapter {
+				continue
+			}
+			violations = append(violations, violation{
+				file:   source.path,
+				line:   fset.Position(spec.Pos()).Line,
+				from:   modulePath + "/" + importerRel,
+				to:     importPath,
+				reason: "public api packages must not import database drivers or persistence adapters; expose API-owned contracts and DTOs instead",
+			})
+		}
+	}
+
 	// Import aliases are file-scoped, while type declarations belong to the
 	// package. Keep both scopes so aliases declared in another API file resolve.
 	for _, source := range sources {

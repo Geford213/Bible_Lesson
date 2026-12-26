@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -15,116 +16,109 @@ func (r *StaffManagementRepository) AssignStudentCurator(ctx context.Context, ac
 	if actorID <= 0 || studentID <= 0 || curatorStaffID <= 0 {
 		return ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return mapDatabaseError("начать назначение куратора", err)
+	if r == nil || r.pool == nil || r.systemRunner == nil {
+		return ErrInvalidState
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var adminRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+	return withinSystemPlatformTransaction(ctx, r.systemRunner, func(transactionCtx context.Context, tx platformpostgres.Executor) error {
+		ctx = transactionCtx
+		var adminRoleID int64
+		if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrInvalidState
+			}
+			return mapDatabaseError("заблокировать роль администратора при назначении куратора", err)
+		}
+		var actorIsAdmin bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM staff_role_assignments assignment
+				JOIN staff_accounts actor ON actor.id = assignment.staff_id
+				WHERE assignment.staff_id = $1 AND assignment.role_id = $2
+				  AND assignment.revoked_at IS NULL AND actor.account_status = 'active'
+			)
+		`, actorID, adminRoleID).Scan(&actorIsAdmin); err != nil {
+			return mapDatabaseError("проверить право назначать куратора", err)
+		}
+		if !actorIsAdmin {
 			return ErrInvalidState
 		}
-		return mapDatabaseError("заблокировать роль администратора при назначении куратора", err)
-	}
-	var actorIsAdmin bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM staff_role_assignments assignment
-			JOIN staff_accounts actor ON actor.id = assignment.staff_id
-			WHERE assignment.staff_id = $1 AND assignment.role_id = $2
-			  AND assignment.revoked_at IS NULL AND actor.account_status = 'active'
-		)
-	`, actorID, adminRoleID).Scan(&actorIsAdmin); err != nil {
-		return mapDatabaseError("проверить право назначать куратора", err)
-	}
-	if !actorIsAdmin {
-		return ErrInvalidState
-	}
 
-	var studentStatus string
-	if err := tx.QueryRow(ctx, "SELECT account_status FROM students WHERE id = $1 FOR UPDATE", studentID).Scan(&studentStatus); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+		var studentStatus string
+		if err := tx.QueryRow(ctx, "SELECT account_status FROM students WHERE id = $1 FOR UPDATE", studentID).Scan(&studentStatus); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return mapDatabaseError("проверить ученика для назначения куратора", err)
 		}
-		return mapDatabaseError("проверить ученика для назначения куратора", err)
-	}
-	if studentStatus != "active" {
-		return ErrInvalidState
-	}
-
-	var curatorStatus string
-	if err := tx.QueryRow(ctx, `
-		SELECT staff.account_status
-		FROM staff_accounts staff
-		JOIN staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
-		JOIN staff_roles role ON role.id = assignment.role_id AND role.role_code = 'curator'
-		WHERE staff.id = $1
-		FOR UPDATE OF staff
-	`, curatorStaffID).Scan(&curatorStatus); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+		if studentStatus != "active" {
+			return ErrInvalidState
 		}
-		return mapDatabaseError("проверить назначаемого куратора", err)
-	}
-	if curatorStatus != "active" {
-		return ErrInvalidState
-	}
 
-	var previousCuratorID pgtype.Int8
-	if err := tx.QueryRow(ctx, `
-		SELECT curator_staff_id FROM student_curator_assignments
-		WHERE student_id = $1 AND status = 'active'
-		ORDER BY assigned_at DESC, id DESC LIMIT 1 FOR UPDATE
-	`, studentID).Scan(&previousCuratorID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return mapDatabaseError("получить текущее назначение куратора", err)
-	}
-	action := "student.curator.assign"
-	if previousCuratorID.Valid {
-		action = "student.curator.transfer"
-	}
-	if err := assignStudentCuratorTx(ctx, tx, studentID, curatorStaffID, &actorID, previousCuratorID, action); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return mapDatabaseError("зафиксировать назначение куратора", err)
-	}
-	return nil
+		var curatorStatus string
+		if err := tx.QueryRow(ctx, `
+			SELECT staff.account_status
+			FROM staff_accounts staff
+			JOIN staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
+			JOIN staff_roles role ON role.id = assignment.role_id AND role.role_code = 'curator'
+			WHERE staff.id = $1
+			FOR UPDATE OF staff
+		`, curatorStaffID).Scan(&curatorStatus); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return mapDatabaseError("проверить назначаемого куратора", err)
+		}
+		if curatorStatus != "active" {
+			return ErrInvalidState
+		}
+
+		var previousCuratorID pgtype.Int8
+		if err := tx.QueryRow(ctx, `
+			SELECT curator_staff_id FROM student_curator_assignments
+			WHERE student_id = $1 AND status = 'active'
+			ORDER BY assigned_at DESC, id DESC LIMIT 1 FOR UPDATE
+		`, studentID).Scan(&previousCuratorID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return mapDatabaseError("получить текущее назначение куратора", err)
+		}
+		action := "student.curator.assign"
+		if previousCuratorID.Valid {
+			action = "student.curator.transfer"
+		}
+		if err := assignStudentCuratorTx(ctx, tx, studentID, curatorStaffID, &actorID, previousCuratorID, action); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // EnsureStudentAssigned preserves an existing active assignment and otherwise
 // allocates the least-loaded active curator under the same runtime transaction
 // and RLS scope used by Learning/Conversations.
 func (r *StaffManagementRepository) EnsureStudentAssigned(ctx context.Context, studentID int64) error {
-	if r == nil || r.pool == nil || r.studentPool == nil || studentID <= 0 {
+	if r == nil || r.pool == nil || r.studentRunner == nil || studentID <= 0 {
 		return ErrInvalidInput
 	}
-	ctx = withStudentRLS(ctx, studentID)
-	tx, err := r.studentPool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return mapDatabaseError("начать автоматическое назначение куратора", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	if _, err := lockActiveStudent(ctx, tx, studentID); err != nil {
-		return err
-	}
-	if err := ensureCoordinatorAssignedTx(ctx, tx, r.pool, studentID, "student.curator.auto_assign"); err != nil {
-		if errors.Is(err, errNoAvailableCoordinator) {
-			return domain.ErrNoCurator
+	return withinPlatformTransaction(ctx, r.studentRunner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		scopedCtx, err := withStudentTransactionScope(transactionCtx, executor, studentID)
+		if err != nil {
+			return err
 		}
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return mapDatabaseError("зафиксировать автоматическое назначение куратора", err)
-	}
-	return nil
+		if _, err := lockActiveStudent(scopedCtx, executor, studentID); err != nil {
+			return err
+		}
+		if err := ensureCoordinatorAssignedTx(scopedCtx, executor, r.pool, studentID, "student.curator.auto_assign"); err != nil {
+			if errors.Is(err, errNoAvailableCoordinator) {
+				return domain.ErrNoCurator
+			}
+			return err
+		}
+		return nil
+	})
 }
 
 func assignStudentCuratorTx(
 	ctx context.Context,
-	tx pgx.Tx,
+	tx platformpostgres.Executor,
 	studentID, curatorStaffID int64,
 	actorStaffID *int64,
 	previousCuratorID pgtype.Int8,
@@ -413,7 +407,7 @@ func assignStudentCuratorTx(
 // ensureStudentConversationTx creates the student's chat at assignment time.
 // The student row is already locked by the caller, so concurrent assignment paths
 // cannot create more than one active conversation for the same student.
-func ensureStudentConversationTx(ctx context.Context, tx pgx.Tx, studentID, curatorStaffID int64) error {
+func ensureStudentConversationTx(ctx context.Context, tx platformpostgres.Executor, studentID, curatorStaffID int64) error {
 	var conversationID int64
 	err := tx.QueryRow(ctx, `
 		SELECT id
@@ -448,117 +442,114 @@ func (r *StaffManagementRepository) EndStudentCuratorAssignment(ctx context.Cont
 	if actorID <= 0 || studentID <= 0 {
 		return ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return mapDatabaseError("начать завершение назначения куратора", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var adminRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrInvalidState
-		}
-		return mapDatabaseError("заблокировать роль администратора при завершении назначения", err)
-	}
-	var actorIsAdmin bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM staff_role_assignments assignment
-			JOIN staff_accounts actor ON actor.id = assignment.staff_id
-			WHERE assignment.staff_id = $1 AND assignment.role_id = $2
-			  AND assignment.revoked_at IS NULL AND actor.account_status = 'active'
-		)
-	`, actorID, adminRoleID).Scan(&actorIsAdmin); err != nil {
-		return mapDatabaseError("проверить право завершать назначение куратора", err)
-	}
-	if !actorIsAdmin {
+	if r == nil || r.pool == nil || r.systemRunner == nil {
 		return ErrInvalidState
 	}
-	var lockedStudentID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM students WHERE id = $1 FOR UPDATE", studentID).Scan(&lockedStudentID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+	return withinSystemPlatformTransaction(ctx, r.systemRunner, func(transactionCtx context.Context, tx platformpostgres.Executor) error {
+		ctx = transactionCtx
+		var adminRoleID int64
+		if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrInvalidState
+			}
+			return mapDatabaseError("заблокировать роль администратора при завершении назначения", err)
 		}
-		return mapDatabaseError("заблокировать ученика при завершении назначения куратора", err)
-	}
-	var curatorStaffID int64
-	if err := tx.QueryRow(ctx, `
-		SELECT curator_staff_id FROM student_curator_assignments
-		WHERE student_id = $1 AND status = 'active'
-		ORDER BY assigned_at DESC, id DESC LIMIT 1 FOR UPDATE
-	`, studentID).Scan(&curatorStaffID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+		var actorIsAdmin bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM staff_role_assignments assignment
+				JOIN staff_accounts actor ON actor.id = assignment.staff_id
+				WHERE assignment.staff_id = $1 AND assignment.role_id = $2
+				  AND assignment.revoked_at IS NULL AND actor.account_status = 'active'
+			)
+		`, actorID, adminRoleID).Scan(&actorIsAdmin); err != nil {
+			return mapDatabaseError("проверить право завершать назначение куратора", err)
 		}
-		return mapDatabaseError("найти активное назначение для завершения", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE student_curator_assignments
-		SET status = 'ended',
-		    ended_at = GREATEST(clock_timestamp(), assigned_at)
-		WHERE student_id = $1 AND status = 'active'
-	`, studentID); err != nil {
-		return mapDatabaseError("завершить назначение куратора", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE conversations SET assigned_curator_staff_id = NULL, updated_at = now()
-		WHERE student_id = $1 AND status = 'active'
-	`, studentID); err != nil {
-		return mapDatabaseError("снять куратора с активных диалогов", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE course_enrollments
-		SET curator_staff_id = NULL, status = 'awaiting_curator', updated_at = now()
-		WHERE student_id = $1 AND mode = 'curator' AND status = 'in_progress'
-	`, studentID); err != nil {
-		return mapDatabaseError("приостановить курс без назначенного куратора", err)
-	}
+		if !actorIsAdmin {
+			return ErrInvalidState
+		}
+		var lockedStudentID int64
+		if err := tx.QueryRow(ctx, "SELECT id FROM students WHERE id = $1 FOR UPDATE", studentID).Scan(&lockedStudentID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return mapDatabaseError("заблокировать ученика при завершении назначения куратора", err)
+		}
+		var curatorStaffID int64
+		if err := tx.QueryRow(ctx, `
+			SELECT curator_staff_id FROM student_curator_assignments
+			WHERE student_id = $1 AND status = 'active'
+			ORDER BY assigned_at DESC, id DESC LIMIT 1 FOR UPDATE
+		`, studentID).Scan(&curatorStaffID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return mapDatabaseError("найти активное назначение для завершения", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE student_curator_assignments
+			SET status = 'ended',
+			    ended_at = GREATEST(clock_timestamp(), assigned_at)
+			WHERE student_id = $1 AND status = 'active'
+		`, studentID); err != nil {
+			return mapDatabaseError("завершить назначение куратора", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE conversations SET assigned_curator_staff_id = NULL, updated_at = now()
+			WHERE student_id = $1 AND status = 'active'
+		`, studentID); err != nil {
+			return mapDatabaseError("снять куратора с активных диалогов", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE course_enrollments
+			SET curator_staff_id = NULL, status = 'awaiting_curator', updated_at = now()
+			WHERE student_id = $1 AND mode = 'curator' AND status = 'in_progress'
+		`, studentID); err != nil {
+			return mapDatabaseError("приостановить курс без назначенного куратора", err)
+		}
 
-	if _, err := tx.Exec(ctx, `
-		UPDATE conversation_participants participant
-		SET left_at = GREATEST(clock_timestamp(), participant.joined_at)
-		FROM conversations conversation
-		WHERE conversation.id = participant.conversation_id
-		  AND conversation.student_id = $1 AND conversation.status = 'active'
-		  AND participant.staff_id = $2 AND participant.left_at IS NULL
-	`, studentID, curatorStaffID); err != nil {
-		return mapDatabaseError("завершить участие куратора в диалогах", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'student.curator.end', 'student', $2,
-		        jsonb_build_object('previous_curator_staff_id', $3::bigint))
-	`, actorID, studentID, curatorStaffID); err != nil {
-		return mapDatabaseError("записать аудит завершения назначения куратора", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE conversation_response_waits wait
-		SET curator_staff_id = NULL, updated_at = now()
-		FROM conversations conversation
-		WHERE conversation.id = wait.conversation_id
-		  AND conversation.student_id = $1 AND wait.responded_at IS NULL
-	`, studentID); err != nil {
-		return mapDatabaseError("снять ответственного в состоянии ожидания ответа", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE conversation_message_deliveries delivery
-		SET delivery_status = 'pending', recipient_staff_id = NULL,
-		    attempt_count = 0, next_attempt_at = GREATEST(delivery.next_attempt_at, now()),
-		    locked_at = NULL, last_error_code = NULL, last_error_at = NULL, updated_at = now()
-		FROM conversation_response_waits wait
-		JOIN conversations conversation ON conversation.id = wait.conversation_id
-		WHERE delivery.response_wait_id = wait.id
-		  AND delivery.response_wait_generation = wait.generation
-		  AND delivery.message_id = wait.student_message_id
-		  AND conversation.student_id = $1 AND wait.responded_at IS NULL
-		  AND delivery.channel IN ('curator_reminder_4h', 'curator_reminder_24h')
-		  AND delivery.delivery_status IN ('pending', 'retry', 'failed', 'processing')
-	`, studentID); err != nil {
-		return mapDatabaseError("приостановить напоминания без назначенного куратора", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return mapDatabaseError("зафиксировать завершение назначения куратора", err)
-	}
-	return nil
+		if _, err := tx.Exec(ctx, `
+			UPDATE conversation_participants participant
+			SET left_at = GREATEST(clock_timestamp(), participant.joined_at)
+			FROM conversations conversation
+			WHERE conversation.id = participant.conversation_id
+			  AND conversation.student_id = $1 AND conversation.status = 'active'
+			  AND participant.staff_id = $2 AND participant.left_at IS NULL
+		`, studentID, curatorStaffID); err != nil {
+			return mapDatabaseError("завершить участие куратора в диалогах", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+			VALUES ($1, 'student.curator.end', 'student', $2,
+			        jsonb_build_object('previous_curator_staff_id', $3::bigint))
+		`, actorID, studentID, curatorStaffID); err != nil {
+			return mapDatabaseError("записать аудит завершения назначения куратора", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE conversation_response_waits wait
+			SET curator_staff_id = NULL, updated_at = now()
+			FROM conversations conversation
+			WHERE conversation.id = wait.conversation_id
+			  AND conversation.student_id = $1 AND wait.responded_at IS NULL
+		`, studentID); err != nil {
+			return mapDatabaseError("снять ответственного в состоянии ожидания ответа", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE conversation_message_deliveries delivery
+			SET delivery_status = 'pending', recipient_staff_id = NULL,
+			    attempt_count = 0, next_attempt_at = GREATEST(delivery.next_attempt_at, now()),
+			    locked_at = NULL, last_error_code = NULL, last_error_at = NULL, updated_at = now()
+			FROM conversation_response_waits wait
+			JOIN conversations conversation ON conversation.id = wait.conversation_id
+			WHERE delivery.response_wait_id = wait.id
+			  AND delivery.response_wait_generation = wait.generation
+			  AND delivery.message_id = wait.student_message_id
+			  AND conversation.student_id = $1 AND wait.responded_at IS NULL
+			  AND delivery.channel IN ('curator_reminder_4h', 'curator_reminder_24h')
+			  AND delivery.delivery_status IN ('pending', 'retry', 'failed', 'processing')
+		`, studentID); err != nil {
+			return mapDatabaseError("приостановить напоминания без назначенного куратора", err)
+		}
+		return nil
+	})
 }

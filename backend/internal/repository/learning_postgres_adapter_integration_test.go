@@ -175,10 +175,19 @@ func TestLearningPostgresCourseRunStoreRoundTripsSnapshotAndEnforcesStudentScope
 		if _, err := store.GetForStudent(txCtx, learningdomain.StudentID(secondStudentID), secondRun.ID); !errors.Is(err, learningpostgres.ErrTransactionScope) {
 			t.Fatalf("адаптер не отклонил подмену student scope: %v", err)
 		}
-		if err := uow.WithinStudent(txCtx, learningdomain.StudentID(firstStudentID), func(context.Context) error {
+		nestedWorkCalled := false
+		if err := uow.WithinStudent(txCtx, learningdomain.StudentID(firstStudentID), func(nestedCtx context.Context) error {
+			nestedWorkCalled = true
+			nestedExecutor, nestedStudentID, nestedOK := platformpostgres.StudentTransactionFromContext(nestedCtx)
+			if !nestedOK || nestedStudentID != firstStudentID || nestedExecutor != queryer {
+				t.Fatal("вложенный Unit of Work не переиспользовал текущую Student-транзакцию")
+			}
 			return nil
-		}); !errors.Is(err, learningpostgres.ErrNestedUnitOfWork) {
-			t.Fatalf("вложенный Unit of Work должен отклоняться: %v", err)
+		}); err != nil {
+			t.Fatalf("вложенный Unit of Work должен присоединяться к текущей транзакции: %v", err)
+		}
+		if !nestedWorkCalled {
+			t.Fatal("работа вложенного Unit of Work не была выполнена")
 		}
 		var visibleRows int
 		if err := queryer.QueryRow(txCtx,

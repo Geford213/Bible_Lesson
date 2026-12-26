@@ -3,36 +3,43 @@ package repository
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // StaffEventNotificationRepository persists and claims notifications for student events.
 type StaffEventNotificationRepository struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	runner *platformpostgres.TransactionRunner
 }
 
 func NewStaffEventNotificationRepository(pool *pgxpool.Pool) *StaffEventNotificationRepository {
-	return &StaffEventNotificationRepository{pool: pool}
+	return &StaffEventNotificationRepository{
+		pool: pool, runner: platformpostgres.NewTransactionRunner(pool),
+	}
 }
 
 func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 	ctx context.Context,
 	lease time.Duration,
 ) (domain.StaffEventNotification, error) {
-	if r == nil || r.pool == nil {
-		return domain.StaffEventNotification{}, fmt.Errorf("staff event notification repository is not configured")
+	if r == nil || r.pool == nil || r.runner == nil {
+		return domain.StaffEventNotification{}, ErrInvalidState
+	}
+	if err := validateSystemWorkerTransactionContext(ctx); err != nil {
+		return domain.StaffEventNotification{}, err
 	}
 	if lease <= 0 {
 		lease = 2 * time.Minute
 	}
-
 	var delivery domain.StaffEventNotification
-	err := r.pool.QueryRow(ctx, `
+	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		delivery = domain.StaffEventNotification{}
+		return executor.QueryRow(transactionCtx, `
 		WITH candidate AS (
 			SELECT id
 			FROM public.staff_event_notification_deliveries
@@ -165,27 +172,28 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 		LEFT JOIN public.conversation_messages message ON message.id = delivery.message_id
 		LEFT JOIN public.staff_notification_preferences preferences ON preferences.staff_id = staff.id
 	`, lease.Microseconds()).Scan(
-		&delivery.ID,
-		&delivery.AttemptCount,
-		&delivery.EventType,
-		&delivery.RecipientStaffID,
-		&delivery.RecipientChatID,
-		&delivery.StudentDisplayName,
-		&delivery.LessonTitle,
-		&delivery.CourseTitle,
-		&delivery.ConversationID,
-		&delivery.MessageType,
-		&delivery.MessageText,
-		&delivery.NotificationsEnabled,
-		&delivery.QuietHoursEnabled,
-		&delivery.Timezone,
-		&delivery.QuietStart,
-		&delivery.QuietEnd,
-		&delivery.UnreadReminderIntervalMinutes,
-		&delivery.IsUnreadReminder,
-		&delivery.UnreadMessage,
-		&delivery.Current,
-	)
+			&delivery.ID,
+			&delivery.AttemptCount,
+			&delivery.EventType,
+			&delivery.RecipientStaffID,
+			&delivery.RecipientChatID,
+			&delivery.StudentDisplayName,
+			&delivery.LessonTitle,
+			&delivery.CourseTitle,
+			&delivery.ConversationID,
+			&delivery.MessageType,
+			&delivery.MessageText,
+			&delivery.NotificationsEnabled,
+			&delivery.QuietHoursEnabled,
+			&delivery.Timezone,
+			&delivery.QuietStart,
+			&delivery.QuietEnd,
+			&delivery.UnreadReminderIntervalMinutes,
+			&delivery.IsUnreadReminder,
+			&delivery.UnreadMessage,
+			&delivery.Current,
+		)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffEventNotification{}, domain.ErrNotFound
 	}
@@ -196,15 +204,26 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 }
 
 func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx context.Context, id int64) error {
-	if r == nil || r.pool == nil || id <= 0 {
+	if r == nil || r.pool == nil || r.runner == nil {
+		return ErrInvalidState
+	}
+	if id <= 0 {
 		return ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return mapDatabaseError("начать фиксацию уведомления о событии ученика", err)
+	if err := validateSystemWorkerTransactionContext(ctx); err != nil {
+		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	return withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		return r.markStaffEventNotificationSentTx(transactionCtx, executor, id)
+	})
+}
 
+func (r *StaffEventNotificationRepository) markStaffEventNotificationSentTx(
+	ctx context.Context,
+	tx platformpostgres.Executor,
+	id int64,
+) error {
+	var err error
 	var eventType string
 	err = tx.QueryRow(ctx, `
 		SELECT event_type
@@ -281,9 +300,6 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx co
 	if err != nil {
 		return mapDatabaseError("запланировать следующий повтор уведомления о сообщении", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return mapDatabaseError("зафиксировать доставку уведомления о событии ученика", err)
-	}
 	return nil
 }
 
@@ -349,12 +365,27 @@ func (r *StaffEventNotificationRepository) update(ctx context.Context, id int64,
 	if id <= 0 {
 		return ErrInvalidInput
 	}
-	allArgs := append([]any{id}, args...)
-	tag, err := r.pool.Exec(ctx, query, allArgs...)
-	if err != nil {
-		return mapDatabaseError("обновить состояние уведомления о событии ученика", err)
+	if r == nil || r.pool == nil || r.runner == nil {
+		return ErrInvalidState
 	}
-	if tag.RowsAffected() != 1 {
+	if err := validateSystemWorkerTransactionContext(ctx); err != nil {
+		return err
+	}
+
+	allArgs := append([]any{id}, args...)
+	var rowsAffected int64
+	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		tag, err := executor.Exec(transactionCtx, query, allArgs...)
+		if err != nil {
+			return mapDatabaseError("обновить состояние уведомления о событии ученика", err)
+		}
+		rowsAffected = tag.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if rowsAffected != 1 {
 		return domain.ErrNotFound
 	}
 	return nil

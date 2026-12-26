@@ -127,6 +127,8 @@ type DeliveryAuthorization struct {
 }
 
 // Conversations is the stable cross-module and inbound transport contract.
+// Calls preserve the supplied context: persistence adapters join an ambient
+// Platform transaction when present and never expose transaction lifecycle APIs.
 type Conversations interface {
 	GetForStudent(context.Context, int64) (Conversation, error)
 	GetOrCreateForStudent(context.Context, int64) (Conversation, error)

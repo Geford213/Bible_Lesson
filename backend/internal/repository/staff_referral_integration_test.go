@@ -284,6 +284,29 @@ func TestReferralCodesAndAssignmentsRespectCuratorHistory(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM student_curator_assignments WHERE student_id = $1", rollbackStudentID).Scan(&assignmentCount); err != nil || assignmentCount != 0 {
 		t.Fatalf("после rollback сохранилось %d назначений, err=%v", assignmentCount, err)
 	}
+
+	var rollbackConversationCount int
+	if err := pool.QueryRow(ctx,
+		"SELECT count(*) FROM conversations WHERE student_id = $1", rollbackStudentID,
+	).Scan(&rollbackConversationCount); err != nil {
+		t.Fatalf("проверить диалоги после rollback реферального назначения: %v", err)
+	}
+	if rollbackConversationCount != 0 {
+		t.Fatalf("после rollback сохранилось %d диалогов, want 0", rollbackConversationCount)
+	}
+
+	var rollbackParticipantCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM conversation_participants participant
+		JOIN conversations conversation ON conversation.id = participant.conversation_id
+		WHERE conversation.student_id = $1
+	`, rollbackStudentID).Scan(&rollbackParticipantCount); err != nil {
+		t.Fatalf("проверить участников диалога после rollback реферального назначения: %v", err)
+	}
+	if rollbackParticipantCount != 0 {
+		t.Fatalf("после rollback сохранилось %d участников диалога, want 0", rollbackParticipantCount)
+	}
 }
 
 func TestLessonReferralStoresOnlyHMACAndAssignsInvitingCurator(t *testing.T) {
@@ -344,14 +367,43 @@ func TestLessonReferralStoresOnlyHMACAndAssignsInvitingCurator(t *testing.T) {
 		t.Fatal("в БД должен сохраняться только ожидаемый HMAC токена")
 	}
 
-	assignment, err := repository.AssignStudentByLessonReferral(ctx, student.ID, code)
-	if err != nil {
-		t.Fatalf("назначить куратора по приглашению на урок: %v", err)
+	type lessonReferralAttempt struct {
+		result domain.LessonReferralAssignmentResult
+		err    error
 	}
-	if !assignment.Assigned || assignment.AlreadyAssigned ||
+	attempts := make(chan lessonReferralAttempt, 2)
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			result, err := repository.AssignStudentByLessonReferral(ctx, student.ID, code)
+			attempts <- lessonReferralAttempt{result: result, err: err}
+		}()
+	}
+	wg.Wait()
+	close(attempts)
+
+	var assignment domain.LessonReferralAssignmentResult
+	assignedCount, alreadyAssignedCount := 0, 0
+	for attempt := range attempts {
+		if attempt.err != nil {
+			t.Errorf("конкурентное погашение приглашения завершилось ошибкой: %v", attempt.err)
+			continue
+		}
+		if attempt.result.Assigned {
+			assignedCount++
+			assignment = attempt.result
+		}
+		if attempt.result.AlreadyAssigned {
+			alreadyAssignedCount++
+		}
+	}
+	if assignedCount != 1 || alreadyAssignedCount != 1 ||
 		assignment.CuratorStaffID != curatorID || assignment.CourseID != courseID ||
 		assignment.LessonID != lessonIDs[0] {
-		t.Fatalf("неожиданный результат назначения: %+v", assignment)
+		t.Fatalf("конкурентное погашение должно дать Assigned/AlreadyAssigned 1/1: assigned=%d already=%d result=%+v",
+			assignedCount, alreadyAssignedCount, assignment)
 	}
 
 	var storedCuratorID int64

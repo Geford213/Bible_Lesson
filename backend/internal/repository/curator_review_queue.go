@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -12,11 +13,14 @@ import (
 // CuratorLearningRepository даёт куратору доступ только к ученикам, закреплённым
 // за ним прямо сейчас. Роль и назначение повторно проверяются в каждом запросе.
 type CuratorLearningRepository struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	runner *platformpostgres.TransactionRunner
 }
 
 func NewCuratorLearningRepository(pool *pgxpool.Pool) *CuratorLearningRepository {
-	return &CuratorLearningRepository{pool: pool}
+	return &CuratorLearningRepository{
+		pool: pool, runner: platformpostgres.NewTransactionRunner(pool),
+	}
 }
 
 // ListReviewQueue возвращает по одной записи на урок с актуальными попытками,
@@ -171,16 +175,30 @@ func (r *CuratorLearningRepository) ListCourseLessons(
 	if curatorStaffID <= 0 || studentID <= 0 || courseEnrollmentID <= 0 {
 		return domain.CuratorCourseAccess{}, ErrInvalidInput
 	}
-
-	// Check access before taking a row lock so an authenticated curator cannot
-	// lock arbitrary students by guessing IDs. The check is repeated after the
-	// lock below to serialize this read with curator transfers.
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return domain.CuratorCourseAccess{}, mapDatabaseError("начать чтение курса куратора", err)
+	if ctx == nil || r == nil || r.pool == nil || r.runner == nil {
+		return domain.CuratorCourseAccess{}, ErrInvalidState
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	var result domain.CuratorCourseAccess
+	err := withinSystemPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		result = domain.CuratorCourseAccess{}
+		value, err := r.listCourseLessonsTx(transactionCtx, executor, curatorStaffID, studentID, courseEnrollmentID)
+		if err == nil {
+			result = value
+		}
+		return err
+	})
+	if err != nil {
+		return domain.CuratorCourseAccess{}, err
+	}
+	return result, nil
+}
 
+func (r *CuratorLearningRepository) listCourseLessonsTx(
+	ctx context.Context,
+	tx platformpostgres.Executor,
+	curatorStaffID, studentID, courseEnrollmentID int64,
+) (domain.CuratorCourseAccess, error) {
+	var err error
 	var authorized bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -399,9 +417,6 @@ func (r *CuratorLearningRepository) ListCourseLessons(
 	}
 	if err := rows.Err(); err != nil {
 		return domain.CuratorCourseAccess{}, mapDatabaseError("обойти уроки закреплённого курса", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.CuratorCourseAccess{}, mapDatabaseError("зафиксировать чтение курса куратора", err)
 	}
 	return result, nil
 }

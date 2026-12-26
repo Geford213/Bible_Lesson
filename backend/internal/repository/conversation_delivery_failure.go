@@ -8,16 +8,16 @@ func (r *ConversationDeliveryRepository) MarkDeliveryFailed(ctx context.Context,
 	if deliveryID <= 0 || errorCode == "" {
 		return ErrInvalidInput
 	}
-	tag, err := r.pool.Exec(ctx, `
+	rowsAffected, err := r.execUpdate(ctx, "зафиксировать окончательную ошибку Telegram-доставки", `
 		UPDATE conversation_message_deliveries
 		SET delivery_status = 'failed', locked_at = NULL,
 		    last_error_code = $2, last_error_at = now(), updated_at = now()
 		WHERE id = $1 AND delivery_status = 'processing'
 	`, deliveryID, errorCode)
 	if err != nil {
-		return mapDatabaseError("зафиксировать окончательную ошибку Telegram-доставки", err)
+		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if rowsAffected == 0 {
 		return ErrInvalidState
 	}
 	return nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -263,7 +264,7 @@ func (r *CourseEnrollmentRepository) ListLessons(
 	return lessons, nil
 }
 
-func currentActiveCuratorTx(ctx context.Context, tx pgx.Tx, studentID int64) (int64, error) {
+func currentActiveCuratorTx(ctx context.Context, tx platformpostgres.Executor, studentID int64) (int64, error) {
 	var curatorID int64
 	err := tx.QueryRow(ctx, `
 		SELECT assignment.curator_staff_id

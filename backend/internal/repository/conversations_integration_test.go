@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/service"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -156,6 +157,32 @@ func createConversationFixture(t *testing.T, pool *pgxpool.Pool, withAssignment 
 		}
 	})
 	return fixture
+}
+
+func TestGetOrCreateForStudentJoinsAmbientStudentTransaction(t *testing.T) {
+	pool := integrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	fixture := createConversationFixture(t, pool, true)
+	repo := NewConversationRepository(pool)
+	runner := platformpostgres.NewTransactionRunner(pool)
+	rollbackErr := errors.New("rollback ambient conversation transaction")
+
+	err := runner.Within(withStudentRLS(ctx, fixture.studentID), func(transactionCtx context.Context) error {
+		if _, err := repo.GetOrCreateForStudent(transactionCtx, fixture.studentID); err != nil {
+			return err
+		}
+		if _, err := repo.GetForStudent(transactionCtx, fixture.studentID); err != nil {
+			return err
+		}
+		return rollbackErr
+	})
+	if !errors.Is(err, rollbackErr) {
+		t.Fatalf("ambient transaction result = %v, want rollback sentinel", err)
+	}
+	if _, err := repo.GetForStudent(ctx, fixture.studentID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("conversation survived owner rollback: error = %v, want ErrNotFound", err)
+	}
 }
 
 func TestGetForStudentDoesNotCreateMissingConversation(t *testing.T) {

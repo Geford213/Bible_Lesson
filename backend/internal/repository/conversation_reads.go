@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -11,7 +13,7 @@ func (r *ConversationRepository) MarkReadForCurator(ctx context.Context, staffID
 	if staffID <= 0 || conversationID <= 0 {
 		return 0, ErrInvalidInput
 	}
-	return r.markRead(ctx, conversationID, func(ctx context.Context, tx pgx.Tx) (int64, error) {
+	return r.markRead(ctx, conversationID, 0, func(ctx context.Context, tx platformpostgres.Executor) (int64, error) {
 		return r.curatorParticipantTx(ctx, tx, staffID, conversationID)
 	})
 }
@@ -21,7 +23,7 @@ func (r *ConversationRepository) MarkReadForStudent(ctx context.Context, student
 	if studentID <= 0 || conversationID <= 0 {
 		return 0, ErrInvalidInput
 	}
-	return r.markRead(ctx, conversationID, func(ctx context.Context, tx pgx.Tx) (int64, error) {
+	return r.markRead(ctx, conversationID, studentID, func(ctx context.Context, tx platformpostgres.Executor) (int64, error) {
 		var participantID int64
 		err := tx.QueryRow(ctx, `
 			SELECT participant.id FROM conversation_participants participant
@@ -38,33 +40,56 @@ func (r *ConversationRepository) MarkReadForStudent(ctx context.Context, student
 	})
 }
 
-func (r *ConversationRepository) markRead(ctx context.Context, conversationID int64, resolve func(context.Context, pgx.Tx) (int64, error)) (int64, error) {
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return 0, mapDatabaseError("начать отметку прочтения", err)
+func (r *ConversationRepository) markRead(ctx context.Context, conversationID, studentID int64, resolve func(context.Context, platformpostgres.Executor) (int64, error)) (int64, error) {
+	if r == nil || r.pool == nil {
+		return 0, ErrInvalidState
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	participantID, err := resolve(ctx, tx)
+	var marked int64
+	work := func(transactionCtx context.Context, _ platformpostgres.Executor) error {
+		queryCtx := transactionCtx
+		var executor platformpostgres.Executor
+		var err error
+		if studentID > 0 {
+			queryCtx, executor, err = r.executorForStudent(transactionCtx, studentID)
+		} else {
+			queryCtx, executor, err = r.executorForSystem(transactionCtx)
+		}
+		if err != nil {
+			return err
+		}
+		participantID, err := resolve(queryCtx, executor)
+		if err != nil {
+			return err
+		}
+		tag, err := executor.Exec(queryCtx, `
+			INSERT INTO conversation_message_reads (message_id, participant_id, conversation_id)
+			SELECT message.id, $2, message.conversation_id
+			FROM conversation_messages message
+			WHERE message.conversation_id = $1 AND message.sender_participant_id <> $2
+			ON CONFLICT (message_id, participant_id) DO NOTHING
+		`, conversationID, participantID)
+		if err != nil {
+			return mapDatabaseError("отметить сообщения прочитанными", err)
+		}
+		if _, err := executor.Exec(queryCtx, "UPDATE conversation_participants SET last_read_at = now() WHERE id = $1", participantID); err != nil {
+			return mapDatabaseError("обновить last_read_at участника", err)
+		}
+		marked = tag.RowsAffected()
+		return nil
+	}
+	var err error
+	if studentID > 0 {
+		err = withinPlatformTransaction(ctx, r.runtimeRunner, work)
+	} else {
+		if r.systemRunner == nil {
+			return 0, ErrInvalidState
+		}
+		err = withinSystemPlatformTransaction(ctx, r.systemRunner, work)
+	}
 	if err != nil {
 		return 0, err
 	}
-	tag, err := tx.Exec(ctx, `
-		INSERT INTO conversation_message_reads (message_id, participant_id, conversation_id)
-		SELECT message.id, $2, message.conversation_id
-		FROM conversation_messages message
-		WHERE message.conversation_id = $1 AND message.sender_participant_id <> $2
-		ON CONFLICT (message_id, participant_id) DO NOTHING
-	`, conversationID, participantID)
-	if err != nil {
-		return 0, mapDatabaseError("отметить сообщения прочитанными", err)
-	}
-	if _, err := tx.Exec(ctx, "UPDATE conversation_participants SET last_read_at = now() WHERE id = $1", participantID); err != nil {
-		return 0, mapDatabaseError("обновить last_read_at участника", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, mapDatabaseError("зафиксировать отметку прочтения", err)
-	}
-	return tag.RowsAffected(), nil
+	return marked, nil
 }
 
 func (r *ConversationRepository) UnreadCountForCurator(ctx context.Context, staffID int64) (int64, error) {
@@ -72,8 +97,12 @@ func (r *ConversationRepository) UnreadCountForCurator(ctx context.Context, staf
 	if staffID <= 0 {
 		return 0, ErrInvalidInput
 	}
+	queryCtx, executor, err := r.executorForSystem(ctx)
+	if err != nil {
+		return 0, err
+	}
 	var count int64
-	err := r.pool.QueryRow(ctx, `
+	err = executor.QueryRow(queryCtx, `
 		SELECT count(*)
 		FROM conversations c
 		JOIN conversation_participants participant
@@ -105,8 +134,12 @@ func (r *ConversationRepository) UnreadCountForStudent(ctx context.Context, stud
 	if studentID <= 0 {
 		return 0, ErrInvalidInput
 	}
+	queryCtx, executor, err := r.executorForStudent(ctx, studentID)
+	if err != nil {
+		return 0, err
+	}
 	var count int64
-	err := r.pool.QueryRow(ctx, `
+	err = executor.QueryRow(queryCtx, `
 		SELECT count(*)
 		FROM conversations c
 		JOIN conversation_participants participant

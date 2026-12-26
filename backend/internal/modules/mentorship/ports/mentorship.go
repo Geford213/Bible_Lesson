@@ -13,6 +13,7 @@ type Store interface {
 	ListReviewQueue(context.Context, int64) ([]domain.ReviewQueueItem, error)
 	ListCourseLessons(context.Context, int64, int64, int64) (domain.CourseAccess, error)
 	ListLessonAnswers(context.Context, int64, int64, int64, int64) ([]domain.CuratorAnswer, error)
+	ApproveLesson(context.Context, int64, int64, int64, int64) (int, error)
 	ReviewAttempt(context.Context, domain.ReviewCommand) (domain.Review, error)
 	AssignStudentByReferral(context.Context, int64, string) (domain.ReferralAssignmentResult, error)
 	AssignStudentByLessonReferral(context.Context, int64, string) (domain.LessonReferralAssignmentResult, error)

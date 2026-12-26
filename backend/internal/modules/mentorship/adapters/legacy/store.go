@@ -122,6 +122,13 @@ func (s *Store) ListLessonAnswers(ctx context.Context, staffID, studentID, runID
 	}
 	return out, nil
 }
+func (s *Store) ApproveLesson(ctx context.Context, staffID, studentID, runID, lessonID int64) (int, error) {
+	if s == nil || s.Reviews == nil {
+		return 0, domain.ErrInvalidState
+	}
+	return s.Reviews.ApproveLesson(ctx, staffID, studentID, runID, lessonID)
+}
+
 func (s *Store) ReviewAttempt(ctx context.Context, p domain.ReviewCommand) (domain.Review, error) {
 	if s == nil || s.Reviews == nil {
 		return domain.Review{}, domain.ErrInvalidState

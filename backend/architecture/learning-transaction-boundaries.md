@@ -79,7 +79,7 @@ Application проверяет ученика до транзакции и по�
 
 **Content & Catalog** имеет domain/application/ports/adapters/api. Composition Root создаёт Catalog и LearningContent фасады. Публичный LearningContent API возвращает опубликованные course lessons с lesson/version IDs и позволяет читать точную published или archived версию урока и её вопросы.
 
-**Referrals** теперь имеет минимальный самостоятельный policy boundary: Domain value, Application service, public API и transaction-aware PostgreSQL reader для student course-mode override. Управление referral links и назначением куратора пока остаётся в legacy StaffReferralService/StaffManagementRepository; его policy write path атомарно поддерживает новую таблицу и старый compatibility mirror.
+**Referrals** теперь имеет минимальный самостоятельный policy boundary: Domain value, Application service, public API и transaction-aware PostgreSQL reader для student course-mode override. Управление referral links и назначением куратора пока остаётся в legacy StaffReferralService/StaffManagementRepository. Погашение course referral и lesson referral выполняется через отдельный trusted system TransactionRunner: блокировка ученика, проверка HMAC/владельца, Mentorship assignment, Conversations participant/delivery updates, audit и course-mode policy фиксируются в одном Executor. Student-scoped Unit of Work отклоняется, чтобы не переключать runtime transaction на system-права.
 
 **Learning** имеет Domain, Application, Ports, public API, Content Catalog snapshot adapter, transaction-aware Identity/Referrals adapters, student-scoped Unit of Work и PostgreSQL CourseRunStore. Production Composition Root использует новый Learning API для Course Run start/restore и открытия lesson из frozen snapshot. Остальные lesson progress/answer и coordinator flows пока используют legacy compatibility service/repositories.
 
@@ -313,7 +313,7 @@ Content Catalog public LearningContent уже предоставляет:
 | student_chat_modes | Conversations либо отдельная interaction preference область | Сейчас меняется ConversationRepository; принадлежность lesson_mode_enabled требует уточнения |
 | conversation_message_deliveries | Notifications | Сейчас очередь тесно связана с Conversations; после выделения Notifications владеет delivery lifecycle |
 | staff_event_notification_deliveries, staff_notification_preferences | Notifications | Бизнес-модули создают durable notification intent в своей транзакции |
-| student_course_mode_policies | Referrals | Sparse override: curator_only; отсутствие строки означает choice. Runtime имеет только SELECT; запись выполняется legacy referral transaction под system role |
+| student_course_mode_policies | Referrals | Sparse override: curator_only; отсутствие строки означает choice. Runtime имеет только SELECT; запись выполняется referral TransactionRunner под system role |
 | staff_label на students | Mentorship/Staff CRM — решение открыто | Сейчас изменяется StaffManagementRepository; не является identity profile |
 | generic audit_events | Cross-cutting audit writer / producer-owned append contract | Сейчас записи создают Learning, Mentorship и Identity legacy adapters |
 | staff_audit_events | Identity & Access | Отдельный аудит аутентификации/административных действий; не путать с generic audit_events |
