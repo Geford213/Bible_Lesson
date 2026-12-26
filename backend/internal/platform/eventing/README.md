@@ -69,3 +69,19 @@ acknowledged. No global ordering is promised.
 The legacy Analytics outbox and existing Conversations/Notifications queues
 remain independent. Eventing does not read or publish legacy business events
 automatically. Modules should migrate deliberately to avoid duplicate side effects.
+
+
+## Runtime recovery
+
+Long-running dispatchers and consumer workers retry transient PostgreSQL
+connection/shutdown, serialization, deadlock, and connection-capacity errors.
+Retries use the configured poll interval, stop promptly on context cancellation,
+and are reported through the optional `OnError` callback (or the default
+structured logger). Configuration and validation errors are returned instead
+of being retried forever.
+
+A handler's database writes, Inbox processed marker, and delivery acknowledgement
+remain one transaction. If the connection is lost before commit, PostgreSQL
+rolls that transaction back and the lease can be reclaimed after expiration;
+if commit reached PostgreSQL but its acknowledgement was lost, Inbox
+deduplication prevents the handler's database effect from being applied twice.

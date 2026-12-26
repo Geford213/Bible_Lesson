@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/platform/eventing"
 	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -61,13 +65,14 @@ func (s *Store) withTransaction(
 		return fmt.Errorf("%w: PostgreSQL event store or transaction callback is unavailable", eventing.ErrInvalidConfiguration)
 	}
 
-	return s.runner.Within(ctx, func(txCtx context.Context) error {
+	err := s.runner.Within(ctx, func(txCtx context.Context) error {
 		executor, ok := platformpostgres.ExecutorFromContext(txCtx)
 		if !ok {
 			return eventing.ErrNoActiveTransaction
 		}
 		return work(txCtx, executor)
 	})
+	return markRetryablePostgresError(err)
 }
 
 // Append persists the event and its consumer target snapshot using the active
@@ -702,4 +707,49 @@ func validateLeaseDelivery(delivery eventing.Delivery) error {
 		return fmt.Errorf("%w: persisted event has no aggregate sequence", eventing.ErrInvalidEnvelope)
 	}
 	return nil
+}
+
+
+// retryablePostgresError marks connection-level and retryable transaction failures
+// without making the eventing contract depend on pgx/PostgreSQL error types.
+type retryablePostgresError struct {
+	err error
+}
+
+func (e *retryablePostgresError) Error() string   { return e.err.Error() }
+func (e *retryablePostgresError) Unwrap() error   { return e.err }
+func (e *retryablePostgresError) Retryable() bool { return true }
+
+func markRetryablePostgresError(err error) error {
+	if err == nil || eventing.IsRetryableStoreError(err) || !isRetryablePostgresError(err) {
+		return err
+	}
+	return &retryablePostgresError{err: err}
+}
+
+func isRetryablePostgresError(err error) bool {
+	var postgresErr *pgconn.PgError
+	if errors.As(err, &postgresErr) {
+		switch {
+		case strings.HasPrefix(postgresErr.Code, "08"),
+			postgresErr.Code == "40001", // serialization_failure
+			postgresErr.Code == "40P01", // deadlock_detected
+			postgresErr.Code == "53300", // too_many_connections
+			postgresErr.Code == "57P01", // admin_shutdown / terminated backend
+			postgresErr.Code == "57P02", // crash_shutdown
+			postgresErr.Code == "57P03": // cannot_connect_now
+			return true
+		}
+	}
+	var networkErr net.Error
+	if errors.As(err, &networkErr) {
+		return true
+	}
+	return errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, syscall.ETIMEDOUT)
 }

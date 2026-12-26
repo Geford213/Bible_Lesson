@@ -1,6 +1,9 @@
 package eventing
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 const (
 	defaultMaxAttempts    = 8
@@ -61,4 +64,24 @@ func (p RetryPolicy) Delay(attempt int) time.Duration {
 		return p.MaximumDelay
 	}
 	return delay
+}
+
+
+// waitForPollInterval waits between worker/dispatcher retries and stops promptly
+// when the owning service context is canceled.
+func waitForPollInterval(ctx context.Context, interval time.Duration) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if interval <= 0 {
+		return true
+	}
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return ctx.Err() == nil
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -17,6 +18,9 @@ type WorkerOptions struct {
 	PollInterval  time.Duration
 	LeaseDuration time.Duration
 	Retry         RetryPolicy
+	// OnError observes transient storage failures while Run keeps the worker alive.
+	// When nil, the worker reports them through slog.Default().
+	OnError       func(error)
 }
 
 // Worker executes deliveries for exactly one consumer. A failure is persisted
@@ -101,20 +105,34 @@ func (w *Worker) Run(ctx context.Context) error {
 	if ctx == nil {
 		return ErrNilContext
 	}
+	if w == nil || w.store == nil {
+		return fmt.Errorf("%w: worker is not configured", ErrInvalidConfiguration)
+	}
 	for ctx.Err() == nil {
 		count, err := w.RunOnce(ctx)
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return nil
+			}
+			if !IsRetryableStoreError(err) {
+				return err
+			}
+			if w.options.OnError != nil {
+				w.options.OnError(err)
+			} else {
+				slog.Error("eventing worker storage is temporarily unavailable; retrying",
+					"consumer", w.options.ConsumerName, "worker", w.options.WorkerID, "error", err)
+			}
+			if !waitForPollInterval(ctx, w.options.PollInterval) {
+				return nil
+			}
+			continue
 		}
 		if count > 0 {
 			continue
 		}
-		timer := time.NewTimer(w.options.PollInterval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !waitForPollInterval(ctx, w.options.PollInterval) {
 			return nil
-		case <-timer.C:
 		}
 	}
 	return nil

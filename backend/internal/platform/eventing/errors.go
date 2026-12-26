@@ -72,3 +72,11 @@ func IsPermanent(err error) bool {
 	var permanent interface{ Permanent() bool }
 	return errors.As(err, &permanent) && permanent.Permanent()
 }
+
+// IsRetryableStoreError reports whether a storage adapter identified err as a
+// transient infrastructure failure. Long-lived workers may retry these errors;
+// configuration, validation, and consumer failures remain visible to callers.
+func IsRetryableStoreError(err error) bool {
+	var retryable interface{ Retryable() bool }
+	return errors.As(err, &retryable) && retryable.Retryable()
+}

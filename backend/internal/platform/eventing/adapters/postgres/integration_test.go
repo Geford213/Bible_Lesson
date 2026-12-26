@@ -961,6 +961,335 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		}
 	}
 
+
+	// Worker restart: a process may die after leasing but before running the
+	// handler. Reclaiming the expired lease increments attempts and completes
+	// the same durable delivery without losing the event.
+	restartEvent := appendEvent(newEvent("worker-restart-"+eventingID()), "worker-restart-consumer")
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatalf("dispatch worker restart event: %v", err)
+	}
+	abandonedLease, err := store.Claim(ctx, "worker-restart-consumer", "worker-before-crash", 1, time.Minute, 3)
+	if err != nil || len(abandonedLease) != 1 {
+		t.Fatalf("claim event before simulated worker crash = %d, %v", len(abandonedLease), err)
+	}
+	expireEventLease(t, ctx, systemPool, restartEvent.EventID, "worker-restart-consumer")
+	restartRegistry := eventing.NewRegistry()
+	var restartHandlerCalls atomic.Int32
+	if err := restartRegistry.Register(eventing.Consumer{
+		Name         : "worker-restart-consumer",
+		Subscriptions: []eventing.Subscription{{EventType: restartEvent.EventType, MinVersion: 1, MaxVersion: 1}},
+		Handler      : func(context.Context, eventing.Envelope) error {
+			restartHandlerCalls.Add(1)
+			return nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restartedWorker, err := eventing.NewWorker(store, restartRegistry, eventing.WorkerOptions{
+		ConsumerName : "worker-restart-consumer",
+		WorkerID     : "worker-after-restart",
+		BatchSize    : 1,
+		PollInterval : time.Millisecond,
+		LeaseDuration: time.Minute,
+		Retry        : eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Minute, MaximumDelay: time.Minute},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed, err := restartedWorker.RunOnce(ctx); err != nil || processed != 1 {
+		t.Fatalf("restarted worker processed=%d err=%v, want 1/nil", processed, err)
+	}
+	if got := deliveryStatus(restartEvent.EventID, "worker-restart-consumer"); got != "delivered" ||
+		deliveryAttemptCount(restartEvent.EventID, "worker-restart-consumer") != 2 ||
+		inboxStatus(restartEvent.EventID, "worker-restart-consumer") != "processed" ||
+		restartHandlerCalls.Load() != 1 {
+		t.Fatalf("restart recovery failed: status=%s attempts=%d inbox=%s calls=%d",
+			got, deliveryAttemptCount(restartEvent.EventID, "worker-restart-consumer"),
+			inboxStatus(restartEvent.EventID, "worker-restart-consumer"), restartHandlerCalls.Load())
+	}
+
+	// A real PostgreSQL backend disconnect during handler execution rolls back
+	// the handler's database effect and Inbox transaction. The old lease can be
+	// expired deterministically and a replacement worker completes the event.
+	disconnectEvent := appendEvent(newEvent("worker-disconnect-"+eventingID()), "worker-disconnect-consumer")
+	disconnectMarker := appendEvent(newEvent("worker-disconnect-marker-"+eventingID()), "worker-disconnect-effect-marker")
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatalf("dispatch worker disconnect events: %v", err)
+	}
+	disconnectLease, err := store.Claim(ctx, "worker-disconnect-consumer", "worker-with-disconnected-db", 1, time.Minute, 3)
+	if err != nil || len(disconnectLease) != 1 {
+		t.Fatalf("claim before PostgreSQL disconnect = %d, %v", len(disconnectLease), err)
+	}
+	disconnectErr := store.Process(ctx, disconnectLease[0], func(handlerCtx context.Context, event eventing.Envelope) error {
+		executor, ok := platformpostgres.ExecutorFromContext(handlerCtx)
+		if !ok {
+			return eventing.ErrNoActiveTransaction
+		}
+		tag, err := executor.Exec(handlerCtx, `
+			UPDATE public.platform_event_deliveries
+			SET attempt_count = attempt_count + 1
+			WHERE event_id = $1::uuid AND consumer_name = 'worker-disconnect-effect-marker'
+		`, event.EventID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("disconnect marker update affected %d rows, want 1", tag.RowsAffected())
+		}
+		var backendPID int32
+		if err := executor.QueryRow(handlerCtx, "SELECT pg_backend_pid()").Scan(&backendPID); err != nil {
+			return err
+		}
+		var terminated bool
+		if err := systemPool.QueryRow(ctx, "SELECT pg_terminate_backend($1)", backendPID).Scan(&terminated); err != nil {
+			return err
+		}
+		if !terminated {
+			return fmt.Errorf("PostgreSQL did not terminate event worker backend %d", backendPID)
+		}
+		return nil
+	})
+	if disconnectErr == nil || !eventing.IsRetryableStoreError(disconnectErr) {
+		t.Fatalf("processing after pg_terminate_backend error=%v, want a retryable PostgreSQL disconnect", disconnectErr)
+	}
+	if got := deliveryStatus(disconnectEvent.EventID, "worker-disconnect-consumer"); got != "leased" ||
+		inboxCount(disconnectEvent.EventID, "worker-disconnect-consumer") != 0 ||
+		deliveryAttemptCount(disconnectEvent.EventID, "worker-disconnect-consumer") != 1 ||
+		deliveryAttemptCount(disconnectMarker.EventID, "worker-disconnect-effect-marker") != 0 {
+		t.Fatalf("disconnect did not roll back handler transaction: delivery=%s inbox_rows=%d attempts=%d marker_effect=%d",
+			got, inboxCount(disconnectEvent.EventID, "worker-disconnect-consumer"),
+			deliveryAttemptCount(disconnectEvent.EventID, "worker-disconnect-consumer"),
+			deliveryAttemptCount(disconnectMarker.EventID, "worker-disconnect-effect-marker"))
+	}
+	expireEventLease(t, ctx, systemPool, disconnectEvent.EventID, "worker-disconnect-consumer")
+	disconnectRegistry := eventing.NewRegistry()
+	var recoveredHandlerCalls atomic.Int32
+	if err := disconnectRegistry.Register(eventing.Consumer{
+		Name         : "worker-disconnect-consumer",
+		Subscriptions: []eventing.Subscription{{EventType: disconnectEvent.EventType, MinVersion: 1, MaxVersion: 1}},
+		Handler      : func(handlerCtx context.Context, event eventing.Envelope) error {
+			recoveredHandlerCalls.Add(1)
+			executor, ok := platformpostgres.ExecutorFromContext(handlerCtx)
+			if !ok {
+				return eventing.ErrNoActiveTransaction
+			}
+			tag, err := executor.Exec(handlerCtx, `
+				UPDATE public.platform_event_deliveries
+				SET attempt_count = attempt_count + 1
+				WHERE event_id = $1::uuid AND consumer_name = 'worker-disconnect-effect-marker'
+			`, event.EventID)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return fmt.Errorf("recovered effect update affected %d rows, want 1", tag.RowsAffected())
+			}
+			return nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recoveryWorker, err := eventing.NewWorker(store, disconnectRegistry, eventing.WorkerOptions{
+		ConsumerName : "worker-disconnect-consumer",
+		WorkerID     : "worker-after-database-reconnect",
+		BatchSize    : 1,
+		PollInterval : time.Millisecond,
+		LeaseDuration: time.Minute,
+		Retry        : eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Minute, MaximumDelay: time.Minute},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processed, err := recoveryWorker.RunOnce(ctx); err != nil || processed != 1 {
+		t.Fatalf("worker after PostgreSQL reconnect processed=%d err=%v", processed, err)
+	}
+	if got := deliveryStatus(disconnectEvent.EventID, "worker-disconnect-consumer"); got != "delivered" ||
+		deliveryAttemptCount(disconnectEvent.EventID, "worker-disconnect-consumer") != 2 ||
+		inboxStatus(disconnectEvent.EventID, "worker-disconnect-consumer") != "processed" ||
+		deliveryAttemptCount(disconnectMarker.EventID, "worker-disconnect-effect-marker") != 1 ||
+		recoveredHandlerCalls.Load() != 1 {
+		t.Fatalf("database disconnect recovery failed: status=%s attempts=%d inbox=%s marker_effect=%d handler_calls=%d",
+			got, deliveryAttemptCount(disconnectEvent.EventID, "worker-disconnect-consumer"),
+			inboxStatus(disconnectEvent.EventID, "worker-disconnect-consumer"),
+			deliveryAttemptCount(disconnectMarker.EventID, "worker-disconnect-effect-marker"), recoveredHandlerCalls.Load())
+	}
+
+	// Cancellation while a handler is executing rolls back its partial database
+	// work. The worker persists a retry using a bounded detached cleanup context;
+	// a subsequent attempt commits the business effect exactly once.
+	stopEvent := appendEvent(newEvent("worker-stop-"+eventingID()), "worker-stop-consumer")
+	stopMarker := appendEvent(newEvent("worker-stop-marker-"+eventingID()), "worker-stop-effect-marker")
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatalf("dispatch worker stop events: %v", err)
+	}
+	stopRegistry := eventing.NewRegistry()
+	var stopHandlerCalls atomic.Int32
+	handlerEntered := make(chan struct{})
+	var handlerEnteredOnce sync.Once
+	if err := stopRegistry.Register(eventing.Consumer{
+		Name         : "worker-stop-consumer",
+		Subscriptions: []eventing.Subscription{{EventType: stopEvent.EventType, MinVersion: 1, MaxVersion: 1}},
+		Handler      : func(handlerCtx context.Context, event eventing.Envelope) error {
+			call := stopHandlerCalls.Add(1)
+			executor, ok := platformpostgres.ExecutorFromContext(handlerCtx)
+			if !ok {
+				return eventing.ErrNoActiveTransaction
+			}
+			tag, err := executor.Exec(handlerCtx, `
+				UPDATE public.platform_event_deliveries
+				SET attempt_count = attempt_count + 1
+				WHERE event_id = $1::uuid AND consumer_name = 'worker-stop-effect-marker'
+			`, event.EventID)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return fmt.Errorf("stop marker update affected %d rows, want 1", tag.RowsAffected())
+			}
+			if call == 1 {
+				handlerEnteredOnce.Do(func() { close(handlerEntered) })
+				<-handlerCtx.Done()
+				return handlerCtx.Err()
+			}
+			return nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stopWorker, err := eventing.NewWorker(store, stopRegistry, eventing.WorkerOptions{
+		ConsumerName : "worker-stop-consumer",
+		WorkerID     : "worker-stopped-in-handler",
+		BatchSize    : 1,
+		PollInterval : time.Millisecond,
+		LeaseDuration: time.Minute,
+		Retry        : eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Hour, MaximumDelay: time.Hour},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopCtx, stopCancel := context.WithCancel(ctx)
+	stopResult := make(chan struct {
+		count int
+		err   error
+	}, 1)
+	go func() {
+		count, runErr := stopWorker.RunOnce(stopCtx)
+		stopResult <- struct {
+			count int
+			err   error
+		}{count: count, err: runErr}
+	}()
+	select {
+	case <-handlerEntered:
+	case <-ctx.Done():
+		t.Fatalf("worker handler did not start before cancellation: %v", ctx.Err())
+	}
+	stopCancel()
+	select {
+	case result := <-stopResult:
+		if result.err != nil || result.count != 1 {
+			t.Fatalf("worker stopped during handler: processed=%d err=%v", result.count, result.err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("worker did not stop after context cancellation: %v", ctx.Err())
+	}
+	if got := deliveryStatus(stopEvent.EventID, "worker-stop-consumer"); got != "retry" ||
+		inboxStatus(stopEvent.EventID, "worker-stop-consumer") != "failed" ||
+		deliveryAttemptCount(stopMarker.EventID, "worker-stop-effect-marker") != 0 {
+		t.Fatalf("worker cancellation did not roll back/retry: delivery=%s inbox=%s effect=%d",
+			got, inboxStatus(stopEvent.EventID, "worker-stop-consumer"),
+			deliveryAttemptCount(stopMarker.EventID, "worker-stop-effect-marker"))
+	}
+	makeDeliveryImmediatelyAvailable(t, ctx, systemPool, stopEvent.EventID, "worker-stop-consumer")
+	if processed, err := stopWorker.RunOnce(ctx); err != nil || processed != 1 {
+		t.Fatalf("worker retry after cancellation processed=%d err=%v", processed, err)
+	}
+	if got := deliveryStatus(stopEvent.EventID, "worker-stop-consumer"); got != "delivered" ||
+		deliveryAttemptCount(stopEvent.EventID, "worker-stop-consumer") != 2 ||
+		inboxStatus(stopEvent.EventID, "worker-stop-consumer") != "processed" ||
+		deliveryAttemptCount(stopMarker.EventID, "worker-stop-effect-marker") != 1 ||
+		stopHandlerCalls.Load() != 2 {
+		t.Fatalf("worker cancellation retry failed: delivery=%s attempts=%d inbox=%s effect=%d calls=%d",
+			got, deliveryAttemptCount(stopEvent.EventID, "worker-stop-consumer"),
+			inboxStatus(stopEvent.EventID, "worker-stop-consumer"),
+			deliveryAttemptCount(stopMarker.EventID, "worker-stop-effect-marker"), stopHandlerCalls.Load())
+	}
+
+	// Run survives a transient store disconnect and continues against the real
+	// PostgreSQL store. The one-shot failure is deterministic; persistence,
+	// leasing, handler work and acknowledgement are still performed by PostgreSQL.
+	runRecoveryEvent := appendEvent(newEvent("worker-run-recovery-"+eventingID()), "worker-run-recovery-consumer")
+	if _, err := store.Dispatch(ctx, 100); err != nil {
+		t.Fatalf("dispatch worker Run recovery event: %v", err)
+	}
+	runRegistry := eventing.NewRegistry()
+	runHandlerDone := make(chan struct{})
+	var runHandlerOnce sync.Once
+	if err := runRegistry.Register(eventing.Consumer{
+		Name         : "worker-run-recovery-consumer",
+		Subscriptions: []eventing.Subscription{{EventType: runRecoveryEvent.EventType, MinVersion: 1, MaxVersion: 1}},
+		Handler      : func(context.Context, eventing.Envelope) error {
+			runHandlerOnce.Do(func() { close(runHandlerDone) })
+			return nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	faultStore := &transientFirstClaimStore{DeliveryStore: store}
+	reportedStoreErrors := make(chan error, 1)
+	runWorker, err := eventing.NewWorker(faultStore, runRegistry, eventing.WorkerOptions{
+		ConsumerName : "worker-run-recovery-consumer",
+		WorkerID     : "worker-run-recovers",
+		BatchSize    : 1,
+		PollInterval : time.Millisecond,
+		LeaseDuration: time.Minute,
+		Retry        : eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Minute, MaximumDelay: time.Minute},
+		OnError      : func(err error) {
+			select {
+			case reportedStoreErrors <- err:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, runCancel := context.WithCancel(ctx)
+	runDone := make(chan error, 1)
+	go func() { runDone <- runWorker.Run(runCtx) }()
+	select {
+	case <-runHandlerDone:
+	case <-ctx.Done():
+		t.Fatalf("worker Run did not resume after transient storage failure: %v", ctx.Err())
+	}
+	waitCtx, waitCancel := context.WithTimeout(ctx, 10*time.Second)
+	waitForEventingDeliveryStatus(t, waitCtx, systemPool, runRecoveryEvent.EventID, "worker-run-recovery-consumer", "delivered")
+	waitCancel()
+	runCancel()
+	select {
+	case err := <-runDone:
+		if err != nil {
+			t.Fatalf("worker Run returned after graceful cancellation: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("worker Run did not stop after cancellation: %v", ctx.Err())
+	}
+	select {
+	case reported := <-reportedStoreErrors:
+		if !eventing.IsRetryableStoreError(reported) {
+			t.Fatalf("worker OnError reported a non-retryable error: %v", reported)
+		}
+	default:
+		t.Fatal("worker Run did not report the transient storage error")
+	}
+	if got := deliveryStatus(runRecoveryEvent.EventID, "worker-run-recovery-consumer"); got != "delivered" ||
+		inboxStatus(runRecoveryEvent.EventID, "worker-run-recovery-consumer") != "processed" ||
+		!faultStore.failed.Load() {
+		t.Fatalf("worker Run did not recover durable delivery after disconnect: delivery=%s inbox=%s fault_injected=%v",
+			got, inboxStatus(runRecoveryEvent.EventID, "worker-run-recovery-consumer"), faultStore.failed.Load())
+	}
+
 	// The disposable test database retains its rows until the CI container is removed.
 }
 
@@ -1160,4 +1489,62 @@ func eventingID() string {
 		panic(fmt.Sprintf("generate integration-test ID: %v", err))
 	}
 	return hex.EncodeToString(value[:])
+}
+
+
+// transientFirstClaimStore injects one deterministic connection failure before
+// delegating all later operations to the real PostgreSQL delivery store.
+type transientFirstClaimStore struct {
+	eventing.DeliveryStore
+	failed atomic.Bool
+}
+
+func (s *transientFirstClaimStore) Claim(
+	ctx context.Context,
+	consumerName, workerID string,
+	limit int,
+	leaseDuration time.Duration,
+	maxAttempts int,
+) ([]eventing.Delivery, error) {
+	if s.failed.CompareAndSwap(false, true) {
+		return nil, transientTestStoreError{message: "simulated PostgreSQL backend disconnect (SQLSTATE 57P01)"}
+	}
+	return s.DeliveryStore.Claim(ctx, consumerName, workerID, limit, leaseDuration, maxAttempts)
+}
+
+type transientTestStoreError struct {
+	message string
+}
+
+func (e transientTestStoreError) Error() string   { return e.message }
+func (e transientTestStoreError) Retryable() bool { return true }
+
+func waitForEventingDeliveryStatus(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	eventID, consumerName, expectedStatus string,
+) {
+	t.Helper()
+	ticker := time.NewTicker(2 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var status string
+		if err := pool.QueryRow(ctx, `
+			SELECT status
+			FROM public.platform_event_deliveries
+			WHERE event_id = $1::uuid AND consumer_name = $2
+		`, eventID, consumerName).Scan(&status); err != nil {
+			t.Fatalf("wait for event delivery status: %v", err)
+		}
+		if status == expectedStatus {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("delivery %s/%s status = %s, want %s: %v",
+				eventID, consumerName, status, expectedStatus, ctx.Err())
+		case <-ticker.C:
+		}
+	}
 }

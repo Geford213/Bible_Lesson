@@ -3,6 +3,7 @@ package eventing
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -11,6 +12,9 @@ import (
 type DispatcherOptions struct {
 	BatchSize    int
 	PollInterval time.Duration
+	// OnError observes transient storage failures while Run keeps dispatching.
+	// When nil, the dispatcher reports them through slog.Default().
+	OnError      func(error)
 }
 
 // Dispatcher is a restart-safe worker. Dispatch is idempotent, so multiple
@@ -49,26 +53,34 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 	if ctx == nil {
 		return ErrNilContext
 	}
-	for {
-		if ctx.Err() != nil {
-			return nil
-		}
+	if d == nil || d.store == nil {
+		return fmt.Errorf("%w: dispatcher is not configured", ErrInvalidConfiguration)
+	}
+	for ctx.Err() == nil {
 		count, err := d.RunOnce(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return err
+			if !IsRetryableStoreError(err) {
+				return err
+			}
+			if d.options.OnError != nil {
+				d.options.OnError(err)
+			} else {
+				slog.Error("eventing dispatcher storage is temporarily unavailable; retrying", "error", err)
+			}
+			if !waitForPollInterval(ctx, d.options.PollInterval) {
+				return nil
+			}
+			continue
 		}
 		if count >= int64(d.options.BatchSize) {
 			continue
 		}
-		timer := time.NewTimer(d.options.PollInterval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !waitForPollInterval(ctx, d.options.PollInterval) {
 			return nil
-		case <-timer.C:
 		}
 	}
+	return nil
 }
