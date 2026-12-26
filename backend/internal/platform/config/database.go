@@ -14,6 +14,8 @@ type DatabaseConfig struct {
 	User           string
 	Password       string
 	SystemPassword string
+	StaffPassword  string
+	WorkerPassword string
 	SSLMode        string
 	ConnectTimeout time.Duration
 	MaxConns       int32
@@ -26,6 +28,8 @@ func loadDatabaseConfig(lookup func(string) (string, bool), cfg *Config) error {
 	cfg.Database.User = strings.TrimSpace(stringValue(lookup, "DATABASE_USER", ""))
 	cfg.Database.Password = stringValue(lookup, "DATABASE_PASSWORD", "")
 	cfg.Database.SystemPassword = stringValue(lookup, "DATABASE_SYSTEM_PASSWORD", "")
+	cfg.Database.StaffPassword = stringValue(lookup, "STAFF_DATABASE_PASSWORD", "")
+	cfg.Database.WorkerPassword = stringValue(lookup, "WORKER_DATABASE_PASSWORD", "")
 	if cfg.Database.Host == "" {
 		return fmt.Errorf("DATABASE_HOST is required")
 	}
@@ -36,16 +40,31 @@ func loadDatabaseConfig(lookup func(string) (string, bool), cfg *Config) error {
 		return fmt.Errorf("DATABASE_USER is required")
 	}
 	if cfg.Database.User != "bible_runtime" {
-		return fmt.Errorf("DATABASE_USER must be bible_runtime; trusted operations use the separate bible_system account")
+		return fmt.Errorf("DATABASE_USER must be bible_runtime; trusted operations use distinct database logins")
 	}
 	if strings.TrimSpace(cfg.Database.Password) == "" {
 		return fmt.Errorf("DATABASE_PASSWORD is required")
 	}
-	if strings.TrimSpace(cfg.Database.SystemPassword) == "" {
-		return fmt.Errorf("DATABASE_SYSTEM_PASSWORD is required")
+
+	passwords := []struct {
+		name  string
+		value string
+	}{
+		{name: "DATABASE_SYSTEM_PASSWORD", value: cfg.Database.SystemPassword},
+		{name: "STAFF_DATABASE_PASSWORD", value: cfg.Database.StaffPassword},
+		{name: "WORKER_DATABASE_PASSWORD", value: cfg.Database.WorkerPassword},
 	}
-	if cfg.Database.SystemPassword == cfg.Database.Password {
-		return fmt.Errorf("DATABASE_SYSTEM_PASSWORD must differ from DATABASE_PASSWORD")
+	seenPasswords := map[string]string{
+		cfg.Database.Password: "DATABASE_PASSWORD",
+	}
+	for _, password := range passwords {
+		if strings.TrimSpace(password.value) == "" {
+			return fmt.Errorf("%s is required", password.name)
+		}
+		if previous, exists := seenPasswords[password.value]; exists {
+			return fmt.Errorf("%s must differ from %s", password.name, previous)
+		}
+		seenPasswords[password.value] = password.name
 	}
 
 	port, err := intValue(lookup, "DATABASE_PORT", 5432)
@@ -76,8 +95,8 @@ func loadDatabaseConfig(lookup func(string) (string, bool), cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	if maxConns < 2 || maxConns > 1000 {
-		return fmt.Errorf("DATABASE_MAX_CONNS must be between 2 and 1000")
+	if maxConns < 4 || maxConns > 1000 {
+		return fmt.Errorf("DATABASE_MAX_CONNS must be between 4 and 1000 when four isolated database pools are enabled")
 	}
 	if minConns < 0 || minConns > maxConns {
 		return fmt.Errorf("DATABASE_MIN_CONNS must be between 0 and DATABASE_MAX_CONNS")

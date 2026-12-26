@@ -42,6 +42,9 @@ services:
       POSTGRES_PASSWORD: e2e_postgres_root_password
       POSTGRES_DB: miniapp_e2e
       RUNTIME_PASSWORD: e2e_runtime_password
+      SYSTEM_PASSWORD: e2e_system_password
+      STAFF_PASSWORD: e2e_staff_password
+      WORKER_PASSWORD: e2e_worker_password
       MIGRATIONS_PASSWORD: e2e_migrator_password
     volumes:
       - ../../backend/db/bootstrap:/bootstrap:ro
@@ -51,7 +54,10 @@ services:
         PGPASSWORD="$${POSTGRES_PASSWORD}" psql --no-psqlrc --host=postgres \
           --username="$${POSTGRES_USER}" --dbname="$${POSTGRES_DB}" \
           --set=runtime_password="$${RUNTIME_PASSWORD}" \
+          --set=system_password="$${SYSTEM_PASSWORD}" \
           --set=migrations_password="$${MIGRATIONS_PASSWORD}" \
+          --set=staff_password="$${STAFF_PASSWORD}" \
+          --set=worker_password="$${WORKER_PASSWORD}" \
           --file=/bootstrap/001_roles.sql
     networks:
       - e2e
@@ -72,6 +78,27 @@ services:
     networks:
       - e2e
 
+  rls-context-key-bootstrap:
+    image: postgres:18.7-alpine
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_DB: miniapp_e2e
+      POSTGRES_PASSWORD: e2e_migrator_password
+      RLS_CONTEXT_KEY_ID: e2e-primary-2026
+      RLS_CONTEXT_SIGNING_KEY_HEX: 2222222222222222222222222222222222222222222222222222222222222222
+    volumes:
+      - ../../backend/db/bootstrap:/bootstrap:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        PGPASSWORD="$${POSTGRES_PASSWORD}" psql --no-psqlrc --host=postgres \
+          --username=bible_migrator --dbname="$${POSTGRES_DB}" \
+          --file=/bootstrap/002_rls_context_keys.sql
+    networks:
+      - e2e
+
   backend:
     build:
       context: ../../backend
@@ -79,7 +106,7 @@ services:
       args:
         VCS_REF: playwright-e2e
     depends_on:
-      migrate:
+      rls-context-key-bootstrap:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
@@ -92,6 +119,11 @@ services:
       DATABASE_NAME: miniapp_e2e
       DATABASE_USER: bible_runtime
       DATABASE_PASSWORD: e2e_runtime_password
+      DATABASE_SYSTEM_PASSWORD: e2e_system_password
+      STAFF_DATABASE_PASSWORD: e2e_staff_password
+      WORKER_DATABASE_PASSWORD: e2e_worker_password
+      RLS_CONTEXT_KEY_ID: e2e-primary-2026
+      RLS_CONTEXT_SIGNING_KEY_HEX: 2222222222222222222222222222222222222222222222222222222222222222
       DATABASE_SSLMODE: disable
       DATABASE_MAX_CONNS: "4"
       DATABASE_MIN_CONNS: "1"

@@ -60,7 +60,12 @@ jobs:
       MIGRATIONS_DATABASE_URL: postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
       RUNTIME_DATABASE_URL: postgres://bible_runtime:ci-runtime-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
       SYSTEM_DATABASE_URL: postgres://bible_system:ci-system-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
+      STAFF_DATABASE_PASSWORD: ci-staff-password
+      WORKER_DATABASE_PASSWORD: ci-worker-password
+      RLS_CONTEXT_KEY_ID: ci-primary-2026
+      RLS_CONTEXT_SIGNING_KEY_HEX: "1111111111111111111111111111111111111111111111111111111111111111"
       UPGRADE_DATABASE_URL: postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_upgrade_test?sslmode=disable
+      UPGRADE_MIGRATIONS_DATABASE_URL: postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_upgrade_test?sslmode=disable
       TEST_REDIS_ADDR: 127.0.0.1:6379
     steps:
       - name: Checkout repository
@@ -107,6 +112,9 @@ jobs:
           cache: true
           cache-dependency-path: backend/go.sum
 
+      - name: Run PostgreSQL role and RLS key bootstrap regression
+        run: POSTGRES_IMAGE="$CI_POSTGRES_IMAGE" bash backend/db/bootstrap/tests/postgres_roles_regression.sh
+
       - name: Guard pgx against known vulnerable versions
         working-directory: backend
         run: |
@@ -147,6 +155,8 @@ jobs:
               --set=runtime_password=ci-runtime-password \
               --set=system_password=ci-system-password \
               --set=migrations_password=ci-migrations-password \
+              --set=staff_password=ci-staff-password \
+              --set=worker_password=ci-worker-password \
               --file=/bootstrap/001_roles.sql
 
       - name: Simulate a legacy table owned by the previous runtime role
@@ -168,6 +178,8 @@ jobs:
               --set=runtime_password=ci-runtime-password \
               --set=system_password=ci-system-password \
               --set=migrations_password=ci-migrations-password \
+              --set=staff_password=ci-staff-password \
+              --set=worker_password=ci-worker-password \
               --file=/bootstrap/001_roles.sql
 
       - name: Verify owned SERIAL sequence follows its table owner
@@ -183,6 +195,28 @@ jobs:
              WHERE t.oid = 'public.bootstrap_sequence_fixture'::regclass")"
           test "$owners" = "bible_migrator|bible_migrator|bible_migrator|bible_migrator"
 
+      - name: Verify RLS key seeding is blocked before migration 000049
+        run: |
+          set -euo pipefail
+          seed_error="$(docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/bootstrap:/bootstrap:ro" \
+            -e PGPASSWORD=ci-migrations-password \
+            -e RLS_CONTEXT_KEY_ID="$RLS_CONTEXT_KEY_ID" \
+            -e RLS_CONTEXT_SIGNING_KEY_HEX="$RLS_CONTEXT_SIGNING_KEY_HEX" \
+            "$CI_POSTGRES_IMAGE" \
+            psql --no-psqlrc --host=127.0.0.1 \
+              --username=bible_migrator --dbname=bible_platform_test \
+              --file=/bootstrap/002_rls_context_keys.sql 2>&1)" && {
+            echo "ERROR: RLS key seeding succeeded before migration 000049."
+            exit 1
+          }
+          if ! grep -Fq "migration 000049_signed_rls_context must be clean before key seeding" <<< "$seed_error"; then
+            echo "ERROR: seed failed for a reason other than the migration-version guard."
+            echo "$seed_error"
+            exit 1
+          fi
+          echo "PASS: key seeding is refused until migration 000049 is clean."
+
       - name: Apply SQL migrations using the dedicated migration role
         run: >-
           docker run --rm --network host --user 65532:65532
@@ -192,9 +226,212 @@ jobs:
           -database "$MIGRATIONS_DATABASE_URL"
           up
 
-      - name: Verify Platform Eventing migration and rollback
-        run: bash scripts/ci/check_platform_eventing_migration.sh
+      - name: Seed the signed RLS verification key
+        run: |
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/bootstrap:/bootstrap:ro" \
+            -e PGPASSWORD=ci-migrations-password \
+            -e RLS_CONTEXT_KEY_ID="$RLS_CONTEXT_KEY_ID" \
+            -e RLS_CONTEXT_SIGNING_KEY_HEX="$RLS_CONTEXT_SIGNING_KEY_HEX" \
+            "$CI_POSTGRES_IMAGE" \
+            psql --no-psqlrc --host=127.0.0.1 \
+              --username=bible_migrator --dbname=bible_platform_test \
+              --file=/bootstrap/002_rls_context_keys.sql
 
+      - name: Verify signed RLS context guards with PostgreSQL 18
+        run: |
+          set -euo pipefail
+          run_context_test() {
+            local database_user="$1"
+            local database_password="$2"
+            local actor_type="$3"
+            local scope="$4"
+            local expect_valid="$5"
+            local expect_student="$6"
+
+            docker run --rm --network host \
+              -v "$GITHUB_WORKSPACE/backend/db/bootstrap/tests:/tests:ro" \
+              -e PGPASSWORD="$database_password" \
+              -e RLS_CONTEXT_SIGNING_KEY_HEX="$RLS_CONTEXT_SIGNING_KEY_HEX" \
+              "$CI_POSTGRES_IMAGE" \
+              psql --no-psqlrc --host=127.0.0.1 \
+                --username="$database_user" --dbname=bible_platform_test \
+                --set=ON_ERROR_STOP=1 \
+                --set=key_id="$RLS_CONTEXT_KEY_ID" \
+                --set=actor_id=42 \
+                --set=actor_type="$actor_type" \
+                --set=scope="$scope" \
+                --set=expect_valid="$expect_valid" \
+                --set=expect_student="$expect_student" \
+                --file=/tests/rls_context_regression.sql
+          }
+
+          # Valid principal/type/scope combinations.
+          run_context_test bible_runtime ci-runtime-password student student:self true true
+          run_context_test bible_staff ci-staff-password staff staff:admin true false
+          run_context_test bible_worker ci-worker-password worker worker:delivery true false
+
+          # A valid signature is not enough when the claim type does not match
+          # the authenticated PostgreSQL login.
+          run_context_test bible_runtime ci-runtime-password staff staff:admin false false
+          run_context_test bible_staff ci-staff-password worker worker:delivery false false
+          run_context_test bible_worker ci-worker-password student student:self false false
+
+      - name: Verify signed RLS migration rollback and re-apply
+        run: |
+          set -euo pipefail
+
+          policy_snapshot() {
+            docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+              psql "$TEST_DATABASE_URL" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command "
+                SELECT
+                  count(*)::text || ':' ||
+                  md5(COALESCE(string_agg(
+                    concat_ws('|',
+                      namespace.nspname,
+                      relation.relname,
+                      policy.polname,
+                      policy.polcmd,
+                      policy.polpermissive::text,
+                      policy.polroles::text,
+                      COALESCE(pg_catalog.pg_get_expr(policy.polqual, policy.polrelid), ''),
+                      COALESCE(pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid), '')
+                    ),
+                    E'\\n' ORDER BY namespace.nspname, relation.relname, policy.polname
+                  ), ''))
+                FROM pg_catalog.pg_policy AS policy
+                JOIN pg_catalog.pg_class AS relation ON relation.oid = policy.polrelid
+                JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+              "
+          }
+
+          policies_before="$(policy_snapshot)"
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
+            "$CI_MIGRATE_IMAGE" \
+            -path=/migrations \
+            -database "$MIGRATIONS_DATABASE_URL" \
+            down 1
+
+          rollback_state="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" --set=ON_ERROR_STOP=1 --tuples-only --no-align --field-separator='|' --command "
+              SELECT
+                pg_catalog.to_regnamespace('rls_private') IS NULL,
+                pg_catalog.to_regprocedure('public.app_rls_context_is_valid()') IS NULL,
+                pg_catalog.to_regprocedure('public.app_rls_context_actor_id()') IS NULL,
+                pg_catalog.to_regprocedure('public.app_rls_context_actor_type()') IS NULL,
+                pg_catalog.to_regprocedure('public.app_rls_context_scope()') IS NULL,
+                pg_catalog.to_regprocedure('public.app_rls_context_allows_student(bigint)') IS NULL,
+                EXISTS (
+                  SELECT 1
+                  FROM pg_catalog.pg_extension AS extension
+                  JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = extension.extnamespace
+                  WHERE extension.extname = 'pgcrypto'
+                    AND namespace.nspname = 'public'
+                ),
+                (
+                  SELECT count(*) = 5
+                  FROM pg_catalog.pg_class AS relation
+                  JOIN pg_catalog.pg_namespace AS namespace
+                    ON namespace.oid = relation.relnamespace
+                  WHERE namespace.nspname = 'public'
+                    AND relation.relkind = 'r'
+                    AND relation.relname IN (
+                      'platform_event_aggregate_sequences',
+                      'platform_event_outbox',
+                      'platform_event_outbox_targets',
+                      'platform_event_deliveries',
+                      'platform_event_inbox'
+                    )
+                ),
+                (SELECT max(version) FROM public.schema_migrations),
+                (SELECT bool_and(NOT dirty) FROM public.schema_migrations)
+            ")"
+          echo "Rollback catalog state: $rollback_state"
+          # Eventing migration 000048 remains applied; rolling 000049 back must
+          # leave this database clean at version 48.
+          test "$rollback_state" = "t|t|t|t|t|t|t|t|48|t"
+          test "$(policy_snapshot)" = "$policies_before"
+          echo "PASS: migration down removed only signed-context objects and preserved pgcrypto and existing RLS policies."
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
+            "$CI_MIGRATE_IMAGE" \
+            -path=/migrations \
+            -database "$MIGRATIONS_DATABASE_URL" \
+            up
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/bootstrap:/bootstrap:ro" \
+            -e PGPASSWORD=ci-migrations-password \
+            -e RLS_CONTEXT_KEY_ID="$RLS_CONTEXT_KEY_ID" \
+            -e RLS_CONTEXT_SIGNING_KEY_HEX="$RLS_CONTEXT_SIGNING_KEY_HEX" \
+            "$CI_POSTGRES_IMAGE" \
+            psql --no-psqlrc --host=127.0.0.1 \
+              --username=bible_migrator --dbname=bible_platform_test \
+              --set=ON_ERROR_STOP=1 \
+              --file=/bootstrap/002_rls_context_keys.sql
+
+          up_flags="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
+            psql "$TEST_DATABASE_URL" --set=ON_ERROR_STOP=1 --tuples-only --no-align --command "
+              SELECT
+                (SELECT max(version) = 49 AND bool_and(NOT dirty)
+                 FROM public.schema_migrations)
+                AND pg_catalog.to_regnamespace('rls_private') IS NOT NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_is_valid()') IS NOT NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_actor_id()') IS NOT NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_actor_type()') IS NOT NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_scope()') IS NOT NULL
+                AND pg_catalog.to_regprocedure('public.app_rls_context_allows_student(bigint)') IS NOT NULL
+                AND (
+                  SELECT count(*) = 1
+                  FROM rls_private.rls_context_signing_keys
+                  WHERE key_id = '$RLS_CONTEXT_KEY_ID'
+                )
+                AND (
+                  SELECT count(*) = 5
+                  FROM pg_catalog.pg_class AS relation
+                  JOIN pg_catalog.pg_namespace AS namespace
+                    ON namespace.oid = relation.relnamespace
+                  WHERE namespace.nspname = 'public'
+                    AND relation.relkind = 'r'
+                    AND relation.relname IN (
+                      'platform_event_aggregate_sequences',
+                      'platform_event_outbox',
+                      'platform_event_outbox_targets',
+                      'platform_event_deliveries',
+                      'platform_event_inbox'
+                    )
+                )
+                AND EXISTS (
+                  SELECT 1
+                  FROM pg_catalog.pg_extension AS extension
+                  JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = extension.extnamespace
+                  WHERE extension.extname = 'pgcrypto'
+                    AND namespace.nspname = 'public'
+                )
+            ")"
+          test "$up_flags" = "t"
+          test "$(policy_snapshot)" = "$policies_before"
+
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/bootstrap/tests:/tests:ro" \
+            -e PGPASSWORD=ci-runtime-password \
+            -e RLS_CONTEXT_SIGNING_KEY_HEX="$RLS_CONTEXT_SIGNING_KEY_HEX" \
+            "$CI_POSTGRES_IMAGE" \
+            psql --no-psqlrc --host=127.0.0.1 \
+              --username=bible_runtime --dbname=bible_platform_test \
+              --set=ON_ERROR_STOP=1 \
+              --set=key_id="$RLS_CONTEXT_KEY_ID" \
+              --set=actor_id=42 \
+              --set=actor_type=student \
+              --set=scope=student:self \
+              --set=expect_valid=true \
+              --set=expect_student=true \
+              --file=/tests/rls_context_regression.sql
+
+          echo "PASS: migration 000049 re-applied at v49 while Eventing 000048, existing RLS policies and signed-context behavior were preserved."
       - name: Verify PostgreSQL backup archive and isolated restore
         run: |
           set -euo pipefail
@@ -223,7 +460,7 @@ jobs:
             "$CI_POSTGRES_IMAGE" psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
             -c "CREATE DATABASE bible_platform_restore_test OWNER bible_migrator" \
             -c "REVOKE ALL PRIVILEGES ON DATABASE bible_platform_restore_test FROM PUBLIC" \
-            -c "GRANT CONNECT ON DATABASE bible_platform_restore_test TO bible_runtime, bible_system, bible_migrator"
+            -c "GRANT CONNECT ON DATABASE bible_platform_restore_test TO bible_runtime, bible_system, bible_migrator, bible_staff, bible_worker"
 
           restore_database_url="postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_restore_test?sslmode=disable"
           docker run --rm --network host \
@@ -324,7 +561,7 @@ jobs:
             psql "$restore_migrator_database_url" -v ON_ERROR_STOP=1 -Atc \
             "SELECT NOT role.rolsuper AND NOT role.rolbypassrls
                 AND has_schema_privilege(current_user, 'public', 'CREATE')
-                AND (SELECT max(version) FROM public.schema_migrations) = 48
+                AND (SELECT max(version) FROM public.schema_migrations) = 49
              FROM pg_roles role WHERE role.rolname = current_user")"
           test "$migrator_flags" = "t"
 
@@ -376,7 +613,7 @@ jobs:
           migrator_version="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
             psql "$restore_migrator_database_url" -v ON_ERROR_STOP=1 -Atc \
             "SELECT version FROM public.schema_migrations")"
-          test "$migrator_version" = "48"
+          test "$migrator_version" = "49"
 
           echo "Restored ACLs verified: bible_runtime, bible_system and bible_migrator retain their intended privileges and RLS behavior."
 
@@ -403,6 +640,10 @@ jobs:
             DATABASE_USER=bible_runtime \
             DATABASE_PASSWORD=ci-runtime-password \
             DATABASE_SYSTEM_PASSWORD=ci-system-password \
+            STAFF_DATABASE_PASSWORD=ci-staff-password \
+            WORKER_DATABASE_PASSWORD=ci-worker-password \
+            RLS_CONTEXT_KEY_ID="$RLS_CONTEXT_KEY_ID" \
+            RLS_CONTEXT_SIGNING_KEY_HEX="$RLS_CONTEXT_SIGNING_KEY_HEX" \
             DATABASE_CONNECT_TIMEOUT=5s \
             DATABASE_MAX_CONNS=10 \
             REDIS_ADDR=127.0.0.1:6380 \
@@ -475,9 +716,21 @@ jobs:
             -c "CREATE DATABASE bible_platform_upgrade_test"
 
           docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/bootstrap:/bootstrap:ro" \
+            -e PGPASSWORD=ci-only-password \
+            "$CI_POSTGRES_IMAGE" \
+            psql --no-psqlrc --host=127.0.0.1 --username=bible_app --dbname=bible_platform_upgrade_test \
+              --set=runtime_password=ci-runtime-password \
+              --set=system_password=ci-system-password \
+              --set=migrations_password=ci-migrations-password \
+              --set=staff_password=ci-staff-password \
+              --set=worker_password=ci-worker-password \
+              --file=/bootstrap/001_roles.sql
+
+          docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
             "$CI_MIGRATE_IMAGE" \
-            -path=/migrations -database "$UPGRADE_DATABASE_URL" goto 11
+            -path=/migrations -database "$UPGRADE_MIGRATIONS_DATABASE_URL" goto 11
 
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \
@@ -487,7 +740,7 @@ jobs:
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
             "$CI_MIGRATE_IMAGE" \
-            -path=/migrations -database "$UPGRADE_DATABASE_URL" goto 13
+            -path=/migrations -database "$UPGRADE_MIGRATIONS_DATABASE_URL" goto 13
 
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \
@@ -497,7 +750,7 @@ jobs:
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
             "$CI_MIGRATE_IMAGE" \
-            -path=/migrations -database "$UPGRADE_DATABASE_URL" goto 32
+            -path=/migrations -database "$UPGRADE_MIGRATIONS_DATABASE_URL" goto 32
 
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \
@@ -507,7 +760,7 @@ jobs:
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
             "$CI_MIGRATE_IMAGE" \
-            -path=/migrations -database "$UPGRADE_DATABASE_URL" up
+            -path=/migrations -database "$UPGRADE_MIGRATIONS_DATABASE_URL" up
 
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \
@@ -536,7 +789,12 @@ jobs:
       - name: Run race tests for critical backend packages
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         working-directory: backend
-        run: go test -race -p=4 -parallel=4 ./internal/auth ./internal/httpserver ./internal/repository ./internal/service ./internal/telegrambot ./internal/platform/eventing/... ./internal/platform/postgres
+        run: go test -race -p=4 -parallel=4 ./internal/auth ./internal/httpserver ./internal/repository ./internal/service ./internal/telegrambot ./internal/platform/postgres/... ./internal/platform/rlscontext/...
+
+      - name: Run race tests for Platform Eventing
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        working-directory: backend
+        run: go test -race -p=4 -parallel=4 ./internal/platform/eventing/...
 
       - name: Run full backend race suite
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -566,6 +824,9 @@ jobs:
       CI_MIGRATE_IMAGE: telegramm-bot/migrate:4.20.1-hardened
       EVENTING_BOOTSTRAP_DATABASE_URL: postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
       MIGRATIONS_DATABASE_URL: postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
+      TEST_DATABASE_URL: postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
+      RUNTIME_DATABASE_URL: postgres://bible_runtime:ci-runtime-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
+      SYSTEM_DATABASE_URL: postgres://bible_system:ci-system-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
       PLATFORM_EVENTING_RUNTIME_TEST_DATABASE_URL: postgres://bible_runtime:ci-runtime-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
       PLATFORM_EVENTING_SYSTEM_TEST_DATABASE_URL: postgres://bible_system:ci-system-password@127.0.0.1:5432/bible_platform_eventing_test?sslmode=disable
       PLATFORM_EVENTING_INTEGRATION_REQUIRED: "1"
@@ -634,16 +895,30 @@ jobs:
               --set=runtime_password=ci-runtime-password \
               --set=system_password=ci-system-password \
               --set=migrations_password=ci-migrations-password \
+              --set=staff_password=ci-staff-password \
+              --set=worker_password=ci-worker-password \
               --file=/bootstrap/001_roles.sql
 
-      - name: Apply migrations through 000048 as bible_migrator
+      - name: Apply migrations through 000047 as bible_migrator
         run: >-
           docker run --rm --network host --user 65532:65532
           -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro"
           "$CI_MIGRATE_IMAGE"
           -path=/migrations
           -database "$MIGRATIONS_DATABASE_URL"
-          up
+          goto 47
+
+      - name: Apply Eventing migration 000048 on the isolated database
+        run: >-
+          docker run --rm --network host --user 65532:65532
+          -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro"
+          "$CI_MIGRATE_IMAGE"
+          -path=/migrations
+          -database "$MIGRATIONS_DATABASE_URL"
+          goto 48
+
+      - name: Verify Eventing migration 000048 apply, rollback, re-apply and grants
+        run: bash scripts/ci/check_platform_eventing_migration.sh
 
       - name: Verify migration and execute mandatory PostgreSQL Eventing tests
         run: bash scripts/ci/run_platform_eventing_integration.sh

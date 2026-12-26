@@ -10,6 +10,9 @@ type Config = platformconfig.Config
 // DatabaseConfig preserves the legacy PostgreSQL configuration type.
 type DatabaseConfig = platformconfig.DatabaseConfig
 
+// RLSContextConfig exposes the application-side signed RLS context key config.
+type RLSContextConfig = platformconfig.RLSContextConfig
+
 // RedisConfig preserves the legacy Redis configuration type.
 type RedisConfig = platformconfig.RedisConfig
 

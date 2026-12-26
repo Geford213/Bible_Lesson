@@ -10,7 +10,9 @@ BOOTSTRAP_SQL="$ROOT_DIR/backend/db/bootstrap/001_roles.sql"
 ADMIN_PASSWORD="${POSTGRES_PASSWORD:-${PGPASSWORD:-}}"
 RUNTIME_PASSWORD="${DATABASE_PASSWORD:-runtime-regression-$$}"
 SYSTEM_PASSWORD="${DATABASE_SYSTEM_PASSWORD:-system-regression-$$}"
-MIGRATIONS_PASSWORD="${MIGRATIONS_PASSWORD:-migrator-regression-$$}"
+MIGRATIONS_PASSWORD="${MIGRATIONS_PASSWORD:-migrator-regression-test}"
+STAFF_PASSWORD="${STAFF_DATABASE_PASSWORD:-staff-regression-test}"
+WORKER_PASSWORD="${WORKER_DATABASE_PASSWORD:-worker-regression-test}"
 SUFFIX="$$"
 CLEAN_DB="roles_clean_${SUFFIX}"
 LEGACY_DB="roles_legacy_${SUFFIX}"
@@ -29,6 +31,8 @@ run_bootstrap() {
         -v runtime_password="$RUNTIME_PASSWORD" \
         -v system_password="$SYSTEM_PASSWORD" \
         -v migrations_password="$MIGRATIONS_PASSWORD" \
+        -v staff_password="$STAFF_PASSWORD" \
+        -v worker_password="$WORKER_PASSWORD" \
         -f "$BOOTSTRAP_SQL"
 }
 create_database() {
@@ -193,4 +197,17 @@ legacy_version="$(admin_psql -d "$LEGACY_DB" -Atqc "SELECT version FROM public.s
     exit 1
 }
 
-echo "PASS: clean install, legacy ledger, idempotency, runtime/system roles, ledger isolation and runtime CRUD checks"
+for role in bible_staff bible_worker; do
+    role_flags="$(admin_psql -d "$CLEAN_DB" -Atqc "
+        SELECT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb
+           AND NOT rolcreaterole AND NOT rolinherit
+           AND NOT rolreplication AND NOT rolbypassrls
+        FROM pg_roles WHERE rolname = '$role'
+    ")"
+    [[ "$role_flags" == "t" ]] || {
+        echo "$role must be a LOGIN role without elevated attributes or BYPASSRLS" >&2
+        exit 1
+    }
+done
+
+echo "PASS: clean install, legacy ledger, idempotency, runtime/system/staff/worker roles, ledger isolation and runtime CRUD checks"

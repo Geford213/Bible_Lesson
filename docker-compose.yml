@@ -34,6 +34,8 @@ services:
       DATABASE_PASSWORD: "${DATABASE_PASSWORD:?Укажите DATABASE_PASSWORD в .env}"
       DATABASE_SYSTEM_PASSWORD: "${DATABASE_SYSTEM_PASSWORD:?Укажите DATABASE_SYSTEM_PASSWORD в .env}"
       MIGRATIONS_PASSWORD: "${MIGRATIONS_PASSWORD:?Укажите MIGRATIONS_PASSWORD в .env}"
+      STAFF_DATABASE_PASSWORD: "${STAFF_DATABASE_PASSWORD:?Укажите STAFF_DATABASE_PASSWORD в .env}"
+      WORKER_DATABASE_PASSWORD: "${WORKER_DATABASE_PASSWORD:?Укажите WORKER_DATABASE_PASSWORD в .env}"
     user: postgres
     read_only: true
     cap_drop: [ALL]
@@ -59,6 +61,8 @@ services:
           --set=runtime_password="$${DATABASE_PASSWORD}" \
           --set=system_password="$${DATABASE_SYSTEM_PASSWORD}" \
           --set=migrations_password="$${MIGRATIONS_PASSWORD}" \
+          --set=staff_password="$${STAFF_DATABASE_PASSWORD}" \
+          --set=worker_password="$${WORKER_DATABASE_PASSWORD}" \
           --file=/bootstrap/001_roles.sql
         echo "PostgreSQL role and ownership provisioning completed successfully."
 
@@ -121,6 +125,10 @@ services:
       DATABASE_USER: "${DATABASE_USER:-bible_runtime}"
       DATABASE_PASSWORD: "${DATABASE_PASSWORD:?Укажите DATABASE_PASSWORD в .env}"
       DATABASE_SYSTEM_PASSWORD: "${DATABASE_SYSTEM_PASSWORD:?Укажите DATABASE_SYSTEM_PASSWORD в .env}"
+      STAFF_DATABASE_PASSWORD: "${STAFF_DATABASE_PASSWORD:?Укажите STAFF_DATABASE_PASSWORD в .env}"
+      WORKER_DATABASE_PASSWORD: "${WORKER_DATABASE_PASSWORD:?Укажите WORKER_DATABASE_PASSWORD в .env}"
+      RLS_CONTEXT_KEY_ID: "${RLS_CONTEXT_KEY_ID:?Укажите RLS_CONTEXT_KEY_ID в .env}"
+      RLS_CONTEXT_SIGNING_KEY_HEX: "${RLS_CONTEXT_SIGNING_KEY_HEX:?Укажите RLS_CONTEXT_SIGNING_KEY_HEX в .env}"
       DATABASE_SSLMODE: "${DATABASE_SSLMODE:-disable}"
       DATABASE_CONNECT_TIMEOUT: "${DATABASE_CONNECT_TIMEOUT:-5s}"
       DATABASE_MAX_CONNS: "${DATABASE_MAX_CONNS:-10}"
@@ -224,6 +232,38 @@ services:
       - "-path=/migrations"
       - "-database=${MIGRATIONS_DATABASE_URL:-postgres://bible_migrator:${MIGRATIONS_PASSWORD:?Укажите MIGRATIONS_PASSWORD в .env}@postgres:5432/${POSTGRES_DB:-bible_platform}?sslmode=disable}"
       - "up"
+
+
+  rls-context-key-seed:
+    image: telegramm-bot/postgres-db:18.7-alpine-hardened
+    profiles: ["tools"]
+    restart: "no"
+    user: postgres
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-bible_platform}"
+      MIGRATIONS_PASSWORD: "${MIGRATIONS_PASSWORD:?Укажите MIGRATIONS_PASSWORD в .env}"
+      RLS_CONTEXT_KEY_ID: "${RLS_CONTEXT_KEY_ID:?Укажите RLS_CONTEXT_KEY_ID в .env}"
+      RLS_CONTEXT_SIGNING_KEY_HEX: "${RLS_CONTEXT_SIGNING_KEY_HEX:?Укажите RLS_CONTEXT_SIGNING_KEY_HEX в .env}"
+    volumes:
+      - ./backend/db/bootstrap:/bootstrap:ro
+    networks:
+      - data_net
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export PGPASSWORD="$${MIGRATIONS_PASSWORD}"
+        exec psql --no-psqlrc --host=postgres --port=5432 \
+          --username=bible_migrator --dbname="$${POSTGRES_DB}" \
+          --file=/bootstrap/002_rls_context_keys.sql
 
 volumes:
   postgres_data:

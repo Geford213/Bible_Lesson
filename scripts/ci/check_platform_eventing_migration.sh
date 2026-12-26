@@ -46,6 +46,13 @@ assert_schema_and_privileges() {
   done
 }
 
+version_before="$(run_psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
+  "SELECT version::text || ':' || dirty::text FROM public.schema_migrations")"
+if [ "$version_before" != "48:false" ]; then
+  echo "ERROR: Eventing migration check requires an isolated database at 48:false, got $version_before"
+  exit 1
+fi
+
 echo "Checking migration 000048 schema and role grants."
 assert_schema_and_privileges
 
@@ -74,7 +81,13 @@ if [ "$remaining_tables" != "0" ]; then
 fi
 
 echo "Re-applying migration 000048."
-run_migrate up
+run_migrate goto 48
+version_after_reapply="$(run_psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
+  "SELECT version::text || ':' || dirty::text FROM public.schema_migrations")"
+if [ "$version_after_reapply" != "48:false" ]; then
+  echo "ERROR: expected clean migration version 48 after re-apply, got $version_after_reapply"
+  exit 1
+fi
 assert_schema_and_privileges
 
 echo "Platform Eventing migration 000048 apply, privilege, rollback and re-apply checks passed."

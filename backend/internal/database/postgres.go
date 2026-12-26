@@ -18,8 +18,8 @@ func Open(ctx context.Context, cfg config.DatabaseConfig) (*pgxpool.Pool, error)
 	return platformpostgres.Open(ctx, toPlatformConfig(cfg))
 }
 
-// OpenPools is retained as a compatibility facade. Runtime/System pool
-// separation and connection-budget allocation live in platform/postgres.
+// OpenPools is retained as a compatibility facade. Runtime/System compatibility
+// and dedicated Staff/Worker pool construction live in platform/postgres.
 func OpenPools(ctx context.Context, cfg config.DatabaseConfig) (*Pools, error) {
 	return platformpostgres.OpenPools(ctx, toPlatformConfig(cfg))
 }
@@ -28,6 +28,7 @@ func toPlatformConfig(cfg config.DatabaseConfig) platformpostgres.Config {
 	return platformpostgres.Config{
 		Host: cfg.Host, Port: cfg.Port, Name: cfg.Name,
 		User: cfg.User, Password: cfg.Password, SystemPassword: cfg.SystemPassword,
+		StaffPassword: cfg.StaffPassword, WorkerPassword: cfg.WorkerPassword,
 		SSLMode: cfg.SSLMode, ConnectTimeout: cfg.ConnectTimeout,
 		MaxConns: cfg.MaxConns, MinConns: cfg.MinConns,
 	}
