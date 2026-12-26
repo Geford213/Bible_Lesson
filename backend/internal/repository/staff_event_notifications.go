@@ -365,12 +365,27 @@ func (r *StaffEventNotificationRepository) update(ctx context.Context, id int64,
 	if id <= 0 {
 		return ErrInvalidInput
 	}
-	allArgs := append([]any{id}, args...)
-	tag, err := r.pool.Exec(ctx, query, allArgs...)
-	if err != nil {
-		return mapDatabaseError("обновить состояние уведомления о событии ученика", err)
+	if r == nil || r.pool == nil || r.runner == nil {
+		return ErrInvalidState
 	}
-	if tag.RowsAffected() != 1 {
+	if err := validateSystemWorkerTransactionContext(ctx); err != nil {
+		return err
+	}
+
+	allArgs := append([]any{id}, args...)
+	var rowsAffected int64
+	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		tag, err := executor.Exec(transactionCtx, query, allArgs...)
+		if err != nil {
+			return mapDatabaseError("обновить состояние уведомления о событии ученика", err)
+		}
+		rowsAffected = tag.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if rowsAffected != 1 {
 		return domain.ErrNotFound
 	}
 	return nil
