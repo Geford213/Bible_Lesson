@@ -346,6 +346,9 @@ func TestTransactionRunnerCancellationStopsRetryAndRollsBack(t *testing.T) {
 		t.Fatalf("begin/rollback/commit/closed = %d/%d/%d/%v, want 1/1/0/true",
 			beginner.beginCalls, tx.rollbackCalls, tx.commitCalls, tx.closed)
 	}
+	if tx.rollbackContextErr != nil {
+		t.Fatalf("rollback inherited request cancellation: %v", tx.rollbackContextErr)
+	}
 }
 
 func TestTransactionRunnerRejectsInvalidArguments(t *testing.T) {
@@ -481,6 +484,7 @@ func TestTransactionRunnerStopsBeforeJoiningCanceledStudentTransaction(t *testin
 			tx.commitCalls, tx.rollbackCalls)
 	}
 }
+
 func TestTransactionRunnerRollsBackWhenCanceledDuringBegin(t *testing.T) {
 	tx := &fakeTransaction{}
 	ctx, cancel := context.WithCancel(context.Background())
