@@ -39,7 +39,7 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 	var delivery domain.StaffEventNotification
 	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
 		delivery = domain.StaffEventNotification{}
-	return executor.QueryRow(transactionCtx, `
+		return executor.QueryRow(transactionCtx, `
 		WITH candidate AS (
 			SELECT id
 			FROM public.staff_event_notification_deliveries
@@ -172,27 +172,27 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 		LEFT JOIN public.conversation_messages message ON message.id = delivery.message_id
 		LEFT JOIN public.staff_notification_preferences preferences ON preferences.staff_id = staff.id
 	`, lease.Microseconds()).Scan(
-		&delivery.ID,
-		&delivery.AttemptCount,
-		&delivery.EventType,
-		&delivery.RecipientStaffID,
-		&delivery.RecipientChatID,
-		&delivery.StudentDisplayName,
-		&delivery.LessonTitle,
-		&delivery.CourseTitle,
-		&delivery.ConversationID,
-		&delivery.MessageType,
-		&delivery.MessageText,
-		&delivery.NotificationsEnabled,
-		&delivery.QuietHoursEnabled,
-		&delivery.Timezone,
-		&delivery.QuietStart,
-		&delivery.QuietEnd,
-		&delivery.UnreadReminderIntervalMinutes,
-		&delivery.IsUnreadReminder,
-		&delivery.UnreadMessage,
-		&delivery.Current,
-	)
+			&delivery.ID,
+			&delivery.AttemptCount,
+			&delivery.EventType,
+			&delivery.RecipientStaffID,
+			&delivery.RecipientChatID,
+			&delivery.StudentDisplayName,
+			&delivery.LessonTitle,
+			&delivery.CourseTitle,
+			&delivery.ConversationID,
+			&delivery.MessageType,
+			&delivery.MessageText,
+			&delivery.NotificationsEnabled,
+			&delivery.QuietHoursEnabled,
+			&delivery.Timezone,
+			&delivery.QuietStart,
+			&delivery.QuietEnd,
+			&delivery.UnreadReminderIntervalMinutes,
+			&delivery.IsUnreadReminder,
+			&delivery.UnreadMessage,
+			&delivery.Current,
+		)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffEventNotification{}, domain.ErrNotFound
