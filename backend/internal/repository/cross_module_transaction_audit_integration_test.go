@@ -224,6 +224,31 @@ func TestTelegramOutboxWorkersRejectUnscopedAmbientTransaction(t *testing.T) {
 		if err := staffNotifications.MarkStaffEventNotificationSent(transactionCtx, 1); !errors.Is(err, ErrInvalidState) {
 			t.Errorf("MarkStaffEventNotificationSent() error = %v, want ErrInvalidState", err)
 		}
+
+		if err := conversationDeliveries.MarkDeliveryFailed(transactionCtx, 1, "failed"); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("MarkDeliveryFailed() error = %v, want ErrInvalidState", err)
+		}
+		if err := conversationDeliveries.ScheduleDeliveryRetry(transactionCtx, 1, "retry", time.Second); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("ScheduleDeliveryRetry() error = %v, want ErrInvalidState", err)
+		}
+		if err := conversationDeliveries.DeferDelivery(transactionCtx, 1, time.Now().Add(time.Minute)); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("DeferDelivery() error = %v, want ErrInvalidState", err)
+		}
+		if err := conversationDeliveries.MarkDeliveryCancelled(transactionCtx, 1); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("MarkDeliveryCancelled() error = %v, want ErrInvalidState", err)
+		}
+		if err := staffNotifications.DeferStaffEventNotification(transactionCtx, 1, time.Now().Add(time.Minute)); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("DeferStaffEventNotification() error = %v, want ErrInvalidState", err)
+		}
+		if err := staffNotifications.ScheduleStaffEventNotificationRetry(transactionCtx, 1, "retry", time.Second); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("ScheduleStaffEventNotificationRetry() error = %v, want ErrInvalidState", err)
+		}
+		if err := staffNotifications.MarkStaffEventNotificationFailed(transactionCtx, 1, "failed"); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("MarkStaffEventNotificationFailed() error = %v, want ErrInvalidState", err)
+		}
+		if err := staffNotifications.MarkStaffEventNotificationCancelled(transactionCtx, 1); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("MarkStaffEventNotificationCancelled() error = %v, want ErrInvalidState", err)
+		}
 		return nil
 	})
 	if err != nil {
