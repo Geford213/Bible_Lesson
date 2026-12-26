@@ -73,3 +73,32 @@ func TestReferralSystemTransactionRejectsAmbientPlatformTransaction(t *testing.T
 		t.Fatal("referral redemption joined an ambient non-system Platform transaction")
 	}
 }
+
+func TestReferralSystemTransactionReusesTrustedAmbientExecutor(t *testing.T) {
+	pool := integrationPool(t)
+	repo := NewStaffManagementRepository(pool)
+
+	err := withinSystemPlatformTransaction(context.Background(), repo.systemRunner,
+		func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+			outerExecutor, ok := platformpostgres.ExecutorFromContext(transactionCtx)
+			if !ok || outerExecutor != executor {
+				t.Fatal("outer trusted system Executor is missing from context")
+			}
+
+			return repo.withinReferralSystemTransaction(
+				transactionCtx,
+				func(nestedCtx context.Context, nestedExecutor platformpostgres.Executor) error {
+					contextExecutor, ok := platformpostgres.ExecutorFromContext(nestedCtx)
+					if !ok || contextExecutor != executor || nestedExecutor != executor {
+						t.Fatal("referral redemption did not reuse the trusted ambient Executor")
+					}
+					return nil
+				},
+			)
+		},
+	)
+	if err != nil {
+		t.Fatalf("trusted referral transaction failed: %v", err)
+	}
+}
+
