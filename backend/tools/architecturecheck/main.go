@@ -63,8 +63,14 @@ func main() {
 	if err != nil {
 		fatalf("read transaction exceptions: %v", err)
 	}
+	systemPoolExceptions, err := readSystemPoolExceptions(filepath.Join(root, "architecture", "system_pool_exceptions.json"))
+	if err != nil {
+		fatalf("read system-pool exceptions: %v", err)
+	}
 
-	violations, graph, usedExceptions, filesScanned, err := inspect(root, modulePath, exceptions, transactionExceptions)
+	violations, graph, usedExceptions, filesScanned, err := inspect(
+		root, modulePath, exceptions, transactionExceptions, systemPoolExceptions,
+	)
 	if err != nil {
 		fatalf("inspect Go packages: %v", err)
 	}
@@ -115,12 +121,18 @@ func main() {
 	fmt.Printf("Architecture check passed: %d Go file(s), no forbidden dependencies, transaction-boundary violations or import cycles.\n", filesScanned)
 }
 
-func inspect(root, modulePath string, exceptions map[string]exception, transactionExceptions map[string]transactionException) ([]violation, map[string][]importEdge, map[string]bool, int, error) {
+func inspect(
+	root, modulePath string,
+	exceptions map[string]exception,
+	transactionExceptions map[string]transactionException,
+	systemPoolExceptions map[string]systemPoolException,
+) ([]violation, map[string][]importEdge, map[string]bool, int, error) {
 	fset := token.NewFileSet()
 	graph := make(map[string][]importEdge)
 	var violations []violation
 	usedExceptions := make(map[string]bool)
 	usedTransactionExceptions := make(map[string]bool)
+	usedSystemPoolExceptions := make(map[string]bool)
 	seenModuleDirs := make(map[string]bool)
 	filesScanned := 0
 	publicAPISources := make(map[string][]publicAPISourceFile)
@@ -172,6 +184,9 @@ func inspect(root, modulePath string, exceptions map[string]exception, transacti
 			)...)
 			violations = append(violations, checkPersistencePoolBoundary(relFile, parsed, fset)...)
 			violations = append(violations, checkStudentRLSBoundaries(relFile, parsed, fset)...)
+			violations = append(violations, checkCompositionSystemPoolBoundary(
+				relFile, parsed, fset, systemPoolExceptions, usedSystemPoolExceptions,
+			)...)
 		}
 		if !isTest {
 			if module, ok := classifyModule(relDir); ok && module.layer == "api" {
@@ -233,6 +248,15 @@ func inspect(root, modulePath string, exceptions map[string]exception, transacti
 				file:   item.File,
 				from:   key,
 				reason: "stale transaction exception: remove it when the direct transaction lifecycle has been migrated",
+			})
+		}
+	}
+	for key, item := range systemPoolExceptions {
+		if !usedSystemPoolExceptions[key] {
+			violations = append(violations, violation{
+				file:   item.File,
+				from:   key,
+				reason: "stale system-pool exception: remove it when the privileged pool is no longer used",
 			})
 		}
 	}
