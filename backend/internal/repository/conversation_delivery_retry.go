@@ -15,7 +15,7 @@ func (r *ConversationDeliveryRepository) ScheduleDeliveryRetry(ctx context.Conte
 	if delay > 24*time.Hour {
 		delay = 24 * time.Hour
 	}
-	tag, err := r.pool.Exec(ctx, `
+	rowsAffected, err := r.execUpdate(ctx, "запланировать повтор Telegram-доставки", `
 		UPDATE conversation_message_deliveries
 		SET delivery_status = 'retry',
 		    next_attempt_at = now() + ($3::double precision * interval '1 second'),
@@ -23,9 +23,9 @@ func (r *ConversationDeliveryRepository) ScheduleDeliveryRetry(ctx context.Conte
 		WHERE id = $1 AND delivery_status = 'processing'
 	`, deliveryID, errorCode, delay.Seconds())
 	if err != nil {
-		return mapDatabaseError("запланировать повтор Telegram-доставки", err)
+		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if rowsAffected == 0 {
 		return ErrInvalidState
 	}
 	return nil
