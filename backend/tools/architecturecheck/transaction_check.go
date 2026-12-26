@@ -194,6 +194,12 @@ func checkPersistencePoolBoundary(file string, parsed *ast.File, fset *token.Fil
 	if !isModule || module.layer != "adapters" {
 		return nil
 	}
+	// This exact adapter is a trusted background worker. It is not exposed
+	// through learner-facing APIs and must update answer attempts across
+	// students. Only its enumerated systemPool functions are permitted.
+	if isTrustedAnswerAttemptWorkerPoolAdapter(file, parsed) {
+		return nil
+	}
 
 	var violations []violation
 	ast.Inspect(parsed, func(node ast.Node) bool {
@@ -229,6 +235,68 @@ func checkPersistencePoolBoundary(file string, parsed *ast.File, fset *token.Fil
 		return true
 	})
 	return violations
+}
+
+
+func isTrustedAnswerAttemptWorkerPoolAdapter(file string, parsed *ast.File) bool {
+	if filepath.ToSlash(file) != "internal/modules/learning/adapters/postgres/answer_attempt_processing_store.go" {
+		return false
+	}
+	expected := map[string]bool{
+		"NewAnswerAttemptProcessingStore":                      false,
+		"(*AnswerAttemptProcessingStore).MarkAttemptRunning": false,
+		"(*AnswerAttemptProcessingStore).CompleteEvaluation": false,
+		"(*AnswerAttemptProcessingStore).FailAttempt":        false,
+		"(*AnswerAttemptProcessingStore).checkAttemptState":  false,
+	}
+	fieldFound := false
+	for _, declaration := range parsed.Decls {
+		switch value := declaration.(type) {
+		case *ast.FuncDecl:
+			name := transactionFunctionName(value)
+			usesSystemPool := false
+			ast.Inspect(value, func(node ast.Node) bool {
+				identifier, ok := node.(*ast.Ident)
+				if ok && identifier.Name == "systemPool" {
+					usesSystemPool = true
+				}
+				return true
+			})
+			if usesSystemPool {
+				if _, allowed := expected[name]; !allowed {
+					return false
+				}
+				expected[name] = true
+			}
+		case *ast.GenDecl:
+			for _, spec := range value.Specs {
+				typeSpec, ok := spec.(*ast.TypeSpec)
+				if !ok || typeSpec.Name.Name != "AnswerAttemptProcessingStore" {
+					continue
+				}
+				structure, ok := typeSpec.Type.(*ast.StructType)
+				if !ok {
+					return false
+				}
+				for _, field := range structure.Fields.List {
+					for _, name := range field.Names {
+						if name.Name == "systemPool" {
+							fieldFound = true
+						}
+					}
+				}
+			}
+		}
+	}
+	if !fieldFound {
+		return false
+	}
+	for _, found := range expected {
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 func checkStudentRLSBoundaries(file string, parsed *ast.File, fset *token.FileSet) []violation {
