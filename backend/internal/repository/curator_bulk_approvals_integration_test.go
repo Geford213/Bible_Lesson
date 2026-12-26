@@ -175,28 +175,35 @@ func TestBulkApproveLessonIsAtomicIdempotentAndSerialized(t *testing.T) {
 	// observes both committed decisions and returns zero.
 	start := make(chan struct{})
 	type result struct {
+		staffID  int64
 		approved int
 		err      error
 	}
-	results := make(chan result, 2)
+	staffIDs := []int64{curatorAdminID, curatorAdminID, adminID}
+	results := make(chan result, len(staffIDs))
 	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
+	for _, staffID := range staffIDs {
+		staffID := staffID
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			<-start
-			approved, err := repository.ApproveLesson(ctx, curatorAdminID, student.ID, run.Enrollment.ID, lessonIDs[0])
-			results <- result{approved: approved, err: err}
+			approved, err := repository.ApproveLesson(ctx, staffID, student.ID, run.Enrollment.ID, lessonIDs[0])
+			results <- result{staffID: staffID, approved: approved, err: err}
 		}()
 	}
 	close(start)
 	wg.Wait()
 	close(results)
 
-	totalApproved, totalReplayed := 0, 0
+	totalApproved, totalReplayed, unauthorizedAdmins := 0, 0, 0
 	for result := range results {
 		if result.err != nil {
-			t.Errorf("конкурентное подтверждение завершилось ошибкой: %v", result.err)
+			if result.staffID == adminID && errors.Is(result.err, ErrNotFound) {
+				unauthorizedAdmins++
+				continue
+			}
+			t.Errorf("конкурентное подтверждение сотрудника %d завершилось ошибкой: %v", result.staffID, result.err)
 			continue
 		}
 		switch result.approved {
@@ -208,14 +215,9 @@ func TestBulkApproveLessonIsAtomicIdempotentAndSerialized(t *testing.T) {
 			t.Errorf("конкурентное подтверждение вернуло %d, ожидалось 0 или 2", result.approved)
 		}
 	}
-	if totalApproved != 1 || totalReplayed != 1 {
-		t.Fatalf("конкурентные запросы должны дать один commit и один replay: committed=%d replayed=%d", totalApproved, totalReplayed)
-	}
-
-	// A second administrator who is not the student's active curator must not
-	// gain access merely by holding the administrator role.
-	if approved, err := repository.ApproveLesson(ctx, adminID, student.ID, run.Enrollment.ID, lessonIDs[0]); !errors.Is(err, ErrNotFound) || approved != 0 {
-		t.Fatalf("чужой администратор получил право массовой проверки: approved=%d err=%v", approved, err)
+	if totalApproved != 1 || totalReplayed != 1 || unauthorizedAdmins != 1 {
+		t.Fatalf("два администратора и повторный запрос должны дать commit/replay/denial 1/1/1: committed=%d replayed=%d unauthorized=%d",
+			totalApproved, totalReplayed, unauthorizedAdmins)
 	}
 	if approved, err := repository.ApproveLesson(ctx, curatorAdminID, student.ID, run.Enrollment.ID, lessonIDs[0]); err != nil || approved != 0 {
 		t.Fatalf("повторное подтверждение должно быть идемпотентным: approved=%d err=%v", approved, err)
