@@ -52,7 +52,6 @@ func TestReferralSystemTransactionRejectsStudentRLSMarker(t *testing.T) {
 	}
 }
 
-
 func TestReferralSystemTransactionRejectsAmbientPlatformTransaction(t *testing.T) {
 	pool := integrationPool(t)
 	repo := NewStaffManagementRepository(pool)
