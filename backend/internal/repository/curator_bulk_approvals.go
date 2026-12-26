@@ -77,7 +77,7 @@ func (r *CuratorLearningRepository) approveLessonTx(
 		SELECT latest.id, latest.processing_status, review.decision
 		FROM course_enrollments ce
 		JOIN course_enrollment_lessons cel
-		  ON cel.course_enrollment_id = ce.id AND cel.lesson_id = $4
+		  ON cel.course_enrollment_id = ce.id AND cel.lesson_id = $3
 		JOIN lesson_questions question ON question.lesson_version_id = cel.lesson_version_id
 		LEFT JOIN lesson_enrollments lesson
 		  ON lesson.course_enrollment_id = ce.id
@@ -94,7 +94,7 @@ func (r *CuratorLearningRepository) approveLessonTx(
 		LEFT JOIN answer_attempt_reviews review ON review.answer_attempt_id = latest.id
 		WHERE ce.id = $1 AND ce.student_id = $2 AND ce.mode = 'curator'
 		ORDER BY question.question_number, question.id
-	`, courseEnrollmentID, studentID, curatorStaffID, lessonID)
+	`, courseEnrollmentID, studentID, lessonID)
 	if err != nil {
 		return 0, mapDatabaseError("получить актуальные попытки для массового принятия урока", err)
 	}
