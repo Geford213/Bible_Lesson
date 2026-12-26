@@ -76,37 +76,10 @@ func (s *Service) ListLessonAnswers(ctx context.Context, staffID, studentID, run
 	return s.store.ListLessonAnswers(ctx, staffID, studentID, runID, lessonID)
 }
 func (s *Service) ApproveLesson(ctx context.Context, staffID, studentID, runID, lessonID int64) (int, error) {
-	answers, err := s.ListLessonAnswers(ctx, staffID, studentID, runID, lessonID)
-	if err != nil {
-		return 0, err
+	if s == nil || s.store == nil || staffID <= 0 || studentID <= 0 || runID <= 0 || lessonID <= 0 {
+		return 0, domain.ErrInvalidInput
 	}
-	if len(answers) == 0 {
-		return 0, domain.ErrNotFound
-	}
-	pending := make([]domain.CuratorAnswer, 0, len(answers))
-	for _, a := range answers {
-		if a.AttemptID == nil {
-			return 0, domain.ErrInvalidState
-		}
-		if a.ReviewDecision != nil {
-			if *a.ReviewDecision == "approved" {
-				continue
-			}
-			return 0, domain.ErrInvalidState
-		}
-		if a.ProcessingStatus != "pending" {
-			return 0, domain.ErrInvalidState
-		}
-		pending = append(pending, a)
-	}
-	approved := 0
-	for _, a := range pending {
-		if _, err := s.ReviewAttempt(ctx, staffID, *a.AttemptID, "approved", ""); err != nil {
-			return approved, err
-		}
-		approved++
-	}
-	return approved, nil
+	return s.store.ApproveLesson(ctx, staffID, studentID, runID, lessonID)
 }
 func (s *Service) ReviewAttempt(ctx context.Context, staffID, attemptID int64, decision, feedback string) (domain.Review, error) {
 	decision = strings.TrimSpace(decision)

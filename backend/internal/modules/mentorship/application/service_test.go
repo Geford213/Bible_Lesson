@@ -14,8 +14,11 @@ type mentorshipStoreFake struct {
 	ensureCalls int
 	assignCalls int
 	endCalls    int
-	reviewCalls []domain.ReviewCommand
-	answers     []domain.CuratorAnswer
+	reviewCalls  []domain.ReviewCommand
+	answers      []domain.CuratorAnswer
+	approveCalls int
+	approveCount int
+	approveErr   error
 }
 
 func (f *mentorshipStoreFake) EnsureStudentAssigned(context.Context, int64) error {
@@ -32,6 +35,10 @@ func (f *mentorshipStoreFake) EndStudentCuratorAssignment(context.Context, int64
 }
 func (f *mentorshipStoreFake) ListLessonAnswers(context.Context, int64, int64, int64, int64) ([]domain.CuratorAnswer, error) {
 	return f.answers, nil
+}
+func (f *mentorshipStoreFake) ApproveLesson(context.Context, int64, int64, int64, int64) (int, error) {
+	f.approveCalls++
+	return f.approveCount, f.approveErr
 }
 func (f *mentorshipStoreFake) ReviewAttempt(_ context.Context, p domain.ReviewCommand) (domain.Review, error) {
 	f.reviewCalls = append(f.reviewCalls, p)
@@ -87,17 +94,17 @@ func TestAssignmentDelegatesAndPublishesConversationEvent(t *testing.T) {
 }
 
 func TestReviewAndApproveLessonValidateAndDelegate(t *testing.T) {
-	attemptID := int64(42)
-	store := &mentorshipStoreFake{answers: []domain.CuratorAnswer{
-		{AttemptID: &attemptID, ProcessingStatus: "pending"},
-	}}
+	store := &mentorshipStoreFake{approveCount: 3}
 	service := NewService(store, &coordinatorFake{}, nil)
 	if _, err := service.ReviewAttempt(context.Background(), 0, 42, "approved", ""); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("invalid staff error = %v", err)
 	}
+	if _, err := service.ApproveLesson(context.Background(), 0, 8, 9, 10); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("invalid approve staff error = %v", err)
+	}
 	count, err := service.ApproveLesson(context.Background(), 7, 8, 9, 10)
-	if err != nil || count != 1 || len(store.reviewCalls) != 1 || store.reviewCalls[0].Decision != "approved" {
-		t.Fatalf("approve = %d, %+v, %v", count, store.reviewCalls, err)
+	if err != nil || count != 3 || store.approveCalls != 1 || len(store.reviewCalls) != 0 {
+		t.Fatalf("approve = %d, calls=%d reviewCalls=%+v err=%v", count, store.approveCalls, store.reviewCalls, err)
 	}
 }
 
