@@ -51,7 +51,6 @@ func TestCreateLessonReferralCodeRejectsUnscopedAmbientTransaction(t *testing.T)
 	}
 }
 
-
 func TestCuratorLearningSystemReadsRejectUnscopedAmbientTransaction(t *testing.T) {
 	pool := integrationPool(t)
 	repository := NewCuratorLearningRepository(pool)

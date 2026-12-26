@@ -448,6 +448,7 @@ func (r *StaffManagementRepository) CreateLessonReferralCode(
 	}
 	return link, nil
 }
+
 // AssignStudentByLessonReferral resolves a token only while its owner is active
 // and the target lesson remains published in the selected course.
 func (r *StaffManagementRepository) AssignStudentByLessonReferral(
