@@ -43,7 +43,7 @@ func readSystemPoolExceptions(filename string) (map[string]systemPoolException, 
 		}
 		for _, function := range item.Functions {
 			function = strings.TrimSpace(function)
-			if function == "" || strings.ContainsAny(function, "*?") {
+			if function == "" || hasExceptionWildcard(function) {
 				return nil, fmt.Errorf("system-pool exceptions require exact function names: %q", function)
 			}
 			key := transactionExceptionKey(item.File, function)
