@@ -440,3 +440,55 @@ func (store *AnswerAttemptProcessingStore) unrelatedOperation() {
 		t.Fatal("unlisted worker method must invalidate the narrow System pool exception")
 	}
 }
+
+
+func TestTransactionCheckerIgnoresLoginRateLimiterBegin(t *testing.T) {
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, "login_limiter.go", `package httpserver
+func (h handlers) reserve(ctx context.Context) error {
+	_, _, _, err := h.loginLimiter.Begin(ctx, "ip", "email")
+	return err
+}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse rate limiter source: %v", err)
+	}
+	if violations := checkTransactionSource(
+		"internal/httpserver/login_limiter.go", parsed, fset,
+		map[string]transactionException{}, map[string]bool{},
+	); len(violations) != 0 {
+		t.Fatalf("rate-limiter reservation was mistaken for a PostgreSQL transaction: %#v", violations)
+	}
+}
+
+func TestTransactionCheckerAllowsDocumentedStartupBootstrap(t *testing.T) {
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, "admin.go", `package bootstrapadmin
+func EnsureInitialAdministrator(ctx context.Context, pool *pgxpool.Pool) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil { return err }
+	defer tx.Rollback(ctx)
+	if err := tx.Commit(ctx); err != nil { return err }
+	return nil
+}
+`, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse startup bootstrap source: %v", err)
+	}
+	key := transactionExceptionKey("internal/bootstrapadmin/admin.go", "EnsureInitialAdministrator")
+	exceptions := map[string]transactionException{
+		key: {
+			File: "internal/bootstrapadmin/admin.go",
+			Reason: "one-time startup lifecycle and transaction-scoped lock",
+		},
+	}
+	used := make(map[string]bool)
+	if violations := checkTransactionSource(
+		"internal/bootstrapadmin/admin.go", parsed, fset, exceptions, used,
+	); len(violations) != 0 {
+		t.Fatalf("documented startup bootstrap transaction was rejected: %#v", violations)
+	}
+	if !used[key] {
+		t.Fatal("startup bootstrap exception was not marked as used")
+	}
+}
