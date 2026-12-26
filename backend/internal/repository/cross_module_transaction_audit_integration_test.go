@@ -81,6 +81,9 @@ func TestTelegramOutboxWorkersRejectUnscopedAmbientTransaction(t *testing.T) {
 		if _, err := conversationDeliveries.ClaimDueDelivery(transactionCtx, time.Minute); !errors.Is(err, ErrInvalidState) {
 			t.Errorf("ClaimDueDelivery() error = %v, want ErrInvalidState", err)
 		}
+		if _, err := staffNotifications.ClaimDueStaffEventNotification(transactionCtx, time.Minute); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("ClaimDueStaffEventNotification() error = %v, want ErrInvalidState", err)
+		}
 		if err := conversationDeliveries.MarkDeliverySent(transactionCtx, 1); !errors.Is(err, ErrInvalidState) {
 			t.Errorf("MarkDeliverySent() error = %v, want ErrInvalidState", err)
 		}

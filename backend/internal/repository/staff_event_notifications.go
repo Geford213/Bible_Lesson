@@ -28,15 +28,19 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 	ctx context.Context,
 	lease time.Duration,
 ) (domain.StaffEventNotification, error) {
-	if r == nil || r.pool == nil {
-		return domain.StaffEventNotification{}, fmt.Errorf("staff event notification repository is not configured")
+	if r == nil || r.pool == nil || r.runner == nil {
+		return domain.StaffEventNotification{}, ErrInvalidState
+	}
+	if err := validateSystemWorkerTransactionContext(ctx); err != nil {
+		return domain.StaffEventNotification{}, err
 	}
 	if lease <= 0 {
 		lease = 2 * time.Minute
 	}
-
 	var delivery domain.StaffEventNotification
-	err := r.pool.QueryRow(ctx, `
+	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		delivery = domain.StaffEventNotification{}
+	return executor.QueryRow(transactionCtx, `
 		WITH candidate AS (
 			SELECT id
 			FROM public.staff_event_notification_deliveries
@@ -190,6 +194,7 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 		&delivery.UnreadMessage,
 		&delivery.Current,
 	)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffEventNotification{}, domain.ErrNotFound
 	}
