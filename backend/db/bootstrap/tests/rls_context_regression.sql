@@ -66,6 +66,32 @@ SELECT pg_catalog.encode(
 SELECT pg_catalog.set_config('app.rls_context_payload', :'valid_payload', TRUE);
 SELECT pg_catalog.set_config('app.rls_context_signature', :'valid_signature', TRUE);
 
+-- Safe diagnostics: never emit the signing key or its raw bytes.
+SELECT
+    session_user AS authenticated_login,
+    current_user AS effective_login,
+    pg_catalog.txid_current() = :'context_txid'::BIGINT AS transaction_id_matches,
+    :'valid_payload'::JSONB ->> 'version' = '1' AS version_matches,
+    :'valid_payload'::JSONB ->> 'key_id' = 'regression-key-2026' AS key_id_matches,
+    :'valid_payload'::JSONB ->> 'actor_type' = :'actor_type' AS actor_type_matches,
+    :'valid_payload'::JSONB ->> 'scope' = :'scope' AS scope_matches,
+    (:'valid_payload'::JSONB ->> 'actor_id') ~ '^[1-9][0-9]{0,18}$' AS actor_id_format_valid,
+    (:'valid_payload'::JSONB ->> 'transaction_id') ~ '^[1-9][0-9]{0,18}$' AS transaction_id_format_valid,
+    (:'valid_payload'::JSONB ->> 'expires_at')::TIMESTAMPTZ
+        - (:'valid_payload'::JSONB ->> 'issued_at')::TIMESTAMPTZ <= INTERVAL '5 minutes' AS ttl_valid,
+    (:'valid_payload'::JSONB ->> 'expires_at')::TIMESTAMPTZ > pg_catalog.clock_timestamp() AS not_expired,
+    (:'valid_payload'::JSONB ->> 'issued_at')::TIMESTAMPTZ <= pg_catalog.clock_timestamp() + INTERVAL '30 seconds' AS issued_at_valid,
+    pg_catalog.octet_length(:'valid_signature') = 64 AS signature_length_valid,
+    :'valid_signature' ~ '^[0-9a-f]{64}$' AS signature_format_valid,
+    pg_catalog.encode(
+        public.hmac(
+            pg_catalog.convert_to(:'valid_payload', 'UTF8'),
+            pg_catalog.decode(:'signing_key_hex', 'hex'),
+            'sha256'
+        ),
+        'hex'
+    ) = :'valid_signature' AS hmac_matches;
+
 SELECT
     public.app_rls_context_is_valid() AS context_valid,
     public.app_rls_context_actor_id() AS context_actor_id,
@@ -271,7 +297,7 @@ SELECT public.app_rls_context_is_valid() AS malformed_valid
 
 COMMIT;
 
--- SET LOCAL must discard both context values when the transaction ends. must discard both context values when the transaction ends.
+-- SET LOCAL must discard both context values when the transaction ends.
 SELECT public.app_rls_context_is_valid() AS context_survived_commit
 \gset
 \if :context_survived_commit
