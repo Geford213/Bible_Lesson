@@ -1,0 +1,56 @@
+{
+  "exceptions": [
+    {
+      "file": "cmd/api/application_services.go",
+      "functions": [
+        "newApplicationServices"
+      ],
+      "reason": "The Composition Root centrally separates Runtime and System pools for the legacy compatibility graph. Runtime remains the Student-facing query/write pool; System is supplied only to staff-authorized cross-student repositories and Content Catalog authoring/read adapters that must access records outside a Student RLS scope. Keep this wiring centralized and reviewed."
+    },
+    {
+      "file": "cmd/api/identity_access.go",
+      "functions": [
+        "newIdentityAccessServices"
+      ],
+      "reason": "Identity staff authentication, credentials, accounts, role administration and staff audit adapters are staff-scoped and use the privileged pool behind their application authorization checks. StudentIdentity and StudentAccess are constructed with Runtime and must continue to apply transaction-local Student RLS; the legacy ignored second constructor argument is not used by StudentIdentity."
+    },
+    {
+      "file": "cmd/api/module_composition.go",
+      "functions": [
+        "newConversationsModule",
+        "newNotificationsModule"
+      ],
+      "reason": "Conversations receives both pools through the audited legacy adapter so Student operations use Runtime while authorized staff operations and durable delivery processing use System. Notifications is a staff notification/delivery module and uses System only behind its staff-facing application API."
+    },
+    {
+      "file": "cmd/api/learning_student_composition.go",
+      "functions": [
+        "newLearningStudentModules"
+      ],
+      "reason": "Learning CourseRun, progress and Student Unit of Work adapters receive Runtime only. The separate answer-attempt processing adapter receives System because it is a worker-side cross-student grading transition; its use case is not the Student-facing learning API."
+    },
+    {
+      "file": "cmd/api/analytics_composition.go",
+      "functions": [
+        "newAnalyticsModule"
+      ],
+      "reason": "Analytics consumes the integration outbox as a background projection worker across aggregates and uses System for the worker batch. Business modules do not receive this pool through their public APIs."
+    },
+    {
+      "file": "cmd/api/workers.go",
+      "functions": [
+        "startBackgroundWorkers",
+        "startPrimaryTelegramWorkers",
+        "startNotificationTelegramBot"
+      ],
+      "reason": "Telegram update/deduplication and Scripture chapter/Telegraph queue workers are system-scoped lifecycle processes operating across students. The privileged pool is passed only into worker-owned repositories and lease/queue adapters; external Telegram/Telegraph calls occur outside short database transactions."
+    },
+    {
+      "file": "cmd/api/server.go",
+      "functions": [
+        "newHTTPServer"
+      ],
+      "reason": "The legacy staff audit database compatibility adapter receives System for staff audit writes/reads behind authenticated staff routes. Student-facing Mini App services use their dedicated Identity/Learning APIs and Runtime-scoped RLS paths."
+    }
+  ]
+}
