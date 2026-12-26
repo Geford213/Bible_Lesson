@@ -350,7 +350,6 @@ func within(ctx context.Context) error {
 	}
 }
 
-
 func TestExceptionNameValidationAllowsPointerReceiverSyntaxOnly(t *testing.T) {
 	if hasExceptionWildcard("(*scopedPool).begin") {
 		t.Fatal("canonical pointer receiver syntax must not be treated as a wildcard")
