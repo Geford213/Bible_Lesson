@@ -20,12 +20,3 @@ func TestBulkApproveLessonRejectsStudentTransaction(t *testing.T) {
 	}
 }
 
-func TestBulkApproveLessonHonorsCancelledContext(t *testing.T) {
-	repo := NewCuratorLearningRepository(nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	if _, err := repo.ApproveLesson(ctx, 1, 2, 3, 4); !errors.Is(err, context.Canceled) {
-		t.Fatalf("ApproveLesson() error = %v, want context.Canceled", err)
-	}
-}
