@@ -241,7 +241,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		t.Fatalf("claim expiring lease = %d, %v", len(expiredLease), err)
 	}
 	time.Sleep(70 * time.Millisecond)
-	restartedStore, err := NewStore(pool)
+	restartedStore, err := NewStoreWithRunner(systemPool, platformpostgres.NewTransactionRunner(systemPool))
 	if err != nil {
 		t.Fatal(err)
 	}
