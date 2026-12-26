@@ -1124,8 +1124,8 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	}
 	stopRegistry := eventing.NewRegistry()
 	var stopHandlerCalls atomic.Int32
-	handlerEntered := make(chan struct{})
-	var handlerEnteredOnce sync.Once
+	stopHandlerEntered := make(chan struct{})
+	var stopHandlerEnteredOnce sync.Once
 	if err := stopRegistry.Register(eventing.Consumer{
 		Name:          "worker-stop-consumer",
 		Subscriptions: []eventing.Subscription{{EventType: stopEvent.EventType, MinVersion: 1, MaxVersion: 1}},
@@ -1147,7 +1147,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 				return fmt.Errorf("stop marker update affected %d rows, want 1", tag.RowsAffected())
 			}
 			if call == 1 {
-				handlerEnteredOnce.Do(func() { close(handlerEntered) })
+				stopHandlerEnteredOnce.Do(func() { close(stopHandlerEntered) })
 				<-handlerCtx.Done()
 				return handlerCtx.Err()
 			}
@@ -1180,7 +1180,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		}{count: count, err: runErr}
 	}()
 	select {
-	case <-handlerEntered:
+	case <-stopHandlerEntered:
 	case <-ctx.Done():
 		t.Fatalf("worker handler did not start before cancellation: %v", ctx.Err())
 	}
