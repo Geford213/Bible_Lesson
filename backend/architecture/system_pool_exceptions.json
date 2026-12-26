@@ -12,7 +12,7 @@
       "functions": [
         "newIdentityAccessServices"
       ],
-      "reason": "Identity staff authentication, credentials, accounts, role administration and staff audit adapters are staff-scoped and use the privileged pool behind their application authorization checks. StudentIdentity and StudentAccess are constructed with Runtime and must continue to apply transaction-local Student RLS; the legacy ignored second constructor argument is not used by StudentIdentity."
+      "reason": "Identity staff authentication, credentials, accounts, role administration and staff audit adapters are staff-scoped and use the privileged pool behind their application authorization checks. StudentIdentity and StudentAccess are constructed with Runtime and must continue to apply transaction-local Student RLS; StudentIdentity receives Runtime only and cannot access System."
     },
     {
       "file": "cmd/api/module_composition.go",
