@@ -68,6 +68,6 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("настроить Learning: production adapter is incomplete")
 	}
 
-	server := newHTTPServer(cfg, logger, pools, redisClient, services, telegram.botUsernameProvider, limiters)
+	server := newHTTPServer(cfg, logger, pools, services, telegram.botUsernameProvider, limiters)
 	return runApplication(server, cfg, logger, pools, services, telegram)
 }

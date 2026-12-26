@@ -9,14 +9,12 @@ import (
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/config"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/database"
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/httpserver"
-	"github.com/redis/go-redis/v9"
 )
 
 func newHTTPServer(
 	cfg config.Config,
 	logger *slog.Logger,
 	pools *database.Pools,
-	redisClient *redis.Client,
 	services *applicationServices,
 	botUsernameProvider httpserver.TelegramBotUsernameProvider,
 	limiters applicationLimiters,
