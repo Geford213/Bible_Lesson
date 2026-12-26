@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/modules/learning/domain"
@@ -27,10 +28,14 @@ func (runner *learningTransactionRunnerStub) Within(
 type learningExecutorStub struct {
 	execCalls int
 	execErr   error
+	execSQL   string
+	execArgs  []any
 }
 
-func (executor *learningExecutorStub) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+func (executor *learningExecutorStub) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	executor.execCalls++
+	executor.execSQL = sql
+	executor.execArgs = append([]any(nil), args...)
 	return pgconn.CommandTag{}, executor.execErr
 }
 
@@ -143,5 +148,50 @@ func TestWithinStudentTransactionRejectsMissingExecutor(t *testing.T) {
 	}
 	if workCalled {
 		t.Fatal("work ran without an ambient transaction Executor")
+	}
+}
+
+func TestEnsureStudentTransactionContextSetsRLSForAmbientExecutor(t *testing.T) {
+	const studentID = int64(123)
+	executor := &learningExecutorStub{}
+
+	ctx, err := ensureStudentTransactionContext(
+		context.Background(),
+		executor,
+		domain.StudentID(studentID),
+	)
+	if err != nil {
+		t.Fatalf("ensureStudentTransactionContext() error = %v", err)
+	}
+	if executor.execCalls != 1 {
+		t.Fatalf("RLS setup calls = %d, want 1", executor.execCalls)
+	}
+	if !strings.Contains(executor.execSQL, "set_config('app.rls_student_id'") {
+		t.Fatalf("RLS setup SQL = %q, want student RLS configuration", executor.execSQL)
+	}
+	if len(executor.execArgs) != 1 || executor.execArgs[0] != "123" {
+		t.Fatalf("RLS setup arguments = %#v, want student ID string", executor.execArgs)
+	}
+
+	actualExecutor, actualStudentID, ok := platformpostgres.StudentTransactionFromContext(ctx)
+	if !ok || actualStudentID != studentID || actualExecutor != executor {
+		t.Fatal("student transaction context was not attached to the ambient Executor")
+	}
+}
+
+func TestEnsureStudentTransactionContextReusesMatchingStudentScope(t *testing.T) {
+	const studentID = int64(456)
+	executor := &learningExecutorStub{}
+	ambientCtx := platformpostgres.WithStudentTransaction(context.Background(), executor, studentID)
+
+	ctx, err := ensureStudentTransactionContext(ambientCtx, executor, domain.StudentID(studentID))
+	if err != nil {
+		t.Fatalf("ensureStudentTransactionContext() error = %v", err)
+	}
+	if ctx != ambientCtx {
+		t.Fatal("matching student scope was not reused")
+	}
+	if executor.execCalls != 0 {
+		t.Fatalf("RLS setup calls = %d, want 0 for an existing student scope", executor.execCalls)
 	}
 }

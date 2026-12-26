@@ -36,22 +36,40 @@ func withinStudentTransaction(
 			return domain.ErrInvalidState
 		}
 
-		if executor, scopedStudentID, ok := platformpostgres.StudentTransactionFromContext(transactionCtx); ok {
-			if scopedStudentID != int64(studentID) {
-				return ErrTransactionScope
-			}
-			return work(transactionCtx, executor)
-		}
-
 		executor, ok := platformpostgres.ExecutorFromContext(transactionCtx)
 		if !ok {
 			return ErrTransactionRequired
 		}
-		if err := setStudentRLS(transactionCtx, executor, studentID); err != nil {
+		studentCtx, err := ensureStudentTransactionContext(transactionCtx, executor, studentID)
+		if err != nil {
 			return err
 		}
-
-		studentCtx := platformpostgres.WithStudentTransaction(transactionCtx, executor, int64(studentID))
 		return work(studentCtx, executor)
 	})
+}
+
+ 
+// ensureStudentTransactionContext applies transaction-local RLS identity to a
+// generic ambient Executor, or verifies and reuses an existing Student scope.
+func ensureStudentTransactionContext(
+	ctx context.Context,
+	executor platformpostgres.Executor,
+	studentID domain.StudentID,
+) (context.Context, error) {
+	if ctx == nil || executor == nil {
+		return nil, domain.ErrInvalidState
+	}
+	if !studentID.IsValid() {
+		return nil, domain.ErrInvalidIdentifier
+	}
+	if _, scopedStudentID, ok := platformpostgres.StudentTransactionFromContext(ctx); ok {
+		if scopedStudentID != int64(studentID) {
+			return nil, ErrTransactionScope
+		}
+		return ctx, nil
+	}
+	if err := setStudentRLS(ctx, executor, studentID); err != nil {
+		return nil, err
+	}
+	return platformpostgres.WithStudentTransaction(ctx, executor, int64(studentID)), nil
 }
