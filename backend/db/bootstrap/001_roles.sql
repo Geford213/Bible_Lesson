@@ -42,7 +42,7 @@ SELECT format(
     'CREATE ROLE bible_system LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION BYPASSRLS PASSWORD %L',
     :'system_password'
 )
-WHERE :create_system_role::BOOLEAN
+WHERE :'create_system_role'::BOOLEAN
 \gexec
 
 -- Only a newly-created compatibility role receives the historical membership.
@@ -89,7 +89,7 @@ ALTER ROLE bible_worker
 
 -- NOINHERIT blocks automatic privilege inheritance, but a membership could
 -- still permit SET ROLE. Refuse ambiguous pre-existing memberships instead.
-DO $
+DO $$
 BEGIN
     IF EXISTS (
         SELECT 1
@@ -102,7 +102,7 @@ BEGIN
         RAISE EXCEPTION 'bible_staff and bible_worker must not inherit membership in any other role';
     END IF;
 END
-$;
+$$;
 
 -- Snapshot effective privileges first: REVOKE FROM PUBLIC must not silently
 -- remove database access the pre-existing bible_system login relied on.

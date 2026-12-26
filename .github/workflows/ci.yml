@@ -210,6 +210,44 @@ jobs:
               --username=bible_migrator --dbname=bible_platform_test \
               --file=/bootstrap/002_rls_context_keys.sql
 
+      - name: Verify signed RLS context guards with PostgreSQL 18
+        run: |
+          set -euo pipefail
+          run_context_test() {
+            local database_user="$1"
+            local database_password="$2"
+            local actor_type="$3"
+            local scope="$4"
+            local expect_valid="$5"
+            local expect_student="$6"
+
+            docker run --rm --network host \
+              -v "$GITHUB_WORKSPACE/backend/db/bootstrap/tests:/tests:ro" \
+              -e PGPASSWORD="$database_password" \
+              -e RLS_CONTEXT_SIGNING_KEY_HEX="$RLS_CONTEXT_SIGNING_KEY_HEX" \
+              "$CI_POSTGRES_IMAGE" \
+              psql --no-psqlrc --host=127.0.0.1 \
+                --username="$database_user" --dbname=bible_platform_test \
+                --set=ON_ERROR_STOP=1 \
+                --set=actor_id=42 \
+                --set=actor_type="$actor_type" \
+                --set=scope="$scope" \
+                --set=expect_valid="$expect_valid" \
+                --set=expect_student="$expect_student" \
+                --file=/tests/rls_context_regression.sql
+          }
+
+          # Valid principal/type/scope combinations.
+          run_context_test bible_runtime ci-runtime-password student student:self true true
+          run_context_test bible_staff ci-staff-password staff staff:admin true false
+          run_context_test bible_worker ci-worker-password worker worker:delivery true false
+
+          # A valid signature is not enough when the claim type does not match
+          # the authenticated PostgreSQL login.
+          run_context_test bible_runtime ci-runtime-password staff staff:admin false false
+          run_context_test bible_staff ci-staff-password worker worker:delivery false false
+          run_context_test bible_worker ci-worker-password student student:self false false
+
       - name: Verify PostgreSQL backup archive and isolated restore
         run: |
           set -euo pipefail
