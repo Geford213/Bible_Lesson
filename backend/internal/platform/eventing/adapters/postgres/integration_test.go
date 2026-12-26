@@ -120,7 +120,6 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		return status
 	}
 
-
 	deliveryCount := func(eventID, consumer string) int {
 		t.Helper()
 		var count int
