@@ -49,7 +49,7 @@ func readTransactionExceptions(filename string) (map[string]transactionException
 		}
 		for _, function := range item.Functions {
 			function = strings.TrimSpace(function)
-			if function == "" || strings.ContainsAny(function, "*?") {
+			if function == "" || hasExceptionWildcard(function) {
 				return nil, fmt.Errorf("transaction exceptions require exact function names: %q", function)
 			}
 			key := transactionExceptionKey(item.File, function)
@@ -60,6 +60,21 @@ func readTransactionExceptions(filename string) (map[string]transactionException
 		}
 	}
 	return result, nil
+}
+
+
+func hasExceptionWildcard(value string) bool {
+	if strings.Contains(value, "?") {
+		return true
+	}
+	if !strings.Contains(value, "*") {
+		return false
+	}
+	// The single asterisk in Go's canonical "(*T).Method" receiver spelling
+	// is syntax, not a wildcard. Any other asterisk is forbidden.
+	return strings.Count(value, "*") != 1 ||
+		!strings.HasPrefix(value, "(*") ||
+		!strings.Contains(value, ").")
 }
 
 func transactionExceptionKey(file, function string) string {
