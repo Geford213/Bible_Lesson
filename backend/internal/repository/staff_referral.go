@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -243,7 +244,7 @@ func (r *StaffManagementRepository) GetOrCreateReferralCode(
 
 // setStudentCourseModePolicyTx writes the Referrals-owned source of truth and
 // keeps the legacy students column in sync until legacy Learning is removed.
-func setStudentCourseModePolicyTx(ctx context.Context, tx pgx.Tx, studentID int64, policy string) error {
+func setStudentCourseModePolicyTx(ctx context.Context, tx platformpostgres.Executor, studentID int64, policy string) error {
 	switch policy {
 	case "choice":
 		if _, err := tx.Exec(ctx, "DELETE FROM public.student_course_mode_policies WHERE student_id = $1", studentID); err != nil {
@@ -267,104 +268,106 @@ func (r *StaffManagementRepository) AssignStudentByReferral(
 	studentID int64,
 	code string,
 ) (domain.ReferralAssignmentResult, error) {
-	if studentID <= 0 || !validStaffReferralCode(code) {
+	if r == nil || r.pool == nil || r.systemRunner == nil ||
+		studentID <= 0 || !validStaffReferralCode(code) {
 		return domain.ReferralAssignmentResult{}, ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return domain.ReferralAssignmentResult{}, mapDatabaseError("начать реферальное назначение", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
 
-	var studentStatus string
-	err = tx.QueryRow(ctx, `
-		SELECT account_status FROM students WHERE id = $1 FOR UPDATE
-	`, studentID).Scan(&studentStatus)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.ReferralAssignmentResult{}, ErrNotFound
-	}
-	if err != nil {
-		return domain.ReferralAssignmentResult{}, mapDatabaseError("заблокировать ученика для реферального назначения", err)
-	}
-	if studentStatus != "active" {
-		return domain.ReferralAssignmentResult{}, ErrInvalidState
-	}
-
-	var legacyCodeHMAC []byte
-	if validLegacyStaffReferralCode(code) {
-		if len(r.referralHMACKey) != 32 {
-			return domain.ReferralAssignmentResult{}, ErrInvalidState
+	var result domain.ReferralAssignmentResult
+	err := r.withinReferralSystemTransaction(ctx, func(transactionCtx context.Context, tx platformpostgres.Executor) error {
+		var studentStatus string
+		err := tx.QueryRow(transactionCtx, `
+			SELECT account_status FROM students WHERE id = $1 FOR UPDATE
+		`, studentID).Scan(&studentStatus)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
 		}
-		legacyCodeHMAC = staffReferralLegacyCodeHMAC(r.referralHMACKey, code)
-	}
+		if err != nil {
+			return mapDatabaseError("заблокировать ученика для реферального назначения", err)
+		}
+		if studentStatus != "active" {
+			return ErrInvalidState
+		}
 
-	var curatorStaffID int64
-	var courseModePolicy string
-	err = tx.QueryRow(ctx, `
-		SELECT staff.id,
-		       CASE WHEN referral.curator_only_code = $1 THEN 'curator_only' ELSE 'choice' END
-		FROM staff_referral_codes referral
-		JOIN staff_accounts staff ON staff.id = referral.staff_id
-		WHERE (referral.code = $1 OR referral.curator_only_code = $1
-		       OR referral.legacy_code_hmac = $2)
-		  AND staff.account_status = 'active'
-		  AND EXISTS (
-		    SELECT 1
-		    FROM staff_role_assignments assignment
-		    JOIN staff_roles role ON role.id = assignment.role_id
-		    WHERE assignment.staff_id = staff.id
-		      AND assignment.revoked_at IS NULL
-		      AND role.role_code IN ('curator', 'administrator')
-		  )
-		FOR UPDATE OF staff, referral
-	`, code, legacyCodeHMAC).Scan(&curatorStaffID, &courseModePolicy)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.ReferralAssignmentResult{}, ErrNotFound
-	}
-	if err != nil {
-		return domain.ReferralAssignmentResult{}, mapDatabaseError("проверить реферальный код и куратора", err)
-	}
+		var legacyCodeHMAC []byte
+		if validLegacyStaffReferralCode(code) {
+			if len(r.referralHMACKey) != 32 {
+				return ErrInvalidState
+			}
+			legacyCodeHMAC = staffReferralLegacyCodeHMAC(r.referralHMACKey, code)
+		}
 
-	var previousCuratorID int64
-	var previousStatus string
-	err = tx.QueryRow(ctx, `
-		SELECT curator_staff_id, status
-		FROM student_curator_assignments
-		WHERE student_id = $1
-		ORDER BY assigned_at DESC, id DESC
-		LIMIT 1
-		FOR UPDATE
-	`, studentID).Scan(&previousCuratorID, &previousStatus)
-	if err == nil {
-		if previousStatus == "active" && previousCuratorID == curatorStaffID {
-			if err := setStudentCourseModePolicyTx(ctx, tx, studentID, courseModePolicy); err != nil {
-				return domain.ReferralAssignmentResult{}, err
+		var curatorStaffID int64
+		var courseModePolicy string
+		err = tx.QueryRow(transactionCtx, `
+			SELECT staff.id,
+			       CASE WHEN referral.curator_only_code = $1 THEN 'curator_only' ELSE 'choice' END
+			FROM staff_referral_codes referral
+			JOIN staff_accounts staff ON staff.id = referral.staff_id
+			WHERE (referral.code = $1 OR referral.curator_only_code = $1
+			       OR referral.legacy_code_hmac = $2)
+			  AND staff.account_status = 'active'
+			  AND EXISTS (
+			    SELECT 1
+			    FROM staff_role_assignments assignment
+			    JOIN staff_roles role ON role.id = assignment.role_id
+			    WHERE assignment.staff_id = staff.id
+			      AND assignment.revoked_at IS NULL
+			      AND role.role_code IN ('curator', 'administrator')
+			  )
+			FOR UPDATE OF staff, referral
+		`, code, legacyCodeHMAC).Scan(&curatorStaffID, &courseModePolicy)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return mapDatabaseError("проверить реферальный код и куратора", err)
+		}
+
+		var previousCuratorID int64
+		var previousStatus string
+		err = tx.QueryRow(transactionCtx, `
+			SELECT curator_staff_id, status
+			FROM student_curator_assignments
+			WHERE student_id = $1
+			ORDER BY assigned_at DESC, id DESC
+			LIMIT 1
+			FOR UPDATE
+		`, studentID).Scan(&previousCuratorID, &previousStatus)
+		if err == nil {
+			if previousStatus != "active" || previousCuratorID != curatorStaffID {
+				return ErrConflict
 			}
-			if err := tx.Commit(ctx); err != nil {
-				return domain.ReferralAssignmentResult{}, mapDatabaseError("зафиксировать повторную проверку реферального назначения", err)
+			if err := setStudentCourseModePolicyTx(transactionCtx, tx, studentID, courseModePolicy); err != nil {
+				return err
 			}
-			return domain.ReferralAssignmentResult{
+			result = domain.ReferralAssignmentResult{
 				CuratorStaffID: curatorStaffID, AlreadyAssigned: true, CourseModePolicy: courseModePolicy,
-			}, nil
+			}
+			return nil
 		}
-		return domain.ReferralAssignmentResult{}, ErrConflict
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return domain.ReferralAssignmentResult{}, mapDatabaseError("проверить историю назначений куратора", err)
-	}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return mapDatabaseError("проверить историю назначений куратора", err)
+		}
 
-	if err := assignStudentCuratorTx(ctx, tx, studentID, curatorStaffID, nil, pgtype.Int8{}, "student.curator.referral_assign"); err != nil {
+		if err := assignStudentCuratorTx(
+			transactionCtx, tx, studentID, curatorStaffID, nil, pgtype.Int8{},
+			"student.curator.referral_assign",
+		); err != nil {
+			return err
+		}
+		if err := setStudentCourseModePolicyTx(transactionCtx, tx, studentID, courseModePolicy); err != nil {
+			return err
+		}
+		result = domain.ReferralAssignmentResult{
+			CuratorStaffID: curatorStaffID, Assigned: true, CourseModePolicy: courseModePolicy,
+		}
+		return nil
+	})
+	if err != nil {
 		return domain.ReferralAssignmentResult{}, err
 	}
-	if err := setStudentCourseModePolicyTx(ctx, tx, studentID, courseModePolicy); err != nil {
-		return domain.ReferralAssignmentResult{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return domain.ReferralAssignmentResult{}, mapDatabaseError("зафиксировать реферальное назначение куратора", err)
-	}
-	return domain.ReferralAssignmentResult{
-		CuratorStaffID: curatorStaffID, Assigned: true, CourseModePolicy: courseModePolicy,
-	}, nil
+	return result, nil
 }
 
 // CreateLessonReferralCode stores an HMAC digest for a staff-owned invitation to
@@ -464,7 +467,8 @@ func (r *StaffManagementRepository) AssignStudentByLessonReferral(
 	studentID int64,
 	code string,
 ) (domain.LessonReferralAssignmentResult, error) {
-	if r == nil || r.pool == nil || studentID <= 0 || !validStaffLessonReferralCode(code) {
+	if r == nil || r.pool == nil || r.systemRunner == nil ||
+		studentID <= 0 || !validStaffLessonReferralCode(code) {
 		return domain.LessonReferralAssignmentResult{}, ErrInvalidInput
 	}
 	if len(r.referralHMACKey) != 32 {
@@ -472,98 +476,96 @@ func (r *StaffManagementRepository) AssignStudentByLessonReferral(
 	}
 	digest := staffReferralLegacyCodeHMAC(r.referralHMACKey, code)
 
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return domain.LessonReferralAssignmentResult{}, mapDatabaseError("начать назначение по приглашению на урок", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var studentStatus string
-	err = tx.QueryRow(ctx, `
-		SELECT account_status FROM students WHERE id = $1 FOR UPDATE
-	`, studentID).Scan(&studentStatus)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.LessonReferralAssignmentResult{}, ErrNotFound
-	}
-	if err != nil {
-		return domain.LessonReferralAssignmentResult{}, mapDatabaseError("заблокировать ученика для назначения по приглашению", err)
-	}
-	if studentStatus != "active" {
-		return domain.LessonReferralAssignmentResult{}, ErrInvalidState
-	}
-
-	result := domain.LessonReferralAssignmentResult{}
-	err = tx.QueryRow(ctx, `
-		SELECT staff.id, course.id, curriculum.lesson_id, course.title, published.title
-		FROM staff_lesson_referral_codes referral
-		JOIN staff_accounts staff ON staff.id = referral.staff_id
-		JOIN courses course ON course.id = referral.course_id AND course.status = 'published'
-		JOIN course_lessons curriculum
-		  ON curriculum.course_id = course.id
-		 AND curriculum.lesson_id = referral.lesson_id
-		JOIN LATERAL (
-			SELECT version.id, version.title
-			FROM lesson_versions version
-			WHERE version.lesson_id = curriculum.lesson_id
-			  AND version.status = 'published'
-			ORDER BY version.version_number DESC, version.id DESC
-			LIMIT 1
-		) published ON TRUE
-		WHERE referral.code_hmac = $1
-		  AND staff.account_status = 'active'
-		  AND EXISTS (
-			  SELECT 1
-			  FROM staff_role_assignments assignment
-			  JOIN staff_roles role ON role.id = assignment.role_id
-			  WHERE assignment.staff_id = staff.id
-				AND assignment.revoked_at IS NULL
-				AND role.role_code IN ('curator', 'administrator')
-		  )
-		  AND EXISTS (
-			  SELECT 1 FROM lesson_questions question
-			  WHERE question.lesson_version_id = published.id
-		  )
-		FOR UPDATE OF staff
-	`, digest).Scan(
-		&result.CuratorStaffID, &result.CourseID, &result.LessonID,
-		&result.CourseTitle, &result.LessonTitle,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.LessonReferralAssignmentResult{}, ErrNotFound
-	}
-	if err != nil {
-		return domain.LessonReferralAssignmentResult{}, mapDatabaseError("проверить приглашение и его владельца", err)
-	}
-
-	var previousCuratorID int64
-	var previousStatus string
-	err = tx.QueryRow(ctx, `
-		SELECT curator_staff_id, status
-		FROM student_curator_assignments
-		WHERE student_id = $1
-		ORDER BY assigned_at DESC, id DESC
-		LIMIT 1
-		FOR UPDATE
-	`, studentID).Scan(&previousCuratorID, &previousStatus)
-	if err == nil {
-		if previousStatus != "active" || previousCuratorID != result.CuratorStaffID {
-			return domain.LessonReferralAssignmentResult{}, ErrConflict
+	var result domain.LessonReferralAssignmentResult
+	err := r.withinReferralSystemTransaction(ctx, func(transactionCtx context.Context, tx platformpostgres.Executor) error {
+		var studentStatus string
+		err := tx.QueryRow(transactionCtx, `
+			SELECT account_status FROM students WHERE id = $1 FOR UPDATE
+		`, studentID).Scan(&studentStatus)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
 		}
-		result.AlreadyAssigned = true
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return domain.LessonReferralAssignmentResult{}, mapDatabaseError("проверить историю назначений куратора", err)
-	} else {
+		if err != nil {
+			return mapDatabaseError("заблокировать ученика для назначения по приглашению", err)
+		}
+		if studentStatus != "active" {
+			return ErrInvalidState
+		}
+
+		err = tx.QueryRow(transactionCtx, `
+			SELECT staff.id, course.id, curriculum.lesson_id, course.title, published.title
+			FROM staff_lesson_referral_codes referral
+			JOIN staff_accounts staff ON staff.id = referral.staff_id
+			JOIN courses course ON course.id = referral.course_id AND course.status = 'published'
+			JOIN course_lessons curriculum
+			  ON curriculum.course_id = course.id
+			 AND curriculum.lesson_id = referral.lesson_id
+			JOIN LATERAL (
+				SELECT version.id, version.title
+				FROM lesson_versions version
+				WHERE version.lesson_id = curriculum.lesson_id
+				  AND version.status = 'published'
+				ORDER BY version.version_number DESC, version.id DESC
+				LIMIT 1
+			) published ON TRUE
+			WHERE referral.code_hmac = $1
+			  AND staff.account_status = 'active'
+			  AND EXISTS (
+				  SELECT 1
+				  FROM staff_role_assignments assignment
+				  JOIN staff_roles role ON role.id = assignment.role_id
+				  WHERE assignment.staff_id = staff.id
+					AND assignment.revoked_at IS NULL
+					AND role.role_code IN ('curator', 'administrator')
+			  )
+			  AND EXISTS (
+				  SELECT 1 FROM lesson_questions question
+				  WHERE question.lesson_version_id = published.id
+			  )
+			FOR UPDATE OF staff
+		`, digest).Scan(
+			&result.CuratorStaffID, &result.CourseID, &result.LessonID,
+			&result.CourseTitle, &result.LessonTitle,
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return mapDatabaseError("проверить приглашение и его владельца", err)
+		}
+
+		var previousCuratorID int64
+		var previousStatus string
+		err = tx.QueryRow(transactionCtx, `
+			SELECT curator_staff_id, status
+			FROM student_curator_assignments
+			WHERE student_id = $1
+			ORDER BY assigned_at DESC, id DESC
+			LIMIT 1
+			FOR UPDATE
+		`, studentID).Scan(&previousCuratorID, &previousStatus)
+		if err == nil {
+			if previousStatus != "active" || previousCuratorID != result.CuratorStaffID {
+				return ErrConflict
+			}
+			result.AlreadyAssigned = true
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return mapDatabaseError("проверить историю назначений куратора", err)
+		}
+
 		if err := assignStudentCuratorTx(
-			ctx, tx, studentID, result.CuratorStaffID, nil, pgtype.Int8{},
+			transactionCtx, tx, studentID, result.CuratorStaffID, nil, pgtype.Int8{},
 			"student.curator.lesson_referral_assign",
 		); err != nil {
-			return domain.LessonReferralAssignmentResult{}, err
+			return err
 		}
 		result.Assigned = true
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return domain.LessonReferralAssignmentResult{}, mapDatabaseError("зафиксировать назначение по приглашению на урок", err)
+		return nil
+	})
+	if err != nil {
+		return domain.LessonReferralAssignmentResult{}, err
 	}
 	return result, nil
 }
