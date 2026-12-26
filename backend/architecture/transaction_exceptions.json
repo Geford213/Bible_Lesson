@@ -1,0 +1,215 @@
+{
+  "exceptions": [
+    {
+      "file": "internal/repository/scoped_pool.go",
+      "functions": [
+        "(*scopedPool).begin",
+        "(*scopedPool).Exec",
+        "scopedRow.Scan",
+        "(*scopedRows).finish"
+      ],
+      "reason": "Legacy pgxpool compatibility facade: owns short statement/read transactions so existing repository methods keep runtime-by-default pool selection, explicit system access and transaction-local Student RLS. This is the audited compatibility boundary, not a business use-case transaction."
+    },
+    {
+      "file": "internal/repository/staff_referral.go",
+      "functions": [
+        "(*StaffManagementRepository).BackfillLegacyReferralCodes",
+        "(*StaffManagementRepository).GetOrCreateReferralCode"
+      ],
+      "reason": "Standalone referral-code maintenance/provisioning commands. The backfill locks and replaces legacy bearer tokens with HMAC digests atomically; code provisioning locks the staff account and atomically validates eligibility plus creates or returns its code."
+    },
+    {
+      "file": "internal/repository/dashboard_statistics.go",
+      "functions": [
+        "(*StaffManagementRepository).GetDashboardStatisticsForPeriod"
+      ],
+      "reason": "Read-only RepeatableRead snapshot keeps dashboard cards, charts and progress indicators mutually consistent. The Platform Runner default is ReadCommitted; this explicit isolation requirement is not a nested business transaction."
+    },
+    {
+      "file": "internal/repository/question_navigation.go",
+      "functions": [
+        "(*EnrollmentRepository).changeQuestionPosition"
+      ],
+      "reason": "Legacy standalone student-scoped navigation command. It sets Student RLS before opening the transaction and locks the enrollment while validating callback freshness and changing the current question atomically. It must be migrated as a complete command, not mechanically split."
+    },
+    {
+      "file": "internal/repository/staff_notifications_preferences.go",
+      "functions": [
+        "(*StaffTelegramRepository).UpdateNotificationPreferences"
+      ],
+      "reason": "Standalone staff preference command; authorization and preference changes are checked and committed atomically within the legacy persistence boundary."
+    },
+    {
+      "file": "internal/repository/staff_notifications_reminders.go",
+      "functions": [
+        "(*StaffTelegramRepository).SetUnreadMessageReminderInterval"
+      ],
+      "reason": "Standalone staff reminder configuration command; eligibility checks and reminder interval updates form one atomic state transition."
+    },
+    {
+      "file": "internal/repository/staff_notifications_restore.go",
+      "functions": [
+        "(*StaffTelegramRepository).RestoreNotifications"
+      ],
+      "reason": "Restoration spans multiple notification delivery/reminder rows and must be atomic as one staff notification lifecycle operation."
+    },
+    {
+      "file": "internal/repository/staff_students.go",
+      "functions": [
+        "(*StaffManagementRepository).SetStudentLabel"
+      ],
+      "reason": "Legacy staff label update checks current assignment and locks the student before writing, preventing a concurrent curator transfer from making the authorization stale."
+    },
+    {
+      "file": "internal/repository/staff_telegram.go",
+      "functions": [
+        "(*StaffTelegramRepository).IssueLinkToken",
+        "(*StaffTelegramRepository).BindTelegramAccount"
+      ],
+      "reason": "One-time Telegram binding lifecycle. Revoking prior codes, issuing a new token hash, consuming the token and changing the staff binding must remain atomic to prevent replay and partial linkage."
+    },
+    {
+      "file": "internal/repository/student_domain.go",
+      "functions": [
+        "(*StudentRepository).EnsureByTelegramID"
+      ],
+      "reason": "Legacy Telegram student registration/profile refresh is one standalone Student-RLS-scoped state transition. The transaction establishes the row and activity state atomically."
+    },
+    {
+      "file": "internal/repository/student_privacy.go",
+      "functions": [
+        "(*StudentRepository).DeletePersonalData"
+      ],
+      "reason": "Personal-data deletion locks one RLS-scoped student and deletes dependent records leaf-to-parent in one atomic operation. Partial deletion is not acceptable."
+    },
+    {
+      "file": "internal/repository/submission.go",
+      "functions": [
+        "(*AnswerRepository).Submit"
+      ],
+      "reason": "Legacy student answer submission writes the answer and its selected options atomically under Student RLS. Keep as one command until the corresponding Learning persistence path is fully adopted."
+    },
+    {
+      "file": "internal/repository/bible_chapters.go",
+      "functions": [
+        "(*BibleChapterRepository).ClaimTelegraphChapterJob"
+      ],
+      "reason": "Worker lifecycle transaction: advisory concurrency lock, active-job count and lease claim must be atomic. The transaction is committed before the worker performs an external Telegraph request."
+    },
+    {
+      "file": "modules/contentcatalog/adapters/postgres/course_authoring.go",
+      "functions": [
+        "(*CatalogRepository).CreateDraftCourse",
+        "(*CatalogRepository).CreateCourseCategory"
+      ],
+      "reason": "Content Catalog-owned standalone authoring commands create related catalog rows atomically. They do not coordinate writes owned by another business module."
+    },
+    {
+      "file": "modules/contentcatalog/adapters/postgres/lesson_authoring.go",
+      "functions": [
+        "(*CatalogRepository).CreateDraftLesson",
+        "(*CatalogRepository).ImportDraftLesson",
+        "(*CatalogRepository).UpdateDraftLessonVersion",
+        "(*CatalogRepository).CreateDraftRevision"
+      ],
+      "reason": "Content Catalog-owned lesson authoring/revision commands update a lesson aggregate and its version/material rows atomically. These are module-local transactions, not cross-module Unit of Work paths."
+    },
+    {
+      "file": "modules/contentcatalog/adapters/postgres/lesson_publication.go",
+      "functions": [
+        "(*CatalogRepository).PublishLessonVersion",
+        "(*CatalogRepository).PublishCourse"
+      ],
+      "reason": "Publishing changes version/course state and related publication timestamps as one Content Catalog aggregate transition. The current module-local invariant requires atomicity."
+    },
+    {
+      "file": "modules/contentcatalog/adapters/postgres/lesson_questions.go",
+      "functions": [
+        "(*CatalogRepository).CreateQuestionWithMaterials",
+        "(*CatalogRepository).UpdateQuestionWithMaterials"
+      ],
+      "reason": "Question authoring updates the question, options/materials and version consistency together inside the Content Catalog module; a partial write would leave an invalid aggregate."
+    },
+    {
+      "file": "modules/identityaccess/adapters/postgres/student_identity.go",
+      "functions": [
+        "(*StudentIdentityRepository).beginScoped",
+        "(*StudentIdentityRepository).EnsureByTelegramID",
+        "(*StudentIdentityRepository).GetByID",
+        "(*StudentIdentityRepository).GetByTelegramID",
+        "(*StudentIdentityRepository).UpdateProfile"
+      ],
+      "reason": "Identity-owned Student identity operations use a short runtime-pool transaction and set transaction-local Student/Telegram RLS identity before any students query. These are standalone adapter operations; any future ambient-UoW composition must add explicit join behavior rather than nest this helper."
+    },
+    {
+      "file": "modules/identityaccess/adapters/postgres/student_access.go",
+      "functions": [
+        "(*StudentAccessRepository).CheckActiveStudent"
+      ],
+      "reason": "Advisory Student access read reuses a matching ambient Student transaction when present; otherwise it opens a short runtime-pool transaction and sets app.rls_student_id before querying. It never uses the privileged system pool."
+    },
+    {
+      "file": "modules/identityaccess/adapters/postgres/staff_accounts.go",
+      "functions": [
+        "(*StaffAccounts).CreateStaffAccount",
+        "(*StaffAccounts).SetStaffAccountStatus",
+        "(*StaffAccounts).ResetStaffPassword",
+        "(*StaffAccounts).ResetStaffMFA",
+        "(*StaffCredentials).UpdatePasswordAndRevokeSessions"
+      ],
+      "reason": "Identity-owned staff account, credential and status operations atomically update security state and associated sessions/audit records within the Identity adapter. No cross-module write coordination is performed here."
+    },
+    {
+      "file": "modules/identityaccess/adapters/postgres/staff_audit.go",
+      "functions": [
+        "(*StaffAudit).ListStaffAuditEvents"
+      ],
+      "reason": "A standalone staff audit read uses a bounded database snapshot for one Identity query operation; it does not participate in a business write transaction."
+    },
+    {
+      "file": "modules/identityaccess/adapters/postgres/staff_auth.go",
+      "functions": [
+        "(*StaffAuth).RevokeSessionByID",
+        "(*StaffAuth).RevokeOtherSessions"
+      ],
+      "reason": "Identity-owned session revocation updates session state atomically and must remain isolated from unrelated business persistence adapters."
+    },
+    {
+      "file": "modules/identityaccess/adapters/postgres/staff_mfa.go",
+      "functions": [
+        "(*StaffAuth).CompleteMFAEnrollment",
+        "(*StaffAuth).CompleteMFALogin",
+        "(*StaffAuth).RecordStaffMFAReauthentication",
+        "(*StaffAuth).GetStaffMFAStatus",
+        "(*StaffAuth).StartStaffMFADeviceRotation",
+        "(*StaffAuth).GetStaffMFADeviceRotation",
+        "(*StaffAuth).CompleteStaffMFADeviceRotation",
+        "(*StaffAuth).CancelStaffMFADeviceRotation",
+        "(*StaffAuth).RotateStaffMFARecoveryCodes"
+      ],
+      "reason": "Identity-owned MFA enrollment, challenge, recovery-code and device-rotation operations preserve credential/challenge/session invariants atomically. GetStaffMFAStatus and GetStaffMFADeviceRotation are short read-only transactions; these methods do not coordinate another module's writes."
+    },
+    {
+      "file": "modules/identityaccess/adapters/postgres/staff_roles.go",
+      "functions": [
+        "(*StaffRoles).AssignStaffRole",
+        "(*StaffRoles).RevokeStaffRole"
+      ],
+      "reason": "Identity owns staff role assignments. Role grant/revocation and their audit/security state changes are committed as one module-local command."
+    },
+    {
+      "file": "modules/analytics/adapters/postgres/events.go",
+      "functions": [
+        "(*EventStore).ConsumePending"
+      ],
+      "reason": "Analytics worker batch transaction locks outbox rows with SKIP LOCKED, inserts idempotent projections and acknowledges source events together; the batch must be all-or-nothing."
+    },
+    {
+      "file": "modules/scripture/adapters/postgres/telegraph_queue.go",
+      "functions": [
+        "(*TelegraphQueue).Claim"
+      ],
+      "reason": "Scripture worker lifecycle transaction uses an advisory lock, counts active leases and claims one job atomically. It commits before any external Telegraph request."
+    }
+  ]
+}
