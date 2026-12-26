@@ -14,7 +14,7 @@ type DispatcherOptions struct {
 	PollInterval time.Duration
 	// OnError observes transient storage failures while Run keeps dispatching.
 	// When nil, the dispatcher reports them through slog.Default().
-	OnError      func(error)
+	OnError func(error)
 }
 
 // Dispatcher is a restart-safe worker. Dispatch is idempotent, so multiple

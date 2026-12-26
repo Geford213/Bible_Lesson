@@ -961,7 +961,6 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		}
 	}
 
-
 	// Worker restart: a process may die after leasing but before running the
 	// handler. Reclaiming the expired lease increments attempts and completes
 	// the same durable delivery without losing the event.
@@ -979,7 +978,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	if err := restartRegistry.Register(eventing.Consumer{
 		Name:          "worker-restart-consumer",
 		Subscriptions: []eventing.Subscription{{EventType: restartEvent.EventType, MinVersion: 1, MaxVersion: 1}},
-		Handler:       func(context.Context, eventing.Envelope) error {
+		Handler: func(context.Context, eventing.Envelope) error {
 			restartHandlerCalls.Add(1)
 			return nil
 		},
@@ -1068,7 +1067,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	if err := disconnectRegistry.Register(eventing.Consumer{
 		Name:          "worker-disconnect-consumer",
 		Subscriptions: []eventing.Subscription{{EventType: disconnectEvent.EventType, MinVersion: 1, MaxVersion: 1}},
-		Handler:       func(handlerCtx context.Context, event eventing.Envelope) error {
+		Handler: func(handlerCtx context.Context, event eventing.Envelope) error {
 			recoveredHandlerCalls.Add(1)
 			executor, ok := platformpostgres.ExecutorFromContext(handlerCtx)
 			if !ok {
@@ -1130,7 +1129,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	if err := stopRegistry.Register(eventing.Consumer{
 		Name:          "worker-stop-consumer",
 		Subscriptions: []eventing.Subscription{{EventType: stopEvent.EventType, MinVersion: 1, MaxVersion: 1}},
-		Handler:       func(handlerCtx context.Context, event eventing.Envelope) error {
+		Handler: func(handlerCtx context.Context, event eventing.Envelope) error {
 			call := stopHandlerCalls.Add(1)
 			executor, ok := platformpostgres.ExecutorFromContext(handlerCtx)
 			if !ok {
@@ -1229,7 +1228,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	if err := runRegistry.Register(eventing.Consumer{
 		Name:          "worker-run-recovery-consumer",
 		Subscriptions: []eventing.Subscription{{EventType: runRecoveryEvent.EventType, MinVersion: 1, MaxVersion: 1}},
-		Handler:       func(context.Context, eventing.Envelope) error {
+		Handler: func(context.Context, eventing.Envelope) error {
 			runHandlerOnce.Do(func() { close(runHandlerDone) })
 			return nil
 		},
@@ -1245,7 +1244,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 		PollInterval:  time.Millisecond,
 		LeaseDuration: time.Minute,
 		Retry:         eventing.RetryPolicy{MaxAttempts: 3, InitialDelay: time.Minute, MaximumDelay: time.Minute},
-		OnError:       func(err error) {
+		OnError: func(err error) {
 			select {
 			case reportedStoreErrors <- err:
 			default:
@@ -1490,7 +1489,6 @@ func eventingID() string {
 	}
 	return hex.EncodeToString(value[:])
 }
-
 
 // transientFirstClaimStore injects one deterministic connection failure before
 // delegating all later operations to the real PostgreSQL delivery store.

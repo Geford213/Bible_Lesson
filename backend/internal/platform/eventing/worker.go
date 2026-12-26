@@ -20,7 +20,7 @@ type WorkerOptions struct {
 	Retry         RetryPolicy
 	// OnError observes transient storage failures while Run keeps the worker alive.
 	// When nil, the worker reports them through slog.Default().
-	OnError       func(error)
+	OnError func(error)
 }
 
 // Worker executes deliveries for exactly one consumer. A failure is persisted

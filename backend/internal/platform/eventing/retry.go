@@ -66,7 +66,6 @@ func (p RetryPolicy) Delay(attempt int) time.Duration {
 	return delay
 }
 
-
 // waitForPollInterval waits between worker/dispatcher retries and stops promptly
 // when the owning service context is canceled.
 func waitForPollInterval(ctx context.Context, interval time.Duration) bool {

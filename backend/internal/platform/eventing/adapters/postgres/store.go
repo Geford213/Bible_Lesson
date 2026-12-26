@@ -709,7 +709,6 @@ func validateLeaseDelivery(delivery eventing.Delivery) error {
 	return nil
 }
 
-
 // retryablePostgresError marks connection-level and retryable transaction failures
 // without making the eventing contract depend on pgx/PostgreSQL error types.
 type retryablePostgresError struct {
