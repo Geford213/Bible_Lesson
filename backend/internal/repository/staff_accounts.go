@@ -43,7 +43,7 @@ func NewStaffManagementRepositoryWithPools(runtimePool, systemPool *pgxpool.Pool
 	}
 	return &StaffManagementRepository{
 		pool: systemPool, studentPool: newScopedPoolWithPools(runtimePool, systemPool),
-		systemRunner: platformpostgres.NewTransactionRunner(systemPool),
+		systemRunner:  platformpostgres.NewTransactionRunner(systemPool),
 		studentRunner: platformpostgres.NewTransactionRunner(runtimePool),
 	}
 }
@@ -77,8 +77,8 @@ func NewStaffManagementRepositoryWithPoolsAndReferralHMACKey(
 	}
 	return &StaffManagementRepository{
 		pool: systemPool, studentPool: newScopedPoolWithPools(runtimePool, systemPool),
-		systemRunner: platformpostgres.NewTransactionRunner(systemPool),
-		studentRunner: platformpostgres.NewTransactionRunner(runtimePool),
+		systemRunner:    platformpostgres.NewTransactionRunner(systemPool),
+		studentRunner:   platformpostgres.NewTransactionRunner(runtimePool),
 		referralHMACKey: append([]byte(nil), referralHMACKey...),
 	}, nil
 }
