@@ -11,9 +11,9 @@ import (
 
 type mentorshipStoreFake struct {
 	ports.Store
-	ensureCalls int
-	assignCalls int
-	endCalls    int
+	ensureCalls  int
+	assignCalls  int
+	endCalls     int
 	reviewCalls  []domain.ReviewCommand
 	answers      []domain.CuratorAnswer
 	approveCalls int
