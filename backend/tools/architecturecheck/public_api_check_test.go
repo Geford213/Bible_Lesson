@@ -133,3 +133,40 @@ var ErrNotFound = ordersdomain.ErrNotFound
 		t.Fatalf("stable error sentinel value was incorrectly treated as a Domain type leak: %#v", violations)
 	}
 }
+
+
+func TestPublicAPIRejectsDatabaseDriverImports(t *testing.T) {
+	fset := token.NewFileSet()
+	source := parsePublicAPITestFile(t, fset, "api.go", `package api
+
+import "github.com/jackc/pgx/v5"
+
+type Transaction pgx.Tx
+`)
+	violations := runPublicAPICheck(t, fset, source)
+	if len(violations) != 1 {
+		t.Fatalf("expected a database driver import violation, got %#v", violations)
+	}
+	if !strings.Contains(violations[0].reason, "database drivers") {
+		t.Fatalf("unexpected public API boundary reason: %#v", violations[0])
+	}
+}
+
+func TestPublicAPIRejectsLocalPersistenceAdapterImports(t *testing.T) {
+	fset := token.NewFileSet()
+	source := parsePublicAPITestFile(t, fset, "api.go", `package api
+
+import postgresadapter "example.test/backend/internal/modules/orders/adapters/postgres"
+
+type Service struct {
+	store *postgresadapter.Store
+}
+`)
+	violations := runPublicAPICheck(t, fset, source)
+	if len(violations) != 1 {
+		t.Fatalf("expected a local persistence adapter import violation, got %#v", violations)
+	}
+	if !strings.Contains(violations[0].reason, "persistence adapters") {
+		t.Fatalf("unexpected public API boundary reason: %#v", violations[0])
+	}
+}
