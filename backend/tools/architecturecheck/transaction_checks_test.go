@@ -133,3 +133,43 @@ func SaveAll() {}
 		}
 	}
 }
+
+
+func TestTrustedWorkerSystemPoolExceptionIsExactAndNarrow(t *testing.T) {
+	fset := token.NewFileSet()
+	source := `package postgres
+type AnswerAttemptProcessingStore struct { systemPool *pgxpool.Pool }
+func NewAnswerAttemptProcessingStore(systemPool *pgxpool.Pool) *AnswerAttemptProcessingStore {
+	return &AnswerAttemptProcessingStore{systemPool: systemPool}
+}
+func (store *AnswerAttemptProcessingStore) MarkAttemptRunning(ctx context.Context) error {
+	_, err := store.systemPool.Exec(ctx, "UPDATE answer_attempts SET processing_status = 'running'")
+	return err
+}
+func (store *AnswerAttemptProcessingStore) CompleteEvaluation(ctx context.Context) error {
+	_, err := store.systemPool.Exec(ctx, "UPDATE answer_attempts SET processing_status = 'completed'")
+	return err
+}
+func (store *AnswerAttemptProcessingStore) FailAttempt(ctx context.Context) error {
+	_, err := store.systemPool.Exec(ctx, "UPDATE answer_attempts SET processing_status = 'failed'")
+	return err
+}
+func (store *AnswerAttemptProcessingStore) checkAttemptState(ctx context.Context) error {
+	return store.systemPool.QueryRow(ctx, "SELECT processing_status FROM answer_attempts").Scan()
+}
+`
+	parsed, err := parser.ParseFile(fset, "answer_attempt_processing_store.go", source, parser.AllErrors)
+	if err != nil {
+		t.Fatalf("parse trusted worker fixture: %v", err)
+	}
+	const path = "internal/modules/learning/adapters/postgres/answer_attempt_processing_store.go"
+	if !isTrustedAnswerAttemptWorkerPoolAdapter(path, parsed) {
+		t.Fatal("exact trusted worker adapter should retain its documented System pool")
+	}
+	if isTrustedAnswerAttemptWorkerPoolAdapter("internal/modules/learning/adapters/postgres/other_store.go", parsed) {
+		t.Fatal("worker System pool exception must not apply to a different file")
+	}
+	if violations := checkPersistencePoolBoundary("internal/modules/learning/adapters/postgres/other_store.go", parsed, fset); len(violations) == 0 {
+		t.Fatal("a different adapter must not inherit the trusted worker exception")
+	}
+}
