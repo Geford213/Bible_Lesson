@@ -19,10 +19,14 @@ import (
 // their module contracts, never queried here.
 type CourseRunStore struct {
 	runtimePool *pgxpool.Pool
+	runner      studentTransactionRunner
 }
 
 func NewCourseRunStore(runtimePool *pgxpool.Pool) *CourseRunStore {
-	return &CourseRunStore{runtimePool: runtimePool}
+	return &CourseRunStore{
+		runtimePool: runtimePool,
+		runner:      platformpostgres.NewTransactionRunner(runtimePool),
+	}
 }
 
 var (
@@ -336,37 +340,15 @@ func (store *CourseRunStore) withStudentExecutor(
 	studentID domain.StudentID,
 	work func(platformpostgres.Executor) error,
 ) error {
-	if store == nil || store.runtimePool == nil {
+	if store == nil || store.runtimePool == nil || store.runner == nil {
 		return ErrDatabaseUnavailable
 	}
 	if ctx == nil {
 		return domain.ErrInvalidState
 	}
-	if queryer, scopedStudentID, ok := platformpostgres.StudentTransactionFromContext(ctx); ok {
-		if scopedStudentID != int64(studentID) {
-			return ErrTransactionScope
-		}
-		return work(queryer)
-	}
-	if platformpostgres.HasTransaction(ctx) {
-		return ErrTransactionScope
-	}
-
-	tx, err := store.runtimePool.Begin(ctx)
-	if err != nil {
-		return mapLearningPostgresError("begin student-scoped Learning read", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := setStudentRLS(ctx, tx, studentID); err != nil {
-		return err
-	}
-	if err := work(tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return mapLearningPostgresError("commit student-scoped Learning read", err)
-	}
-	return nil
+	return withinStudentTransaction(ctx, store.runner, studentID, func(_ context.Context, executor platformpostgres.Executor) error {
+		return work(executor)
+	})
 }
 
 func requireStudentExecutor(
@@ -473,8 +455,8 @@ func loadCourseRunState(
 	return state, nil
 }
 
-func setStudentRLS(ctx context.Context, tx pgx.Tx, studentID domain.StudentID) error {
-	_, err := tx.Exec(ctx, `
+func setStudentRLS(ctx context.Context, executor platformpostgres.Executor, studentID domain.StudentID) error {
+	_, err := executor.Exec(ctx, `
 		SELECT set_config('app.rls_student_id', $1, true),
 		       set_config('app.rls_telegram_id', '', true)
 	`, strconv.FormatInt(int64(studentID), 10))
