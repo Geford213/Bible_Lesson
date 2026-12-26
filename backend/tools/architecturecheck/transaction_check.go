@@ -211,3 +211,80 @@ func checkPersistencePoolBoundary(file string, parsed *ast.File, fset *token.Fil
 	})
 	return violations
 }
+
+func checkStudentRLSBoundaries(file string, parsed *ast.File, fset *token.FileSet) []violation {
+	if parsed == nil {
+		return nil
+	}
+
+	requiredIdentifiers := map[string][]string{
+		"internal/modules/learning/adapters/postgres/student_transaction.go": {
+			"ExecutorFromContext", "StudentTransactionFromContext",
+			"WithStudentTransaction", "setStudentRLS",
+		},
+		"internal/modules/identityaccess/adapters/postgres/student_access.go": {
+			"StudentTransactionFromContext", "runtimePool",
+		},
+		"internal/modules/identityaccess/adapters/postgres/student_identity.go": {
+			"runtimePool",
+		},
+		"internal/repository/scoped_pool.go": {
+			"studentPool", "systemPool", "withSystemAccess",
+		},
+	}
+	requiredStrings := map[string][]string{
+		"internal/modules/identityaccess/adapters/postgres/student_access.go": {
+			"app.rls_student_id",
+		},
+		"internal/modules/identityaccess/adapters/postgres/student_identity.go": {
+			"app.rls_student_id", "app.rls_telegram_id",
+		},
+		"internal/repository/scoped_pool.go": {
+			"set_config", "app.rls_student_id", "app.rls_telegram_id",
+		},
+	}
+
+	identifiers := make(map[string]bool)
+	var stringLiterals strings.Builder
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		switch item := node.(type) {
+		case *ast.Ident:
+			identifiers[item.Name] = true
+		case *ast.BasicLit:
+			if item.Kind == token.STRING {
+				if value, err := strconv.Unquote(item.Value); err == nil {
+					stringLiterals.WriteString(value)
+					stringLiterals.WriteByte('\n')
+				}
+			}
+		}
+		return true
+	})
+
+	var violations []violation
+	for _, name := range requiredIdentifiers[file] {
+		if identifiers[name] {
+			continue
+		}
+		violations = append(violations, violation{
+			file:   file,
+			line:   1,
+			from:   file,
+			to:     name,
+			reason: "Student RLS boundary regression: required ambient transaction/runtime-pool capability is missing",
+		})
+	}
+	for _, value := range requiredStrings[file] {
+		if strings.Contains(stringLiterals.String(), value) {
+			continue
+		}
+		violations = append(violations, violation{
+			file:   file,
+			line:   1,
+			from:   file,
+			to:     value,
+			reason: "Student RLS boundary regression: required transaction-local RLS context is missing",
+		})
+	}
+	return violations
+}
