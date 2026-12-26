@@ -475,8 +475,8 @@ func (s *Store) Fail(
 		message = message[:maxStoredErrorBytes]
 	}
 	errorJSON, err := json.Marshal(map[string]any{
-		"message": message,
-		"type": fmt.Sprintf("%T", cause),
+		"message":   message,
+		"type":      fmt.Sprintf("%T", cause),
 		"permanent": permanent,
 		"failed_at": time.Now().UTC(),
 	})

@@ -11,12 +11,12 @@ import (
 )
 
 type fakeTransaction struct {
-	commitErr    error
-	rollbackErr  error
-	commitCalls  int
-	rollbackCalls int
+	commitErr          error
+	rollbackErr        error
+	commitCalls        int
+	rollbackCalls      int
 	rollbackContextErr error
-	closed       bool
+	closed             bool
 }
 
 func (tx *fakeTransaction) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -45,11 +45,11 @@ func (tx *fakeTransaction) Rollback(ctx context.Context) error {
 }
 
 type fakeTransactionBeginner struct {
-	beginErr      error
-	beginCalls    int
-	options       []pgx.TxOptions
-	queued        []*fakeTransaction
-	created       []*fakeTransaction
+	beginErr   error
+	beginCalls int
+	options    []pgx.TxOptions
+	queued     []*fakeTransaction
+	created    []*fakeTransaction
 }
 
 func (beginner *fakeTransactionBeginner) begin(

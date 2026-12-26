@@ -26,7 +26,7 @@ func testRegistry(t *testing.T, handler Handler, maxVersion int) *Registry {
 	t.Helper()
 	registry := NewRegistry()
 	if err := registry.Register(Consumer{
-		Name: "test-consumer",
+		Name:    "test-consumer",
 		Handler: handler,
 		Subscriptions: []Subscription{{
 			EventType: "learning.lesson_completed",
@@ -93,7 +93,7 @@ func TestRegistryRejectsOverlappingOrDuplicateSubscriptions(t *testing.T) {
 	registry := NewRegistry()
 	handler := func(context.Context, Envelope) error { return nil }
 	consumer := Consumer{
-		Name: "analytics",
+		Name:    "analytics",
 		Handler: handler,
 		Subscriptions: []Subscription{
 			{EventType: "learning.lesson_completed", MinVersion: 1, MaxVersion: 2},
@@ -119,7 +119,7 @@ func TestRegistryReturnsOnlyCompatibleConsumers(t *testing.T) {
 		{Name: "analytics", Handler: handler, Subscriptions: []Subscription{
 			{EventType: "learning.lesson_completed", MinVersion: 1, MaxVersion: 1},
 		}},
-		{Name: "notifications", Handler: handler, Subscriptions: []Subscription{
+		{Name:          "notifications", Handler: handler, Subscriptions: []Subscription{
 			{EventType: "learning.lesson_completed", MinVersion: 2, MaxVersion: 3},
 		}},
 	} {
@@ -169,7 +169,7 @@ func TestProducerUsesMatchingConsumerSnapshot(t *testing.T) {
 	registry := testRegistry(t, func(context.Context, Envelope) error { return nil }, 1)
 	if err := registry.Register(Consumer{
 		Name: "notifications",
-		Handler: func(context.Context, Envelope) error { return nil },
+		Handler:       func(context.Context, Envelope) error { return nil },
 		Subscriptions: []Subscription{{EventType: "learning.lesson_completed", MinVersion: 1, MaxVersion: 2}},
 	}); err != nil {
 		t.Fatal(err)
@@ -203,13 +203,13 @@ func TestProducerRejectsEventsWithoutConsumers(t *testing.T) {
 
 func TestRetryPolicyUsesFiniteCappedBackoff(t *testing.T) {
 	policy := RetryPolicy{
-		MaxAttempts: 4,
+		MaxAttempts:  4,
 		InitialDelay: 100 * time.Millisecond,
 		MaximumDelay: 250 * time.Millisecond,
 	}
 	tests := []struct {
 		attempt int
-		want time.Duration
+		want    time.Duration
 	}{
 		{1, 100 * time.Millisecond},
 		{2, 200 * time.Millisecond},
@@ -228,12 +228,12 @@ func TestRetryPolicyUsesFiniteCappedBackoff(t *testing.T) {
 }
 
 type memoryDeliveryStore struct {
-	mu sync.Mutex
-	deliveries []Delivery
-	failures []error
-	permanent []bool
-	processed int
-	renewOK bool
+	mu            sync.Mutex
+	deliveries    []Delivery
+	failures      []error
+	permanent     []bool
+	processed     int
+	renewOK       bool
 	dispatchCount int64
 }
 
@@ -285,12 +285,12 @@ func newMemoryWorker(t *testing.T, store *memoryDeliveryStore, handler Handler, 
 	t.Helper()
 	registry := testRegistry(t, handler, maxVersion)
 	worker, err := NewWorker(store, registry, WorkerOptions{
-		ConsumerName: "test-consumer",
-		WorkerID: "worker-1",
-		BatchSize: 10,
-		PollInterval: time.Millisecond,
+		ConsumerName:  "test-consumer",
+		WorkerID:      "worker-1",
+		BatchSize:     10,
+		PollInterval:  time.Millisecond,
 		LeaseDuration: 3 * time.Second,
-		Retry: RetryPolicy{MaxAttempts: 3, InitialDelay: time.Millisecond, MaximumDelay: time.Second},
+		Retry:         RetryPolicy{MaxAttempts: 3, InitialDelay: time.Millisecond, MaximumDelay: time.Second},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +301,7 @@ func newMemoryWorker(t *testing.T, store *memoryDeliveryStore, handler Handler, 
 func TestWorkerExecutesOneClaimedDelivery(t *testing.T) {
 	store := &memoryDeliveryStore{
 		deliveries: []Delivery{{Event: testEnvelope(t, 1), Attempt: 1, LeaseToken: "lease"}},
-		renewOK: true,
+		renewOK:    true,
 	}
 	calls := 0
 	worker := newMemoryWorker(t, store, func(context.Context, Envelope) error {

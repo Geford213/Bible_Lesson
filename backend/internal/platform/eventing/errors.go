@@ -6,32 +6,32 @@ import (
 )
 
 var (
-	ErrNilContext                 = errors.New("eventing: context is nil")
-	ErrInvalidEnvelope            = errors.New("eventing: invalid event envelope")
-	ErrNoActiveTransaction        = errors.New("eventing: publishing requires an active PostgreSQL transaction")
-	ErrNoConsumers                = errors.New("eventing: event has no registered consumers")
-	ErrUnknownConsumer            = errors.New("eventing: unknown consumer")
-	ErrUnsupportedEventVersion    = errors.New("eventing: unsupported event version")
-	ErrLeaseLost                  = errors.New("eventing: delivery lease was lost or expired")
-	ErrInvalidLease               = errors.New("eventing: invalid delivery lease")
-	ErrNoReplayableDelivery       = errors.New("eventing: delivery is not dead-lettered and cannot be replayed")
-	ErrInvalidConfiguration      = errors.New("eventing: invalid configuration")
+	ErrNilContext              = errors.New("eventing: context is nil")
+	ErrInvalidEnvelope         = errors.New("eventing: invalid event envelope")
+	ErrNoActiveTransaction     = errors.New("eventing: publishing requires an active PostgreSQL transaction")
+	ErrNoConsumers             = errors.New("eventing: event has no registered consumers")
+	ErrUnknownConsumer         = errors.New("eventing: unknown consumer")
+	ErrUnsupportedEventVersion = errors.New("eventing: unsupported event version")
+	ErrLeaseLost               = errors.New("eventing: delivery lease was lost or expired")
+	ErrInvalidLease            = errors.New("eventing: invalid delivery lease")
+	ErrNoReplayableDelivery    = errors.New("eventing: delivery is not dead-lettered and cannot be replayed")
+	ErrInvalidConfiguration    = errors.New("eventing: invalid configuration")
 )
 
 // UnsupportedEventVersionError identifies a consumer that has no handler
 // compatible with the event's type and version. Such deliveries are permanent
 // failures until the consumer is upgraded or the event is explicitly replayed.
 type UnsupportedEventVersionError struct {
-	Consumer   string
-	EventType  string
-	Version    int
+	Consumer  string
+	EventType string
+	Version   int
 }
 
 func (e *UnsupportedEventVersionError) Error() string {
 	return fmt.Sprintf("%v: consumer %q does not support %s v%d", ErrUnsupportedEventVersion, e.Consumer, e.EventType, e.Version)
 }
 
-func (e *UnsupportedEventVersionError) Unwrap() error { return ErrUnsupportedEventVersion }
+func (e *UnsupportedEventVersionError) Unwrap() error   { return ErrUnsupportedEventVersion }
 func (e *UnsupportedEventVersionError) Permanent() bool { return true }
 
 // PermanentError marks a failure that must be dead-lettered without retrying.
@@ -46,7 +46,7 @@ func (e *PermanentError) Error() string {
 	return e.Err.Error()
 }
 
-func (e *PermanentError) Unwrap() error { return e.Err }
+func (e *PermanentError) Unwrap() error   { return e.Err }
 func (e *PermanentError) Permanent() bool { return true }
 
 // PanicError reports a recovered panic from a consumer. The worker recovers

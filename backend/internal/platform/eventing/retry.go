@@ -3,7 +3,7 @@ package eventing
 import "time"
 
 const (
-	defaultMaxAttempts = 8
+	defaultMaxAttempts    = 8
 	defaultInitialBackoff = time.Second
 	defaultMaximumBackoff = 5 * time.Minute
 )
@@ -12,15 +12,15 @@ const (
 // at one when a delivery is first leased. Delay is deterministic so it can be
 // tested and inspected; consumers should remain idempotent regardless.
 type RetryPolicy struct {
-	MaxAttempts   int
-	InitialDelay  time.Duration
-	MaximumDelay  time.Duration
+	MaxAttempts  int
+	InitialDelay time.Duration
+	MaximumDelay time.Duration
 }
 
 // DefaultRetryPolicy returns the platform default finite retry policy.
 func DefaultRetryPolicy() RetryPolicy {
 	return RetryPolicy{
-		MaxAttempts: defaultMaxAttempts,
+		MaxAttempts:  defaultMaxAttempts,
 		InitialDelay: defaultInitialBackoff,
 		MaximumDelay: defaultMaximumBackoff,
 	}

@@ -125,7 +125,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 	if err == nil || eventCount(rolledBack.EventID) != 0 {
 		t.Fatalf("rollback did not remove the outbox event: err=%v rows=%d", err, eventCount(rolledBack.EventID))
 	}
-	committed := appendEvent(newEvent("independent-" + eventingID()), "consumer-a", "consumer-b")
+	committed := appendEvent(newEvent("independent-"+eventingID()), "consumer-a", "consumer-b")
 	if committed.SequenceNumber != 1 || eventCount(committed.EventID) != 1 {
 		t.Fatalf("committed outbox event missing or sequence invalid: %+v", committed)
 	}
@@ -191,7 +191,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 
 	// 7-8: retry gets a finite backoff and the attempt limit transitions to
 	// dead-letter. Failure metadata is recorded in the Inbox independently.
-	retryEvent := appendEvent(newEvent("retry-" + eventingID()), "retry-consumer")
+	retryEvent := appendEvent(newEvent("retry-"+eventingID()), "retry-consumer")
 	if _, err := store.Dispatch(ctx, 100); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestPostgresEventingIntegration(t *testing.T) {
 
 	// 9-10, 18: a lease is fenced by its token and can be reclaimed after
 	// expiration by a newly constructed store (process restart simulation).
-	_ = appendEvent(newEvent("recovery-" + eventingID()), "recovery-consumer")
+	_ = appendEvent(newEvent("recovery-"+eventingID()), "recovery-consumer")
 	if _, err := store.Dispatch(ctx, 100); err != nil {
 		t.Fatal(err)
 	}

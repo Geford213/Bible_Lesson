@@ -14,9 +14,9 @@ type Handler func(context.Context, Envelope) error
 // bounds allow a consumer to accept compatible versions during rolling
 // upgrades without silently interpreting unknown payloads.
 type Subscription struct {
-	EventType   string
-	MinVersion  int
-	MaxVersion  int
+	EventType  string
+	MinVersion int
+	MaxVersion int
 }
 
 // Consumer is a named event handler with explicit schema compatibility.
