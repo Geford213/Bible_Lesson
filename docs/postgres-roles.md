@@ -1,17 +1,19 @@
 # PostgreSQL: разделение учётных записей
 
-Compose использует три отдельные роли:
+Compose provisionирует отдельные логины PostgreSQL. Backend открывает четыре изолированных пула:
 
-| Роль | Назначение | Права |
+| Роль | Пул | Назначение | Права |
 |---|---|---|
-| `bible_app` | исходная административная роль образа PostgreSQL | суперпользователь; используется только при инициализации/настройке |
-| `bible_runtime` | текущие пользовательские операции backend | `SELECT`, `INSERT`, `UPDATE` на прикладных таблицах; `DELETE` только для отдельных разрешённых операций; без DDL и `BYPASSRLS` |
-| `bible_staff` | новый отдельный staff login | `LOGIN NOINHERIT NOBYPASSRLS`; без членства в других ролях; доступ к данным выдаётся по explicit grants и RLS |
-| `bible_worker` | новый отдельный background-worker login | `LOGIN NOINHERIT NOBYPASSRLS`; без членства в других ролях; доступ выдаётся минимальными grants |
-| `bible_system` | временный compatibility login старых staff/worker операций | legacy `BYPASSRLS` роль; существующий пароль, атрибуты и членство bootstrap не меняет; runtime не должен наследовать system |
-| `bible_migrator` | `golang-migrate` | владелец прикладной БД, схемы `public` и её объектов; может применять миграции; не суперпользователь |
+| `bible_app` | - | исходная административная роль образа PostgreSQL | суперпользователь; используется только при инициализации/настройке |
+| `bible_runtime` | Runtime | текущие пользовательские операции backend | `SELECT`, `INSERT`, `UPDATE` на прикладных таблицах; `DELETE` только для отдельных разрешённых операций; без DDL и `BYPASSRLS` |
+| `bible_staff` | Staff | новый отдельный staff login | `LOGIN NOINHERIT NOBYPASSRLS`; без членства в других ролях; доступ к данным выдаётся по explicit grants и RLS |
+| `bible_worker` | Worker | новый отдельный background-worker login | `LOGIN NOINHERIT NOBYPASSRLS`; без членства в других ролях; доступ выдаётся минимальными grants |
+| `bible_system` | System | временный compatibility login старых staff/worker операций | legacy `BYPASSRLS` роль; существующий пароль, атрибуты и членство bootstrap не меняет; runtime не должен наследовать system |
+| `bible_migrator` | - | `golang-migrate` | владелец прикладной БД, схемы `public` и её объектов; может применять миграции; не суперпользователь |
 
-Backend не получает пароль `POSTGRES_PASSWORD`. Пока интеграция новых пулов не завершена, существующие staff/worker workflows продолжают использовать legacy `bible_system`; роли `bible_staff` и `bible_worker` на этом этапе только provisioned, без blanket table grants. Подписанный контекст проверяется DB-side через helpers миграции `000049`. Миграции запускаются как `bible_migrator`. `app.rls_system_access` больше не используется как признак доверенного доступа.
+Backend не получает пароль `POSTGRES_PASSWORD`. Пулы `Runtime`, `System`, `Staff` и `Worker` создаются на отдельных логинах; `System` остаётся временным compatibility path для ещё не переключённых workflows, а новые staff/worker операции пока не перенаправляются автоматически. `bible_staff` и `bible_worker` имеют только `CONNECT` и `USAGE` на `public`; table-level grants выдаются позднее отдельными миграциями. Подписанный контекст проверяется DB-side через helpers миграции `000049`. Миграции запускаются как `bible_migrator`. `app.rls_system_access` больше не используется как признак доверенного доступа.
+
+Сумма `MaxConns` всех четырёх пулов не превышает `DATABASE_MAX_CONNS`. При стандартном лимите 10 распределение: Runtime=5, System=3, Staff=1, Worker=1. Значение `DATABASE_MAX_CONNS` должно быть не меньше 4. `DATABASE_MIN_CONNS` распределяется по доступным слотам в порядке Runtime, System, Staff, Worker.
 
 `public.schema_migrations` — служебный журнал `golang-migrate`. Он принадлежит `bible_migrator`; у `bible_runtime` нет прав на таблицу или её столбцы. Bootstrap удаляет старые table-level и column-level ACL runtime-роли, а также старые глобальные и schema-specific default privileges. Будущие таблицы и последовательности не получают доступ runtime автоматически: необходимые права выдаются явными миграциями.
 
@@ -45,11 +47,10 @@ GRANT USAGE ON SEQUENCE public.new_feature_table_id_seq TO bible_runtime;
 - `STAFF_DATABASE_PASSWORD` — `bible_staff`;
 - `WORKER_DATABASE_PASSWORD` — `bible_worker`;
 - `MIGRATIONS_PASSWORD` — `bible_migrator`;
-- `RLS_CONTEXT_KEY_ID` и `RLS_CONTEXT_SIGNING_KEY_HEX` — key ID и не менее 32 случайных байт HMAC-ключа в hex.
+- `RLS_CONTEXT_KEY_ID` и `RLS_CONTEXT_SIGNING_KEY_HEX` — key ID и не менее 32 случайных байт HMAC-ключа в hex;
+- `DATABASE_MAX_CONNS` — общий верхний предел соединений четырёх пулов, минимум 4; по умолчанию 10.
 
 Для пароля мигратора, который входит в URI подключения, используй URI-safe пароль (буквы/цифры, `_`, `-`) либо задай `MIGRATIONS_DATABASE_URL` с percent-encoded паролем.
-
-Для новых независимых соединений также задай `STAFF_DATABASE_PASSWORD` и `WORKER_DATABASE_PASSWORD`. Роли `bible_staff` и `bible_worker` - отдельные LOGIN-роли с `NOINHERIT`, `NOSUPERUSER` и `NOBYPASSRLS`. Bootstrap выдаёт им только `CONNECT` к базе и `USAGE` на схему `public`; права на конкретные таблицы и функции выдаются отдельными миграциями по принципу минимальных привилегий.
 
 Для подписанного RLS-контекста задай `RLS_CONTEXT_KEY_ID` и `RLS_CONTEXT_SIGNING_KEY_HEX`. Сгенерируй ключ командой `openssl rand -hex 32`; используй не менее 32 случайных байт. Не помещай этот секрет в Git или логи. Проверочная копия хранится в `rls_private`; резервные копии БД содержат её, поэтому резервные копии должны быть зашифрованы и иметь ограниченный доступ. Секрет приложения и строка в таблице `rls_private.rls_context_signing_keys` должны соответствовать одному key ID и одному материалу ключа.
 

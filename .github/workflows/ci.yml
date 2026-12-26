@@ -57,7 +57,12 @@ jobs:
       MIGRATIONS_DATABASE_URL: postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
       RUNTIME_DATABASE_URL: postgres://bible_runtime:ci-runtime-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
       SYSTEM_DATABASE_URL: postgres://bible_system:ci-system-password@127.0.0.1:5432/bible_platform_test?sslmode=disable
+      STAFF_DATABASE_PASSWORD: ci-staff-password
+      WORKER_DATABASE_PASSWORD: ci-worker-password
+      RLS_CONTEXT_KEY_ID: ci-primary-2026
+      RLS_CONTEXT_SIGNING_KEY_HEX: 1111111111111111111111111111111111111111111111111111111111111111
       UPGRADE_DATABASE_URL: postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_upgrade_test?sslmode=disable
+      UPGRADE_MIGRATIONS_DATABASE_URL: postgres://bible_migrator:ci-migrations-password@127.0.0.1:5432/bible_platform_upgrade_test?sslmode=disable
       TEST_REDIS_ADDR: 127.0.0.1:6379
     steps:
       - name: Checkout repository
@@ -144,6 +149,8 @@ jobs:
               --set=runtime_password=ci-runtime-password \
               --set=system_password=ci-system-password \
               --set=migrations_password=ci-migrations-password \
+              --set=staff_password=ci-staff-password \
+              --set=worker_password=ci-worker-password \
               --file=/bootstrap/001_roles.sql
 
       - name: Simulate a legacy table owned by the previous runtime role
@@ -165,6 +172,8 @@ jobs:
               --set=runtime_password=ci-runtime-password \
               --set=system_password=ci-system-password \
               --set=migrations_password=ci-migrations-password \
+              --set=staff_password=ci-staff-password \
+              --set=worker_password=ci-worker-password \
               --file=/bootstrap/001_roles.sql
 
       - name: Verify owned SERIAL sequence follows its table owner
@@ -188,6 +197,18 @@ jobs:
           -path=/migrations
           -database "$MIGRATIONS_DATABASE_URL"
           up
+
+      - name: Seed the signed RLS verification key
+        run: |
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/bootstrap:/bootstrap:ro" \
+            -e PGPASSWORD=ci-migrations-password \
+            -e RLS_CONTEXT_KEY_ID="$RLS_CONTEXT_KEY_ID" \
+            -e RLS_CONTEXT_SIGNING_KEY_HEX="$RLS_CONTEXT_SIGNING_KEY_HEX" \
+            "$CI_POSTGRES_IMAGE" \
+            psql --no-psqlrc --host=127.0.0.1 \
+              --username=bible_migrator --dbname=bible_platform_test \
+              --file=/bootstrap/002_rls_context_keys.sql
 
       - name: Verify PostgreSQL backup archive and isolated restore
         run: |
@@ -217,7 +238,7 @@ jobs:
             "$CI_POSTGRES_IMAGE" psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
             -c "CREATE DATABASE bible_platform_restore_test OWNER bible_migrator" \
             -c "REVOKE ALL PRIVILEGES ON DATABASE bible_platform_restore_test FROM PUBLIC" \
-            -c "GRANT CONNECT ON DATABASE bible_platform_restore_test TO bible_runtime, bible_system, bible_migrator"
+            -c "GRANT CONNECT ON DATABASE bible_platform_restore_test TO bible_runtime, bible_system, bible_migrator, bible_staff, bible_worker"
 
           restore_database_url="postgres://bible_app:ci-only-password@127.0.0.1:5432/bible_platform_restore_test?sslmode=disable"
           docker run --rm --network host \
@@ -370,7 +391,7 @@ jobs:
           migrator_version="$(docker run --rm --network host "$CI_POSTGRES_IMAGE" \
             psql "$restore_migrator_database_url" -v ON_ERROR_STOP=1 -Atc \
             "SELECT version FROM public.schema_migrations")"
-          test "$migrator_version" = "47"
+          test "$migrator_version" = "49"
 
           echo "Restored ACLs verified: bible_runtime, bible_system and bible_migrator retain their intended privileges and RLS behavior."
 
@@ -397,6 +418,10 @@ jobs:
             DATABASE_USER=bible_runtime \
             DATABASE_PASSWORD=ci-runtime-password \
             DATABASE_SYSTEM_PASSWORD=ci-system-password \
+            STAFF_DATABASE_PASSWORD=ci-staff-password \
+            WORKER_DATABASE_PASSWORD=ci-worker-password \
+            RLS_CONTEXT_KEY_ID="$RLS_CONTEXT_KEY_ID" \
+            RLS_CONTEXT_SIGNING_KEY_HEX="$RLS_CONTEXT_SIGNING_KEY_HEX" \
             DATABASE_CONNECT_TIMEOUT=5s \
             DATABASE_MAX_CONNS=10 \
             REDIS_ADDR=127.0.0.1:6380 \
@@ -469,9 +494,21 @@ jobs:
             -c "CREATE DATABASE bible_platform_upgrade_test"
 
           docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE/backend/db/bootstrap:/bootstrap:ro" \
+            -e PGPASSWORD=ci-only-password \
+            "$CI_POSTGRES_IMAGE" \
+            psql --no-psqlrc --host=127.0.0.1 --username=bible_app --dbname=bible_platform_upgrade_test \
+              --set=runtime_password=ci-runtime-password \
+              --set=system_password=ci-system-password \
+              --set=migrations_password=ci-migrations-password \
+              --set=staff_password=ci-staff-password \
+              --set=worker_password=ci-worker-password \
+              --file=/bootstrap/001_roles.sql
+
+          docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
             "$CI_MIGRATE_IMAGE" \
-            -path=/migrations -database "$UPGRADE_DATABASE_URL" goto 11
+            -path=/migrations -database "$UPGRADE_MIGRATIONS_DATABASE_URL" goto 11
 
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \
@@ -481,7 +518,7 @@ jobs:
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
             "$CI_MIGRATE_IMAGE" \
-            -path=/migrations -database "$UPGRADE_DATABASE_URL" goto 13
+            -path=/migrations -database "$UPGRADE_MIGRATIONS_DATABASE_URL" goto 13
 
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \
@@ -491,7 +528,7 @@ jobs:
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
             "$CI_MIGRATE_IMAGE" \
-            -path=/migrations -database "$UPGRADE_DATABASE_URL" goto 32
+            -path=/migrations -database "$UPGRADE_MIGRATIONS_DATABASE_URL" goto 32
 
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \
@@ -501,7 +538,7 @@ jobs:
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/migrations:/migrations:ro" \
             "$CI_MIGRATE_IMAGE" \
-            -path=/migrations -database "$UPGRADE_DATABASE_URL" up
+            -path=/migrations -database "$UPGRADE_MIGRATIONS_DATABASE_URL" up
 
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE/backend/db/testdata:/fixtures:ro" \

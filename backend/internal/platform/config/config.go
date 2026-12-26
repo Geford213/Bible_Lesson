@@ -26,6 +26,7 @@ type Config struct {
 	CuratorReminderSecondAfter   time.Duration
 	CuratorEscalationAfter       time.Duration
 	Database                     DatabaseConfig
+	RLSContext                   RLSContextConfig
 	Redis                        RedisConfig
 }
 
@@ -50,6 +51,9 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, err
 	}
 	if err := loadDatabaseConfig(lookup, &cfg); err != nil {
+		return Config{}, err
+	}
+	if err := loadRLSContextConfig(lookup, &cfg); err != nil {
 		return Config{}, err
 	}
 	if err := loadTelegramWorkerPoolConfig(lookup, &cfg); err != nil {

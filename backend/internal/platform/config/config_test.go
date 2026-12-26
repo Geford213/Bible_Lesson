@@ -21,6 +21,10 @@ func validEnvironment() map[string]string {
 		"DATABASE_USER":            "bible_runtime",
 		"DATABASE_PASSWORD":        "test-password",
 		"DATABASE_SYSTEM_PASSWORD": "test-system-password",
+		"STAFF_DATABASE_PASSWORD":  "test-staff-password",
+		"WORKER_DATABASE_PASSWORD": "test-worker-password",
+		"RLS_CONTEXT_KEY_ID":       "test-key-2026",
+		"RLS_CONTEXT_SIGNING_KEY_HEX": strings.Repeat("11", 32),
 		"REDIS_ADDR":               "localhost:6379",
 		"REDIS_PASSWORD":           "test-redis-password",
 	}
@@ -42,6 +46,12 @@ func TestLoadUsesSafeDefaults(t *testing.T) {
 	}
 	if cfg.Database.Port != 5432 || cfg.Database.MaxConns != 10 || cfg.Database.MinConns != 1 {
 		t.Errorf("unexpected database defaults: %+v", cfg.Database)
+	}
+	if cfg.Database.StaffPassword != "test-staff-password" || cfg.Database.WorkerPassword != "test-worker-password" {
+		t.Error("staff/worker database credentials were not loaded")
+	}
+	if cfg.RLSContext.KeyID != "test-key-2026" || len(cfg.RLSContext.SigningKey) != 32 {
+		t.Errorf("unexpected RLS context configuration: key ID=%q key bytes=%d", cfg.RLSContext.KeyID, len(cfg.RLSContext.SigningKey))
 	}
 	if cfg.TelegramBotToken != "" {
 		t.Errorf("TelegramBotToken = %q, want empty when not configured", cfg.TelegramBotToken)
@@ -85,6 +95,10 @@ func TestLoadRejectsMissingRequiredValues(t *testing.T) {
 		"DATABASE_USER",
 		"DATABASE_PASSWORD",
 		"DATABASE_SYSTEM_PASSWORD",
+		"STAFF_DATABASE_PASSWORD",
+		"WORKER_DATABASE_PASSWORD",
+		"RLS_CONTEXT_KEY_ID",
+		"RLS_CONTEXT_SIGNING_KEY_HEX",
 		"REDIS_PASSWORD",
 	}
 	for _, key := range tests {
@@ -115,7 +129,14 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{name: "malformed timeout", key: "HTTP_IDLE_TIMEOUT", value: "soon"},
 		{name: "database port", key: "DATABASE_PORT", value: "70000"},
 		{name: "max connections", key: "DATABASE_MAX_CONNS", value: "0"},
-		{name: "one connection cannot serve two role pools", key: "DATABASE_MAX_CONNS", value: "1"},
+		{name: "three connections cannot serve four role pools", key: "DATABASE_MAX_CONNS", value: "3"},
+		{name: "staff password must be distinct", key: "STAFF_DATABASE_PASSWORD", value: "test-password"},
+		{name: "worker password must be distinct", key: "WORKER_DATABASE_PASSWORD", value: "test-staff-password"},
+		{name: "system password must be distinct from staff", key: "DATABASE_SYSTEM_PASSWORD", value: "test-staff-password"},
+		{name: "malformed RLS key ID", key: "RLS_CONTEXT_KEY_ID", value: "bad key"},
+		{name: "empty RLS key ID", key: "RLS_CONTEXT_KEY_ID", value: ""},
+		{name: "malformed RLS key hex", key: "RLS_CONTEXT_SIGNING_KEY_HEX", value: "not-hex"},
+		{name: "short RLS key", key: "RLS_CONTEXT_SIGNING_KEY_HEX", value: strings.Repeat("11", 31)},
 		{name: "runtime role must be least-privilege", key: "DATABASE_USER", value: "bible_app"},
 		{name: "system password must be separate", key: "DATABASE_SYSTEM_PASSWORD", value: "test-password"},
 		{name: "min connections", key: "DATABASE_MIN_CONNS", value: "11", setup: func(values map[string]string) { values["DATABASE_MAX_CONNS"] = "10" }},
@@ -183,9 +204,9 @@ func TestLoadDerivesTelegramWorkerDefaultFromDatabasePool(t *testing.T) {
 		maxConns   string
 		wantWorker int
 	}{
-		{name: "minimum dual pool", maxConns: "2", wantWorker: 1},
-		{name: "small pool", maxConns: "4", wantWorker: 2},
-		{name: "standard pool", maxConns: "10", wantWorker: 4},
+		{name: "minimum four-pool budget", maxConns: "4", wantWorker: 2},
+		{name: "small four-pool budget", maxConns: "6", wantWorker: 3},
+		{name: "standard four-pool budget", maxConns: "10", wantWorker: 4},
 		{name: "large pool remains capped", maxConns: "100", wantWorker: 4},
 	}
 	for _, test := range tests {
@@ -244,7 +265,10 @@ func TestLoadErrorsDoNotExposeSecretValues(t *testing.T) {
 	for _, secret := range []string{
 		"test-password",
 		"test-system-password",
+		"test-staff-password",
+		"test-worker-password",
 		"test-redis-password",
+		strings.Repeat("11", 32),
 		"secret-like-invalid-number",
 	} {
 		if strings.Contains(err.Error(), secret) {
