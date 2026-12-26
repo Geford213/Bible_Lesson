@@ -91,7 +91,7 @@ func TestStudentIdentityEnsureByTelegramIDConcurrentRegistration(t *testing.T) {
 	telegramID := studentIdentityTestTelegramID()
 	cleanupStudentIdentityFixtures(t, adminPool, telegramID)
 
-	repository := NewStudentIdentityRepository(runtimePool, nil)
+	repository := NewStudentIdentityRepository(runtimePool)
 	const workers = 16
 	const displayName = "Concurrent Student Identity"
 	username := "concurrent_identity_test"
@@ -176,7 +176,7 @@ func TestStudentIdentityRepositoryEnforcesStudentRLSScopes(t *testing.T) {
 	studentB := createStudentIdentityFixture(t, ctx, adminPool, telegramB, "RLS Student B")
 	cleanupStudentIdentityFixtures(t, adminPool, telegramA, telegramB)
 
-	repository := NewStudentIdentityRepository(runtimePool, nil)
+	repository := NewStudentIdentityRepository(runtimePool)
 
 	// The adapter scopes GetByTelegramID by Telegram identity and GetByID by
 	// student identity. Both operations must return only the selected account.
