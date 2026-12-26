@@ -144,7 +144,7 @@ func checkTransactionSource(
 				calls = append(calls, transactionCall{method: method, line: fset.Position(call.Pos()).Line})
 			case "Commit", "Rollback":
 				calls = append(calls, transactionCall{method: method, line: fset.Position(call.Pos()).Line})
-			case "ExecutorFromContext", "StudentTransactionFromContext", "HasTransaction",
+			case "ExecutorFromContext", "HasTransaction",
 				"withinPlatformTransaction", "withinSystemPlatformTransaction", "withinStudentTransaction":
 				hasAmbientTransactionAccess = true
 			}
