@@ -14,7 +14,7 @@ import (
 
 // StaffEventNotificationRepository persists and claims notifications for student events.
 type StaffEventNotificationRepository struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
 	runner *platformpostgres.TransactionRunner
 }
 

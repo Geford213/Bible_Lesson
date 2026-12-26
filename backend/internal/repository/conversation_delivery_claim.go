@@ -1,13 +1,3 @@
-func validateSystemWorkerTransactionContext(ctx context.Context) error {
-	if ctx == nil || platformpostgres.HasTransaction(ctx) {
-		return ErrInvalidState
-	}
-	if _, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped {
-		return ErrInvalidState
-	}
-	return nil
-}
-
 package repository
 
 import (
@@ -22,8 +12,19 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func validateSystemWorkerTransactionContext(ctx context.Context) error {
+	if ctx == nil || platformpostgres.HasTransaction(ctx) {
+		return ErrInvalidState
+	}
+	if _, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped {
+		return ErrInvalidState
+	}
+	return nil
+}
+
+
 type ConversationDeliveryRepository struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
 	runner *platformpostgres.TransactionRunner
 }
 
