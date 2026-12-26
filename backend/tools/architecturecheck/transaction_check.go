@@ -237,13 +237,12 @@ func checkPersistencePoolBoundary(file string, parsed *ast.File, fset *token.Fil
 	return violations
 }
 
-
 func isTrustedAnswerAttemptWorkerPoolAdapter(file string, parsed *ast.File) bool {
 	if filepath.ToSlash(file) != "internal/modules/learning/adapters/postgres/answer_attempt_processing_store.go" {
 		return false
 	}
 	expected := map[string]bool{
-		"NewAnswerAttemptProcessingStore":                      false,
+		"NewAnswerAttemptProcessingStore":                    false,
 		"(*AnswerAttemptProcessingStore).MarkAttemptRunning": false,
 		"(*AnswerAttemptProcessingStore).CompleteEvaluation": false,
 		"(*AnswerAttemptProcessingStore).FailAttempt":        false,
@@ -376,7 +375,6 @@ func checkStudentRLSBoundaries(file string, parsed *ast.File, fset *token.FileSe
 	return violations
 }
 
-
 func checkExecutorUsageBoundary(file string, parsed *ast.File, fset *token.FileSet) []violation {
 	if parsed == nil || !isWithin(file, "internal/modules") || !strings.Contains(file, "/adapters/") {
 		return nil
@@ -411,9 +409,9 @@ func checkExecutorUsageBoundary(file string, parsed *ast.File, fset *token.FileS
 		})
 		if usesRunnerWithin && !usesExecutor && !usesAuditedWrapper {
 			violations = append(violations, violation{
-				file: file,
-				line: fset.Position(function.Pos()).Line,
-				from: transactionFunctionName(function),
+				file:   file,
+				line:   fset.Position(function.Pos()).Line,
+				from:   transactionFunctionName(function),
 				reason: "TransactionRunner.Within must propagate and consume ExecutorFromContext or use an audited transaction wrapper",
 			})
 		}
