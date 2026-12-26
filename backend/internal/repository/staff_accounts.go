@@ -12,8 +12,8 @@ import (
 type StaffManagementRepository struct {
 	pool            *pgxpool.Pool
 	studentPool     *scopedPool
-	systemRunner    *platformpostgres.TransactionRunner
-	studentRunner   *platformpostgres.TransactionRunner
+	systemRunner    platformTransactionRunner
+	studentRunner   platformTransactionRunner
 	referralHMACKey []byte
 }
 
