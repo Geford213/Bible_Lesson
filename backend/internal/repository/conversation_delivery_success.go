@@ -4,19 +4,31 @@ import (
 	"context"
 	"errors"
 
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 )
 
 func (r *ConversationDeliveryRepository) MarkDeliverySent(ctx context.Context, deliveryID int64) error {
+	if r == nil || r.pool == nil || r.runner == nil {
+		return ErrInvalidState
+	}
 	if deliveryID <= 0 {
 		return ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return mapDatabaseError("начать фиксацию Telegram-доставки", err)
+	if err := validateSystemWorkerTransactionContext(ctx); err != nil {
+		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	return withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		return r.markDeliverySentTx(transactionCtx, executor, deliveryID)
+	})
+}
 
+func (r *ConversationDeliveryRepository) markDeliverySentTx(
+	ctx context.Context,
+	tx platformpostgres.Executor,
+	deliveryID int64,
+) error {
+	var err error
 	var messageID, recipientStaffID int64
 	var channel string
 	err = tx.QueryRow(ctx, `
@@ -166,8 +178,5 @@ func (r *ConversationDeliveryRepository) MarkDeliverySent(ctx context.Context, d
 		}
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return mapDatabaseError("зафиксировать Telegram-доставку", err)
-	}
 	return nil
 }

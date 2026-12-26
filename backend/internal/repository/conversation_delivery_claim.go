@@ -1,3 +1,13 @@
+func validateSystemWorkerTransactionContext(ctx context.Context) error {
+	if ctx == nil || platformpostgres.HasTransaction(ctx) {
+		return ErrInvalidState
+	}
+	if _, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); studentScoped {
+		return ErrInvalidState
+	}
+	return nil
+}
+
 package repository
 
 import (
@@ -6,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -13,22 +24,55 @@ import (
 
 type ConversationDeliveryRepository struct {
 	pool *pgxpool.Pool
+	runner *platformpostgres.TransactionRunner
 }
 
 func NewConversationDeliveryRepository(pool *pgxpool.Pool) *ConversationDeliveryRepository {
-	return &ConversationDeliveryRepository{pool: pool}
+	return &ConversationDeliveryRepository{
+		pool: pool, runner: platformpostgres.NewTransactionRunner(pool),
+	}
 }
 
 // ClaimDueDelivery захватывает задачу PostgreSQL-lease; после рестарта просроченный processing снова доступен.
+// ClaimDueDelivery commits the lease before the caller performs the external Telegram request.
 func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, lease time.Duration) (domain.ConversationDelivery, error) {
+	if r == nil || r.pool == nil || r.runner == nil {
+		return domain.ConversationDelivery{}, ErrInvalidState
+	}
+	if err := validateSystemWorkerTransactionContext(ctx); err != nil {
+		return domain.ConversationDelivery{}, err
+	}
 	if lease <= 0 {
 		lease = time.Minute
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	var delivery domain.ConversationDelivery
+	err := withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		delivery = domain.ConversationDelivery{}
+		value, err := r.claimDueDeliveryTx(transactionCtx, executor, lease)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		delivery = value
+		return nil
+	})
 	if err != nil {
-		return domain.ConversationDelivery{}, mapDatabaseError("начать захват задания Telegram outbox", err)
+		return domain.ConversationDelivery{}, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	if delivery.ID == 0 {
+		return domain.ConversationDelivery{}, ErrNotFound
+	}
+	return delivery, nil
+}
+
+func (r *ConversationDeliveryRepository) claimDueDeliveryTx(
+	ctx context.Context,
+	tx platformpostgres.Executor,
+	lease time.Duration,
+) (domain.ConversationDelivery, error) {
+	var err error
 	var deliveryID int64
 	err = tx.QueryRow(ctx, `
 		SELECT id FROM conversation_message_deliveries
@@ -157,9 +201,6 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 			if _, err := tx.Exec(ctx, "UPDATE conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1", delivery.ID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("отменить устаревшее напоминание", err)
 			}
-			if err := tx.Commit(ctx); err != nil {
-				return domain.ConversationDelivery{}, mapDatabaseError("зафиксировать отмену устаревшего напоминания", err)
-			}
 			return domain.ConversationDelivery{}, ErrNotFound
 		}
 		if currentCuratorID.Valid {
@@ -186,18 +227,12 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 			if _, err := tx.Exec(ctx, "UPDATE conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1", delivery.ID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("отменить отключённое напоминание", err)
 			}
-			if err := tx.Commit(ctx); err != nil {
-				return domain.ConversationDelivery{}, mapDatabaseError("зафиксировать отключение напоминания", err)
-			}
 			return domain.ConversationDelivery{}, ErrNotFound
 		}
 	case "admin_escalation":
 		if !waitValid {
 			if _, err := tx.Exec(ctx, "UPDATE conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1", delivery.ID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("отменить неактуальную эскалацию", err)
-			}
-			if err := tx.Commit(ctx); err != nil {
-				return domain.ConversationDelivery{}, mapDatabaseError("зафиксировать отмену эскалации", err)
 			}
 			return domain.ConversationDelivery{}, ErrNotFound
 		}
@@ -217,8 +252,5 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 		}
 	}
 	delivery.DeliveryKind = delivery.Channel
-	if err := tx.Commit(ctx); err != nil {
-		return domain.ConversationDelivery{}, mapDatabaseError("зафиксировать захват задания Telegram outbox", err)
-	}
 	return delivery, nil
 }

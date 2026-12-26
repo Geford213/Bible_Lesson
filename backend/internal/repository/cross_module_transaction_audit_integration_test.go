@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 )
@@ -62,6 +63,30 @@ func TestCuratorLearningSystemReadsRejectUnscopedAmbientTransaction(t *testing.T
 		}
 		if _, err := repository.ListLessonAnswers(transactionCtx, 1, 2, 3, 4); !errors.Is(err, ErrInvalidState) {
 			t.Errorf("ListLessonAnswers() error = %v, want ErrInvalidState", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("outer Platform transaction failed: %v", err)
+	}
+}
+
+
+func TestTelegramOutboxWorkersRejectUnscopedAmbientTransaction(t *testing.T) {
+	pool := integrationPool(t)
+	conversationDeliveries := NewConversationDeliveryRepository(pool)
+	staffNotifications := NewStaffEventNotificationRepository(pool)
+	runner := platformpostgres.NewTransactionRunner(pool)
+
+	err := runner.Within(context.Background(), func(transactionCtx context.Context) error {
+		if _, err := conversationDeliveries.ClaimDueDelivery(transactionCtx, time.Minute); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("ClaimDueDelivery() error = %v, want ErrInvalidState", err)
+		}
+		if err := conversationDeliveries.MarkDeliverySent(transactionCtx, 1); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("MarkDeliverySent() error = %v, want ErrInvalidState", err)
+		}
+		if err := staffNotifications.MarkStaffEventNotificationSent(transactionCtx, 1); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("MarkStaffEventNotificationSent() error = %v, want ErrInvalidState", err)
 		}
 		return nil
 	})

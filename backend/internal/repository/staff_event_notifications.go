@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Quantum103/Telegramm-Bot/backend/internal/domain"
+	platformpostgres "github.com/Quantum103/Telegramm-Bot/backend/internal/platform/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -14,10 +15,13 @@ import (
 // StaffEventNotificationRepository persists and claims notifications for student events.
 type StaffEventNotificationRepository struct {
 	pool *pgxpool.Pool
+	runner *platformpostgres.TransactionRunner
 }
 
 func NewStaffEventNotificationRepository(pool *pgxpool.Pool) *StaffEventNotificationRepository {
-	return &StaffEventNotificationRepository{pool: pool}
+	return &StaffEventNotificationRepository{
+		pool: pool, runner: platformpostgres.NewTransactionRunner(pool),
+	}
 }
 
 func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
@@ -196,15 +200,26 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 }
 
 func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx context.Context, id int64) error {
-	if r == nil || r.pool == nil || id <= 0 {
+	if r == nil || r.pool == nil || r.runner == nil {
+		return ErrInvalidState
+	}
+	if id <= 0 {
 		return ErrInvalidInput
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return mapDatabaseError("начать фиксацию уведомления о событии ученика", err)
+	if err := validateSystemWorkerTransactionContext(ctx); err != nil {
+		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	return withinPlatformTransaction(ctx, r.runner, func(transactionCtx context.Context, executor platformpostgres.Executor) error {
+		return r.markStaffEventNotificationSentTx(transactionCtx, executor, id)
+	})
+}
 
+func (r *StaffEventNotificationRepository) markStaffEventNotificationSentTx(
+	ctx context.Context,
+	tx platformpostgres.Executor,
+	id int64,
+) error {
+	var err error
 	var eventType string
 	err = tx.QueryRow(ctx, `
 		SELECT event_type
@@ -280,9 +295,6 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx co
 	}
 	if err != nil {
 		return mapDatabaseError("запланировать следующий повтор уведомления о сообщении", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return mapDatabaseError("зафиксировать доставку уведомления о событии ученика", err)
 	}
 	return nil
 }
