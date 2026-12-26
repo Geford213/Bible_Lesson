@@ -371,7 +371,7 @@ func TestWorkerCancellationRecordsFailureWithDetachedContext(t *testing.T) {
 }
 
 func TestWorkerGracefullyStopsOnCancellation(t *testing.T) {
-	store := &memoryDeliveryStore{renewOK:    true}
+	store := &memoryDeliveryStore{renewOK: true}
 	worker := newMemoryWorker(t, store, func(context.Context, Envelope) error { return nil }, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -421,7 +421,7 @@ func TestWorkerRejectsNilAndUnregisteredDependencies(t *testing.T) {
 }
 
 func TestWorkerDoesNotRunWhenAlreadyCanceled(t *testing.T) {
-	store := &memoryDeliveryStore{renewOK:    true}
+	store := &memoryDeliveryStore{renewOK: true}
 	worker := newMemoryWorker(t, store, func(context.Context, Envelope) error { return nil }, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
