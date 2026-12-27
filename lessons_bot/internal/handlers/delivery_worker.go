@@ -76,10 +76,6 @@ func (w *StudentDeliveryWorker) process(ctx context.Context, delivery models.Stu
 		w.fail(delivery.ID, delivery.LeaseToken, "invalid_student_delivery")
 		return
 	}
-	if delivery.LeaseToken == "" {
-		w.logger.Error("student delivery lease token is missing", "delivery_id", delivery.ID)
-		return
-	}
 	authorization, authErr := w.queue.AuthorizeStudentDelivery(ctx, delivery.ID, delivery.LeaseToken)
 	if authErr != nil {
 		if ctx.Err() == nil && delivery.AttemptCount < studentDeliveryMaxAttempts {
@@ -100,10 +96,6 @@ func (w *StudentDeliveryWorker) process(ctx context.Context, delivery models.Stu
 		return
 	}
 	delivery.RecipientChatID = authorization.RecipientChatID
-	if delivery.AttemptCount > studentDeliveryMaxAttempts {
-		w.fail(delivery.ID, delivery.LeaseToken, "retry_limit_exceeded")
-		return
-	}
 	if delivery.PreparationErrorCode != "" {
 		w.fail(delivery.ID, delivery.LeaseToken, delivery.PreparationErrorCode)
 		w.logger.Warn("student Telegram delivery was rejected during preparation",
@@ -147,7 +139,7 @@ func (w *StudentDeliveryWorker) process(ctx context.Context, delivery models.Stu
 		return
 	}
 	if delivery.AttemptCount >= studentDeliveryMaxAttempts {
-		w.fail(delivery.ID, "retry_limit_exceeded")
+		w.fail(delivery.ID, delivery.LeaseToken, "retry_limit_exceeded")
 		return
 	}
 	if retryAfter <= 0 {
