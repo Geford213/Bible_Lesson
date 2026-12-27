@@ -56,6 +56,7 @@ type Dependencies struct {
  CookieSecure bool
  BotUsername string
  TrustedProxyCIDRs []*net.IPNet
+ ReadyCheck func(context.Context) error
 }
 type Server struct { deps Dependencies; mux *http.ServeMux; limiter *localLimiter }
 
@@ -66,7 +67,7 @@ func New(d Dependencies) http.Handler {
 }
 func(s *Server)routes(){
  s.mux.HandleFunc("GET /health/live",func(w http.ResponseWriter,r *http.Request){w.WriteHeader(http.StatusNoContent)})
- s.mux.HandleFunc("GET /health/ready",func(w http.ResponseWriter,r *http.Request){if s.deps.Auth==nil{writeError(w,http.StatusServiceUnavailable,"auth_service_not_configured");return};w.WriteHeader(http.StatusNoContent)})
+ s.mux.HandleFunc("GET /health/ready",s.ready)
 
  mini:=http.NewServeMux()
  mini.HandleFunc("POST /api/v1/miniapp/registration",s.miniRegister)
@@ -198,3 +199,18 @@ type localLimiter struct{mu sync.Mutex;entries map[string]bucket;max int;period 
 type bucket struct{count int;reset time.Time}
 func newLocalLimiter(max int,period time.Duration)*localLimiter{return &localLimiter{entries:map[string]bucket{},max:max,period:period}}
 func(l *localLimiter)Allow(key string,max int,period time.Duration)bool{l.mu.Lock();defer l.mu.Unlock();now:=time.Now();b:=l.entries[key];if b.reset.Before(now){b=bucket{reset:now.Add(period)}};b.count++;l.entries[key]=b;if len(l.entries)>10000{for k,v:=range l.entries{if v.reset.Before(now){delete(l.entries,k)}}};return b.count<=max}
+
+
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	if s.deps.ReadyCheck == nil {
+		writeError(w, http.StatusServiceUnavailable, "readiness_check_not_configured")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	if err := s.deps.ReadyCheck(ctx); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "dependencies_not_ready")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
