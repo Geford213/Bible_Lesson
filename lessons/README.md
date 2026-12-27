@@ -109,7 +109,7 @@ The process opens both PostgreSQL pools and verifies connectivity before serving
 
 ## Data and deployment boundary
 
-No SQL migrations, SQL schemas, dumps, seed data or PostgreSQL deployment configuration were copied. The educational schema, constraints, indexes, RLS policies and runtime/system roles must be provisioned by the database/schema owner. The service expects the existing educational schema. Enrollment snapshot, published-version immutability, course/lesson ordering and unlock validation, answer submission atomicity and review transaction behavior remain implemented in the repository adapters.
+No SQL migrations, SQL schemas, dumps, seed data or PostgreSQL deployment configuration were copied. The educational schema, constraints, indexes, RLS policies and runtime/system roles must be provisioned by the database/schema owner. The service expects the existing educational schema. Enrollment snapshot, published-version immutability, course/lesson ordering and unlock validation, answer submission atomicity and review transaction behavior remain implemented in the repository adapters. Authoring, publication, question changes, curator review decisions and course-review completion append records to the shared platform audit_events table; its schema and write privileges must be provisioned by the platform database owner.
 
 ## Integration blockers before production
 
