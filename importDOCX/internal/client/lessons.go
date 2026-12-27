@@ -118,8 +118,8 @@ func (c *LessonsClient) ImportDraftLesson(ctx context.Context, courseID int64, p
 		return nil, fmt.Errorf("Lessons Service returned malformed created lesson: %w", err)
 	}
 	if created.ID <= 0 || created.CourseID != courseID || created.CourseTitle == "" ||
-		created.Position == nil || created.LessonVersionID <= 0 ||
-		created.VersionNumber == nil || created.Title != params.Title ||
+		created.Position == nil || *created.Position <= 0 || created.LessonVersionID <= 0 ||
+		created.VersionNumber == nil || *created.VersionNumber <= 0 || created.Title != params.Title ||
 		created.QuestionCount == nil || *created.QuestionCount != len(params.Questions) ||
 		created.Questions == nil || len(created.Questions) != 0 {
 		return nil, errors.New("Lessons Service returned an incomplete or inconsistent created lesson")
