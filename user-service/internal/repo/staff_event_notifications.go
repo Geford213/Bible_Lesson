@@ -89,7 +89,6 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 		                   AND read_mark.participant_id = unread_participant.id
 		             )
 		       ) ELSE FALSE END,
-		       CASE
 		       CASE WHEN staff.account_status <> 'active' THEN FALSE
 		         WHEN delivery.event_type = 'student_message_received' THEN (EXISTS (SELECT 1 FROM staff_role_assignments a JOIN staff_roles r ON r.id=a.role_id WHERE a.staff_id=staff.id AND a.revoked_at IS NULL AND r.role_code='administrator') AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id=delivery.conversation_id AND c.assigned_curator_staff_id=staff.id))
 		         ELSE (EXISTS (SELECT 1 FROM staff_role_assignments a JOIN staff_roles r ON r.id=a.role_id WHERE a.staff_id=staff.id AND a.revoked_at IS NULL AND r.role_code='administrator') OR EXISTS (SELECT 1 FROM student_curator_assignments a JOIN staff_role_assignments ra ON ra.staff_id=a.curator_staff_id AND ra.revoked_at IS NULL JOIN staff_roles r ON r.id=ra.role_id WHERE a.student_id=delivery.student_id AND a.curator_staff_id=staff.id AND a.status='active' AND r.role_code='curator'))
@@ -130,7 +129,9 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 	return delivery, nil
 }
 
-func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx context.Context, id int64) error {
+func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx context.Context, id int64, expectedAttempt ...int) error {
+	attempt := 0
+	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if r == nil || r.pool == nil || id <= 0 {
 		return ErrInvalidInput
 	}
@@ -144,9 +145,9 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx co
 	err = tx.QueryRow(ctx, `
 		SELECT event_type
 		FROM public.staff_event_notification_deliveries
-		WHERE id = $1 AND delivery_status = 'processing'
+		WHERE id = $1 AND delivery_status = 'processing' AND ($2 = 0 OR attempt_count = $2)
 		FOR UPDATE
-	`, id).Scan(&eventType)
+	`, id, attempt).Scan(&eventType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ErrNotFound
 	}
@@ -193,7 +194,6 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx co
 			        THEN now() + make_interval(mins => reminder_state.interval_minutes)
 			        ELSE delivery.next_attempt_at
 			    END,
-			    attempt_count = 0,
 			    last_notified_at = CASE
 			        WHEN reminder_state.unread AND reminder_state.interval_minutes > 0 THEN now()
 			        ELSE delivery.last_notified_at
@@ -203,15 +203,15 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx co
 			    last_error_at = NULL,
 			    updated_at = now()
 			FROM reminder_state
-			WHERE delivery.id = $1 AND delivery.delivery_status = 'processing'
-		`, id)
+			WHERE delivery.id = $1 AND delivery.delivery_status = 'processing' AND ($2 = 0 OR delivery.attempt_count = $2)
+		`, id, attempt)
 	} else {
 		_, err = tx.Exec(ctx, `
 			UPDATE public.staff_event_notification_deliveries
 			SET delivery_status = 'sent', sent_at = now(), locked_at = NULL,
 			    last_error_code = NULL, last_error_at = NULL, updated_at = now()
-			WHERE id = $1 AND delivery_status = 'processing'
-		`, id)
+			WHERE id = $1 AND delivery_status = 'processing' AND ($2 = 0 OR attempt_count = $2)
+		`, id, attempt)
 	}
 	if err != nil {
 		return mapDatabaseError("запланировать следующий повтор уведомления о сообщении", err)
@@ -222,36 +222,46 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx co
 	return nil
 }
 
-func (r *StaffEventNotificationRepository) DeferStaffEventNotification(ctx context.Context, id int64, until time.Time) error {
+func (r *StaffEventNotificationRepository) DeferStaffEventNotification(ctx context.Context, id int64, until time.Time, expectedAttempt ...int) error {
+	attempt := 0
+	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
+	if attempt <= 0 { return ErrInvalidInput }
 	return r.update(ctx, id, `
 		UPDATE public.staff_event_notification_deliveries
 		SET delivery_status = 'pending', next_attempt_at = $2, locked_at = NULL, updated_at = now()
-		WHERE id = $1 AND delivery_status = 'processing'
-	`, until)
+		WHERE id = $1 AND delivery_status = 'processing' AND attempt_count = $3
+	`, until, attempt)
 }
 
-func (r *StaffEventNotificationRepository) ScheduleStaffEventNotificationRetry(ctx context.Context, id int64, code string, delay time.Duration) error {
-	if delay <= 0 {
-		delay = time.Second
-	}
+func (r *StaffEventNotificationRepository) ScheduleStaffEventNotificationRetry(ctx context.Context, id int64, code string, delay time.Duration, expectedAttempt ...int) error {
+	attempt := 0
+	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
+	if attempt <= 0 { return ErrInvalidInput }
+	if delay <= 0 { delay = time.Second }
 	return r.update(ctx, id, `
 		UPDATE public.staff_event_notification_deliveries
 		SET delivery_status = 'retry', next_attempt_at = now() + ($3::bigint * interval '1 microsecond'),
 		    locked_at = NULL, last_error_code = $2, last_error_at = now(), updated_at = now()
-		WHERE id = $1 AND delivery_status = 'processing'
-	`, code, delay.Microseconds())
+		WHERE id = $1 AND delivery_status = 'processing' AND attempt_count = $4
+	`, code, delay.Microseconds(), attempt)
 }
 
-func (r *StaffEventNotificationRepository) MarkStaffEventNotificationFailed(ctx context.Context, id int64, code string) error {
+func (r *StaffEventNotificationRepository) MarkStaffEventNotificationFailed(ctx context.Context, id int64, code string, expectedAttempt ...int) error {
+	attempt := 0
+	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
+	if attempt <= 0 { return ErrInvalidInput }
 	return r.update(ctx, id, `
 		UPDATE public.staff_event_notification_deliveries
 		SET delivery_status = 'failed', locked_at = NULL,
 		    last_error_code = $2, last_error_at = now(), updated_at = now()
-		WHERE id = $1 AND delivery_status = 'processing'
-	`, code)
+		WHERE id = $1 AND delivery_status = 'processing' AND attempt_count = $3
+	`, code, attempt)
 }
 
-func (r *StaffEventNotificationRepository) MarkStaffEventNotificationCancelled(ctx context.Context, id int64) error {
+func (r *StaffEventNotificationRepository) MarkStaffEventNotificationCancelled(ctx context.Context, id int64, expectedAttempt ...int) error {
+	attempt := 0
+	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
+	if attempt <= 0 { return ErrInvalidInput }
 	return r.update(ctx, id, `
 		UPDATE public.staff_event_notification_deliveries
 		SET delivery_status = 'cancelled', locked_at = NULL,
@@ -276,8 +286,8 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationCancelled(c
 		        ELSE NULL
 		    END,
 		    updated_at = now()
-		WHERE id = $1 AND delivery_status = 'processing'
-	`)
+		WHERE id = $1 AND delivery_status = 'processing' AND attempt_count = $2
+	`, attempt)
 }
 
 func (r *StaffEventNotificationRepository) update(ctx context.Context, id int64, query string, args ...any) error {
