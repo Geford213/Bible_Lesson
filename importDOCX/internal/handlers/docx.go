@@ -34,14 +34,13 @@ type Handler struct {
 	lessons *client.LessonsClient
 	limiter *ratelimit.RedisLimiter
 	logger  *slog.Logger
-	trustedProxyCIDRs []*net.IPNet
 }
 
 func New(authClient *client.AuthClient, lessonsClient *client.LessonsClient, limiter *ratelimit.RedisLimiter, logger *slog.Logger, trustedProxyCIDRs []*net.IPNet) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	h := &Handler{auth: authClient, lessons: lessonsClient, limiter: limiter, logger: logger, trustedProxyCIDRs: trustedProxyCIDRs}
+	h := &Handler{auth: authClient, lessons: lessonsClient, limiter: limiter, logger: logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/staff/admin/import/docx/preview", h.previewDOCX)
 	mux.HandleFunc("POST /api/v1/staff/admin/courses/{courseID}/import/docx", h.importDOCX)
