@@ -79,11 +79,21 @@ jobs:
           assert nginx_networks.issubset(gateway_networks)
           assert "redis_net" not in gateway_networks
           assert set(services["redis"].get("networks", {})) == {"redis_net"}
-          assert set(services["auth-service"].get("networks", {})) == {"services_net", "redis_net"}
+          assert set(services["auth-service"].get("networks", {})) == {"services_net", "redis_net", "egress_net"}
+          assert set(services["user-service"].get("networks", {})) == {"services_net", "egress_net"}
+          assert set(services["lessons"].get("networks", {})) == {"services_net", "egress_net"}
+          assert set(services["importdocx"].get("networks", {})) == {"services_net", "egress_net"}
+          assert set(services["lessons-bot"].get("networks", {})) == {"services_net", "egress_net"}
+          assert set(services["notifications-bot"].get("networks", {})) == {"services_net", "egress_net"}
           assert services["redis"]["networks"]["redis_net"] == {"ipv4_address": "172.30.252.2"}
           assert services["gateway"]["networks"]["services_net"]["ipv4_address"] == "172.30.251.2"
+          assert config["networks"]["services_net"].get("internal") is True
           assert config["networks"]["redis_net"].get("internal") is True
+          assert "egress_net" not in services["gateway"].get("networks", {})
           assert "redis_net" not in services["nginx"].get("networks", {})
+          redis_command = " ".join(services["redis"].get("command", []))
+          assert "--appendonly yes" in redis_command
+          assert "--appendfsync always" in redis_command, "Redis must fsync session/replay writes before ACK"
           print("Compose service inventory, port isolation, DNS networks and Redis isolation validated.")
           PY
 
@@ -107,7 +117,9 @@ jobs:
           grep -Fq 'proxy_set_header X-Forwarded-Proto $trusted_forwarded_proto;' nginx/default.conf.template
           grep -Fq 'proxy_pass_header Set-Cookie;' nginx/default.conf.template
           ! grep -Eq 'proxy_pass[[:space:]]+http://(auth-service|user-service|lessons|importdocx):' nginx/default.conf.template
-          ! grep -Eq 'location[[:space:]].*/internal/' nginx/default.conf.template
+          grep -Fq 'location ^~ /internal/ {' nginx/default.conf.template
+          grep -Fq 'location ^~ /api/internal/ {' nginx/default.conf.template
+          grep -Fq 'location = /health/ready {' nginx/default.conf.template
 
       - name: Build every Go service image
         run: |

@@ -14,6 +14,15 @@ LABEL org.opencontainers.image.source="https://github.com/Quantum103/Tele_arch" 
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.title="Tele_arch Web Frontend"
 
+USER root
+RUN apk add --no-cache --upgrade \
+      'busybox=1.37.0-r32' \
+      'busybox-binsh=1.37.0-r32' \
+      'ssl_client=1.37.0-r32' \
+      'libcrypto3=3.5.10-r0' \
+      'libssl3=3.5.10-r0' \
+      'libxml2=2.13.9-r5'
+USER 101:101
 ENV TRUSTED_UPSTREAM_PROXY_CIDR=172.30.250.1/32
 ENV NGINX_ENVSUBST_FILTER=^TRUSTED_UPSTREAM_PROXY_CIDR$
 RUN rm -f /etc/nginx/conf.d/default.conf
