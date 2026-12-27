@@ -19,7 +19,8 @@ type Handler struct {
 	api             AuthAPI
 	logger          *slog.Logger
 	cookieSecure    bool
-	internalToken   string
+	internalTokens  map[string]string
+	internalToken   string // deprecated; retained for source compatibility only
 	loginLimiter    StaffLoginRateLimiter
 	actionLimiter   StaffSensitiveActionRateLimiter
 	trustedProxies    []*net.IPNet
@@ -43,7 +44,7 @@ func NewHandler(api AuthAPI, cfg Config) http.Handler {
 	}
 	h := &Handler{
 		api: api, logger: logger, cookieSecure: cfg.CookieSecure,
-		internalToken: strings.TrimSpace(cfg.InternalServiceToken),
+		internalTokens: cfg.InternalServiceTokens,
 		loginLimiter: loginLimiter, actionLimiter: actionLimiter,
 		trustedProxies: cfg.TrustedProxyCIDRs,
 		telegramBotToken: strings.TrimSpace(cfg.TelegramBotToken),
@@ -67,8 +68,9 @@ func NewHandler(api AuthAPI, cfg Config) http.Handler {
 	mux.Handle("POST /api/v1/staff/auth/sessions/revoke-others", h.withSession(h.withAction(staffActionSessionControl, http.HandlerFunc(h.revokeOtherSessions))))
 
 	internal := http.HandlerFunc(h.validateInternalSession)
-	mux.Handle("POST /internal/v1/auth/session/validate", servicehttp.RequireInternalToken(h.internalToken, internal))
+	mux.Handle("POST /internal/v1/auth/session/validate", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service", "lessons", "importdocx"}, internal))
 	registerMiniAppAuth(mux, h)
+	registerStaffLifecycleInternal(mux, h)
 
 	var handler http.Handler = securityHeaders(mux)
 	handler = NewMiniAppRequestRateLimitMiddleware(handler, h.telegramBotToken, h.miniAppRateLimiter)
@@ -841,6 +843,12 @@ func (h *Handler) validateInternalSession(w http.ResponseWriter, r *http.Request
 	if identity.StaffID <= 0 || identity.Email == "" || !identity.MFAAuthenticated ||
 		identity.ExpiresAt.IsZero() || !identity.ExpiresAt.After(time.Now()) {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
+		return
+	}
+	// Internal callers may forward the browser's CSRF header and cookie.
+	// When either is present, require both to match this exact session.
+	if internalCSRFCredentialsProvided(r) && !internalCSRFCredentialsMatch(r, identity) {
+		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "csrf_token_invalid"})
 		return
 	}
 	if err := h.api.TouchSession(r.Context(), input.SessionToken, identity); err != nil {

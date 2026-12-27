@@ -1,0 +1,75 @@
+name: Go modules
+
+on:
+  push:
+    branches:
+      - main
+      - "migration/**"
+      - "audit/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-modules-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.module }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Each module is tested independently; do not silently use the root workspace.
+      GOWORK: "off"
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - shared
+          - gateway
+          - auth-service
+          - user-service
+          - lessons
+          - importDOCX
+          - lessons_bot
+          - notifications_bot
+          - deploy/healthcheck
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up the Go toolchain declared by this module
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache: false
+
+      - name: Download module dependencies
+        working-directory: ${{ matrix.module }}
+        env:
+          GOWORK: "off"
+        run: go mod download
+
+      - name: Verify go.mod and go.sum are tidy
+        working-directory: ${{ matrix.module }}
+        env:
+          GOWORK: "off"
+        run: go mod tidy -diff
+
+      - name: Test, vet and build the module independently
+        working-directory: ${{ matrix.module }}
+        env:
+          GOWORK: "off"
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          go test ./...
+          go vet ./...
+          go build ./...

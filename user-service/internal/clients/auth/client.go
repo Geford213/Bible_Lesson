@@ -1,0 +1,85 @@
+package authclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+)
+
+var ErrUnauthorized=errors.New("auth service rejected session")
+var ErrUnavailable=errors.New("auth service unavailable")
+
+type Client struct { baseURL,token string; http *http.Client }
+func New(baseURL,token string)*Client{
+ client:=&http.Client{Timeout:5*time.Second}
+ client.CheckRedirect=func(_ *http.Request,_ []*http.Request)error{return http.ErrUseLastResponse}
+ return &Client{baseURL:strings.TrimRight(baseURL,"/"),token:strings.TrimSpace(token),http:client}
+}
+type StaffIdentity struct {
+	StaffID int64 `json:"staff_id"`
+	DisplayName string `json:"display_name"`
+	Email string `json:"email"`
+	Roles []string `json:"roles"`
+	ExpiresAt time.Time `json:"expires_at"`
+	MustChangePassword bool `json:"must_change_password"`
+	MFAAuthenticated bool `json:"mfa_authenticated"`
+}
+type MiniAppIdentity struct {
+	TelegramID int64 `json:"telegram_id"`
+	FirstName string `json:"first_name"`
+	LastName string `json:"last_name"`
+	Username string `json:"username"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+func(c *Client) post(ctx context.Context,path string,input,output any)error{
+	if c==nil||c.baseURL==""||c.token==""{return ErrUnavailable}
+	body,err:=json.Marshal(input);if err!=nil{return err}
+	req,err:=http.NewRequestWithContext(ctx,http.MethodPost,c.baseURL+path,bytes.NewReader(body));if err!=nil{return err}
+	req.Header.Set("Content-Type","application/json");req.Header.Set("X-Internal-Service-Token",c.token)
+	resp,err:=c.http.Do(req);if err!=nil{return fmt.Errorf("%w: %v",ErrUnavailable,err)};defer resp.Body.Close()
+	if resp.StatusCode==http.StatusUnauthorized||resp.StatusCode==http.StatusForbidden{return ErrUnauthorized}
+	if resp.StatusCode<200||resp.StatusCode>=300{return fmt.Errorf("%w: auth endpoint returned %d",ErrUnavailable,resp.StatusCode)}
+	if output==nil{return nil};if err:=json.NewDecoder(resp.Body).Decode(output);err!=nil{return fmt.Errorf("%w: invalid auth response",ErrUnavailable)};return nil
+}
+func(c *Client) ValidateStaff(ctx context.Context,token string)(StaffIdentity,error){
+	var out StaffIdentity
+	err:=c.post(ctx,"/internal/v1/auth/session/validate",map[string]string{"session_token":token},&out)
+	if err!=nil{return out,err};if out.StaffID<=0||out.Email==""||!out.MFAAuthenticated||out.ExpiresAt.IsZero()||!out.ExpiresAt.After(time.Now()){return out,ErrUnauthorized}
+	return out,nil
+}
+func(c *Client) ValidateMiniApp(ctx context.Context,sessionToken,initData string)(MiniAppIdentity,error){
+	var out MiniAppIdentity
+	err:=c.post(ctx,"/internal/v1/auth/miniapp/session/validate",map[string]string{"session_token":sessionToken,"init_data":initData},&out)
+	if err!=nil{return out,err};if out.TelegramID<=0||out.ExpiresAt.IsZero()||!out.ExpiresAt.After(time.Now()){return out,ErrUnauthorized}
+	return out,nil
+}
+func(c *Client) RevokeMiniAppSessions(ctx context.Context,telegramID int64)error{
+	if telegramID<=0{return fmt.Errorf("invalid Telegram ID")}
+	return c.post(ctx,"/internal/v1/auth/miniapp/sessions/revoke-user",map[string]int64{"telegram_id":telegramID},nil)
+}
+
+
+// CheckReady verifies Auth Service readiness without performing a user/session operation.
+func (c *Client) CheckReady(ctx context.Context) error {
+	if c == nil || c.baseURL == "" {
+		return ErrUnavailable
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/health/ready", nil)
+	if err != nil {
+		return fmt.Errorf("%w: create readiness request: %v", ErrUnavailable, err)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("%w: auth readiness returned HTTP %d", ErrUnavailable, resp.StatusCode)
+	}
+	return nil
+}

@@ -1,0 +1,352 @@
+name: tele-arch
+
+x-go-service: &go-service
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  stop_grace_period: 30s
+  tmpfs:
+    - /tmp:size=16m,noexec,nosuid,nodev
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  nginx:
+    image: tele-arch/frontend:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: deploy/docker/frontend.Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+        VITE_API_BASE_URL: "${VITE_API_BASE_URL:-}"
+    restart: unless-stopped
+    init: true
+    user: "101:101"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+      - /run:size=16m,noexec,nosuid,nodev,uid=101,gid=101,mode=755
+      - /var/cache/nginx:size=32m,noexec,nosuid,nodev,uid=101,gid=101,mode=755
+      - /etc/nginx/conf.d:size=16m,noexec,nosuid,nodev,uid=101,gid=101,mode=755
+    environment:
+      TRUSTED_UPSTREAM_PROXY_CIDR: "${TRUSTED_UPSTREAM_PROXY_CIDR:-172.30.250.1/32}"
+      NGINX_ENVSUBST_FILTER: "^TRUSTED_UPSTREAM_PROXY_CIDR$"
+    ports:
+      - "127.0.0.1:${NGINX_PORT:-8080}:8080"
+    networks:
+      edge_net:
+        ipv4_address: "${DOCKER_NGINX_IPV4:-172.30.250.10}"
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  gateway:
+    <<: *go-service
+    image: tele-arch/gateway:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: deploy/docker/gateway.Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    environment:
+      GATEWAY_HTTP_ADDR: ":8080"
+      TRUSTED_PROXY_CIDRS: "${DOCKER_NGINX_IPV4:-172.30.250.10}/32"
+      AUTH_SERVICE_URL: "http://auth-service:8081"
+      USER_SERVICE_URL: "http://user-service:8082"
+      LESSONS_SERVICE_URL: "http://lessons:8083"
+      IMPORTDOCX_SERVICE_URL: "http://importdocx:8084"
+    expose:
+      - "8080"
+    networks:
+      edge_net: {}
+      services_net:
+        ipv4_address: "${DOCKER_GATEWAY_SERVICES_IPV4:-172.30.251.2}"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+      lessons:
+        condition: service_healthy
+      importdocx:
+        condition: service_healthy
+
+  auth-service:
+    <<: *go-service
+    image: tele-arch/auth-service:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: deploy/docker/auth-service.Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    environment:
+      AUTH_SERVICE_HTTP_ADDR: ":8081"
+      AUTH_TOKEN_USER_SERVICE: "${AUTH_TOKEN_USER_SERVICE:?AUTH_TOKEN_USER_SERVICE is required}"
+      AUTH_TOKEN_LESSONS: "${AUTH_TOKEN_LESSONS:?AUTH_TOKEN_LESSONS is required}"
+      AUTH_TOKEN_IMPORTDOCX: "${AUTH_TOKEN_IMPORTDOCX:?AUTH_TOKEN_IMPORTDOCX is required}"
+      AUTH_MFA_ENCRYPTION_KEY: "${AUTH_MFA_ENCRYPTION_KEY:-}"
+      AUTH_COOKIE_SECURE: "true"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      REDIS_ADDR: "redis:6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+      REDIS_DB: "${REDIS_DB:-0}"
+      TRUSTED_UPSTREAM_PROXY_CIDR: "${DOCKER_GATEWAY_SERVICES_IPV4:-172.30.251.2}/32"
+      AUTH_DATABASE_URL: "${AUTH_DATABASE_URL:-}"
+    expose:
+      - "8081"
+    networks:
+      services_net:
+        ipv4_address: "${DOCKER_AUTH_SERVICES_IPV4:-172.30.251.3}"
+      redis_net:
+        ipv4_address: "${DOCKER_AUTH_REDIS_IPV4:-172.30.252.3}"
+      egress_net: {}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  user-service:
+    <<: *go-service
+    image: tele-arch/user-service:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: deploy/docker/user-service.Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    environment:
+      USER_SERVICE_HTTP_ADDR: ":8082"
+      USER_TOKEN_LESSONS: "${USER_TOKEN_LESSONS:?USER_TOKEN_LESSONS is required}"
+      USER_TOKEN_LESSONS_BOT: "${USER_TOKEN_LESSONS_BOT:?USER_TOKEN_LESSONS_BOT is required}"
+      USER_TOKEN_NOTIFICATIONS_BOT: "${USER_TOKEN_NOTIFICATIONS_BOT:?USER_TOKEN_NOTIFICATIONS_BOT is required}"
+      AUTH_SERVICE_TOKEN: "${AUTH_TOKEN_USER_SERVICE:?AUTH_TOKEN_USER_SERVICE is required}"
+      LESSONS_SERVICE_TOKEN: "${LESSONS_TOKEN_USER_SERVICE:?LESSONS_TOKEN_USER_SERVICE is required}"
+      AUTH_SERVICE_URL: "http://auth-service:8081"
+      LESSONS_SERVICE_URL: "http://lessons:8083"
+      COOKIE_SECURE: "true"
+      DATABASE_HOST: "${DATABASE_HOST:-}"
+      DATABASE_PORT: "${DATABASE_PORT:-5432}"
+      DATABASE_NAME: "${DATABASE_NAME:-}"
+      DATABASE_USER: "${DATABASE_USER:-user_runtime}"
+      DATABASE_SYSTEM_USER: "${DATABASE_SYSTEM_USER:-user_system}"
+      DATABASE_PASSWORD: "${DATABASE_PASSWORD:-}"
+      DATABASE_SYSTEM_PASSWORD: "${DATABASE_SYSTEM_PASSWORD:-}"
+      DATABASE_SSLMODE: "${DATABASE_SSLMODE:-verify-full}"
+      DATABASE_MAX_CONNS: "${DATABASE_MAX_CONNS:-10}"
+      DATABASE_MIN_CONNS: "${DATABASE_MIN_CONNS:-1}"
+      STAFF_REFERRAL_HMAC_KEY: "${STAFF_REFERRAL_HMAC_KEY:-}"
+      TRUSTED_PROXY_CIDRS: "${DOCKER_GATEWAY_SERVICES_IPV4:-172.30.251.2}/32"
+    expose:
+      - "8082"
+    networks:
+      services_net:
+        ipv4_address: "${DOCKER_USER_SERVICES_IPV4:-172.30.251.4}"
+      egress_net: {}
+    depends_on:
+      auth-service:
+        condition: service_healthy
+
+  lessons:
+    <<: *go-service
+    image: tele-arch/lessons:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: deploy/docker/lessons.Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    environment:
+      LESSONS_HTTP_ADDR: ":8083"
+      LESSONS_TOKEN_USER_SERVICE: "${LESSONS_TOKEN_USER_SERVICE:?LESSONS_TOKEN_USER_SERVICE is required}"
+      LESSONS_TOKEN_LESSONS_BOT: "${LESSONS_TOKEN_LESSONS_BOT:?LESSONS_TOKEN_LESSONS_BOT is required}"
+      LESSONS_TOKEN_IMPORTDOCX: "${LESSONS_TOKEN_IMPORTDOCX:?LESSONS_TOKEN_IMPORTDOCX is required}"
+      AUTH_SERVICE_TOKEN: "${AUTH_TOKEN_LESSONS:?AUTH_TOKEN_LESSONS is required}"
+      USER_SERVICE_TOKEN: "${USER_TOKEN_LESSONS:?USER_TOKEN_LESSONS is required}"
+      AUTH_SERVICE_URL: "http://auth-service:8081"
+      LESSONS_DATABASE_URL: "${LESSONS_DATABASE_URL:-}"
+      LESSONS_SYSTEM_DATABASE_URL: "${LESSONS_SYSTEM_DATABASE_URL:-}"
+      USER_SERVICE_URL: "http://user-service:8082"
+      NOTIFICATIONS_SERVICE_URL: "http://user-service:8082"
+      LESSONS_PUBLIC_ORIGIN: "${LESSONS_PUBLIC_ORIGIN:?LESSONS_PUBLIC_ORIGIN must be explicitly configured}"
+    expose:
+      - "8083"
+    networks:
+      services_net:
+        ipv4_address: "${DOCKER_LESSONS_SERVICES_IPV4:-172.30.251.5}"
+      egress_net: {}
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+
+  importdocx:
+    <<: *go-service
+    image: tele-arch/importdocx:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: deploy/docker/importdocx.Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    environment:
+      IMPORTDOCX_HTTP_ADDR: ":8084"
+      AUTH_SERVICE_TOKEN: "${AUTH_TOKEN_IMPORTDOCX:?AUTH_TOKEN_IMPORTDOCX is required}"
+      LESSONS_SERVICE_TOKEN: "${LESSONS_TOKEN_IMPORTDOCX:?LESSONS_TOKEN_IMPORTDOCX is required}"
+      AUTH_SERVICE_URL: "http://auth-service:8081"
+      LESSONS_SERVICE_URL: "http://lessons:8083"
+      REDIS_ADDR: "redis:6379"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+      REDIS_DB: "${REDIS_DB:-0}"
+      TRUSTED_UPSTREAM_PROXY_CIDR: "${DOCKER_GATEWAY_SERVICES_IPV4:-172.30.251.2}/32"
+    expose:
+      - "8084"
+    depends_on:
+      redis:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      lessons:
+        condition: service_healthy
+    networks:
+      services_net:
+        ipv4_address: "${DOCKER_IMPORTDOCX_SERVICES_IPV4:-172.30.251.6}"
+      redis_net:
+        ipv4_address: "${DOCKER_IMPORTDOCX_REDIS_IPV4:-172.30.252.4}"
+      egress_net: {}
+
+  lessons-bot:
+    <<: *go-service
+    image: tele-arch/lessons-bot:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: deploy/docker/lessons-bot.Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    environment:
+      LESSONS_BOT_HTTP_ADDR: ":8085"
+      USER_SERVICE_TOKEN: "${USER_TOKEN_LESSONS_BOT:?USER_TOKEN_LESSONS_BOT is required}"
+      LESSONS_SERVICE_TOKEN: "${LESSONS_TOKEN_LESSONS_BOT:?LESSONS_TOKEN_LESSONS_BOT is required}"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_WEBAPP_URL: "${TELEGRAM_WEBAPP_URL:-}"
+      USER_SERVICE_URL: "http://user-service:8082"
+      LESSONS_SERVICE_URL: "http://lessons:8083"
+    expose:
+      - "8085"
+    networks:
+      services_net:
+        ipv4_address: "${DOCKER_LESSONS_BOT_SERVICES_IPV4:-172.30.251.7}"
+      egress_net: {}
+    depends_on:
+      user-service:
+        condition: service_healthy
+      lessons:
+        condition: service_healthy
+
+  notifications-bot:
+    <<: *go-service
+    image: tele-arch/notifications-bot:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: deploy/docker/notifications-bot.Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    environment:
+      NOTIFICATIONS_BOT_HTTP_ADDR: ":8086"
+      USER_SERVICE_TOKEN: "${USER_TOKEN_NOTIFICATIONS_BOT:?USER_TOKEN_NOTIFICATIONS_BOT is required}"
+      NOTIFICATION_TELEGRAM_BOT_TOKEN: "${NOTIFICATION_TELEGRAM_BOT_TOKEN:-}"
+      USER_SERVICE_BASE_URL: "http://user-service:8082"
+      CONVERSATIONS_SERVICE_BASE_URL: "http://user-service:8082"
+    expose:
+      - "8086"
+    networks:
+      services_net:
+        ipv4_address: "${DOCKER_NOTIFICATIONS_BOT_SERVICES_IPV4:-172.30.251.8}"
+      egress_net: {}
+    depends_on:
+      user-service:
+        condition: service_healthy
+
+  redis:
+    image: redis:8.12.0-alpine@sha256:ff55e25203f915f2fe9cc1428e6da969fec257dd6e6feb71a34fd0cf3a86b289
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          exec redis-server --appendonly yes --appendfsync always --requirepass "$$REDIS_PASSWORD" --maxmemory 256mb --maxmemory-policy noeviction
+        fi
+        exec redis-server --appendonly yes --appendfsync everysec --maxmemory 256mb --maxmemory-policy noeviction
+    volumes:
+      - redis_data:/data
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    networks:
+      redis_net:
+        ipv4_address: "${DOCKER_REDIS_IPV4:-172.30.252.2}"
+    mem_limit: 384m
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'if [ -n "$$REDIS_PASSWORD" ]; then REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG; else redis-cli ping | grep -q PONG; fi'
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  redis_data:
+
+networks:
+  edge_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: "${DOCKER_EDGE_SUBNET:-172.30.250.0/24}"
+          gateway: "${DOCKER_EDGE_GATEWAY:-172.30.250.1}"
+  services_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: "${DOCKER_SERVICES_SUBNET:-172.30.251.0/24}"
+          gateway: "${DOCKER_SERVICES_GATEWAY:-172.30.251.1}"
+  redis_net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: "${DOCKER_REDIS_SUBNET:-172.30.252.0/24}"
+          gateway: "${DOCKER_REDIS_GATEWAY:-172.30.252.1}"
+  # Only components that call external PostgreSQL or Telegram APIs join this network.
+  egress_net:
+    driver: bridge

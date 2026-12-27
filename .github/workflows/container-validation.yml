@@ -1,0 +1,176 @@
+name: Container validation
+
+on:
+  push:
+    branches:
+      - main
+      - "migration/**"
+      - "audit/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-validation-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Compose, Dockerfiles and Nginx
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Validate Compose without production secrets
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          # Compose requires non-empty per-caller credentials. Use unique,
+          # disposable values for config validation only; never start services
+          # with these values or promote them to a deployment.
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path(".env")
+          values = path.read_text(encoding="utf-8").splitlines()
+          peer_keys = [
+              "AUTH_TOKEN_USER_SERVICE", "AUTH_TOKEN_LESSONS", "AUTH_TOKEN_IMPORTDOCX",
+              "USER_TOKEN_LESSONS", "USER_TOKEN_LESSONS_BOT", "USER_TOKEN_NOTIFICATIONS_BOT",
+              "LESSONS_TOKEN_USER_SERVICE", "LESSONS_TOKEN_LESSONS_BOT", "LESSONS_TOKEN_IMPORTDOCX",
+          ]
+          for key in peer_keys:
+              prefix = key + "="
+              for index, line in enumerate(values):
+                  if line.startswith(prefix):
+                      values[index] = prefix + "ci-only-validation-" + key.lower() + "-not-a-secret"
+                      break
+              else:
+                  raise SystemExit(f"missing Compose validation variable: {key}")
+          path.write_text("\n".join(values) + "\n", encoding="utf-8")
+          PY
+          docker compose config --quiet
+          docker compose config --format json > /tmp/compose.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          config = json.loads(Path("/tmp/compose.json").read_text(encoding="utf-8"))
+          services = config["services"]
+          expected = {
+              "nginx", "gateway", "auth-service", "user-service", "lessons",
+              "importdocx", "lessons-bot", "notifications-bot", "redis",
+          }
+          assert set(services) == expected, f"unexpected Compose services: {sorted(services)}"
+          assert not any("postgres" in name.lower() for name in services)
+          assert "postgres_data" not in config.get("volumes", {})
+          assert "redis_data" in config.get("volumes", {})
+
+          expected_ports = {
+              "gateway": "8080",
+              "auth-service": "8081",
+              "user-service": "8082",
+              "lessons": "8083",
+              "importdocx": "8084",
+              "lessons-bot": "8085",
+              "notifications-bot": "8086",
+          }
+          for name, port in expected_ports.items():
+              service = services[name]
+              assert "ports" not in service, f"{name} must not publish host ports"
+              assert port in {str(value) for value in service.get("expose", [])}, (
+                  f"{name} must expose its internal port {port}"
+              )
+
+          published = services["nginx"].get("ports", [])
+          assert len(published) == 1, f"unexpected Nginx port bindings: {published}"
+          binding = published[0]
+          assert binding.get("host_ip") == "127.0.0.1", (
+              "Nginx must bind to loopback behind the host TLS reverse proxy"
+          )
+          assert str(binding.get("target")) == "8080"
+
+          nginx_networks = set(services["nginx"].get("networks", {}))
+          gateway_networks = set(services["gateway"].get("networks", {}))
+          assert len(nginx_networks) == 1
+          assert nginx_networks.issubset(gateway_networks)
+          assert "redis_net" not in gateway_networks
+          assert set(services["redis"].get("networks", {})) == {"redis_net"}
+          assert set(services["auth-service"].get("networks", {})) == {"services_net", "redis_net", "egress_net"}
+          assert set(services["user-service"].get("networks", {})) == {"services_net", "egress_net"}
+          assert set(services["lessons"].get("networks", {})) == {"services_net", "egress_net"}
+          assert set(services["importdocx"].get("networks", {})) == {"services_net", "redis_net", "egress_net"}
+          assert set(services["lessons-bot"].get("networks", {})) == {"services_net", "egress_net"}
+          assert set(services["notifications-bot"].get("networks", {})) == {"services_net", "egress_net"}
+          assert services["redis"]["networks"]["redis_net"] == {"ipv4_address": "172.30.252.2"}
+          assert services["gateway"]["networks"]["services_net"]["ipv4_address"] == "172.30.251.2"
+          assert config["networks"]["edge_net"].get("internal") is True
+          assert config["networks"]["services_net"].get("internal") is True
+          assert config["networks"]["redis_net"].get("internal") is True
+          assert services["user-service"]["environment"]["LESSONS_SERVICE_URL"] == "http://lessons:8083"
+          assert services["importdocx"]["environment"]["LESSONS_SERVICE_URL"] == "http://lessons:8083"
+          assert services["gateway"]["environment"]["TRUSTED_PROXY_CIDRS"] == "172.30.250.10/32"
+          assert services["lessons"]["environment"]["LESSONS_PUBLIC_ORIGIN"] == "https://example.com"
+          # The edge must not receive or inject a shared internal credential.
+          assert "INTERNAL_SERVICE_TOKEN" not in services["gateway"].get("environment", {})
+          for service in services.values():
+              assert "INTERNAL_SERVICE_TOKEN" not in service.get("environment", {})
+          assert {"AUTH_TOKEN_USER_SERVICE", "AUTH_TOKEN_LESSONS", "AUTH_TOKEN_IMPORTDOCX"} <= set(services["auth-service"]["environment"])
+          assert {"USER_TOKEN_LESSONS", "USER_TOKEN_LESSONS_BOT", "USER_TOKEN_NOTIFICATIONS_BOT"} <= set(services["user-service"]["environment"])
+          assert {"LESSONS_TOKEN_USER_SERVICE", "LESSONS_TOKEN_LESSONS_BOT", "LESSONS_TOKEN_IMPORTDOCX"} <= set(services["lessons"]["environment"])
+          assert "egress_net" not in services["gateway"].get("networks", {})
+          assert "redis_net" not in services["nginx"].get("networks", {})
+          redis_command = " ".join(services["redis"].get("command", []))
+          assert "--appendonly yes" in redis_command
+          assert "--appendfsync always" in redis_command, "Redis must fsync session/replay writes before ACK"
+          print("Compose service inventory, port isolation, DNS networks and Redis isolation validated.")
+          PY
+
+      - name: Validate Nginx template syntax
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --add-host gateway:127.0.0.1 \
+            -e TRUSTED_UPSTREAM_PROXY_CIDR=172.30.250.1/32 \
+            -e NGINX_ENVSUBST_FILTER='^TRUSTED_UPSTREAM_PROXY_CIDR$' \
+            -v "$GITHUB_WORKSPACE/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro" \
+            --entrypoint /bin/sh \
+            ghcr.io/nginx/nginx-unprivileged:1.31.10-alpine3.24@sha256:86628f2c9eaa5e84e3b98d25e26563c4a4f9b0ead9cf5656da4731d86e0621de \
+            -ec 'rm -f /etc/nginx/conf.d/default.conf; /docker-entrypoint.sh nginx -t'
+          grep -Fq 'proxy_pass http://gateway:8080;' nginx/default.conf.template
+          grep -Fq 'proxy_buffering off;' nginx/default.conf.template
+          grep -Fq 'proxy_read_timeout 3600s;' nginx/default.conf.template
+          grep -Fq 'client_max_body_size 8454144;' nginx/default.conf.template
+          grep -Fq 'proxy_set_header X-Real-IP $remote_addr;' nginx/default.conf.template
+          grep -Fq 'proxy_set_header X-Forwarded-For $remote_addr;' nginx/default.conf.template
+          grep -Fq 'proxy_set_header X-Forwarded-Proto $trusted_forwarded_proto;' nginx/default.conf.template
+          grep -Fq 'proxy_pass_header Set-Cookie;' nginx/default.conf.template
+          ! grep -Eq 'proxy_pass[[:space:]]+http://(auth-service|user-service|lessons|importdocx):' nginx/default.conf.template
+          grep -Fq 'location ^~ /internal/ {' nginx/default.conf.template
+          grep -Fq 'location ^~ /api/internal/ {' nginx/default.conf.template
+          grep -Fq 'location = /health/ready {' nginx/default.conf.template
+
+      - name: Build every Go service image
+        run: |
+          set -euo pipefail
+          for image in gateway auth-service user-service lessons importdocx lessons-bot notifications-bot; do
+            docker build --pull \
+              --build-arg VCS_REF="$GITHUB_SHA" \
+              --file "deploy/docker/$image.Dockerfile" \
+              --tag "tele-arch/$image:ci" .
+          done
+
+      - name: Build frontend image when frontend migration is present
+        if: ${{ hashFiles('web/package.json') != '' && hashFiles('web/package-lock.json') != '' }}
+        run: |
+          docker build --pull \
+            --build-arg VCS_REF="$GITHUB_SHA" \
+            --file deploy/docker/frontend.Dockerfile \
+            --tag tele-arch/frontend:ci .

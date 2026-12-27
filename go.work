@@ -9,4 +9,5 @@ use (
 	./lessons_bot
 	./notifications_bot
 	./importDOCX
+	./deploy/healthcheck
 )

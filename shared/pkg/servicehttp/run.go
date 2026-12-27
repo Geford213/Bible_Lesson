@@ -20,8 +20,12 @@ func Run(ctx context.Context, address string, handler http.Handler) error {
 
 	server := &http.Server{
 		Addr: address, Handler: handler,
-		ReadTimeout: 15 * time.Second, ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
+		// Bound slow request bodies without imposing the short header deadline on large DOCX uploads.
+		ReadTimeout: 60 * time.Second, ReadHeaderTimeout: 5 * time.Second,
+		// WriteTimeout is intentionally disabled: HTTP streaming and protocol
+		// upgrades must not be terminated by a fixed response-write deadline.
+		// Long-running handlers and clients enforce operation-specific contexts.
+		IdleTimeout: 60 * time.Second,
 		MaxHeaderBytes: 1 << 20,
 	}
 	serveErrors := make(chan error, 1)

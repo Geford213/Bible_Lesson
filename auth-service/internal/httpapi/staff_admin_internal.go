@@ -1,0 +1,171 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/Quantum103/Tele_arch/auth-service/internal/domain"
+	"github.com/Quantum103/Tele_arch/auth-service/internal/service"
+	"github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
+)
+
+type staffLifecycleAPI interface {
+	ProvisionStaffAccount(context.Context, string, string) (service.StaffAccountProvision, error)
+	ResetStaffPassword(context.Context, int64, int64) (string, error)
+	SetStaffAccountStatus(context.Context, int64, int64, string) error
+	ResetStaffMFAByAdmin(context.Context, int64, int64, string, string, string, string, string) error
+}
+
+type provisionStaffAccountRequest struct {
+	DisplayName string `json:"display_name"`
+	Email string `json:"email"`
+}
+
+type staffLifecycleActorRequest struct {
+	ActorStaffID int64 `json:"actor_staff_id"`
+}
+
+type staffLifecycleStatusRequest struct {
+	ActorStaffID int64 `json:"actor_staff_id"`
+	AccountStatus string `json:"account_status"`
+}
+
+type resetStaffMFAByAdminRequest struct {
+	ActorStaffID int64 `json:"actor_staff_id"`
+	SessionToken string `json:"session_token"`
+	CurrentPassword string `json:"current_password"`
+	TOTPCode string `json:"totp_code"`
+	ConfirmationEmail string `json:"confirmation_email"`
+	Reason string `json:"reason"`
+}
+
+func registerStaffLifecycleInternal(mux *http.ServeMux, h *Handler) {
+	mux.Handle("POST /internal/v1/auth/staff/accounts/provision", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.provisionInternalStaffAccount)))
+	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/password/reset", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.resetInternalStaffPassword)))
+	mux.Handle("PATCH /internal/v1/auth/staff/accounts/{staffID}/status", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.setInternalStaffAccountStatus)))
+	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/mfa/reset", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.resetInternalStaffMFA)))
+}
+
+func (h *Handler) staffLifecycle() (staffLifecycleAPI, bool) {
+	api, ok := h.api.(staffLifecycleAPI)
+	return api, ok
+}
+
+func (h *Handler) provisionInternalStaffAccount(w http.ResponseWriter, r *http.Request) {
+	api, ok := h.staffLifecycle()
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "staff_lifecycle_unavailable"})
+		return
+	}
+	if !requireJSON(w, r) {
+		return
+	}
+	var input provisionStaffAccountRequest
+	if err := decodeJSONBody(w, r, &input, maxStaffAdminBodyBytes); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	result, err := api.ProvisionStaffAccount(r.Context(), input.DisplayName, input.Email)
+	if err != nil {
+		writeServiceError(w, err, h.logger)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"staff_id": result.StaffID,
+		"temporary_password": result.TemporaryPassword,
+		"account_status": "inactive",
+	})
+}
+
+func (h *Handler) resetInternalStaffPassword(w http.ResponseWriter, r *http.Request) {
+	api, ok := h.staffLifecycle()
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "staff_lifecycle_unavailable"})
+		return
+	}
+	targetID, ok := parsePositiveID(r.PathValue("staffID"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_staff_id"})
+		return
+	}
+	if !requireJSON(w, r) {
+		return
+	}
+	var input staffLifecycleActorRequest
+	if err := decodeJSONBody(w, r, &input, 2<<10); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	temporary, err := api.ResetStaffPassword(r.Context(), input.ActorStaffID, targetID)
+	if err != nil {
+		writeServiceError(w, err, h.logger)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"temporary_password": temporary})
+}
+
+func (h *Handler) setInternalStaffAccountStatus(w http.ResponseWriter, r *http.Request) {
+	api, ok := h.staffLifecycle()
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "staff_lifecycle_unavailable"})
+		return
+	}
+	targetID, ok := parsePositiveID(r.PathValue("staffID"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_staff_id"})
+		return
+	}
+	if !requireJSON(w, r) {
+		return
+	}
+	var input staffLifecycleStatusRequest
+	if err := decodeJSONBody(w, r, &input, 2<<10); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	if err := api.SetStaffAccountStatus(r.Context(), input.ActorStaffID, targetID, strings.TrimSpace(input.AccountStatus)); err != nil {
+		writeServiceError(w, err, h.logger)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) resetInternalStaffMFA(w http.ResponseWriter, r *http.Request) {
+	api, ok := h.staffLifecycle()
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "staff_lifecycle_unavailable"})
+		return
+	}
+	targetID, ok := parsePositiveID(r.PathValue("staffID"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_staff_id"})
+		return
+	}
+	if !requireJSON(w, r) {
+		return
+	}
+	var input resetStaffMFAByAdminRequest
+	if err := decodeJSONBody(w, r, &input, maxStaffAdminBodyBytes); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	if input.ActorStaffID <= 0 || input.SessionToken == "" || input.CurrentPassword == "" ||
+		len(input.TOTPCode) != 6 || strings.TrimSpace(input.Reason) == "" {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_request"})
+		return
+	}
+	if err := api.ResetStaffMFAByAdmin(
+		r.Context(), input.ActorStaffID, targetID, input.SessionToken,
+		input.CurrentPassword, input.TOTPCode, input.ConfirmationEmail, input.Reason,
+	); err != nil {
+		if errors.Is(err, domain.ErrRateLimited) {
+			writeJSON(w, http.StatusTooManyRequests, apiErrorResponse{Error: "rate_limited"})
+			return
+		}
+		writeServiceError(w, err, h.logger)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
