@@ -8,6 +8,7 @@ import (
 
 	"github.com/Quantum103/Tele_arch/auth-service/internal/domain"
 	"github.com/Quantum103/Tele_arch/auth-service/internal/service"
+	"github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
 )
 
 type staffLifecycleAPI interface {
@@ -41,10 +42,10 @@ type resetStaffMFAByAdminRequest struct {
 }
 
 func registerStaffLifecycleInternal(mux *http.ServeMux, h *Handler) {
-	mux.Handle("POST /internal/v1/auth/staff/accounts/provision", h.internalServiceAuth(http.HandlerFunc(h.provisionInternalStaffAccount)))
-	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/password/reset", h.internalServiceAuth(http.HandlerFunc(h.resetInternalStaffPassword)))
-	mux.Handle("PATCH /internal/v1/auth/staff/accounts/{staffID}/status", h.internalServiceAuth(http.HandlerFunc(h.setInternalStaffAccountStatus)))
-	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/mfa/reset", h.internalServiceAuth(http.HandlerFunc(h.resetInternalStaffMFA)))
+	mux.Handle("POST /internal/v1/auth/staff/accounts/provision", servicehttp.RequireInternalToken(h.internalToken, http.HandlerFunc(h.provisionInternalStaffAccount)))
+	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/password/reset", servicehttp.RequireInternalToken(h.internalToken, http.HandlerFunc(h.resetInternalStaffPassword)))
+	mux.Handle("PATCH /internal/v1/auth/staff/accounts/{staffID}/status", servicehttp.RequireInternalToken(h.internalToken, http.HandlerFunc(h.setInternalStaffAccountStatus)))
+	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/mfa/reset", servicehttp.RequireInternalToken(h.internalToken, http.HandlerFunc(h.resetInternalStaffMFA)))
 }
 
 func (h *Handler) staffLifecycle() (staffLifecycleAPI, bool) {
