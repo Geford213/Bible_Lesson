@@ -353,3 +353,39 @@ func (s *Server) internalDashboardIdentityStatistics(w http.ResponseWriter, r *h
 	}
 	writeJSON(w, http.StatusOK, snapshot)
 }
+
+
+func (s *Server) internalCuratorReviewFeedback(w http.ResponseWriter, r *http.Request) {
+	studentID, err := idParam(r, "studentID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_student_id")
+		return
+	}
+	var input struct {
+		CuratorStaffID int64 `json:"curator_staff_id"`
+		AnswerAttemptID int64 `json:"answer_attempt_id"`
+		Feedback string `json:"feedback"`
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	if !decodeJSONRequest(w, r, &input, 16<<10) {
+		return
+	}
+	if input.CuratorStaffID <= 0 || input.AnswerAttemptID <= 0 ||
+		strings.TrimSpace(input.Feedback) == "" || strings.TrimSpace(input.IdempotencyKey) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_review_feedback")
+		return
+	}
+	expectedKey := "lesson-review:" + strconv.FormatInt(input.AnswerAttemptID, 10)
+	if input.IdempotencyKey != expectedKey {
+		writeError(w, http.StatusBadRequest, "invalid_idempotency_key")
+		return
+	}
+	if err := s.deps.Conversations.CreateCuratorReviewFeedback(
+		r.Context(), studentID, input.CuratorStaffID,
+		strings.TrimSpace(input.Feedback), input.IdempotencyKey,
+	); err != nil {
+		mapError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
