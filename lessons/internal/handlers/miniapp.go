@@ -15,6 +15,10 @@ import (
 const miniAppInitDataHeader = "X-Telegram-Init-Data"
 
 type MiniAppLearningAPI interface {
+ StartLesson(context.Context,int64,int64,string)(domain.Progress,error)
+ NavigateQuestion(context.Context,int64,int64,int64,int)(service.NavigationState,error)
+ OpenCurrentQuestion(context.Context,int64,int64,int64)(service.NavigationState,error)
+ CurrentQuestion(context.Context,int64)(service.NavigationState,error)
  StartCourse(context.Context,int64,int64,string)(domain.CourseEnrollmentProgress,error)
  ActiveCourse(context.Context,int64)(domain.CourseEnrollmentProgress,error)
  CourseLessons(context.Context,int64,int64)([]domain.CourseEnrollmentLesson,error)
