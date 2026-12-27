@@ -178,3 +178,19 @@ func (s *StaffManagementService) CanAccessStudent(ctx context.Context, staffID, 
 	}
 	return store.CanStaffAccessStudent(ctx, staffID, studentID)
 }
+
+
+type staffDashboardIdentityStore interface {
+	GetDashboardIdentityStatistics(context.Context, int64, string, int) (models.DashboardIdentitySnapshot, error)
+}
+
+func (s *StaffManagementService) DashboardIdentityStatistics(ctx context.Context, staffID int64, timezone string, curatorPeriodDays int) (models.DashboardIdentitySnapshot, error) {
+	if s == nil || s.store == nil || staffID <= 0 {
+		return models.DashboardIdentitySnapshot{}, models.ErrInvalidInput
+	}
+	store, ok := s.store.(staffDashboardIdentityStore)
+	if !ok {
+		return models.DashboardIdentitySnapshot{}, models.ErrInvalidState
+	}
+	return store.GetDashboardIdentityStatistics(ctx, staffID, timezone, curatorPeriodDays)
+}
