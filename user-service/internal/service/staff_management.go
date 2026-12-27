@@ -2,7 +2,7 @@ package service
 
 import (
  "context"
- "github.com/Quantum103/Tele_arch/user-service/internal/models"
+ models "github.com/Quantum103/Tele_arch/user-service/internal/models"
 )
 
 type StaffManagementStore interface {
