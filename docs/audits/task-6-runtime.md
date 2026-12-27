@@ -3,7 +3,7 @@
 **Дата аудита:** 27 декабря 2026 г.  
 **Репозиторий:** `Quantum103/Tele_arch`  
 **Рабочая ветка:** `audit/task-6-runtime`  
-**Итоговый commit:** `be5c7c4d99c7b255ffda176d48698cdae96a0a9b`  
+**Финальный runtime code commit:** `be5c7c4d99c7b255ffda176d48698cdae96a0a9b`  
 **База аудита:** `705090acc86e75a168b06791a1a599240f0f8c3c`
 
 ## 1. Границы и достоверность проверки
@@ -175,7 +175,7 @@ Shared HTTP runner увеличивает ReadTimeout с 15s до 60s: коро�
 
 - Integration audit base: `705090acc86e75a168b06791a1a599240f0f8c3c`
 - Рабочая ветка: `audit/task-6-runtime`
-- Финальный commit: `be5c7c4d99c7b255ffda176d48698cdae96a0a9b`
-- Изменено/добавлено относительно audit base: 23 файла.
+- Финальный runtime code commit: `be5c7c4d99c7b255ffda176d48698cdae96a0a9b`
+- Runtime-изменения относительно audit base: 23 файла; дополнительно добавлен этот отчёт.
 - `main` осталась на `bae95d3a7868ab60f6f4f0269d0dd3423a55deaa`; не изменялась.
 - Merge, fixes и runtime audit report находятся только в рабочей ветке.
