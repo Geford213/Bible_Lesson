@@ -151,9 +151,24 @@ func (h *Handler) authorizeAdministrator(w http.ResponseWriter, r *http.Request)
 		return client.StaffIdentity{}, false
 	}
 	if identity.StaffID <= 0 || strings.TrimSpace(identity.Email) == "" ||
-		!identity.MFAAuthenticated || identity.MustChangePassword ||
 		identity.ExpiresAt.IsZero() || !identity.ExpiresAt.After(time.Now()) {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return client.StaffIdentity{}, false
+	}
+	if !identity.MFAAuthenticated {
+		writeError(w, http.StatusForbidden, "mfa_session_required")
+		return client.StaffIdentity{}, false
+	}
+	if !sameOrigin(r) {
+		writeError(w, http.StatusForbidden, "origin_not_allowed")
+		return client.StaffIdentity{}, false
+	}
+	if !csrfMatches(r) {
+		writeError(w, http.StatusForbidden, "csrf_token_invalid")
+		return client.StaffIdentity{}, false
+	}
+	if identity.MustChangePassword {
+		writeError(w, http.StatusForbidden, "password_change_required")
 		return client.StaffIdentity{}, false
 	}
 	administrator := false
@@ -165,14 +180,6 @@ func (h *Handler) authorizeAdministrator(w http.ResponseWriter, r *http.Request)
 	}
 	if !administrator {
 		writeError(w, http.StatusForbidden, "insufficient_permissions")
-		return client.StaffIdentity{}, false
-	}
-	if !sameOrigin(r) {
-		writeError(w, http.StatusForbidden, "origin_not_allowed")
-		return client.StaffIdentity{}, false
-	}
-	if !csrfMatches(r) {
-		writeError(w, http.StatusForbidden, "csrf_token_invalid")
 		return client.StaffIdentity{}, false
 	}
 	return identity, true
