@@ -119,6 +119,8 @@ No SQL migrations, SQL schemas, dumps, seed data or PostgreSQL deployment config
 4. Provision the educational schema, RLS policies and both database roles.
 5. Dashboard accuracy depends on User Service identity aggregates plus the currently assigned student ID set.
 6. Review-queue student display names come from the assigned-student projection. Reviewer display-name enrichment requires a User Service staff projection contract.
+7. Lesson-completed notifications are posted after the learning transaction commits with an idempotency key derived from the lesson enrollment ID. A failed post is retried when the completion request is repeated; there is no local transactional outbox in this migration, so guaranteed eventual delivery requires an outbox/worker or an independently retrying Notifications Service.
+8. Curator feedback is forwarded after the review transaction commits with an idempotency key derived from the answer attempt ID. Replaying the same review retries forwarding, but the operation is not part of the local review transaction.
 
 ## Verification
 
