@@ -194,38 +194,34 @@ func (c *UserServiceClient) ClaimUpdate(ctx context.Context, updateID int64) (st
 		return "", false, false, models.ErrInvalidInput
 	}
 	var result struct {
-		ClaimToken string `json:"claim_token"`
-		Claimed    bool   `json:"claimed"`
-		Processed  bool   `json:"processed"`
+		Token string `json:"token"`
+		Claimed bool `json:"claimed"`
+		Processed bool `json:"processed"`
 	}
-	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/telegram/updates/claim", struct {
-		BotID        string `json:"bot_id"`
-		UpdateID     int64  `json:"update_id"`
-		WorkerID     string `json:"worker_id"`
-		LeaseSeconds int    `json:"lease_seconds"`
-	}{BotID: "notifications", UpdateID: updateID, WorkerID: c.workerID, LeaseSeconds: 90}, &result)
-	return result.ClaimToken, result.Claimed, result.Processed, err
+	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/users/telegram/update-receipts/claim", struct {
+		BotKey string `json:"bot_key"`
+		UpdateID int64 `json:"update_id"`
+	}{BotKey:"notifications",UpdateID:updateID}, &result)
+	return result.Token,result.Claimed,result.Processed,err
 }
 
 func (c *UserServiceClient) MarkUpdateProcessed(ctx context.Context, updateID int64, token string) error {
-	if updateID <= 0 || token == "" {
-		return models.ErrInvalidInput
-	}
-	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/telegram/updates/"+strconv.FormatInt(updateID, 10)+"/complete",
-		struct {
-			ClaimToken string `json:"claim_token"`
-		}{ClaimToken: token}, nil)
+	if updateID <= 0 || token == "" { return models.ErrInvalidInput }
+	_, err := c.doJSON(ctx,http.MethodPost,"/internal/v1/users/telegram/update-receipts/complete",struct {
+		BotKey string `json:"bot_key"`
+		UpdateID int64 `json:"update_id"`
+		Token string `json:"token"`
+	}{BotKey:"notifications",UpdateID:updateID,Token:token},nil)
 	return err
 }
 
 func (c *UserServiceClient) ReleaseUpdateClaim(ctx context.Context, updateID int64, token string) error {
-	if updateID <= 0 || token == "" {
-		return models.ErrInvalidInput
-	}
-	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/telegram/updates/"+strconv.FormatInt(updateID, 10)+"/release",
-		struct {
-			ClaimToken string `json:"claim_token"`
-		}{ClaimToken: token}, nil)
+	if updateID <= 0 || token == "" { return models.ErrInvalidInput }
+	_, err := c.doJSON(ctx,http.MethodPost,"/internal/v1/users/telegram/update-receipts/release",struct {
+		BotKey string `json:"bot_key"`
+		UpdateID int64 `json:"update_id"`
+		Token string `json:"token"`
+	}{BotKey:"notifications",UpdateID:updateID,Token:token},nil)
 	return err
 }
 
