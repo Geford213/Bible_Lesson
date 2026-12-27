@@ -134,27 +134,31 @@ func (c *UserClient) ReleaseUpdateClaim(ctx context.Context, updateID int64, tok
 }
 
 func (c *UserClient) ClaimStudentDelivery(ctx context.Context, leaseSeconds int) (models.StudentDelivery, error) {
-	var result models.StudentDelivery
+	var result struct {
+		Delivery models.StudentDelivery `json:"delivery"`
+		LeaseToken string `json:"lease_token"`
+	}
 	body := map[string]any{"channel":"telegram","lease_seconds":leaseSeconds}
-	err := c.http.doJSON(ctx, http.MethodPost, "/internal/v1/conversation-deliveries/student/claim", body, &result, "")
-	return result, err
+	err := c.http.doJSON(ctx,http.MethodPost,"/internal/v1/users/conversation-deliveries/student/claim",body,&result,"")
+	result.Delivery.LeaseToken = result.LeaseToken
+	return result.Delivery,err
 }
 
-func (c *UserClient) MarkStudentDeliverySent(ctx context.Context, deliveryID int64) error {
-	return c.http.doJSON(ctx, http.MethodPost, fmt.Sprintf("/internal/v1/conversation-deliveries/student/%d/sent", deliveryID), map[string]any{}, nil, "")
+func (c *UserClient) MarkStudentDeliverySent(ctx context.Context, deliveryID int64, leaseToken string) error {
+	body := map[string]any{"lease_token":leaseToken}
+	return c.http.doJSON(ctx,http.MethodPost,fmt.Sprintf("/internal/v1/users/conversation-deliveries/student/%d/sent",deliveryID),body,nil,"")
 }
 
-func (c *UserClient) ScheduleStudentDeliveryRetry(ctx context.Context, deliveryID int64, code string, delaySeconds int) error {
-	body := map[string]any{"error_code":code,"retry_after_seconds":delaySeconds}
-	return c.http.doJSON(ctx, http.MethodPost, fmt.Sprintf("/internal/v1/conversation-deliveries/student/%d/retry", deliveryID), body, nil, "")
+func (c *UserClient) ScheduleStudentDeliveryRetry(ctx context.Context, deliveryID int64, leaseToken, code string, delaySeconds int) error {
+	body := map[string]any{"lease_token":leaseToken,"error_code":code,"retry_after_seconds":delaySeconds}
+	return c.http.doJSON(ctx,http.MethodPost,fmt.Sprintf("/internal/v1/users/conversation-deliveries/student/%d/retry",deliveryID),body,nil,"")
 }
 
-func (c *UserClient) MarkStudentDeliveryFailed(ctx context.Context, deliveryID int64, code string) error {
-	return c.http.doJSON(ctx, http.MethodPost, fmt.Sprintf("/internal/v1/conversation-deliveries/student/%d/failed", deliveryID), map[string]any{"error_code":code}, nil, "")
+func (c *UserClient) MarkStudentDeliveryFailed(ctx context.Context, deliveryID int64, leaseToken, code string) error {
+	return c.http.doJSON(ctx,http.MethodPost,fmt.Sprintf("/internal/v1/users/conversation-deliveries/student/%d/failed",deliveryID),map[string]any{"lease_token":leaseToken,"error_code":code},nil,"")
 }
 
- 
-func (c *UserClient) DeferStudentDelivery(ctx context.Context, deliveryID int64, until time.Time) error {
-	body := map[string]any{"defer_until": until.UTC().Format(time.RFC3339Nano)}
-	return c.http.doJSON(ctx, http.MethodPost, fmt.Sprintf("/internal/v1/conversation-deliveries/student/%d/defer", deliveryID), body, nil, "")
+func (c *UserClient) DeferStudentDelivery(ctx context.Context, deliveryID int64, leaseToken string, until time.Time) error {
+	body := map[string]any{"lease_token":leaseToken,"defer_until":until.UTC().Format(time.RFC3339Nano)}
+	return c.http.doJSON(ctx,http.MethodPost,fmt.Sprintf("/internal/v1/users/conversation-deliveries/student/%d/defer",deliveryID),body,nil,"")
 }
