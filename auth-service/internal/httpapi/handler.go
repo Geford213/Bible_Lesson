@@ -843,6 +843,12 @@ func (h *Handler) validateInternalSession(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return
 	}
+	// Internal callers may forward the browser's CSRF header and cookie.
+	// When either is present, require both to match this exact session.
+	if internalCSRFCredentialsProvided(r) && !internalCSRFCredentialsMatch(r, identity) {
+		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "csrf_token_invalid"})
+		return
+	}
 	if err := h.api.TouchSession(r.Context(), input.SessionToken, identity); err != nil {
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 		return

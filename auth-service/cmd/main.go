@@ -12,7 +12,10 @@ import (
 
 	"github.com/Quantum103/Tele_arch/auth-service/internal/config"
 	"github.com/Quantum103/Tele_arch/auth-service/internal/httpapi"
+	"github.com/Quantum103/Tele_arch/auth-service/internal/repo"
+	"github.com/Quantum103/Tele_arch/auth-service/internal/service"
 	"github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -34,7 +37,40 @@ func main() {
 		}
 	}()
 
-	handler := httpapi.NewHandler(nil, httpapi.Config{
+	var databasePool *pgxpool.Pool
+	if cfg.DatabaseURL != "" {
+		poolConfig, configErr := pgxpool.ParseConfig(cfg.DatabaseURL)
+		if configErr != nil {
+			logger.Error("invalid AUTH_DATABASE_URL; database readiness will remain false", "error", configErr)
+		} else {
+			poolConfig.MaxConns = 10
+			poolConfig.MinConns = 1
+			poolConfig.ConnConfig.ConnectTimeout = 5 * time.Second
+			databasePool, err = pgxpool.NewWithConfig(context.Background(), poolConfig)
+			if err != nil {
+				logger.Error("cannot create authentication PostgreSQL pool; database readiness will remain false", "error", err)
+				databasePool = nil
+			}
+		}
+	} else {
+		logger.Warn("AUTH_DATABASE_URL is not configured; database readiness will remain false")
+	}
+	if databasePool != nil {
+		defer databasePool.Close()
+	}
+
+	authStore := repo.NewStaffAuthRepository(databasePool)
+	var authAPI httpapi.AuthAPI = service.NewStaffAuthService(authStore)
+	if len(cfg.MFAEncryptionKey) == 32 {
+		mfaAPI, mfaErr := service.NewStaffAuthServiceWithMFA(authStore, cfg.MFAEncryptionKey)
+		if mfaErr != nil {
+			logger.Error("cannot initialize MFA-capable staff authentication service", "error", mfaErr)
+		} else {
+			authAPI = mfaAPI
+		}
+	}
+
+	handler := httpapi.NewHandler(authAPI, httpapi.Config{
 		Logger: logger, CookieSecure: cfg.CookieSecure,
 		InternalServiceToken: cfg.InternalServiceToken,
 		TelegramBotToken: cfg.TelegramBotToken,
@@ -59,12 +95,16 @@ func main() {
 		if cfg.TelegramBotToken == "" {
 			return errors.New("TELEGRAM_BOT_TOKEN is not configured")
 		}
+		if cfg.DatabaseURL == "" {
+			return errors.New("AUTH_DATABASE_URL is not configured")
+		}
+		if err := authStore.CheckReady(ctx); err != nil {
+			return err
+		}
 		if err := redisClient.Ping(ctx).Err(); err != nil {
 			return err
 		}
-		// PostgreSQL-backed auth storage is intentionally not wired until the
-		// separate database migration stage. Do not advertise readiness early.
-		return errors.New("authentication persistence adapter is not configured")
+		return nil
 	}))
 	mux.Handle("/", handler)
 

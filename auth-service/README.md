@@ -92,14 +92,26 @@ to external clients.
 - `REDIS_DB` (default `0`)
 - `TRUSTED_UPSTREAM_PROXY_CIDR` (comma-separated trusted proxy CIDRs; only those peers may supply `X-Real-IP`)
 
-## Persistence boundary and readiness
+## PostgreSQL persistence
 
-The HTTP transport and application core use an explicit `AuthAPI` port. No handler opens a
-database connection or imports a SQL driver. The PostgreSQL implementation of the staff
-credential/session/MFA store and durable staff audit-event storage are deliberately deferred to the separately requested database
-stage, together with all SQL schema and migration files.
+Staff credentials, staff sessions, MFA challenges, TOTP device rotations, recovery-code
+digests, password changes, session revocation, and staff audit events are persisted through
+the production PostgreSQL repository adapter in `internal/repo`. The HTTP layer is wired
+to a concrete `StaffAuthService` at process startup; it does not receive a nil AuthAPI.
 
-Until that adapter is connected, the service fails closed: authenticated endpoints return
-`503 temporarily_unavailable` and `/health/ready` remains `503 not_ready`. The process may
-still answer `/health/live`. This is intentional and prevents the extracted service from
-pretending that authentication is operational without persistent session storage.
+Configure `AUTH_DATABASE_URL` with the least-privilege `bible_runtime` database role.
+The connection is rejected by readiness unless its PostgreSQL role is exactly
+`bible_runtime`, with both `NOSUPERUSER` and `NOBYPASSRLS`. Auth Service does not use
+`bible_system`, a migration role, a superuser, or custom GUCs to bypass row security.
+
+Readiness checks PostgreSQL connectivity, all required staff-auth tables, and the table
+privileges needed for staff authentication and auditing. A missing database URL, stopped
+database, missing schema, or insufficient grants keeps `/health/ready` unavailable.
+The service does not create the database or apply migrations; schema ownership and
+migration execution remain deployment responsibilities.
+
+The internal staff-session validation endpoint continues to accept legacy requests that
+forward only the session token. When an internal caller forwards either the
+`X-CSRF-Token` header or the `staff_csrf` cookie, both values are required and must match
+the CSRF-token digest belonging to the exact validated session. External routes and
+browser cookie contracts are unchanged.
