@@ -204,7 +204,9 @@ func decodeJSONRequest(w http.ResponseWriter,r *http.Request,dst any,max int64)b
 func idParam(r *http.Request,name string)(int64,error){v,e:=strconv.ParseInt(r.PathValue(name),10,64);if e!=nil||v<=0{return 0,fmt.Errorf("invalid id")};return v,nil}
 func queryID(r *http.Request,name string)(int64,error){raw:=r.URL.Query().Get(name);if raw==""{return 0,nil};v,e:=strconv.ParseInt(raw,10,64);if e!=nil||v<0{return 0,fmt.Errorf("invalid query id")};return v,nil}
 func mapError(w http.ResponseWriter,err error){
- switch {case errors.Is(err,models.ErrNotFound):writeError(w,http.StatusNotFound,"not_found")
+ switch {case errors.Is(err,authclient.ErrUnauthorized):writeError(w,http.StatusUnauthorized,"unauthorized")
+ case errors.Is(err,authclient.ErrUnavailable):writeError(w,http.StatusServiceUnavailable,"service_dependency_unavailable")
+ case errors.Is(err,models.ErrNotFound):writeError(w,http.StatusNotFound,"not_found")
  case errors.Is(err,models.ErrInvalidInput):writeError(w,http.StatusBadRequest,"invalid_request")
  case errors.Is(err,models.ErrRateLimited):writeError(w,http.StatusTooManyRequests,"rate_limited")
  case errors.Is(err,models.ErrNoCurator),errors.Is(err,models.ErrConflict),errors.Is(err,models.ErrActiveCourse),errors.Is(err,models.ErrLegacyProgress),errors.Is(err,models.ErrInvalidState):writeError(w,http.StatusConflict,"invalid_state")
