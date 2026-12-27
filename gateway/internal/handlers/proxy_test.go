@@ -364,3 +364,70 @@ func websocketAccept(key string) string {
 	sum := sha1.Sum([]byte(key + websocketGUID))
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
+
+func TestReverseProxyTrustsForwardedHeadersOnlyFromConfiguredPeer(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("X-Forwarded-Proto"); got != "https" {
+			t.Errorf("X-Forwarded-Proto = %q, want https", got)
+		}
+		if got := r.Header.Get("X-Forwarded-For"); got != "203.0.113.7" {
+			t.Errorf("X-Forwarded-For = %q, want 203.0.113.7", got)
+		}
+		if got := r.Header.Get("X-Forwarded-Host"); got != "learning.example" {
+			t.Errorf("X-Forwarded-Host = %q, want learning.example", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, trusted, err := net.ParseCIDR("10.30.0.10/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := newReverseProxy(target, "gateway-secret", trusted)
+	request := httptest.NewRequest(http.MethodGet, "http://learning.example/api/v1/courses", nil)
+	request.RemoteAddr = "10.30.0.10:43122"
+	request.Header.Set("X-Forwarded-Proto", "https")
+	request.Header.Set("X-Forwarded-For", "203.0.113.7")
+	recorder := httptest.NewRecorder()
+	proxy.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNoContent)
+	}
+}
+
+func TestReverseProxyRejectsSpoofedForwardedHeadersFromUntrustedPeer(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("X-Forwarded-Proto"); got != "http" {
+			t.Errorf("X-Forwarded-Proto = %q, want http", got)
+		}
+		if got := r.Header.Get("X-Forwarded-For"); got != "192.0.2.44" {
+			t.Errorf("X-Forwarded-For = %q, want 192.0.2.44", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, trusted, err := net.ParseCIDR("10.30.0.10/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := newReverseProxy(target, "gateway-secret", trusted)
+	request := httptest.NewRequest(http.MethodGet, "http://learning.example/api/v1/courses", nil)
+	request.RemoteAddr = "192.0.2.44:43122"
+	request.Header.Set("X-Forwarded-Proto", "https")
+	request.Header.Set("X-Forwarded-For", "203.0.113.7")
+	recorder := httptest.NewRecorder()
+	proxy.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNoContent)
+	}
+}
