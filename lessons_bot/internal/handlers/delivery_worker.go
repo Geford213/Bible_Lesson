@@ -20,6 +20,8 @@ const (
 
 type studentDeliveryQueue interface {
 	ClaimStudentDelivery(context.Context, int) (models.StudentDelivery, error)
+	AuthorizeStudentDelivery(context.Context, int64, string) (models.StudentDeliveryAuthorization, error)
+	CancelStudentDelivery(context.Context, int64, string) error
 	MarkStudentDeliverySent(context.Context, int64, string) error
 	ScheduleStudentDeliveryRetry(context.Context, int64, string, string, int) error
 	MarkStudentDeliveryFailed(context.Context, int64, string, string) error
@@ -74,6 +76,30 @@ func (w *StudentDeliveryWorker) process(ctx context.Context, delivery models.Stu
 		w.fail(delivery.ID, delivery.LeaseToken, "invalid_student_delivery")
 		return
 	}
+	if delivery.LeaseToken == "" {
+		w.logger.Error("student delivery lease token is missing", "delivery_id", delivery.ID)
+		return
+	}
+	authorization, authErr := w.queue.AuthorizeStudentDelivery(ctx, delivery.ID, delivery.LeaseToken)
+	if authErr != nil {
+		if ctx.Err() == nil && delivery.AttemptCount < studentDeliveryMaxAttempts {
+			retryCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if retryErr := w.queue.ScheduleStudentDeliveryRetry(retryCtx, delivery.ID, delivery.LeaseToken, "student_authorization_check_failed", int(studentDeliveryBackoff(delivery.AttemptCount).Seconds())); retryErr != nil {
+				w.logger.Error("failed to retry student delivery after authorization error", "delivery_id", delivery.ID, "error", retryErr)
+			}
+		}
+		return
+	}
+	if !authorization.Current {
+		cancelCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := w.queue.CancelStudentDelivery(cancelCtx, delivery.ID, delivery.LeaseToken); err != nil {
+			w.logger.Error("failed to cancel student delivery with stale recipient", "delivery_id", delivery.ID, "error", err)
+		}
+		return
+	}
+	delivery.RecipientChatID = authorization.RecipientChatID
 	if delivery.AttemptCount > studentDeliveryMaxAttempts {
 		w.fail(delivery.ID, delivery.LeaseToken, "retry_limit_exceeded")
 		return
