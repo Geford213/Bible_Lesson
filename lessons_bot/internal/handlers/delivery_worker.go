@@ -72,7 +72,7 @@ func (w *StudentDeliveryWorker) Run(ctx context.Context) error {
 }
 
 func (w *StudentDeliveryWorker) process(ctx context.Context, delivery models.StudentDelivery) {
-	if delivery.ID <= 0 || delivery.RecipientChatID <= 0 || delivery.LeaseToken == "" {
+	if delivery.ID <= 0 || delivery.LeaseToken == "" {
 		w.fail(delivery.ID, delivery.LeaseToken, "invalid_student_delivery")
 		return
 	}
