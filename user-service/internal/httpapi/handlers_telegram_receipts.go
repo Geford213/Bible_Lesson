@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -55,7 +56,7 @@ func (s *Server) internalTelegramUpdateComplete(w http.ResponseWriter, r *http.R
 		return
 	}
 	if err := s.deps.TelegramUpdateReceipts.MarkUpdateProcessed(r.Context(), input.BotKey, input.UpdateID, input.Token); err != nil {
-		if err == models.ErrConflict || err == models.ErrInvalidState {
+		if errors.Is(err, models.ErrConflict) || errors.Is(err, models.ErrInvalidState) {
 			writeError(w, http.StatusConflict, "telegram_update_claim_lost")
 			return
 		}
