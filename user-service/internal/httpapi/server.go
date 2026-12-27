@@ -6,6 +6,7 @@ import (
  "errors"
  "fmt"
  "io"
+ "log/slog"
  "net/http"
  "net"
  "mime"
@@ -61,19 +62,70 @@ type Dependencies struct {
  ConversationDeliveries ConversationDeliveries
  TelegramUpdateReceipts TelegramUpdateReceipts
  InternalServiceTokens map[string]string
- InternalServiceToken string // deprecated; never used as an authentication fallback
  Audit StaffAuditRecorder
  CookieSecure bool
  BotUsername string
  TrustedProxyCIDRs []*net.IPNet
  ReadyCheck func(context.Context) error
 }
-type Server struct { deps Dependencies; mux *http.ServeMux; limiter *localLimiter }
+type Server struct {
+ deps Dependencies
+ mux *http.ServeMux
+ limiter *localLimiter
+ webSocketMu sync.Mutex
+ webSockets map[*websocket.Conn]struct{}
+ webSocketsClosing bool
+}
 
 func New(d Dependencies) http.Handler {
- s:=&Server{deps:d,mux:http.NewServeMux(),limiter:newLocalLimiter(100,time.Minute)}
+ handler, _ := NewWithShutdown(d)
+ return handler
+}
+
+// NewWithShutdown returns a callback for closing upgraded WebSocket connections.
+// net/http.Server.Shutdown does not manage connections hijacked by handlers.
+func NewWithShutdown(d Dependencies) (http.Handler, func() error) {
+ s:=&Server{
+  deps:d,mux:http.NewServeMux(),limiter:newLocalLimiter(100,time.Minute),
+  webSockets:make(map[*websocket.Conn]struct{}),
+ }
  s.routes()
- return securityHeaders(s.mux)
+ return securityHeaders(s.mux), s.closeWebSocketConnections
+}
+
+func (s *Server) registerWebSocket(conn *websocket.Conn) func() {
+ s.webSocketMu.Lock()
+ if s.webSocketsClosing {
+  s.webSocketMu.Unlock()
+  if err:=conn.CloseNow();err!=nil{slog.Warn("close WebSocket accepted during shutdown", "error", err)}
+  return func() {}
+ }
+ s.webSockets[conn] = struct{}{}
+ s.webSocketMu.Unlock()
+ return func() {
+  s.webSocketMu.Lock()
+  delete(s.webSockets, conn)
+  s.webSocketMu.Unlock()
+ }
+}
+
+func (s *Server) closeWebSocketConnections() error {
+ s.webSocketMu.Lock()
+ s.webSocketsClosing = true
+ connections := make([]*websocket.Conn, 0, len(s.webSockets))
+ for conn := range s.webSockets {
+  connections = append(connections, conn)
+ }
+ clear(s.webSockets)
+ s.webSocketMu.Unlock()
+
+ var closeErrors []error
+ for _, conn := range connections {
+  if err := conn.CloseNow(); err != nil {
+   closeErrors = append(closeErrors, fmt.Errorf("close upgraded WebSocket connection: %w", err))
+  }
+ }
+ return errors.Join(closeErrors...)
 }
 func(s *Server)routes(){
  s.mux.HandleFunc("GET /health/live",func(w http.ResponseWriter,r *http.Request){w.WriteHeader(http.StatusNoContent)})

@@ -73,6 +73,9 @@ func main() {
 	defer stop()
 	if err := servicehttp.Run(ctx, cfg.HTTPAddr, mux); err != nil {
 		logger.Error("service stopped", "service", serviceName, "error", err)
+		if closeErr := redisClient.Close(); closeErr != nil {
+			logger.Warn("close Redis client after server failure", "error", closeErr)
+		}
 		os.Exit(1)
 	}
 }

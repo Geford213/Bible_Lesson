@@ -69,12 +69,19 @@ func (w *StaffNotificationWorker) deliver(ctx context.Context, delivery models.S
 		return
 	}
 	fail := func(code string, delay time.Duration, permanent bool) {
-		if err := w.queue.FailStaffEventNotification(ctx, delivery.ID, delivery.LeaseToken, code, delay, permanent); err != nil {
+		persistCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := w.queue.FailStaffEventNotification(persistCtx, delivery.ID, delivery.LeaseToken, code, delay, permanent); err != nil {
 			w.log.Error("failed to persist staff notification failure", "delivery_id", delivery.ID, "error_code", code, "error", err)
 		}
 	}
 	complete := func(outcome string, next time.Time) {
-		if err := w.queue.CompleteStaffEventNotification(ctx, delivery.ID, delivery.LeaseToken, outcome, next); err != nil {
+		// Telegram may have accepted the send just before shutdown cancellation.
+		// Persist the outcome with a short independent deadline to avoid needless
+		// lease expiry and duplicate delivery on the next worker start.
+		persistCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := w.queue.CompleteStaffEventNotification(persistCtx, delivery.ID, delivery.LeaseToken, outcome, next); err != nil {
 			w.log.Error("failed to complete staff notification under its lease", "delivery_id", delivery.ID, "outcome", outcome, "error", err)
 		}
 	}

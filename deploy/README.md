@@ -51,11 +51,6 @@ Nginx accepts forwarded scheme information only from `TRUSTED_UPSTREAM_PROXY_CID
 CI validates Compose, Dockerfiles and Nginx syntax without starting application containers, provisioning PostgreSQL, or requiring production secrets. The frontend build job skips itself until the frontend migration supplies `web/package.json` and `web/package-lock.json`.
 
 
-## HTTP streaming limitation in the current shared transport
+## HTTP streaming and shutdown
 
-Nginx allows long-lived SSE responses with buffering disabled and a 3600-second upstream
-read timeout. However, the current `shared/pkg/servicehttp.Run` implementation sets a fixed
-30-second Go HTTP `WriteTimeout`. That application-server deadline can terminate an SSE
-response before Nginx's timeout is reached. The transport fix belongs in the shared/service
-runtime and is outside this infrastructure-only task; verify and update it before relying on
-long-lived SSE in production.
+TASK 6 updates the shared HTTP runner to use a 5-second header deadline and a 60-second request-read deadline while intentionally leaving the global `WriteTimeout` unset for streaming and protocol upgrades. Gateway upstream transport bounds dial/TLS/header waits and connection pools without a total client timeout that would cut off long-lived responses. User Service registers upgraded WebSocket connections and closes them before HTTP shutdown. These are code-level changes; validate SSE/WebSocket traffic through the actual host TLS proxy and Nginx before production.

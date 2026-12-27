@@ -22,7 +22,7 @@ Each Go service is a separate module. The root `go.work` is for local developmen
 
 ## Merged migration branches
 
-All branches were based on `bae95d3a7868ab60f6f4f0269d0dd3423a55deaa` and were merged into this branch using merge commits (no squash and no force push).
+The nine service-migration branches listed below were merged into the `migration/integration` ancestry with merge commits (no squash and no force push). This finalization work is carried out separately on `migration/integration-fixes`; `main` remains untouched.
 
 | Branch | Source head SHA | Integration merge SHA |
 | --- | --- | --- |
@@ -54,9 +54,9 @@ The Gateway route inventory is in [gateway/API_INVENTORY.md](gateway/API_INVENTO
 
 5. **The forwarded-scheme trust boundary is now wired, but requires runtime verification.** Nginx validates `X-Forwarded-Proto` against `TRUSTED_UPSTREAM_PROXY_CIDR`; Compose passes Gateway the exact Nginx peer as `TRUSTED_PROXY_CIDRS=${DOCKER_NGINX_IPV4}/32`. The real HTTPS Origin/CSRF flow must still be exercised through the host TLS proxy.
 
-6. **Readiness checks are uneven.** Auth and the bots perform dependency checks. User Service readiness only checks that an Auth client object exists, not that Auth or its database is reachable. Lessons readiness checks its database pool but does not check all configured Auth/User/notification dependencies. Readiness must reflect the dependencies required to serve traffic.
+6. **Readiness coverage is improved but not runtime-certified.** TASK 6 adds Gateway upstream probes, Auth database/Redis checks, User Service runtime/system database and Auth checks, DOCX dependency checks, and bot checks for Telegram and their service dependencies. The probes are statically wired; the failed pre-step CI runs and unavailable deployment environment mean their live behavior remains unverified.
 
-7. **Streaming timeout policy needs alignment.** `shared/pkg/servicehttp.Run` currently sets a 30-second `WriteTimeout`. This is incompatible with any endpoint expected to keep a streaming HTTP response open for longer. WebSocket connections are a separate upgraded-connection case and must be tested through Nginx.
+7. **Streaming and upgraded-connection handling received code-level fixes.** TASK 6 removes the global `WriteTimeout` from the shared streaming runner, bounds upstream connection/header waits in Gateway, and tracks/cleans up User Service WebSockets before shutdown. Long-lived SSE/WebSocket traffic still needs end-to-end testing through the real TLS proxy and Nginx.
 
 ## Validation state
 
@@ -78,3 +78,8 @@ PostgreSQL is external to this Compose stack by design. Provide the required dat
 ## TASK 5 — architecture and security audit
 
 The static architecture/security review and changes are recorded in [docs/audits/task-5-architecture-security.md](docs/audits/task-5-architecture-security.md). The branch introduces peer-specific internal credentials, route-level caller ACLs, service-specific PostgreSQL role identity checks, and transaction-local RLS context tests. This is **not** a production security certification: DB DDL/grants/RLS policies are external and unavailable in this repository; Auth and User still share staff identity/role tables; database least-privilege grants and signed RLS context still need a separately provisioned PostgreSQL integration test.
+
+
+## TASK 6 — runtime and resilience audit
+
+The runtime audit and changes are recorded in [docs/audits/task-6-runtime.md](docs/audits/task-6-runtime.md). It adds bounded service and Telegram worker shutdown, dependency-aware readiness checks, Redis/PostgreSQL failure tests, upstream HTTP transport limits, and explicit cleanup of upgraded WebSocket connections. The report records all added tests as **not executed** and GitHub Actions as failing before workflow steps; it does not claim successful builds or runtime tests. Remaining limitations include at-least-once Telegram delivery, lack of full-stack chaos/E2E tests, and incomplete readiness/SLO observability.

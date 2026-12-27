@@ -51,7 +51,7 @@ func main(){
  referralService.SetLessonReferralCatalog(lessonsClient)
  staffTelegramService:=service.NewStaffTelegramService(telegramRepo)
 
- handler:=httpapi.New(httpapi.Dependencies{
+ handler, closeWebSockets:=httpapi.NewWithShutdown(httpapi.Dependencies{
   Auth:authClient,Lessons:lessonsClient,Students:studentService,Management:staffManagementService,
   Conversations:conversationService,Referrals:referralService,StaffTelegram:staffTelegramService,
   NotificationEvents:eventRepo,ConversationDeliveries:conversationDeliveryRepo,TelegramUpdateReceipts:updateReceiptRepo,
@@ -65,17 +65,39 @@ func main(){
  })
  server:=&http.Server{
   Addr:cfg.HTTPAddr,Handler:handler,ReadTimeout:cfg.ReadTimeout,ReadHeaderTimeout:cfg.ReadHeaderTimeout,
-  WriteTimeout:cfg.WriteTimeout,IdleTimeout:cfg.IdleTimeout,
+  // Long-lived WebSocket connections use operation-specific deadlines instead
+  // of a global response timeout.
+  IdleTimeout:cfg.IdleTimeout,
  }
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
  errCh:=make(chan error,1)
  go func(){logger.Info("User Service listening","address",cfg.HTTPAddr);errCh<-server.ListenAndServe()}()
  select{
  case <-ctx.Done():
-  shutdownCtx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
-  if err:=server.Shutdown(shutdownCtx);err!=nil{logger.Error("graceful shutdown failed","error",err);_ = server.Close()}
-  if err:=<-errCh;err!=nil&&!errors.Is(err,http.ErrServerClosed){logger.Error("HTTP server stopped","error",err);os.Exit(1)}
+  if err:=closeWebSockets();err!=nil{logger.Warn("close active WebSocket connections", "error", err)}
+  shutdownCtx,cancel:=context.WithTimeout(context.Background(),15*time.Second)
+  shutdownErr:=server.Shutdown(shutdownCtx)
+  cancel()
+  if shutdownErr!=nil{
+   logger.Error("graceful shutdown failed; forcing HTTP server close","error",shutdownErr)
+   _ = server.Close()
+  }
+  serveErr:=<-errCh
+  if serveErr!=nil&&!errors.Is(serveErr,http.ErrServerClosed){
+   logger.Error("HTTP server stopped","error",serveErr)
+   pools.Close()
+   os.Exit(1)
+  }
+  if shutdownErr!=nil{
+   pools.Close()
+   os.Exit(1)
+  }
  case err:=<-errCh:
-  if err!=nil&&!errors.Is(err,http.ErrServerClosed){logger.Error("HTTP server failed","error",err);os.Exit(1)}
+  if closeErr:=closeWebSockets();closeErr!=nil{logger.Warn("close active WebSocket connections", "error", closeErr)}
+  if err!=nil&&!errors.Is(err,http.ErrServerClosed){
+   logger.Error("HTTP server failed","error",err)
+   pools.Close()
+   os.Exit(1)
+  }
  }
 }

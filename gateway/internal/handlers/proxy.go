@@ -128,8 +128,26 @@ func NewProxy(upstreams Upstreams, trustedProxyCIDRs ...*net.IPNet) (*Proxy, err
 	return p, nil
 }
 
+// newUpstreamTransport bounds connection establishment and time spent waiting
+// for the first upstream response headers. Client.Timeout stays unset so SSE,
+// WebSocket upgrades and long response streams are not cut off after headers.
+func newUpstreamTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	transport.DialContext = dialer.DialContext
+	transport.TLSHandshakeTimeout = 5 * time.Second
+	transport.ResponseHeaderTimeout = 30 * time.Second
+	transport.ExpectContinueTimeout = time.Second
+	transport.IdleConnTimeout = 90 * time.Second
+	transport.MaxIdleConns = 128
+	transport.MaxIdleConnsPerHost = 32
+	transport.MaxConnsPerHost = 64
+	return transport
+}
+
 func newReverseProxy(target *url.URL, trustedProxyCIDRs ...*net.IPNet) *httputil.ReverseProxy {
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = newUpstreamTransport()
 	originalDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
 		publicHost := req.Host

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -30,6 +31,9 @@ func main() {
 
 	redisClient := redis.NewClient(&redis.Options{
 		Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB,
+		DialTimeout: 3 * time.Second, ReadTimeout: 2 * time.Second,
+		WriteTimeout: 2 * time.Second, PoolTimeout: 2 * time.Second,
+		PoolSize: 16, MinIdleConns: 1, MaxRetries: 2,
 	})
 	defer func() {
 		if err := redisClient.Close(); err != nil {
@@ -112,6 +116,12 @@ func main() {
 	defer stop()
 	if err := servicehttp.Run(ctx, cfg.HTTPAddr, mux); err != nil {
 		logger.Error("service stopped", "service", serviceName, "error", err)
+		if databasePool != nil {
+			databasePool.Close()
+		}
+		if closeErr := redisClient.Close(); closeErr != nil {
+			logger.Warn("close Redis client after server failure", "error", closeErr)
+		}
 		os.Exit(1)
 	}
 }

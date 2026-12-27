@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+ "context"
  "encoding/json"
+ "log/slog"
  "errors"
  "net/http"
  "net/url"
@@ -132,12 +134,32 @@ func(s *Server)staffConversationSend(w http.ResponseWriter,r *http.Request){acto
 func(s *Server)staffConversationRead(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};cid,e:=idParam(r,"conversationID");if e!=nil{writeError(w,400,"invalid_id");return};n,e:=s.deps.Conversations.MarkReadForCurator(r.Context(),actor,cid);if e!=nil{mapError(w,e);return};writeJSON(w,200,map[string]int64{"marked_read":n})}
 func(s *Server)staffConversationEvents(w http.ResponseWriter,r *http.Request){
  identity,ok:=middleware.StaffIdentity(r);if !ok{writeError(w,401,"unauthorized");return}
- conn,e:=websocket.Accept(w,r,nil);if e!=nil{return};defer conn.CloseNow()
+ conn,e:=websocket.Accept(w,r,nil);if e!=nil{return}
+ unregister:=s.registerWebSocket(conn);defer unregister()
+ defer func(){if err:=conn.CloseNow();err!=nil{slog.Warn("close conversation WebSocket", "error", err)}}()
  events,unsubscribe:=s.deps.Conversations.SubscribeConversationEvents();defer unsubscribe()
  ctx:=conn.CloseRead(r.Context());heartbeat:=time.NewTicker(25*time.Second);defer heartbeat.Stop();recheck:=time.NewTicker(30*time.Second);defer recheck.Stop()
- for{select{case <-ctx.Done():return;case _,open:=<-events:if !open{return};if err:=conn.Write(ctx,websocket.MessageText,[]byte("{\"type\":\"conversation_changed\"}"));err!=nil{return};case <-heartbeat.C:if err:=conn.Ping(ctx);err!=nil{return};case <-recheck.C:cookie,err:=r.Cookie("staff_session");if err!=nil{return};current,err:=s.deps.Auth.ValidateStaff(ctx,cookie.Value);if err!=nil||current.StaffID!=identity.StaffID||(!middleware.HasRole(current,"curator")&&!middleware.HasRole(current,"administrator")){_ = conn.Close(websocket.StatusPolicyViolation,"staff session is no longer valid");return}}}
+ for{select{
+ case <-ctx.Done():return
+ case _,open:=<-events:
+  if !open{return}
+  writeCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
+  err:=conn.Write(writeCtx,websocket.MessageText,[]byte("{\"type\":\"conversation_changed\"}"))
+  cancel()
+  if err!=nil{return}
+ case <-heartbeat.C:
+  pingCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
+  err:=conn.Ping(pingCtx)
+  cancel()
+  if err!=nil{return}
+ case <-recheck.C:
+  cookie,err:=r.Cookie("staff_session");if err!=nil{return}
+  authCtx,cancel:=context.WithTimeout(ctx,5*time.Second)
+  current,err:=s.deps.Auth.ValidateStaff(authCtx,cookie.Value)
+  cancel()
+  if err!=nil||current.StaffID!=identity.StaffID||(!middleware.HasRole(current,"curator")&&!middleware.HasRole(current,"administrator")){_ = conn.Close(websocket.StatusPolicyViolation,"staff session is no longer valid");return}
+ }}
 }
-
 func(s *Server)staffReferralGet(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};v,e:=s.deps.Referrals.GetReferralCode(r.Context(),actor);if e!=nil{mapError(w,e);return};s.writeReferral(w,r,v)}
 func(s *Server)staffReferralCreate(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};v,e:=s.deps.Referrals.GetOrCreateReferralCode(r.Context(),actor);if e!=nil{mapError(w,e);return};s.writeReferral(w,r,v)}
 func(s *Server)writeReferral(w http.ResponseWriter,r *http.Request,v models.StaffReferralCode){bot:=strings.TrimPrefix(strings.TrimSpace(s.deps.BotUsername),"@");resp:=map[string]any{"code":v.Code,"curator_only_code":v.CuratorOnlyCode};if validBotUsername(bot){resp["url"]="https://t.me/"+bot+"?start="+url.QueryEscape(v.Code);resp["curator_only_url"]="https://t.me/"+bot+"?start="+url.QueryEscape(v.CuratorOnlyCode)};writeJSON(w,200,resp)}
