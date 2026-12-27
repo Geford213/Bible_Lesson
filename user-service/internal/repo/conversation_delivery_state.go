@@ -43,7 +43,7 @@ func (r *ConversationDeliveryRepository) MarkDeliveryCancelled(ctx context.Conte
 	}
 	attempt := 0
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
-	_, err := r.pool.Exec(ctx, `
+	tag, err := r.pool.Exec(ctx, `
 		UPDATE conversation_message_deliveries
 		SET delivery_status = 'cancelled', locked_at = NULL,
 		    last_error_code = CASE
@@ -71,6 +71,9 @@ func (r *ConversationDeliveryRepository) MarkDeliveryCancelled(ctx context.Conte
 	`, deliveryID, attempt)
 	if err != nil {
 		return mapDatabaseError("отменить неактуальную Telegram-доставку", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrInvalidState
 	}
 	return nil
 }
