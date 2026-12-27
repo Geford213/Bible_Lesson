@@ -22,9 +22,9 @@ The edge proxy must set `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto`. Ngin
 ## Configure and start
 
 1. Copy `.env.example` to `.env` and protect it (`chmod 600 .env`).
-2. Set a random `INTERNAL_SERVICE_TOKEN`, a persistent Base64-encoded 32-byte `AUTH_MFA_ENCRYPTION_KEY`, and the Telegram bot tokens. Set `REDIS_PASSWORD` for production.
-3. Set `TELEGRAM_WEBAPP_URL` to the public HTTPS Mini App URL.
-4. Configure `TRUSTED_UPSTREAM_PROXY_CIDR` to the immediate source address of the host TLS proxy. Keep the Docker subnet, gateway and static Nginx IP non-overlapping with host/VPN routes.
+2. Set a random `INTERNAL_SERVICE_TOKEN`, a persistent Base64-encoded 32-byte `AUTH_MFA_ENCRYPTION_KEY`, a Base64-encoded 32-byte `STAFF_REFERRAL_HMAC_KEY`, and the Telegram bot tokens. Set `REDIS_PASSWORD` for production.
+3. Set `TELEGRAM_WEBAPP_URL` to the public HTTPS Mini App URL and replace the example `LESSONS_PUBLIC_ORIGIN` with the exact public HTTPS origin (scheme + host, no path).
+4. Configure `TRUSTED_UPSTREAM_PROXY_CIDR` to the immediate source address of the host TLS proxy. Compose automatically configures Gateway to trust only the Nginx container IP (`DOCKER_NGINX_IPV4/32`). Keep Docker subnets and static addresses non-overlapping with host/VPN routes.
 5. Validate and start:
 
    ```sh
@@ -38,15 +38,15 @@ The service modules use Go 1.27.x. Individual images are built from the reposito
 
 ## Database boundary and readiness
 
-This stack deliberately does not define a PostgreSQL container, PostgreSQL volume, SQL schema, role bootstrap, migration runner, or migration command. PostgreSQL must be provided separately and configured through `DATABASE_URL` after the database migration/integration work is complete. An empty or unavailable database is not replaced with an in-memory or fake store.
+This stack deliberately does not define a PostgreSQL container, PostgreSQL volume, SQL schema, role bootstrap, migration runner, or migration command. PostgreSQL must be provided separately and configured with the service-specific variables: `AUTH_DATABASE_URL` for Auth, `DATABASE_HOST` / `DATABASE_PORT` / `DATABASE_NAME` / `DATABASE_USER` / `DATABASE_PASSWORD` / `DATABASE_SYSTEM_PASSWORD` for User, and `LESSONS_DATABASE_URL` plus `LESSONS_SYSTEM_DATABASE_URL` for Lessons. Provision databases, roles, grants, schema and migrations before starting DB-backed services. An empty or unavailable database is not replaced with an in-memory or fake store.
 
 The applications expose `/health/live` separately from `/health/ready`. Container liveness checks use only `/health/live`; a process can therefore stay running while a database-dependent readiness check correctly reports HTTP 503 with status `not_ready`. Do not change those checks to report ready merely because the HTTP process is alive.
 
 The service-to-service network is Docker-internal and provides DNS-based communication between modules. Components that must reach an external PostgreSQL endpoint or Telegram's Bot API are additionally attached to a separate egress network; Gateway and Nginx do not receive that egress attachment. Redis is provided internally only for Auth Service rate limiting and Mini App sessions. It is not published to a host port and is attached to a dedicated internal Docker network.
 
-## Important Gateway forwarding dependency
+## Trusted Gateway forwarding boundary
 
-The current Gateway proxy director derives `X-Forwarded-Proto` from the Gateway's own inbound TLS state. Since Nginx connects to Gateway over the private Docker HTTP network, that implementation can overwrite Nginx's correctly validated public `X-Forwarded-Proto: https` value with `http` before forwarding to Auth Service. This deployment-only change cannot fix that behavior without editing Gateway production code, which is outside this task's allowed scope. Before production, the Gateway migration must be updated to accept forwarded scheme only from its explicitly trusted Nginx peer (or an equivalent authenticated edge contract), and the Origin/CSRF flow must be tested through the real TLS proxy.
+Nginx accepts forwarded scheme information only from `TRUSTED_UPSTREAM_PROXY_CIDR`, then overwrites forwarding headers before proxying. Compose passes `TRUSTED_PROXY_CIDRS=${DOCKER_NGINX_IPV4}/32` to Gateway, matching the Nginx container's static edge-network address. Gateway accepts `X-Forwarded-Proto` and `X-Forwarded-For` only from that peer; requests from other peers do not inherit client-supplied forwarding headers. Keep `DOCKER_NGINX_IPV4` and the Compose trust CIDR synchronized when changing network addresses. The HTTPS Origin/CSRF flow must still be exercised through the real host TLS proxy before production.
 
 CI validates Compose, Dockerfiles and Nginx syntax without starting application containers, provisioning PostgreSQL, or requiring production secrets. The frontend build job skips itself until the frontend migration supplies `web/package.json` and `web/package-lock.json`.
 

@@ -1,9 +1,12 @@
 FROM golang:1.27.5-alpine@sha256:0b07b382df676c9676f48b3a675e0bf1b7fdd9b99d359351f2358fe9244d6eeb AS build
 
-ARG TARGETOS=linux
-ARG TARGETARCH=amd64
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 ENV GOWORK=off
+
+# The output directory must exist before go build writes its binaries.
+RUN mkdir -p /out
 
 COPY shared/ ./shared/
 COPY notifications_bot/ ./notifications_bot/

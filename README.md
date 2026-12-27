@@ -44,12 +44,7 @@ The Gateway route inventory is in [gateway/API_INVENTORY.md](gateway/API_INVENTO
 
 ## Release blockers found during integration review
 
-1. **Runtime environment is not wired to service configuration.** Compose passes a generic `DATABASE_URL` to Auth, User and Lessons, but their loaders consume different names and shapes:
-   - Auth reads `AUTH_DATABASE_URL`, not Compose's `DATABASE_URL`.
-   - User requires `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`, a distinct `DATABASE_SYSTEM_PASSWORD`, and `STAFF_REFERRAL_HMAC_KEY`; Compose does not provide these.
-   - Lessons requires `LESSONS_DATABASE_URL`, `LESSONS_SYSTEM_DATABASE_URL`, `USER_SERVICE_URL`, `NOTIFICATIONS_SERVICE_URL`, and `LESSONS_PUBLIC_ORIGIN`; Compose does not provide all of them.
-   - Lessons Bot requires `USER_SERVICE_URL` and `LESSONS_SERVICE_URL`; Compose supplies neither.
-   - Notifications Bot requires `USER_SERVICE_BASE_URL` and `CONVERSATIONS_SERVICE_BASE_URL`; Compose supplies neither. No separate conversation-delivery service is defined in Compose.
+1. **Deployment configuration had several wiring and isolation gaps.** The current deployment files now explicitly configure the User-to-Lessons client URL, the Gateway's trusted Nginx peer, and a required Lessons public Origin. The edge Docker network is internal, so Nginx/Gateway do not gain general outbound access through that ingress network; only services attached to `egress_net` can reach external PostgreSQL/Telegram endpoints. The service-specific PostgreSQL variables are now documented in `deploy/README.md`. These settings still require a real deployment with provisioned PostgreSQL, actual secrets, the correct public Origin, and the real host TLS proxy to validate at runtime.
 
 2. **The internal HTTP paths used by the bots do not match the owning services' registered routes.**
    - Lessons Bot calls User Service paths such as `/internal/v1/students/telegram/ensure` and `/internal/v1/referrals/assignments`; User Service currently registers its internal routes under `/internal/v1/users/...`.
