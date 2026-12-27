@@ -299,10 +299,9 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 		SET mfa_enabled = FALSE, mfa_secret_ciphertext = NULL, mfa_enabled_at = NULL,
 		    mfa_recovery_codes_rotated_at = NULL, mfa_last_counter = -1,
 		    auth_version = auth_version + 1, mfa_challenge_last_issued_at = NULL,
-		    mfa_last_reset_at = now(), mfa_last_reset_by_staff_id = $2,
-		    mfa_last_reset_reason = $3, updated_at = now()
+		    updated_at = now()
 		WHERE id = $1 AND account_status = 'active' AND mfa_enabled = TRUE
-	`, targetID, actorID, reason)
+	`, targetID)
 	if err != nil { return mapDatabaseError("reset target MFA secret", err) }
 	if tag.RowsAffected() != 1 { return domain.ErrInvalidState }
 	sessionTag, err := tx.Exec(ctx, "UPDATE staff_sessions SET revoked_at = now() WHERE staff_id = $1 AND revoked_at IS NULL", targetID)
