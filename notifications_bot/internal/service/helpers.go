@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 	"unicode/utf8"
 
 	"github.com/Quantum103/Tele_arch/notifications_bot/internal/models"
@@ -73,15 +74,16 @@ func classifyDeliveryError(err error) (errorCode string, permanent bool, retryAf
 	var apiErr *telegram.APIError
 	if errors.As(err, &apiErr) {
 		status := apiErr.HTTPStatus
+		code := apiErr.Code
 		if status == 0 {
-			status = apiErr.Code
+			status = code
 		}
 		switch {
-		case status == http.StatusTooManyRequests:
+		case status == http.StatusTooManyRequests || code == http.StatusTooManyRequests:
 			return "telegram_rate_limited", false, apiErr.RetryAfter
-		case status == http.StatusForbidden:
+		case status == http.StatusForbidden || code == http.StatusForbidden:
 			return "telegram_recipient_unavailable", true, 0
-		case status == http.StatusBadRequest:
+		case status == http.StatusBadRequest || code == http.StatusBadRequest:
 			description := strings.ToLower(apiErr.Description)
 			switch {
 			case strings.Contains(description, "blocked by the user"),
@@ -93,7 +95,7 @@ func classifyDeliveryError(err error) (errorCode string, permanent bool, retryAf
 			default:
 				return "telegram_rejected_message", true, 0
 			}
-		case status >= 500:
+		case status >= 500 || code >= 500:
 			return "telegram_server_error", false, 0
 		default:
 			return "telegram_api_error", false, 0
@@ -244,7 +246,8 @@ func formatAdminEscalation(delivery models.ConversationDelivery) string {
 	if curator == "" {
 		curator = "не назначен"
 	}
-	waitDuration := delivery.WaitedFor.Round(time.Minute)
+	waitDuration := time.Duration(delivery.WaitedForSeconds) * time.Second
+	waitDuration = waitDuration.Round(time.Minute)
 	if waitDuration < 0 {
 		waitDuration = 0
 	}
@@ -305,32 +308,6 @@ func formatCuratorNotification(delivery models.ConversationDelivery, hasButton b
 	return "Новое сообщение от ученика: " + name + "\n\n«" + snippet + "»\n\n" + destination
 }
 
-func formatAdminEscalation(delivery models.ConversationDelivery) string {
-	name := strings.TrimSpace(delivery.StudentDisplayName)
-	if name == "" {
-		name = "Ученик"
-	}
-	curator := strings.TrimSpace(delivery.CuratorDisplayName)
-	if curator == "" {
-		curator = "не назначен"
-	}
-	waitDuration := delivery.WaitedFor.Round(time.Minute)
-	if waitDuration < 0 {
-		waitDuration = 0
-	}
-	waited := strconv.FormatInt(int64(waitDuration/time.Hour), 10) + " ч " +
-		strconv.FormatInt(int64((waitDuration%time.Hour)/time.Minute), 10) + " мин"
-	status := delivery.LastCuratorStatus
-	if status == "" {
-		status = "уведомление не отправлялось или статус неизвестен"
-	}
-	return "Эскалация: ученик ожидает ответа более установленного срока.\n\nДиалог: №" +
-		strconv.FormatInt(delivery.ConversationID, 10) + "\nУченик: " + name +
-		"\nОтветственный куратор: " + curator + "\nВремя ожидания: " + waited +
-		"\nПоследний статус уведомления куратора: " + status +
-		"\n\nПроверьте диалог в веб-панели."
-}
-
 func conversationURL(panelURL string, conversationID int64) string {
 	if panelURL == "" || conversationID <= 0 {
 		return ""
@@ -344,8 +321,4 @@ func conversationURL(panelURL string, conversationID int64) string {
 	query.Set("conversation_id", strconv.FormatInt(conversationID, 10))
 	parsed.RawQuery = query.Encode()
 	return parsed.String()
-}
-
-func isRetryableClaimError(err error) bool {
-	return !errors.Is(err, models.ErrNotFound)
 }

@@ -62,6 +62,7 @@ Conversation delivery is not automatically attributed to User Service. The servi
   Request: {"worker_id":"...","lease_seconds":120,"channels":["curator_telegram","curator_transfer","curator_reminder_4h","curator_reminder_24h","curator_unread_reminder","admin_escalation"]}
   Response: {"delivery":{...},"lease_token":"opaque"}, or 204 when no work is due.
   The endpoint must never return the student-facing telegram channel to Notifications Bot.
+  wait_for_seconds contains the elapsed wait duration as an integer number of seconds.
 - POST /internal/v1/conversations/delivery-outbox/{deliveryID}/authorize
   Request: {"lease_token":"opaque"}
   Response: current recipient, current Telegram binding, current role and assignment state, unread state, reminder and quiet-hour preferences.
