@@ -62,7 +62,7 @@ The Gateway route inventory is in [gateway/API_INVENTORY.md](gateway/API_INVENTO
 
 The repository contains GitHub Actions workflows for independent Go module test/vet/build, frontend typecheck/production build, and Compose/Docker/Nginx validation. On integration head `ded4e1f793ffe6e8af8545db481ed7730de813d2`, the three workflows reported `failure`; however, their job records contained no steps and no assigned runner, and their logs were unavailable. This is **not** evidence that compilation failed, nor evidence that a build passed.
 
-The available execution environment for this review had Go `1.23.2` (the modules declare Go `1.27.0`), Node `22.16.0` (the frontend workflow declares Node 24), and no Docker CLI. Network DNS prevented cloning the private repository locally. Therefore none of the requested local `go build ./...`, frontend production build, `docker compose config`, Docker image builds, or live Nginx validation could be completed here. The nine Go modules and frontend remain **unverified**.
+The Task 7 final validation remains **unverified**: the environment exposes Go `1.23.2` (project target `1.27.0`), Node `22.16.0` (workflow target Node 24), and no Docker CLI. Network DNS also prevented a local private-repository checkout. On the finalization commits, Go, Frontend and Container workflows all ended before their first step with no runner assigned and no logs. This is not a successful build or a confirmed compiler error. See [TASK 7 final integration report](docs/audits/task-7-final-integration.md) for run IDs, exact commits and scope.
 
 Before release, rerun the CI workflows on an available runner and obtain passing results for all modules and production assets. Then fix and test every blocker above, compare the complete public route inventory with live handler registration, and exercise cookies, CSRF, MFA, JSON/error status parity, multipart DOCX and Mini App authentication end-to-end through Nginx and Gateway.
 
@@ -83,3 +83,8 @@ The static architecture/security review and changes are recorded in [docs/audits
 ## TASK 6 — runtime and resilience audit
 
 The runtime audit and changes are recorded in [docs/audits/task-6-runtime.md](docs/audits/task-6-runtime.md). It adds bounded service and Telegram worker shutdown, dependency-aware readiness checks, Redis/PostgreSQL failure tests, upstream HTTP transport limits, and explicit cleanup of upgraded WebSocket connections. The report records all added tests as **not executed** and GitHub Actions as failing before workflow steps; it does not claim successful builds or runtime tests. Remaining limitations include at-least-once Telegram delivery, lack of full-stack chaos/E2E tests, and incomplete readiness/SLO observability.
+
+
+## TASK 7 — final integration and production readiness
+
+The final integration commit is `ffa9304e5f172b8e3922343b066df8ccaeb611eb`; the subsequent CI workflow hardening commit is `eefed66740a7b3d497e3087c18a95056dfa7932a`. TASK 1–6 audit ancestry is retained in `migration/integration-fixes`, and `main` was not changed. The system is **not production-ready**: build workflows did not execute, business E2E tests remain pending, PostgreSQL provisioning/migrations are external, and public staff-management/referral compatibility gaps remain. See [docs/audits/task-7-final-integration.md](docs/audits/task-7-final-integration.md).
