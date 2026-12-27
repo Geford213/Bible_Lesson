@@ -24,6 +24,7 @@ import (
 )
 
 type NotificationEvents interface {
+ EnqueueStudentLessonCompleted(context.Context,int64,int64)error
  ClaimDueStaffEventNotification(context.Context,time.Duration)(models.StaffEventNotification,error)
  AuthorizeStaffEventNotification(context.Context,int64,int)(models.StaffNotificationAuthorization,error)
  MarkStaffEventNotificationSent(context.Context,int64,...int)error
@@ -171,6 +172,7 @@ func(s *Server)routes(){
  internal.HandleFunc("POST /internal/v1/users/telegram/update-receipts/claim",s.internalTelegramUpdateClaim)
  internal.HandleFunc("POST /internal/v1/users/telegram/update-receipts/complete",s.internalTelegramUpdateComplete)
  internal.HandleFunc("POST /internal/v1/users/telegram/update-receipts/release",s.internalTelegramUpdateRelease)
+ internal.HandleFunc("POST /internal/v1/users/notifications/lesson-completed",s.internalNotifyLessonCompleted)
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/claim",s.internalEventOutboxClaim)
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/authorize",s.internalEventAuthorize)
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/complete",s.internalEventComplete)
