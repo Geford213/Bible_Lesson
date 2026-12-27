@@ -78,7 +78,7 @@ func (r *DashboardStatisticsRepository) GetStudentProgressSummaries(
 			COALESCE(progress.completed_lessons, 0),
 			COALESCE(progress.submitted_answers, 0),
 			COALESCE(progress.pending_reviews, 0),
-			COALESCE(progress.needs_revision_answers, 0),
+			COALESCE(progress.needs_revision_count, 0),
 			COALESCE(progress.needs_revision_answers, 0)
 		FROM requested
 		LEFT JOIN enrollment_totals totals ON totals.student_id = requested.student_id
@@ -91,6 +91,9 @@ func (r *DashboardStatisticsRepository) GetStudentProgressSummaries(
 				count(DISTINCT latest.id) FILTER (
 					WHERE latest.processing_status = 'pending' AND review.id IS NULL
 				)::integer AS pending_reviews,
+				count(DISTINCT le.id) FILTER (
+					WHERE review.decision = 'needs_revision'
+				)::integer AS needs_revision_count,
 				count(DISTINCT latest.id) FILTER (
 					WHERE review.decision = 'needs_revision'
 				)::integer AS needs_revision_answers
