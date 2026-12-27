@@ -9,24 +9,26 @@ import (
 )
 
 type Config struct {
-	HTTPAddr             string
-	TelegramBotToken     string
-	UserServiceBaseURL   string
-	InternalServiceToken string
-	WorkerID             string
-	PanelURL             string
-	MaxInflight          int
+	HTTPAddr                 string
+	TelegramBotToken         string
+	UserServiceBaseURL       string
+	ConversationServiceURL   string
+	InternalServiceToken     string
+	WorkerID                 string
+	PanelURL                 string
+	MaxInflight              int
 }
 
 func Load() (Config, error) {
 	cfg := Config{
-		HTTPAddr: os.Getenv("NOTIFICATIONS_BOT_HTTP_ADDR"),
-		TelegramBotToken: strings.TrimSpace(os.Getenv("NOTIFICATION_TELEGRAM_BOT_TOKEN")),
-		UserServiceBaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("USER_SERVICE_BASE_URL")), "/"),
-		InternalServiceToken: strings.TrimSpace(os.Getenv("INTERNAL_SERVICE_TOKEN")),
-		WorkerID: strings.TrimSpace(os.Getenv("NOTIFICATIONS_BOT_WORKER_ID")),
-		PanelURL: strings.TrimSpace(os.Getenv("STAFF_PANEL_URL")),
-		MaxInflight: 1,
+		HTTPAddr:               strings.TrimSpace(os.Getenv("NOTIFICATIONS_BOT_HTTP_ADDR")),
+		TelegramBotToken:       strings.TrimSpace(os.Getenv("NOTIFICATION_TELEGRAM_BOT_TOKEN")),
+		UserServiceBaseURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("USER_SERVICE_BASE_URL")), "/"),
+		ConversationServiceURL: strings.TrimRight(strings.TrimSpace(os.Getenv("CONVERSATIONS_SERVICE_BASE_URL")), "/"),
+		InternalServiceToken:   strings.TrimSpace(os.Getenv("INTERNAL_SERVICE_TOKEN")),
+		WorkerID:               strings.TrimSpace(os.Getenv("NOTIFICATIONS_BOT_WORKER_ID")),
+		PanelURL:               strings.TrimSpace(os.Getenv("STAFF_PANEL_URL")),
+		MaxInflight:            1,
 	}
 	if cfg.HTTPAddr == "" {
 		cfg.HTTPAddr = ":8086"
@@ -37,13 +39,11 @@ func Load() (Config, error) {
 	if cfg.InternalServiceToken == "" {
 		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKEN is required")
 	}
-	if cfg.UserServiceBaseURL == "" {
-		return Config{}, fmt.Errorf("USER_SERVICE_BASE_URL is required")
+	if err := validateServiceURL(cfg.UserServiceBaseURL, "USER_SERVICE_BASE_URL"); err != nil {
+		return Config{}, err
 	}
-	parsed, err := url.Parse(cfg.UserServiceBaseURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" ||
-		parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return Config{}, fmt.Errorf("USER_SERVICE_BASE_URL must be an absolute HTTP(S) URL without credentials, query, or fragment")
+	if err := validateServiceURL(cfg.ConversationServiceURL, "CONVERSATIONS_SERVICE_BASE_URL"); err != nil {
+		return Config{}, err
 	}
 	if raw := strings.TrimSpace(os.Getenv("NOTIFICATIONS_BOT_MAX_INFLIGHT")); raw != "" {
 		value, err := strconv.Atoi(raw)
@@ -67,4 +67,13 @@ func Load() (Config, error) {
 		cfg.PanelURL = panel.String()
 	}
 	return cfg, nil
+}
+
+func validateServiceURL(value, name string) error {
+	parsed, err := url.Parse(value)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" ||
+		parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return fmt.Errorf("%s must be an absolute HTTP(S) URL without credentials, query, or fragment", name)
+	}
+	return nil
 }
