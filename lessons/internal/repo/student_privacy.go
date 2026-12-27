@@ -35,7 +35,7 @@ func (r *DashboardStatisticsRepository) ExportStudentLearningData(ctx context.Co
 				FROM lesson_enrollments le WHERE le.student_id = $1
 			), '[]'::jsonb),
 			'student_answers', COALESCE((
-				SELECT jsonb_agg(to_jsonb(sa) ORDER BY sa.created_at, sa.id)
+				SELECT jsonb_agg(to_jsonb(sa) ORDER BY sa.id)
 				FROM student_answers sa
 				WHERE sa.enrollment_id IN (
 					SELECT le.id FROM lesson_enrollments le WHERE le.student_id = $1
