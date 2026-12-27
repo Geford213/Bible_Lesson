@@ -45,7 +45,14 @@ func Load()(Config,error){
  if e:=servicehttp.ValidateInternalServiceTokens(c.InternalServiceTokens);e!=nil{return c,fmt.Errorf("User Service inbound peer credentials: %w",e)}
  c.AuthServiceToken=strings.TrimSpace(os.Getenv("AUTH_SERVICE_TOKEN"))
  c.LessonsServiceToken=strings.TrimSpace(os.Getenv("LESSONS_SERVICE_TOKEN"))
- if e:=servicehttp.ValidateInternalServiceTokens(map[string]string{"auth-service":c.AuthServiceToken,"lessons":c.LessonsServiceToken});e!=nil{return c,fmt.Errorf("User Service outbound peer credentials: %w",e)}
+ allPeerTokens:=map[string]string{
+  "inbound:lessons":c.InternalServiceTokens["lessons"],
+  "inbound:lessons_bot":c.InternalServiceTokens["lessons_bot"],
+  "inbound:notifications_bot":c.InternalServiceTokens["notifications_bot"],
+  "outbound:auth-service":c.AuthServiceToken,
+  "outbound:lessons":c.LessonsServiceToken,
+ }
+ if e:=servicehttp.ValidateInternalServiceTokens(allPeerTokens);e!=nil{return c,fmt.Errorf("User Service peer credentials must all be strong and unique: %w",e)}
  c.AuthServiceURL=strings.TrimRight(env("AUTH_SERVICE_URL","http://auth-service:8081"),"/")
  c.LessonsServiceURL=strings.TrimRight(os.Getenv("LESSONS_SERVICE_URL"),"/")
  c.CookieSecure=env("COOKIE_SECURE","true")=="true"

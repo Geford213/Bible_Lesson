@@ -47,7 +47,14 @@ func Load()(Config,error){
  }
  for _,item:=range required{if item.value==""{return Config{},errors.New(item.name+" is required")}}
  if err:=servicehttp.ValidateInternalServiceTokens(c.InternalServiceTokens);err!=nil{return Config{},fmt.Errorf("Lessons inbound peer credentials: %w",err)}
- if err:=servicehttp.ValidateInternalServiceTokens(map[string]string{"auth-service":c.AuthServiceToken,"user-service":c.UserServiceToken});err!=nil{return Config{},fmt.Errorf("Lessons outbound peer credentials: %w",err)}
+ allPeerTokens:=map[string]string{
+  "inbound:user-service":c.InternalServiceTokens["user-service"],
+  "inbound:lessons_bot":c.InternalServiceTokens["lessons_bot"],
+  "inbound:importdocx":c.InternalServiceTokens["importdocx"],
+  "outbound:auth-service":c.AuthServiceToken,
+  "outbound:user-service":c.UserServiceToken,
+ }
+ if err:=servicehttp.ValidateInternalServiceTokens(allPeerTokens);err!=nil{return Config{},fmt.Errorf("Lessons peer credentials must all be strong and unique: %w",err)}
  origin,err:=url.Parse(c.PublicOrigin)
  if err!=nil||origin==nil||(origin.Scheme!="https"&&origin.Scheme!="http")||origin.Host==""||origin.User!=nil||origin.Path!=""||origin.RawQuery!=""||origin.Fragment!=""{
   return Config{},errors.New("LESSONS_PUBLIC_ORIGIN must be an absolute http(s) origin")
