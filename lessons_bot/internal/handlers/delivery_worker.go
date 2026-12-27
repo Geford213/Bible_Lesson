@@ -73,7 +73,11 @@ func (w *StudentDeliveryWorker) Run(ctx context.Context) error {
 
 func (w *StudentDeliveryWorker) process(ctx context.Context, delivery models.StudentDelivery) {
 	if delivery.ID <= 0 || delivery.LeaseToken == "" {
-		w.fail(delivery.ID, delivery.LeaseToken, "invalid_student_delivery")
+		w.logger.Error("User Service returned a student delivery without a valid lease", "delivery_id", delivery.ID)
+		return
+	}
+	if delivery.AttemptCount > studentDeliveryMaxAttempts {
+		w.fail(delivery.ID, delivery.LeaseToken, "retry_limit_exceeded")
 		return
 	}
 	authorization, authErr := w.queue.AuthorizeStudentDelivery(ctx, delivery.ID, delivery.LeaseToken)
