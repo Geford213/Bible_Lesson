@@ -10,7 +10,6 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	""
 	"github.com/Quantum103/Tele_arch/user-service/internal/models"
 )
 
