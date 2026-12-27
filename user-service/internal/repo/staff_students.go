@@ -39,3 +39,57 @@ func (r *StaffManagementRepository) SetStudentLabel(ctx context.Context,actorID,
  if _,err:=tx.Exec(ctx,`INSERT INTO audit_events(actor_staff_id,action,entity_type,entity_id,details) VALUES($1,'student.staff_label.update','student',$2,jsonb_build_object('staff_label_set',$3::boolean))`,actorID,studentID,label!="");err!=nil{return mapDatabaseError("audit student label update",err)}
  if err:=tx.Commit(ctx);err!=nil{return mapDatabaseError("commit student label update",err)};return nil
 }
+
+
+// CanStaffAccessStudent verifies that an active administrator or the student's
+// current active curator may access student-owned data. Lessons remains responsible
+// for validating its own enrollment/attempt identifiers after this check.
+func (r *StaffManagementRepository) CanStaffAccessStudent(ctx context.Context, staffID, studentID int64) error {
+	if r == nil || r.pool == nil || staffID <= 0 || studentID <= 0 {
+		return ErrInvalidInput
+	}
+	ctx = withSystemAccess(ctx)
+	var studentExists, allowed bool
+	if err := r.pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM students WHERE id = $1 AND account_status = 'active')", studentID).Scan(&studentExists); err != nil {
+		return mapDatabaseError("check student for staff authorization", err)
+	}
+	if !studentExists {
+		return ErrNotFound
+	}
+	err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM staff_accounts actor
+			WHERE actor.id = $1 AND actor.account_status = 'active'
+			  AND (
+				  EXISTS (
+					  SELECT 1
+					  FROM staff_role_assignments role_assignment
+					  JOIN staff_roles role ON role.id = role_assignment.role_id
+					  WHERE role_assignment.staff_id = actor.id
+					    AND role_assignment.revoked_at IS NULL
+					    AND role.role_code = 'administrator'
+				  )
+				  OR EXISTS (
+					  SELECT 1
+					  FROM student_curator_assignments assignment
+					  JOIN staff_role_assignments role_assignment
+					    ON role_assignment.staff_id = actor.id
+					   AND role_assignment.revoked_at IS NULL
+					  JOIN staff_roles role ON role.id = role_assignment.role_id
+					  WHERE assignment.student_id = $2
+					    AND assignment.curator_staff_id = actor.id
+					    AND assignment.status = 'active'
+					    AND role.role_code = 'curator'
+				  )
+			  )
+		)
+	`, staffID, studentID).Scan(&allowed)
+	if err != nil {
+		return mapDatabaseError("authorize staff access to student", err)
+	}
+	if !allowed {
+		return ErrNotFound
+	}
+	return nil
+}
