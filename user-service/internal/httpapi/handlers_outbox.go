@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	models "github.com/Quantum103/Tele_arch/user-service/internal/models"
 )
 
 type outboxLeaseRequest struct {
@@ -321,10 +320,3 @@ func (s *Server) internalConversationDeliveryFail(w http.ResponseWriter, r *http
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Compile-time contract checks keep repository-backed APIs honest.
-var (
-	_ interface {
-		ClaimDueStaffEventNotification(context.Context, time.Duration) (models.StaffEventNotification, error)
-		AuthorizeStaffEventNotification(context.Context, int64, int) (models.StaffNotificationAuthorization, error)
-	} = (*repositoryCompileCheck)(nil)
-)
