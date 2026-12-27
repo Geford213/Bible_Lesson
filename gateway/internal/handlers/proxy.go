@@ -54,8 +54,8 @@ func NewProxy(upstreams Upstreams, internalToken string, trustedProxyCIDRs ...*n
 	definitions := []routeDefinition{
 		// DOCX course imports are more specific than the lessons course-authoring
 		// routes. Longest-match ordering makes this exception deterministic.
-		{"/api/v1/staff/admin/courses/*/import/docx/**", true, "importDOCX", upstreams.ImportDOCX},
-		{"/api/v1/staff/admin/import/docx/", false, "importDOCX", upstreams.ImportDOCX},
+		{"/api/v1/staff/admin/courses/*/import/docx/**", true, "importdocx", upstreams.ImportDOCX},
+		{"/api/v1/staff/admin/import/docx/", false, "importdocx", upstreams.ImportDOCX},
 
 		// Auth Service owns staff and Mini App authentication.
 		{"/api/v1/staff/auth/", false, "auth-service", upstreams.Auth},
@@ -95,7 +95,7 @@ func NewProxy(upstreams Upstreams, internalToken string, trustedProxyCIDRs ...*n
 		"auth-service": upstreams.Auth,
 		"user-service": upstreams.User,
 		"lessons":      upstreams.Lessons,
-		"importDOCX":   upstreams.ImportDOCX,
+		"importdocx":   upstreams.ImportDOCX,
 	}
 	p := &Proxy{routes: make([]route, 0, len(definitions)), healthURLs: make([]string, 0, len(rawURLs))}
 	for _, serviceName := range []string{"auth-service", "user-service", "lessons", "importdocx"} {
