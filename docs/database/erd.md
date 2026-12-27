@@ -83,7 +83,6 @@ erDiagram
     CONVERSATION_MESSAGES ||--o{ CONVERSATION_MESSAGE_DELIVERIES : delivered
     CONVERSATION_MESSAGES ||--o{ CONVERSATION_MESSAGE_READS : read
     STUDENTS ||--o{ STUDENT_CHAT_MODES : configures
-    STUDENTS ||--o{ STAFF_REFERRAL_CODES : referred_by_context
     STAFF_ACCOUNTS ||--o{ STUDENT_CURATOR_ASSIGNMENTS : curates
     STAFF_ACCOUNTS ||--o{ STAFF_REFERRAL_CODES : owns
     STAFF_ACCOUNTS ||--o{ STAFF_TELEGRAM_LINK_TOKENS : links
@@ -139,6 +138,7 @@ erDiagram
     CONVERSATION_MESSAGE_READS {
         bigint message_id FK
         bigint participant_id
+        bigint conversation_id
     }
     CONVERSATION_RESPONSE_WAITS {
         bigint id PK
