@@ -71,7 +71,8 @@ func (r unavailableRow) Scan(...any) error {
 
 // CheckReady verifies connectivity, the complete staff-auth schema, required
 // runtime grants, and the least-privilege database identity. Auth Service must
-// never connect as bible_system, a superuser, or any BYPASSRLS role.
+// connect only as the dedicated auth_runtime role, never as a shared runtime,
+// a superuser, or any BYPASSRLS role.
 func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 	if r == nil || r.pool == nil {
 		return ErrDatabaseUnavailable

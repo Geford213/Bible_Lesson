@@ -22,7 +22,7 @@ The edge proxy must set `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto`. Ngin
 ## Configure and start
 
 1. Copy `.env.example` to `.env` and protect it (`chmod 600 .env`).
-2. Generate each peer credential in separately with `openssl rand -hex 32`; never reuse a token: `AUTH_TOKEN_USER_SERVICE`, `AUTH_TOKEN_LESSONS`, `AUTH_TOKEN_IMPORTDOCX`, `USER_TOKEN_LESSONS`, `USER_TOKEN_LESSONS_BOT`, `USER_TOKEN_NOTIFICATIONS_BOT`, `LESSONS_TOKEN_USER_SERVICE`, `LESSONS_TOKEN_LESSONS_BOT`, and `LESSONS_TOKEN_IMPORTDOCX`. The Gateway receives none. Also set a persistent Base64-encoded 32-byte `AUTH_MFA_ENCRYPTION_KEY`, a Base64-encoded 32-byte `STAFF_REFERRAL_HMAC_KEY`, Telegram bot tokens, and `REDIS_PASSWORD` for production.
+2. Generate each peer credential separately with `openssl rand -hex 32`; never reuse a token: `AUTH_TOKEN_USER_SERVICE`, `AUTH_TOKEN_LESSONS`, `AUTH_TOKEN_IMPORTDOCX`, `USER_TOKEN_LESSONS`, `USER_TOKEN_LESSONS_BOT`, `USER_TOKEN_NOTIFICATIONS_BOT`, `LESSONS_TOKEN_USER_SERVICE`, `LESSONS_TOKEN_LESSONS_BOT`, and `LESSONS_TOKEN_IMPORTDOCX`. The Gateway receives none. Also set a persistent Base64-encoded 32-byte `AUTH_MFA_ENCRYPTION_KEY`, a Base64-encoded 32-byte `STAFF_REFERRAL_HMAC_KEY`, Telegram bot tokens, and `REDIS_PASSWORD` for production.
 3. Set `TELEGRAM_WEBAPP_URL` to the public HTTPS Mini App URL and replace the example `LESSONS_PUBLIC_ORIGIN` with the exact public HTTPS origin (scheme + host, no path).
 4. Configure `TRUSTED_UPSTREAM_PROXY_CIDR` to the immediate source address of the host TLS proxy. Compose automatically configures Gateway to trust only the Nginx container IP (`DOCKER_NGINX_IPV4/32`). Keep Docker subnets and static addresses non-overlapping with host/VPN routes.
 5. Validate and start:

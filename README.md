@@ -73,3 +73,8 @@ PostgreSQL is external to this Compose stack by design. Provide the required dat
 ## Promotion policy
 
 `migration/integration` is the integration workspace. Do not promote it to `main` until all release blockers are resolved, CI actually executes and passes, runtime dependencies are correctly configured, and the expected current `main` SHA is checked immediately before a non-force fast-forward/merge.
+
+
+## TASK 5 — architecture and security audit
+
+The static architecture/security review and changes are recorded in [docs/audits/task-5-architecture-security.md](docs/audits/task-5-architecture-security.md). The branch introduces peer-specific internal credentials, route-level caller ACLs, service-specific PostgreSQL role identity checks, and transaction-local RLS context tests. This is **not** a production security certification: DB DDL/grants/RLS policies are external and unavailable in this repository; Auth and User still share staff identity/role tables; database least-privilege grants and signed RLS context still need a separately provisioned PostgreSQL integration test.
