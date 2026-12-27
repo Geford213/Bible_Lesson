@@ -10,6 +10,7 @@ import (
  "os/signal"
  "syscall"
  "time"
+ _ "time/tzdata"
 
  auth "github.com/Quantum103/Tele_arch/user-service/internal/clients/auth"
  lessonsclient "github.com/Quantum103/Tele_arch/user-service/internal/clients/lessons"
