@@ -122,8 +122,15 @@ func (r *CuratorLearningRepository) ReviewAttempt(
 	if err != nil {
 		return domain.AnswerAttemptReview{}, mapDatabaseError("сохранить решение куратора", err)
 	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+		VALUES ($1, 'answer_attempt.curator_review', 'answer_attempt', $2,
+		        jsonb_build_object('decision', $3::text, 'student_id', $4::bigint))
+	`, params.CuratorStaffID, params.AttemptID, params.Decision, studentID); err != nil {
+		return domain.AnswerAttemptReview{}, mapDatabaseError("записать аудит проверки ответа куратором", err)
+	}
 	if params.Decision == "approved" {
-		if err := completeCourseAfterCuratorReviewTx(ctx, tx, studentID, courseEnrollmentID); err != nil {
+		if err := completeCourseAfterCuratorReviewTx(ctx, tx, params.CuratorStaffID, studentID, courseEnrollmentID); err != nil {
 			return domain.AnswerAttemptReview{}, err
 		}
 	}
@@ -134,8 +141,8 @@ func (r *CuratorLearningRepository) ReviewAttempt(
 	return review, nil
 }
 
-func completeCourseAfterCuratorReviewTx(ctx context.Context, tx pgx.Tx, studentID, courseEnrollmentID int64) error {
-	_, err := tx.Exec(ctx, `
+func completeCourseAfterCuratorReviewTx(ctx context.Context, tx pgx.Tx, curatorStaffID, studentID, courseEnrollmentID int64) error {
+	tag, err := tx.Exec(ctx, `
 		UPDATE course_enrollments ce
 		SET status = 'completed', completed_at = now(), updated_at = now()
 		WHERE ce.id = $1
@@ -185,6 +192,15 @@ func completeCourseAfterCuratorReviewTx(ctx context.Context, tx pgx.Tx, studentI
 	`, courseEnrollmentID, studentID)
 	if err != nil {
 		return mapDatabaseError("автоматически завершить курс после последней проверки куратора", err)
+	}
+	if tag.RowsAffected() > 0 {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+			VALUES ($1, 'course.completed_after_curator_review', 'course_enrollment', $2,
+			        jsonb_build_object('student_id', $3::bigint))
+		`, curatorStaffID, courseEnrollmentID, studentID); err != nil {
+			return mapDatabaseError("записать аудит завершения курса после проверки куратора", err)
+		}
 	}
 	return nil
 }
