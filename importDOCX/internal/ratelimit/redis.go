@@ -11,60 +11,100 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+var staffSensitiveActionRateLimitScript = redis.NewScript(\`
+local redis_time = redis.call('TIME')
+local now = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
+
+local function refill(key, burst, refill_ms)
+  local raw_tokens = redis.call('HGET', key, 'tokens')
+  local raw_updated = redis.call('HGET', key, 'updated_ms')
+  local tokens = tonumber(raw_tokens)
+  local updated = tonumber(raw_updated)
+
+  if not tokens or not updated then
+    tokens = burst
+    updated = now
+  elseif now > updated then
+    tokens = math.min(burst, tokens + ((now - updated) / refill_ms))
+    updated = now
+  end
+  return tokens, updated
+end
+
+local function save(key, tokens, updated, ttl_ms)
+  redis.call('HSET', key, 'tokens', tokens, 'updated_ms', updated)
+  redis.call('PEXPIRE', key, ttl_ms)
+end
+
+local global_burst = tonumber(ARGV[1])
+local global_refill_ms = tonumber(ARGV[2])
+local action_burst = tonumber(ARGV[3])
+local action_refill_ms = tonumber(ARGV[4])
+local global_ttl_ms = tonumber(ARGV[5])
+local action_ttl_ms = tonumber(ARGV[6])
+
+local global_tokens, global_updated = refill(KEYS[1], global_burst, global_refill_ms)
+local action_tokens, action_updated = refill(KEYS[2], action_burst, action_refill_ms)
+
+local global_wait = 0
+local action_wait = 0
+if global_tokens < 1 then
+  global_wait = math.ceil((1 - global_tokens) * global_refill_ms)
+end
+if action_tokens < 1 then
+  action_wait = math.ceil((1 - action_tokens) * action_refill_ms)
+end
+
+if global_wait > 0 or action_wait > 0 then
+  save(KEYS[1], global_tokens, global_updated, global_ttl_ms)
+  save(KEYS[2], action_tokens, action_updated, action_ttl_ms)
+  return math.max(global_wait, action_wait)
+end
+
+global_tokens = global_tokens - 1
+action_tokens = action_tokens - 1
+save(KEYS[1], global_tokens, global_updated, global_ttl_ms)
+save(KEYS[2], action_tokens, action_updated, action_ttl_ms)
+return 0
+\`)
+
 type RedisLimiter struct {
 	client redis.UniversalClient
-	script *redis.Script
 }
 
 func NewRedisLimiter(client redis.UniversalClient) *RedisLimiter {
-	script := redis.NewScript(
-		"local clock = redis.call('TIME')\n" +
-			"local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)\n" +
-			"local function refill(key, capacity, period)\n" +
-			"  local values = redis.call('HMGET', key, 'tokens', 'timestamp')\n" +
-			"  local tokens = tonumber(values[1]) or capacity\n" +
-			"  local timestamp = tonumber(values[2]) or now\n" +
-			"  if now > timestamp then tokens = math.min(capacity, tokens + ((now - timestamp) / period)); timestamp = now end\n" +
-			"  redis.call('HSET', key, 'tokens', tokens, 'timestamp', timestamp)\n" +
-			"  redis.call('EXPIRE', key, 86400)\n" +
-			"  return tokens\n" +
-			"end\n" +
-			"local globalTokens = refill(KEYS[1], tonumber(ARGV[1]), tonumber(ARGV[2]))\n" +
-			"local actionTokens = refill(KEYS[2], tonumber(ARGV[3]), tonumber(ARGV[4]))\n" +
-			"if globalTokens < 1 or actionTokens < 1 then\n" +
-			"  local globalWait = 0; local actionWait = 0\n" +
-			"  if globalTokens < 1 then globalWait = math.ceil((1-globalTokens)*tonumber(ARGV[2])) end\n" +
-			"  if actionTokens < 1 then actionWait = math.ceil((1-actionTokens)*tonumber(ARGV[4])) end\n" +
-			"  return math.max(globalWait, actionWait)\n" +
-			"end\n" +
-			"redis.call('HINCRBYFLOAT', KEYS[1], 'tokens', -1)\n" +
-			"redis.call('HINCRBYFLOAT', KEYS[2], 'tokens', -1)\n" +
-			"return 0\n",
-	)
-	return &RedisLimiter{client: client, script: script}
+	return &RedisLimiter{client: client}
 }
 
-// Allow mirrors the legacy content_write policy: global burst 30/refill 2s,
-// and content_write burst 20/refill 3s. Both buckets are updated atomically.
+// Allow uses the same keys and bucket representation as Auth Service's
+// RedisStaffSensitiveActionLimiter, so global staff limits stay shared across
+// both services. The content_write policy is burst 20/refill 3 seconds.
 func (l *RedisLimiter) Allow(ctx context.Context, staffID int64) (time.Duration, error) {
-	if l == nil || l.client == nil || l.script == nil || staffID <= 0 {
+	if l == nil || l.client == nil || staffID <= 0 {
 		return 0, errors.New("staff rate limiter is not configured")
 	}
-	globalKey := fmt.Sprintf("telearch:staff:{%d}:global", staffID)
-	actionKey := fmt.Sprintf("telearch:staff:{%d}:content_write", staffID)
-	retryMS, err := l.script.Run(ctx, l.client, []string{globalKey, actionKey},
-		30, 2000, 20, 3000).Int64()
+
+	prefix := fmt.Sprintf("bible:staff-sensitive-action:v1:{%d}", staffID)
+	globalKey := prefix + ":global"
+	actionKey := prefix + ":content_write"
+	retryAfterMillis, err := staffSensitiveActionRateLimitScript.Run(
+		ctx,
+		l.client,
+		[]string{globalKey, actionKey},
+		30,
+		(2 * time.Second).Milliseconds(),
+		20,
+		(3 * time.Second).Milliseconds(),
+		(30 * 2 * time.Second).Milliseconds(),
+		(20 * 2 * 3 * time.Second).Milliseconds(),
+	).Int64()
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("reserve staff content-write rate limit: %w", err)
 	}
-	if retryMS <= 0 {
+	if retryAfterMillis <= 0 {
 		return 0, nil
 	}
-	seconds := int64(math.Ceil(float64(retryMS) / 1000))
-	if seconds < 1 {
-		seconds = 1
-	}
-	return time.Duration(seconds) * time.Second, nil
+	return time.Duration(retryAfterMillis) * time.Millisecond, nil
 }
 
 func (l *RedisLimiter) Ping(ctx context.Context) error {
