@@ -172,14 +172,9 @@ func validateRelationships(content []byte, requireOfficeDocument bool) (bool, er
 			if parseErr != nil {
 				return false, ErrInvalidDOCX
 			}
-			externalHyperlink := targetMode == "external" && strings.HasSuffix(relType, "/hyperlink")
-			if targetMode != "" && targetMode != "external" {
-				return false, ErrInvalidDOCX
-			}
-			if targetMode == "external" && !externalHyperlink {
-				return false, ErrInvalidDOCX
-			}
-			if !externalHyperlink && (targetURL.IsAbs() || targetURL.Host != "") {
+			// DOCX import never dereferences relationships. Reject every external
+			// target, including hyperlinks, and every absolute or host-based target.
+			if targetMode != "" || targetURL.IsAbs() || targetURL.Host != "" {
 				return false, ErrInvalidDOCX
 			}
 			lowerType := strings.ToLower(relType)
