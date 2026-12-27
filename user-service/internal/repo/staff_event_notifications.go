@@ -304,3 +304,52 @@ func (r *StaffEventNotificationRepository) update(ctx context.Context, id int64,
 	}
 	return nil
 }
+
+
+// EnqueueStudentLessonCompleted creates durable notification rows for the currently
+// assigned active curator and active administrators. The operation reads only
+// User-owned students, assignments, staff accounts and roles; the lesson enrollment
+// identifier is an opaque event reference owned by Lessons.
+func (r *StaffEventNotificationRepository) EnqueueStudentLessonCompleted(ctx context.Context, studentID, enrollmentID int64) error {
+	if r == nil || r.pool == nil || studentID <= 0 || enrollmentID <= 0 {
+		return ErrInvalidInput
+	}
+	_, err := r.pool.Exec(ctx, \`
+		WITH recipients AS (
+			SELECT assignment.curator_staff_id AS staff_id
+			FROM public.student_curator_assignments assignment
+			JOIN public.staff_accounts staff
+			  ON staff.id = assignment.curator_staff_id
+			 AND staff.account_status = 'active'
+			JOIN public.staff_role_assignments role_assignment
+			  ON role_assignment.staff_id = staff.id
+			 AND role_assignment.revoked_at IS NULL
+			JOIN public.staff_roles role
+			  ON role.id = role_assignment.role_id
+			 AND role.role_code = 'curator'
+			WHERE assignment.student_id = $1
+			  AND assignment.status = 'active'
+
+			UNION
+
+			SELECT staff.id AS staff_id
+			FROM public.staff_accounts staff
+			JOIN public.staff_role_assignments role_assignment
+			  ON role_assignment.staff_id = staff.id
+			 AND role_assignment.revoked_at IS NULL
+			JOIN public.staff_roles role
+			  ON role.id = role_assignment.role_id
+			 AND role.role_code = 'administrator'
+			WHERE staff.account_status = 'active'
+		)
+		INSERT INTO public.staff_event_notification_deliveries
+			(event_type, student_id, lesson_enrollment_id, recipient_staff_id)
+		SELECT 'student_lesson_completed', $1, $2, recipients.staff_id
+		FROM recipients
+		ON CONFLICT DO NOTHING
+	\`, studentID, enrollmentID)
+	if err != nil {
+		return mapDatabaseError("enqueue lesson completion staff notifications", err)
+	}
+	return nil
+}
