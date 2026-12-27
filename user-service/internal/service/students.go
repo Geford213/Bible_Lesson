@@ -112,22 +112,22 @@ type studentActiveCuratorReader interface {
 
 func (s *StudentService) CourseModePolicy(ctx context.Context, studentID int64) (string, error) {
 	if s == nil || s.students == nil || studentID <= 0 {
-		return "", models.ErrInvalidInput
+		return "", domain.ErrInvalidInput
 	}
 	reader, ok := s.students.(studentCourseModePolicyReader)
 	if !ok {
-		return "", models.ErrInvalidState
+		return "", domain.ErrInvalidState
 	}
 	return reader.GetCourseModePolicy(ctx, studentID)
 }
 
 func (s *StudentService) HasActiveCurator(ctx context.Context, studentID int64) (bool, error) {
 	if s == nil || s.students == nil || studentID <= 0 {
-		return false, models.ErrInvalidInput
+		return false, domain.ErrInvalidInput
 	}
 	reader, ok := s.students.(studentActiveCuratorReader)
 	if !ok {
-		return false, models.ErrInvalidState
+		return false, domain.ErrInvalidState
 	}
 	return reader.HasActiveCurator(ctx, studentID)
 }
