@@ -5,10 +5,12 @@ import (
 	"time"
 )
 
-func (r *ConversationDeliveryRepository) ScheduleDeliveryRetry(ctx context.Context, deliveryID int64, errorCode string, delay time.Duration) error {
+func (r *ConversationDeliveryRepository) ScheduleDeliveryRetry(ctx context.Context, deliveryID int64, errorCode string, delay time.Duration, expectedAttempt ...int) error {
 	if deliveryID <= 0 || errorCode == "" {
 		return ErrInvalidInput
 	}
+	attempt := 0
+	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if delay < time.Second {
 		delay = time.Second
 	}
@@ -20,8 +22,8 @@ func (r *ConversationDeliveryRepository) ScheduleDeliveryRetry(ctx context.Conte
 		SET delivery_status = 'retry',
 		    next_attempt_at = now() + ($3::double precision * interval '1 second'),
 		    locked_at = NULL, last_error_code = $2, last_error_at = now(), updated_at = now()
-		WHERE id = $1 AND delivery_status = 'processing'
-	`, deliveryID, errorCode, delay.Seconds())
+		WHERE id = $1 AND delivery_status = 'processing' AND ($4 = 0 OR attempt_count = $4)
+	`, deliveryID, errorCode, delay.Seconds(), attempt)
 	if err != nil {
 		return mapDatabaseError("запланировать повтор Telegram-доставки", err)
 	}
