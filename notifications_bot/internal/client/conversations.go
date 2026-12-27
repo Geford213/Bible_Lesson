@@ -85,7 +85,7 @@ func (c *ConversationServiceClient) CompleteConversationDelivery(ctx context.Con
 		return models.ErrInvalidInput
 	}
 	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/conversations/delivery-outbox/"+strconv.FormatInt(id, 10)+"/complete",
-		outboxCompletion{LeaseToken: leaseToken, Outcome: outcome, NextAttemptAt: next}, nil)
+		newOutboxCompletion(leaseToken, outcome, next), nil)
 	return err
 }
 

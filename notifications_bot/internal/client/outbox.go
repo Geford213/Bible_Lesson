@@ -10,9 +10,9 @@ import (
 )
 
 type outboxCompletion struct {
-	LeaseToken    string    `json:"lease_token"`
-	Outcome       string    `json:"outcome"`
-	NextAttemptAt time.Time `json:"next_attempt_at,omitempty"`
+	LeaseToken    string     `json:"lease_token"`
+	Outcome       string     `json:"outcome"`
+	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
 }
 
 type outboxFailure struct {
@@ -20,6 +20,14 @@ type outboxFailure struct {
 	ErrorCode         string `json:"error_code"`
 	Permanent         bool   `json:"permanent"`
 	RetryAfterSeconds int64  `json:"retry_after_seconds"`
+}
+
+func newOutboxCompletion(leaseToken, outcome string, next time.Time) outboxCompletion {
+	result := outboxCompletion{LeaseToken: leaseToken, Outcome: outcome}
+	if !next.IsZero() {
+		result.NextAttemptAt = &next
+	}
+	return result
 }
 
 func (c *UserServiceClient) ClaimDueStaffEventNotification(ctx context.Context, lease time.Duration) (models.StaffEventNotification, error) {
@@ -64,7 +72,7 @@ func (c *UserServiceClient) CompleteStaffEventNotification(ctx context.Context, 
 		return models.ErrInvalidInput
 	}
 	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/staff/notifications/outbox/"+strconv.FormatInt(id, 10)+"/complete",
-		outboxCompletion{LeaseToken: leaseToken, Outcome: outcome, NextAttemptAt: next}, nil)
+		newOutboxCompletion(leaseToken, outcome, next), nil)
 	return err
 }
 
