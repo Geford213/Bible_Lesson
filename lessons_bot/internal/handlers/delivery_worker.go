@@ -20,10 +20,10 @@ const (
 
 type studentDeliveryQueue interface {
 	ClaimStudentDelivery(context.Context, int) (models.StudentDelivery, error)
-	MarkStudentDeliverySent(context.Context, int64) error
-	ScheduleStudentDeliveryRetry(context.Context, int64, string, int) error
-	MarkStudentDeliveryFailed(context.Context, int64, string) error
-	DeferStudentDelivery(context.Context, int64, time.Time) error
+	MarkStudentDeliverySent(context.Context, int64, string) error
+	ScheduleStudentDeliveryRetry(context.Context, int64, string, string, int) error
+	MarkStudentDeliveryFailed(context.Context, int64, string, string) error
+	DeferStudentDelivery(context.Context, int64, string, time.Time) error
 }
 
 // StudentDeliveryWorker only delivers curator replies to student Telegram chats.
@@ -70,16 +70,16 @@ func (w *StudentDeliveryWorker) Run(ctx context.Context) error {
 }
 
 func (w *StudentDeliveryWorker) process(ctx context.Context, delivery models.StudentDelivery) {
-	if delivery.ID <= 0 || delivery.RecipientChatID <= 0 {
-		w.fail(delivery.ID, "invalid_student_delivery")
+	if delivery.ID <= 0 || delivery.RecipientChatID <= 0 || delivery.LeaseToken == "" {
+		w.fail(delivery.ID, delivery.LeaseToken, "invalid_student_delivery")
 		return
 	}
 	if delivery.AttemptCount > studentDeliveryMaxAttempts {
-		w.fail(delivery.ID, "retry_limit_exceeded")
+		w.fail(delivery.ID, delivery.LeaseToken, "retry_limit_exceeded")
 		return
 	}
 	if delivery.PreparationErrorCode != "" {
-		w.fail(delivery.ID, delivery.PreparationErrorCode)
+		w.fail(delivery.ID, delivery.LeaseToken, delivery.PreparationErrorCode)
 		w.logger.Warn("student Telegram delivery was rejected during preparation",
 			"delivery_id", delivery.ID, "error_code", delivery.PreparationErrorCode)
 		return
@@ -89,7 +89,7 @@ func (w *StudentDeliveryWorker) process(ctx context.Context, delivery models.Stu
 	if delivery.StudentInLessonMode {
 		deferCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := w.queue.DeferStudentDelivery(deferCtx, delivery.ID, time.Now().Add(studentLessonModeDeliveryDelay)); err != nil {
+		if err := w.queue.DeferStudentDelivery(deferCtx, delivery.ID, delivery.LeaseToken, time.Now().Add(studentLessonModeDeliveryDelay)); err != nil {
 			w.logger.Error("failed to defer curator reply while student is in lesson mode",
 				"delivery_id", delivery.ID, "error", err)
 		}
@@ -102,7 +102,7 @@ func (w *StudentDeliveryWorker) process(ctx context.Context, delivery models.Stu
 	if err == nil {
 		writeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if markErr := w.queue.MarkStudentDeliverySent(writeCtx, delivery.ID); markErr != nil {
+		if markErr := w.queue.MarkStudentDeliverySent(writeCtx, delivery.ID, delivery.LeaseToken); markErr != nil {
 			// Telegram may have accepted the reply before User Service lost the status update.
 			w.logger.Error("Telegram accepted curator reply but delivery state could not be committed",
 				"delivery_id", delivery.ID, "error", markErr)
@@ -115,7 +115,7 @@ func (w *StudentDeliveryWorker) process(ctx context.Context, delivery models.Stu
 
 	errorCode, permanent, retryAfter := classifyStudentDeliveryError(err)
 	if permanent {
-		w.fail(delivery.ID, errorCode)
+		w.fail(delivery.ID, delivery.LeaseToken, errorCode)
 		w.logger.Warn("Telegram rejected student curator reply permanently",
 			"delivery_id", delivery.ID, "error_code", errorCode, "error", err)
 		return
@@ -129,7 +129,7 @@ func (w *StudentDeliveryWorker) process(ctx context.Context, delivery models.Stu
 	}
 	retryCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if retryErr := w.queue.ScheduleStudentDeliveryRetry(retryCtx, delivery.ID, errorCode, int(retryAfter.Seconds())); retryErr != nil {
+	if retryErr := w.queue.ScheduleStudentDeliveryRetry(retryCtx, delivery.ID, delivery.LeaseToken, errorCode, int(retryAfter.Seconds())); retryErr != nil {
 		w.logger.Error("failed to schedule student Telegram delivery retry",
 			"delivery_id", delivery.ID, "send_error", err, "queue_error", retryErr)
 		return
@@ -138,13 +138,13 @@ func (w *StudentDeliveryWorker) process(ctx context.Context, delivery models.Stu
 		"delivery_id", delivery.ID, "error_code", errorCode, "retry_after", retryAfter, "error", err)
 }
 
-func (w *StudentDeliveryWorker) fail(deliveryID int64, code string) {
+func (w *StudentDeliveryWorker) fail(deliveryID int64, leaseToken, code string) {
 	if deliveryID <= 0 {
 		return
 	}
 	writeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := w.queue.MarkStudentDeliveryFailed(writeCtx, deliveryID, code); err != nil {
+	if err := w.queue.MarkStudentDeliveryFailed(writeCtx, deliveryID, leaseToken, code); err != nil {
 		w.logger.Error("failed to mark student Telegram delivery as failed",
 			"delivery_id", deliveryID, "code", code, "error", err)
 	}
