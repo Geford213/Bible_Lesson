@@ -147,6 +147,7 @@ func NewHandler(d Dependencies)(http.Handler,error) {
  mux.Handle("/api/v1/miniapp/",h.miniAppSession(mini))
 
  mux.Handle("/internal/v1/lessons-bot/",h.requireInternal(h.botRoutes()))
+ mux.Handle("/internal/v1/",h.requireInternal(h.internalCompatibilityRoutes()))
  return h.rateLimit(mux),nil
 }
 
