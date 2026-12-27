@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/Quantum103/Tele_arch/user-service/internal/models"
+	domain "github.com/Quantum103/Tele_arch/user-service/internal/models"
 )
 
 type StudentStore interface {
@@ -137,7 +137,7 @@ type studentActiveCuratorIDReader interface {
 	GetActiveCuratorStaffID(context.Context, int64) (*int64, error)
 }
 
-func (s *StudentService) LearningContext(ctx context.Context, studentID int64) (models.StudentLearningContext, error) {
+func (s *StudentService) LearningContext(ctx context.Context, studentID int64) (domain.StudentLearningContext, error) {
 	if s == nil || s.students == nil || studentID <= 0 {
 		return models.StudentLearningContext{}, domain.ErrInvalidInput
 	}
