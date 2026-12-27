@@ -111,3 +111,31 @@ func (s *ConversationService) ListForCurator(ctx context.Context, curatorStaffID
 	}
 	return s.store.ListForCurator(ctx, curatorStaffID)
 }
+
+
+type idempotentCuratorMessageStore interface {
+	SendCuratorMessageIdempotent(context.Context, int64, int64, string, string) (domain.ConversationMessage, error)
+}
+
+func (s *ConversationService) CreateCuratorReviewFeedback(ctx context.Context, studentID, curatorStaffID int64, feedback, idempotencyKey string) error {
+	feedback = strings.TrimSpace(feedback)
+	idempotencyKey = strings.TrimSpace(idempotencyKey)
+	if s == nil || s.store == nil || studentID <= 0 || curatorStaffID <= 0 ||
+		feedback == "" || len(feedback) > maxConversationMessageRunes*4 ||
+		idempotencyKey == "" || len(idempotencyKey) > 128 {
+		return domain.ErrInvalidInput
+	}
+	conversation, err := s.EnsureForCurator(ctx, curatorStaffID, studentID)
+	if err != nil {
+		return err
+	}
+	store, ok := s.store.(idempotentCuratorMessageStore)
+	if !ok {
+		return domain.ErrInvalidState
+	}
+	if _, err := store.SendCuratorMessageIdempotent(ctx, curatorStaffID, conversation.ID, feedback, idempotencyKey); err != nil {
+		return err
+	}
+	s.PublishConversationChanged()
+	return nil
+}
