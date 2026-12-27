@@ -375,7 +375,7 @@ func (s *Server) internalCuratorReviewFeedback(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "invalid_review_feedback")
 		return
 	}
-	expectedKey := "lesson-review:" + strconv.FormatInt(input.AnswerAttemptID, 10)
+	expectedKey := "review-attempt-" + strconv.FormatInt(input.AnswerAttemptID, 10)
 	if input.IdempotencyKey != expectedKey {
 		writeError(w, http.StatusBadRequest, "invalid_idempotency_key")
 		return
