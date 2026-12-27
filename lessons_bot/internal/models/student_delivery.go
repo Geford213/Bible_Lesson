@@ -6,6 +6,7 @@ import "time"
 // It intentionally contains no staff-recipient notification fields.
 type StudentDelivery struct {
 	ID int64 `json:"id"`
+	LeaseToken string `json:"lease_token"`
 	ConversationID int64 `json:"conversation_id"`
 	RecipientChatID int64 `json:"recipient_chat_id"`
 	BodyText string `json:"body_text"`
