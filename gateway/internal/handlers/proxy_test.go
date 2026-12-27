@@ -27,7 +27,7 @@ func testUpstreams() Upstreams {
 }
 
 func TestRouteInventoryHasAnOwner(t *testing.T) {
-	proxy, err := NewProxy(testUpstreams(), "gateway-secret")
+	proxy, err := NewProxy(testUpstreams())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestRouteInventoryHasAnOwner(t *testing.T) {
 }
 
 func TestRouteMatchingUsesLongestMatchAndPathBoundaries(t *testing.T) {
-	proxy, err := NewProxy(testUpstreams(), "gateway-secret")
+	proxy, err := NewProxy(testUpstreams())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestProxyPreservesRequestAndResponseAndStripsInternalToken(t *testing.T) {
 	upstreams := testUpstreams()
 	upstreams.User = user.URL
 	upstreams.Auth, upstreams.Lessons, upstreams.ImportDOCX = user.URL, user.URL, user.URL
-	proxy, err := NewProxy(upstreams, "gateway-secret")
+	proxy, err := NewProxy(upstreams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestProxyPreservesRequestAndResponseAndStripsInternalToken(t *testing.T) {
 }
 
 func TestInternalNamespaceIsNotPublic(t *testing.T) {
-	proxy, err := NewProxy(testUpstreams(), "gateway-secret")
+	proxy, err := NewProxy(testUpstreams())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestReverseProxyFlushesStreamingResponses(t *testing.T) {
 	upstreams := testUpstreams()
 	upstreams.User = upstream.URL
 	upstreams.Auth, upstreams.Lessons, upstreams.ImportDOCX = upstream.URL, upstream.URL, upstream.URL
-	proxy, err := NewProxy(upstreams, "gateway-secret")
+	proxy, err := NewProxy(upstreams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +325,7 @@ func TestReverseProxySupportsWebSocketUpgrade(t *testing.T) {
 	upstreams := testUpstreams()
 	upstreams.User = upstream.URL
 	upstreams.Auth, upstreams.Lessons, upstreams.ImportDOCX = upstream.URL, upstream.URL, upstream.URL
-	proxy, err := NewProxy(upstreams, "gateway-secret")
+	proxy, err := NewProxy(upstreams)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +390,7 @@ func TestReverseProxyTrustsForwardedHeadersOnlyFromConfiguredPeer(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy := newReverseProxy(target, "gateway-secret", trusted)
+	proxy := newReverseProxy(target, trusted)
 	request := httptest.NewRequest(http.MethodGet, "http://learning.example/api/v1/courses", nil)
 	request.RemoteAddr = "10.30.0.10:43122"
 	request.Header.Set("X-Forwarded-Proto", "https")
@@ -422,7 +422,7 @@ func TestReverseProxyRejectsSpoofedForwardedHeadersFromUntrustedPeer(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy := newReverseProxy(target, "gateway-secret", trusted)
+	proxy := newReverseProxy(target, trusted)
 	request := httptest.NewRequest(http.MethodGet, "http://learning.example/api/v1/courses", nil)
 	request.RemoteAddr = "192.0.2.44:43122"
 	request.Header.Set("X-Forwarded-Proto", "https")
@@ -481,7 +481,7 @@ func TestCourseDOCXUploadPassesMultipartUnmodified(t *testing.T) {
 
 	upstreams := testUpstreams()
 	upstreams.ImportDOCX = importDOCX.URL
-	proxy, err := NewProxy(upstreams, "gateway-secret")
+	proxy, err := NewProxy(upstreams)
 	if err != nil {
 		t.Fatal(err)
 	}

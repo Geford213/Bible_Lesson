@@ -45,8 +45,7 @@ type Proxy struct {
 	healthURLs []string
 }
 
-func NewProxy(upstreams Upstreams, internalToken string, trustedProxyCIDRs ...*net.IPNet) (*Proxy, error) {
-	
+func NewProxy(upstreams Upstreams, trustedProxyCIDRs ...*net.IPNet) (*Proxy, error) {
 	definitions := []routeDefinition{
 		// DOCX course imports are more specific than the lessons course-authoring
 		// routes. Longest-match ordering makes this exception deterministic.

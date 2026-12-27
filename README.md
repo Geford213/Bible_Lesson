@@ -38,7 +38,7 @@ All branches were based on `bae95d3a7868ab60f6f4f0269d0dd3423a55deaa` and were m
 
 ## Public ingress and security boundaries
 
-The intended public path is **browser / Telegram Web → Nginx → Gateway → owning service**. Compose publishes only Nginx on loopback; service and Redis ports are not published to the host. The service and Redis Docker networks are internal. Gateway overwrites `X-Internal-Service-Token` on proxied public requests and does not route `/internal/` paths. Nginx rejects `/internal/`, `/api/internal/` and public `/health/ready`.
+The intended public path is **browser / Telegram Web → Nginx → Gateway → owning service**. Compose publishes only Nginx on loopback; service and Redis ports are not published to the host. The service and Redis Docker networks are internal. Gateway strips any browser-supplied `X-Internal-Service-Token` and never injects an internal service credential into public proxy requests. Internal peer authentication uses distinct, per-caller credentials and route-level allowlists at the owning service. Gateway does not route `/internal/` paths. Nginx rejects `/internal/`, `/api/internal/` and public `/health/ready`.
 
 The Gateway route inventory is in [gateway/API_INVENTORY.md](gateway/API_INVENTORY.md). It documents the source public routes and expected owner. A route being present in that inventory or matched by a Gateway prefix is **not** proof that its destination handler is implemented or contract-compatible.
 
