@@ -98,7 +98,7 @@ func NewProxy(upstreams Upstreams, internalToken string, trustedProxyCIDRs ...*n
 		"importDOCX":   upstreams.ImportDOCX,
 	}
 	p := &Proxy{routes: make([]route, 0, len(definitions)), healthURLs: make([]string, 0, len(rawURLs))}
-	for _, serviceName := range []string{"auth-service", "user-service", "lessons", "importDOCX"} {
+	for _, serviceName := range []string{"auth-service", "user-service", "lessons", "importdocx"} {
 		upstream, err := parseUpstream(rawURLs[serviceName])
 		if err != nil {
 			return nil, fmt.Errorf("invalid health upstream for %s: %w", serviceName, err)
