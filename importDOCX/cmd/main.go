@@ -67,7 +67,7 @@ func main() {
 		}
 		return nil
 	}))
-	mux.Handle("/", handlers.New(authClient, lessonsClient, limiter, logger))
+	mux.Handle("/", handlers.New(authClient, lessonsClient, limiter, logger, cfg.TrustedProxyCIDRs))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
