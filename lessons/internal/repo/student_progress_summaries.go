@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/Quantum103/Tele_arch/lessons/internal/domain"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func (r *DashboardStatisticsRepository) GetStudentProgressSummaries(
@@ -98,7 +99,7 @@ func (r *DashboardStatisticsRepository) GetStudentProgressSummaries(
 			  ON le.course_enrollment_id = cel.course_enrollment_id
 			 AND le.lesson_id = cel.lesson_id
 			 AND le.lesson_version_id = cel.lesson_version_id
-			JOIN lesson_questions question
+			LEFT JOIN lesson_questions question
 			  ON question.lesson_version_id = cel.lesson_version_id
 			LEFT JOIN LATERAL (
 				SELECT attempt.id, attempt.processing_status
@@ -123,17 +124,15 @@ func (r *DashboardStatisticsRepository) GetStudentProgressSummaries(
 	for rows.Next() {
 		var item domain.StudentProgressSummary
 		var active domain.StudentActiveCourseSummary
-		var activeID *int64
-		var activeCourseID *int64
-		var activeTitle *string
-		var activeMode *string
-		var activeStatus *string
+		var lastActivity pgtype.Timestamptz
+		var activeID, activeCourseID pgtype.Int8
+		var activeTitle, activeMode, activeStatus pgtype.Text
 		if err := rows.Scan(
 			&item.StudentID,
 			&item.TotalEnrollments,
 			&item.InProgressEnrollments,
 			&item.CompletedEnrollments,
-			&item.LastLearningActivityAt,
+			&lastActivity,
 			&activeID,
 			&activeCourseID,
 			&activeTitle,
@@ -148,15 +147,16 @@ func (r *DashboardStatisticsRepository) GetStudentProgressSummaries(
 		); err != nil {
 			return nil, mapDatabaseError("scan student learning progress summary", err)
 		}
-		if activeID != nil {
-			if activeCourseID == nil || activeTitle == nil || activeMode == nil || activeStatus == nil {
+		if lastActivity.Valid { value := lastActivity.Time; item.LastLearningActivityAt = &value }
+		if activeID.Valid {
+			if !activeCourseID.Valid || !activeTitle.Valid || !activeMode.Valid || !activeStatus.Valid {
 				return nil, fmt.Errorf("%w: incomplete active course summary", domain.ErrInvalidState)
 			}
-			active.CourseEnrollmentID = *activeID
-			active.CourseID = *activeCourseID
-			active.CourseTitle = *activeTitle
-			active.Mode = *activeMode
-			active.Status = *activeStatus
+			active.CourseEnrollmentID = activeID.Int64
+			active.CourseID = activeCourseID.Int64
+			active.CourseTitle = activeTitle.String
+			active.Mode = activeMode.String
+			active.Status = activeStatus.String
 			item.ActiveCourse = &active
 		}
 		result = append(result, item)
