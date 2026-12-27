@@ -93,3 +93,46 @@ func TestInternalServiceCallerIsNotPresentWithoutMiddleware(t *testing.T) {
 		t.Fatalf("caller = %q, ok=%t; want empty identity", caller, ok)
 	}
 }
+
+ 
+func TestRequireInternalServiceTokenRoutesAppliesCallerAndPathAllowlist(t *testing.T) {
+	tokens := map[string]string{
+		"user-service": "0123456789abcdef0123456789abcdef",
+		"lessons_bot": "abcdef0123456789abcdef0123456789",
+	}
+	routes := []InternalServiceRoute{
+		{Caller: "user-service", Method: http.MethodGet, Pattern: "/internal/v1/catalog/courses/{courseID}/lessons/{lessonID}"},
+		{Caller: "lessons_bot", Method: http.MethodPost, Pattern: "/internal/v1/students/**"},
+	}
+	handler := RequireInternalServiceTokenRoutes(tokens, routes, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		caller, ok := InternalServiceCaller(r.Context())
+		if !ok {
+			t.Fatal("authenticated caller missing from context")
+		}
+		w.Header().Set("X-Test-Caller", caller)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	tests := []struct {
+		name, caller, method, path string
+		status int
+	}{
+		{name: "user can read referral metadata", caller: "user-service", method: http.MethodGet, path: "/internal/v1/catalog/courses/2/lessons/3", status: http.StatusNoContent},
+		{name: "user cannot import lesson", caller: "user-service", method: http.MethodPost, path: "/internal/v1/lessons/courses/2/authoring/import-draft", status: http.StatusForbidden},
+		{name: "bot can use student contract", caller: "lessons_bot", method: http.MethodPost, path: "/internal/v1/students/4/learning/enrollments", status: http.StatusNoContent},
+		{name: "bot cannot read user-only catalog route", caller: "lessons_bot", method: http.MethodGet, path: "/internal/v1/catalog/courses/2/lessons/3", status: http.StatusForbidden},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(test.method, test.path, nil)
+			request.Header.Set(InternalServiceTokenHeader, tokens[test.caller])
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != test.status {
+				t.Fatalf("status = %d, want %d", response.Code, test.status)
+			}
+			if test.status == http.StatusNoContent && response.Header().Get("X-Test-Caller") != test.caller {
+				t.Fatalf("authenticated caller = %q, want %q", response.Header().Get("X-Test-Caller"), test.caller)
+			}
+		})
+	}
+}

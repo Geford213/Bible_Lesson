@@ -223,7 +223,7 @@ func(h *handlers)miniAppSession(next http.Handler)http.Handler{
  })
 }
 func(h *handlers)requireInternal(next http.Handler)http.Handler{
- return servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service", "lessons_bot", "importdocx"}, next)
+ return servicehttp.RequireInternalServiceTokenRoutes(h.internalTokens, lessonsInternalRoutes(), next)
 }
 func(h *handlers)validOrigin(r *http.Request)bool{
  raw:=strings.TrimSpace(r.Header.Get("Origin"))

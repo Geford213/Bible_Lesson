@@ -194,7 +194,7 @@ func(s *Server)routes(){
  internal.HandleFunc("POST /internal/v1/users/students/{studentID}/conversation/messages",s.internalConversationStudentSend)
  internal.HandleFunc("POST /internal/v1/users/conversations/{conversationID}/staff-messages",s.internalConversationStaffSend)
  internal.HandleFunc("POST /internal/v1/users/conversations/{conversationID}/read",s.internalConversationMarkRead)
- s.mux.Handle("/internal/v1/users/",servicehttp.RequireInternalServiceToken(s.deps.InternalServiceTokens, []string{"lessons", "lessons_bot", "notifications_bot"}, internal))
+ s.mux.Handle("/internal/v1/users/",servicehttp.RequireInternalServiceTokenRoutes(s.deps.InternalServiceTokens, userServiceInternalRoutes(), internal))
 }
 
 func securityHeaders(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("Referrer-Policy","same-origin");w.Header().Set("Cache-Control","no-store");next.ServeHTTP(w,r)})}

@@ -100,3 +100,80 @@ func writeInternalError(w http.ResponseWriter, status int, code string) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
 }
+
+ 
+// InternalServiceRoute describes one method/path that a peer may call. Path
+// segments written as {name} or * match exactly one non-empty segment;
+// ** matches any remaining suffix.
+type InternalServiceRoute struct {
+	Caller  string
+	Method  string
+	Pattern string
+}
+
+// RequireInternalServiceTokenRoutes authenticates the peer and then applies a
+// route-level allowlist. Having a valid service credential does not grant
+// access to unrelated internal contracts owned by the same service.
+func RequireInternalServiceTokenRoutes(tokens map[string]string, routes []InternalServiceRoute, next http.Handler) http.Handler {
+	allowedCallers := make([]string, 0, len(tokens))
+	for caller := range tokens {
+		allowedCallers = append(allowedCallers, caller)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		values := r.Header.Values(InternalServiceTokenHeader)
+		if len(values) != 1 || values[0] == "" {
+			writeInternalError(w, http.StatusUnauthorized, "internal_service_auth_required")
+			return
+		}
+		caller := ""
+		for _, candidate := range allowedCallers {
+			expected := strings.TrimSpace(tokens[candidate])
+			if len(values[0]) == len(expected) &&
+				subtle.ConstantTimeCompare([]byte(values[0]), []byte(expected)) == 1 {
+				caller = candidate
+				break
+			}
+		}
+		if caller == "" {
+			writeInternalError(w, http.StatusUnauthorized, "internal_service_auth_required")
+			return
+		}
+		for _, permission := range routes {
+			if permission.Caller != caller {
+				continue
+			}
+			if permission.Method != "" && permission.Method != "*" && permission.Method != r.Method {
+				continue
+			}
+			if matchInternalServicePath(permission.Pattern, r.URL.Path) {
+				ctx := context.WithValue(r.Context(), internalServiceCallerKey{}, caller)
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+		}
+		writeInternalError(w, http.StatusForbidden, "internal_service_scope_denied")
+	})
+}
+
+func matchInternalServicePath(pattern, path string) bool {
+	patternParts := strings.Split(strings.Trim(pattern, "/"), "/")
+	pathParts := strings.Split(strings.Trim(path, "/"), "/")
+	for i, part := range patternParts {
+		if part == "**" {
+			return true
+		}
+		if i >= len(pathParts) {
+			return false
+		}
+		if part == "*" || (strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}")) {
+			if pathParts[i] == "" {
+				return false
+			}
+			continue
+		}
+		if part != pathParts[i] {
+			return false
+		}
+	}
+	return len(patternParts) == len(pathParts)
+}
