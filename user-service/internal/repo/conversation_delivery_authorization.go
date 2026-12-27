@@ -171,3 +171,46 @@ func (r *ConversationDeliveryRepository) AuthorizeDelivery(ctx context.Context, 
 	}
 	return result, nil
 }
+
+
+// AuthorizeStudentDelivery revalidates the student's active account and current
+// Telegram destination immediately before a reply is sent.
+func (r *ConversationDeliveryRepository) AuthorizeStudentDelivery(ctx context.Context, deliveryID int64, expectedAttempt int) (domain.DeliveryAuthorization, error) {
+	if deliveryID <= 0 || expectedAttempt <= 0 {
+		return domain.DeliveryAuthorization{}, ErrInvalidInput
+	}
+	var result domain.DeliveryAuthorization
+	err := r.pool.QueryRow(ctx, `
+		SELECT
+			EXISTS (
+				SELECT 1
+				FROM conversation_message_deliveries delivery
+				JOIN conversation_messages message ON message.id = delivery.message_id
+				JOIN conversations conversation ON conversation.id = message.conversation_id
+				JOIN students student ON student.id = conversation.student_id
+				WHERE delivery.id = $1
+				  AND delivery.attempt_count = $2
+				  AND delivery.delivery_status = 'processing'
+				  AND delivery.channel = 'telegram'
+				  AND student.account_status = 'active'
+				  AND student.telegram_id > 0
+			),
+			COALESCE((
+				SELECT student.telegram_id
+				FROM conversation_message_deliveries delivery
+				JOIN conversation_messages message ON message.id = delivery.message_id
+				JOIN conversations conversation ON conversation.id = message.conversation_id
+				JOIN students student ON student.id = conversation.student_id
+				WHERE delivery.id = $1
+				  AND delivery.attempt_count = $2
+				  AND delivery.delivery_status = 'processing'
+				  AND delivery.channel = 'telegram'
+				  AND student.account_status = 'active'
+				  AND student.telegram_id > 0
+			), 0)
+	`, deliveryID, expectedAttempt).Scan(&result.Current, &result.RecipientChatID)
+	if err != nil {
+		return domain.DeliveryAuthorization{}, mapDatabaseError("reauthorize student conversation delivery", err)
+	}
+	return result, nil
+}
