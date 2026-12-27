@@ -39,12 +39,12 @@ func main() {
 		}
 	}()
 
-	authClient, err := client.NewAuthClient(cfg.AuthServiceURL, cfg.InternalServiceToken, nil)
+	authClient, err := client.NewAuthClient(cfg.AuthServiceURL, cfg.AuthServiceToken, nil)
 	if err != nil {
 		logger.Error("configure Auth Service client", "error", err)
 		os.Exit(1)
 	}
-	lessonsClient, err := client.NewLessonsClient(cfg.LessonsServiceURL, cfg.InternalServiceToken, nil)
+	lessonsClient, err := client.NewLessonsClient(cfg.LessonsServiceURL, cfg.LessonsServiceToken, nil)
 	if err != nil {
 		logger.Error("configure Lessons Service client", "error", err)
 		os.Exit(1)

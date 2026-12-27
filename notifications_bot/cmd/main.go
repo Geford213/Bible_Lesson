@@ -25,12 +25,12 @@ func main() {
 		os.Exit(1)
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	userService, err := client.NewUserServiceClient(cfg.UserServiceBaseURL, cfg.InternalServiceToken, cfg.WorkerID, 15*time.Second)
+	userService, err := client.NewUserServiceClient(cfg.UserServiceBaseURL, cfg.UserServiceToken, cfg.WorkerID, 15*time.Second)
 	if err != nil {
 		logger.Error("could not initialize User Service client", "error", err)
 		os.Exit(1)
 	}
-	conversationService, err := client.NewConversationServiceClient(cfg.ConversationServiceURL, cfg.InternalServiceToken, cfg.WorkerID, 15*time.Second)
+	conversationService, err := client.NewConversationServiceClient(cfg.ConversationServiceURL, cfg.UserServiceToken, cfg.WorkerID, 15*time.Second)
 	if err != nil {
 		logger.Error("could not initialize conversation owner client", "error", err)
 		os.Exit(1)

@@ -26,7 +26,7 @@ func main() {
 	proxy, err := handlers.NewProxy(handlers.Upstreams{
 		Auth: cfg.AuthServiceURL, User: cfg.UserServiceURL,
 		Lessons: cfg.LessonsURL, ImportDOCX: cfg.ImportDOCXURL,
-	}, cfg.InternalToken, cfg.TrustedProxyCIDRs...)
+	}, cfg.TrustedProxyCIDRs...)
 	if err != nil {
 		logger.Error("configure gateway routes", "error", err)
 		os.Exit(1)

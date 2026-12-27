@@ -10,7 +10,6 @@ import (
 
 type Config struct {
 	HTTPAddr          string
-	InternalToken     string
 	AuthServiceURL    string
 	UserServiceURL    string
 	LessonsURL        string
@@ -21,14 +20,10 @@ type Config struct {
 func Load() (Config, error) {
 	cfg := Config{
 		HTTPAddr:       env("GATEWAY_HTTP_ADDR", ":8080"),
-		InternalToken:  strings.TrimSpace(os.Getenv("INTERNAL_SERVICE_TOKEN")),
 		AuthServiceURL: env("AUTH_SERVICE_URL", "http://auth-service:8081"),
 		UserServiceURL: env("USER_SERVICE_URL", "http://user-service:8082"),
 		LessonsURL:     env("LESSONS_SERVICE_URL", "http://lessons:8083"),
 		ImportDOCXURL:  env("IMPORTDOCX_SERVICE_URL", "http://importdocx:8084"),
-	}
-	if cfg.InternalToken == "" {
-		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKEN is required")
 	}
 	for name, raw := range map[string]string{
 		"AUTH_SERVICE_URL":      cfg.AuthServiceURL,

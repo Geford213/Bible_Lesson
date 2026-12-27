@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - "migration/**"
+      - "audit/**"
   pull_request:
     branches:
       - main

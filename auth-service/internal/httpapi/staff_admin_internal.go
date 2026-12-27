@@ -42,10 +42,10 @@ type resetStaffMFAByAdminRequest struct {
 }
 
 func registerStaffLifecycleInternal(mux *http.ServeMux, h *Handler) {
-	mux.Handle("POST /internal/v1/auth/staff/accounts/provision", servicehttp.RequireInternalToken(h.internalToken, http.HandlerFunc(h.provisionInternalStaffAccount)))
-	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/password/reset", servicehttp.RequireInternalToken(h.internalToken, http.HandlerFunc(h.resetInternalStaffPassword)))
-	mux.Handle("PATCH /internal/v1/auth/staff/accounts/{staffID}/status", servicehttp.RequireInternalToken(h.internalToken, http.HandlerFunc(h.setInternalStaffAccountStatus)))
-	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/mfa/reset", servicehttp.RequireInternalToken(h.internalToken, http.HandlerFunc(h.resetInternalStaffMFA)))
+	mux.Handle("POST /internal/v1/auth/staff/accounts/provision", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.provisionInternalStaffAccount)))
+	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/password/reset", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.resetInternalStaffPassword)))
+	mux.Handle("PATCH /internal/v1/auth/staff/accounts/{staffID}/status", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.setInternalStaffAccountStatus)))
+	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/mfa/reset", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.resetInternalStaffMFA)))
 }
 
 func (h *Handler) staffLifecycle() (staffLifecycleAPI, bool) {

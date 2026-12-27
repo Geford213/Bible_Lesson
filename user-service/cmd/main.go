@@ -44,8 +44,8 @@ func main(){
 
  conversationService:=service.NewConversationService(conversationRepo)
  studentService:=service.NewStudentService(studentsRepo)
- authClient:=auth.New(cfg.AuthServiceURL,cfg.InternalServiceToken)
- lessonsClient:=lessonsclient.New(cfg.LessonsServiceURL,cfg.InternalServiceToken)
+ authClient:=auth.New(cfg.AuthServiceURL,cfg.AuthServiceToken)
+ lessonsClient:=lessonsclient.New(cfg.LessonsServiceURL,cfg.LessonsServiceToken)
  staffManagementService:=service.NewStaffManagementServiceWithAuth(staffRepo,authClient)
  referralService:=service.NewStaffReferralService(staffRepo,conversationService)
  referralService.SetLessonReferralCatalog(lessonsClient)
@@ -61,7 +61,7 @@ func main(){
    if err:=authClient.CheckReady(ctx);err!=nil{return fmt.Errorf("auth service: %w",err)}
    return nil
   },
-  Audit:staffRepo,InternalServiceToken:cfg.InternalServiceToken,CookieSecure:cfg.CookieSecure,BotUsername:cfg.TelegramBotUsername,TrustedProxyCIDRs:cfg.TrustedProxyCIDRs,
+  Audit:staffRepo,InternalServiceTokens:cfg.InternalServiceTokens,CookieSecure:cfg.CookieSecure,BotUsername:cfg.TelegramBotUsername,TrustedProxyCIDRs:cfg.TrustedProxyCIDRs,
  })
  server:=&http.Server{
   Addr:cfg.HTTPAddr,Handler:handler,ReadTimeout:cfg.ReadTimeout,ReadHeaderTimeout:cfg.ReadHeaderTimeout,

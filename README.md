@@ -18,7 +18,7 @@
 | `web` | React/Vite staff frontend and Mini App assets. |
 | `deploy`, `nginx`, `docker-compose.yml` | Container build, private service networks, edge reverse proxy and runtime configuration. |
 
-Each Go service is a separate module. The root `go.work` is for local development; CI is configured to build modules independently with `GOWORK=off`. PostgreSQL provisioning, schema installation, SQL migrations and role bootstrap are intentionally outside this integration.
+Each Go service is a separate module. The root `go.work` is for local development; CI is configured to build modules independently with `GOWORK=off`. PostgreSQL provisioning, schema installation, SQL migrations, role bootstrap and grants are external prerequisites. Runtime services now fail closed unless they connect through service-specific runtime/system identities; this validates role identity and RLS bypass flags, but does not prove that the external table grants and RLS policies are correctly provisioned.
 
 ## Merged migration branches
 
@@ -38,32 +38,21 @@ All branches were based on `bae95d3a7868ab60f6f4f0269d0dd3423a55deaa` and were m
 
 ## Public ingress and security boundaries
 
-The intended public path is **browser / Telegram Web → Nginx → Gateway → owning service**. Compose publishes only Nginx on loopback; service and Redis ports are not published to the host. The service and Redis Docker networks are internal. Gateway overwrites `X-Internal-Service-Token` on proxied public requests and does not route `/internal/` paths. Nginx rejects `/internal/`, `/api/internal/` and public `/health/ready`.
+The intended public path is **browser / Telegram Web → Nginx → Gateway → owning service**. Compose publishes only Nginx on loopback; service and Redis ports are not published to the host. The service and Redis Docker networks are internal. Gateway strips any browser-supplied `X-Internal-Service-Token` and never injects an internal service credential into public proxy requests. Internal peer authentication uses distinct, per-caller credentials and route-level allowlists at the owning service. Gateway does not route `/internal/` paths. Nginx rejects `/internal/`, `/api/internal/` and public `/health/ready`.
 
 The Gateway route inventory is in [gateway/API_INVENTORY.md](gateway/API_INVENTORY.md). It documents the source public routes and expected owner. A route being present in that inventory or matched by a Gateway prefix is **not** proof that its destination handler is implemented or contract-compatible.
 
 ## Release blockers found during integration review
 
-1. **Runtime environment is not wired to service configuration.** Compose passes a generic `DATABASE_URL` to Auth, User and Lessons, but their loaders consume different names and shapes:
-   - Auth reads `AUTH_DATABASE_URL`, not Compose's `DATABASE_URL`.
-   - User requires `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`, a distinct `DATABASE_SYSTEM_PASSWORD`, and `STAFF_REFERRAL_HMAC_KEY`; Compose does not provide these.
-   - Lessons requires `LESSONS_DATABASE_URL`, `LESSONS_SYSTEM_DATABASE_URL`, `USER_SERVICE_URL`, `NOTIFICATIONS_SERVICE_URL`, and `LESSONS_PUBLIC_ORIGIN`; Compose does not provide all of them.
-   - Lessons Bot requires `USER_SERVICE_URL` and `LESSONS_SERVICE_URL`; Compose supplies neither.
-   - Notifications Bot requires `USER_SERVICE_BASE_URL` and `CONVERSATIONS_SERVICE_BASE_URL`; Compose supplies neither. No separate conversation-delivery service is defined in Compose.
+1. **Deployment configuration had several wiring and isolation gaps.** The current deployment files now explicitly configure the User-to-Lessons client URL, the Gateway's trusted Nginx peer, and a required Lessons public Origin. The edge Docker network is internal, so Nginx/Gateway do not gain general outbound access through that ingress network; only services attached to `egress_net` can reach external PostgreSQL/Telegram endpoints. The service-specific PostgreSQL variables are now documented in `deploy/README.md`. These settings still require a real deployment with provisioned PostgreSQL, actual secrets, the correct public Origin, and the real host TLS proxy to validate at runtime.
 
-2. **The internal HTTP paths used by the bots do not match the owning services' registered routes.**
-   - Lessons Bot calls User Service paths such as `/internal/v1/students/telegram/ensure` and `/internal/v1/referrals/assignments`; User Service currently registers its internal routes under `/internal/v1/users/...`.
-   - Lessons Bot calls Lessons paths under `/internal/v1/catalog/...` and `/internal/v1/students/...`; Lessons currently mounts its bot-facing internal handler under `/internal/v1/lessons-bot/...`.
-   - Notifications Bot calls `/internal/v1/conversations/delivery-outbox/...`; there is no matching registered owner route or deployed conversation service in the integrated tree.
-   - importDOCX calls `POST /internal/v1/lessons/courses/{courseID}/authoring/import-draft`; Lessons does not currently register this import-authoring endpoint (its visible internal bot routes are under `/internal/v1/lessons-bot/...`).
-
-   These calls will not become functional merely by sharing a network or service token. The matching HTTP handlers, request/response DTOs, service authentication, and integration tests must be implemented together.
+2. **Inter-service HTTP contracts have been statically reconciled; runtime contract tests remain pending CI execution.** The current route tables contain the paths used by Lessons Bot under User Service `/internal/v1/users/...` and Lessons `/internal/v1/catalog/...` plus the student learning routes. Notifications Bot's staff-event and conversation-delivery outbox paths are registered in User Service, and both claim payloads accept the supplied `worker_id`, lease and channel fields. The importDOCX `POST /internal/v1/lessons/courses/{courseID}/authoring/import-draft` path and response wrapper are registered and match the client DTO. The Task 3 review did find a DOCX CSRF integration defect: importDOCX previously expected a `csrf_token_hash` that Auth Service does not return and failed to forward the browser's CSRF header/cookie to Auth. This was corrected by forwarding only `X-CSRF-Token` and `staff_csrf` to Auth's existing session-validation contract; the CSRF hash remains inside Auth Service. Contract regression tests were added.
 
 3. **Staff account lifecycle endpoints are stubs.** User Service explicitly maps `POST /api/v1/staff/admin/staff`, `PATCH /api/v1/staff/admin/staff/{staffID}/status`, `POST .../reset-password`, and `POST .../reset-mfa` to a handler returning HTTP 503 `auth_staff_management_contract_unavailable`. The original `POST /api/v1/staff/referral-link/lesson` endpoint is also absent from the User Service route table (the service only registers GET/POST on `/api/v1/staff/referral-link`). These original public operations are therefore not fully compatible.
 
-4. **WebSocket proxying is broken for the conversation events route.** The source API inventory identifies `GET /api/v1/staff/conversations/events` as a WebSocket endpoint. The exact Nginx location currently overrides the general API proxy and clears the `Connection` header without forwarding `Upgrade`; this prevents the WebSocket handshake.
+4. **WebSocket edge handling is configured but not runtime-verified.** Nginx has an exact location for `GET /api/v1/staff/conversations/events` that forwards `Upgrade` and `Connection`; Gateway's `httputil.ReverseProxy` supports protocol upgrades. The WebSocket handshake still needs an end-to-end test through the host TLS proxy and the deployed User Service.
 
-5. **The public scheme can be lost at Gateway.** Nginx validates and forwards `X-Forwarded-Proto`, but Gateway's proxy director replaces it using its own inbound `req.TLS` state. Nginx connects to Gateway over private HTTP, so a public HTTPS request can be forwarded internally as `http`. This needs a narrowly trusted edge-forwarding contract and Origin/CSRF tests through the TLS proxy.
+5. **The forwarded-scheme trust boundary is now wired, but requires runtime verification.** Nginx validates `X-Forwarded-Proto` against `TRUSTED_UPSTREAM_PROXY_CIDR`; Compose passes Gateway the exact Nginx peer as `TRUSTED_PROXY_CIDRS=${DOCKER_NGINX_IPV4}/32`. The real HTTPS Origin/CSRF flow must still be exercised through the host TLS proxy.
 
 6. **Readiness checks are uneven.** Auth and the bots perform dependency checks. User Service readiness only checks that an Auth client object exists, not that Auth or its database is reachable. Lessons readiness checks its database pool but does not check all configured Auth/User/notification dependencies. Readiness must reflect the dependencies required to serve traffic.
 
@@ -84,3 +73,8 @@ PostgreSQL is external to this Compose stack by design. Provide the required dat
 ## Promotion policy
 
 `migration/integration` is the integration workspace. Do not promote it to `main` until all release blockers are resolved, CI actually executes and passes, runtime dependencies are correctly configured, and the expected current `main` SHA is checked immediately before a non-force fast-forward/merge.
+
+
+## TASK 5 — architecture and security audit
+
+The static architecture/security review and changes are recorded in [docs/audits/task-5-architecture-security.md](docs/audits/task-5-architecture-security.md). The branch introduces peer-specific internal credentials, route-level caller ACLs, service-specific PostgreSQL role identity checks, and transaction-local RLS context tests. This is **not** a production security certification: DB DDL/grants/RLS policies are external and unavailable in this repository; Auth and User still share staff identity/role tables; database least-privilege grants and signed RLS context still need a separately provisioned PostgreSQL integration test.

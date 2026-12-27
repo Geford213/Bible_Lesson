@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - "migration/**"
+      - "audit/**"
   pull_request:
     branches:
       - main
@@ -87,8 +88,13 @@ jobs:
           assert set(services["notifications-bot"].get("networks", {})) == {"services_net", "egress_net"}
           assert services["redis"]["networks"]["redis_net"] == {"ipv4_address": "172.30.252.2"}
           assert services["gateway"]["networks"]["services_net"]["ipv4_address"] == "172.30.251.2"
+          assert config["networks"]["edge_net"].get("internal") is True
           assert config["networks"]["services_net"].get("internal") is True
           assert config["networks"]["redis_net"].get("internal") is True
+          assert services["user-service"]["environment"]["LESSONS_SERVICE_URL"] == "http://lessons:8083"
+          assert services["importdocx"]["environment"]["LESSONS_SERVICE_URL"] == "http://lessons:8083"
+          assert services["gateway"]["environment"]["TRUSTED_PROXY_CIDRS"] == "172.30.250.10/32"
+          assert services["lessons"]["environment"]["LESSONS_PUBLIC_ORIGIN"] == "https://example.com"
           assert "egress_net" not in services["gateway"].get("networks", {})
           assert "redis_net" not in services["nginx"].get("networks", {})
           redis_command = " ".join(services["redis"].get("command", []))

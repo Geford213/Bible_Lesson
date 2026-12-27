@@ -67,6 +67,13 @@ func NewLessonsClient(baseURL, token string, httpClient *http.Client) (*LessonsC
 	}
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 15 * time.Second}
+	} else {
+		clone := *httpClient
+		httpClient = &clone
+	}
+	// Do not forward the internal service token to a redirect target.
+	httpClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
 	}
 	return &LessonsClient{baseURL: strings.TrimRight(baseURL, "/"), token: token, http: httpClient}, nil
 }

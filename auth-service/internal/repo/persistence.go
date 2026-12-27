@@ -71,7 +71,8 @@ func (r unavailableRow) Scan(...any) error {
 
 // CheckReady verifies connectivity, the complete staff-auth schema, required
 // runtime grants, and the least-privilege database identity. Auth Service must
-// never connect as bible_system, a superuser, or any BYPASSRLS role.
+// connect only as the dedicated auth_runtime role, never as a shared runtime,
+// a superuser, or any BYPASSRLS role.
 func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 	if r == nil || r.pool == nil {
 		return ErrDatabaseUnavailable
@@ -89,11 +90,8 @@ func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 	`).Scan(&currentRole, &bypassRLS, &superuser); err != nil {
 		return fmt.Errorf("inspect authentication PostgreSQL role: %w", err)
 	}
-	if currentRole != "bible_runtime" || bypassRLS || superuser {
-		return fmt.Errorf(
-			"authentication database must connect as bible_runtime with NOSUPERUSER and NOBYPASSRLS (current role %q, bypassrls=%t, superuser=%t)",
-			currentRole, bypassRLS, superuser,
-		)
+	if err := validateAuthRoleIdentity(currentRole, bypassRLS, superuser); err != nil {
+		return err
 	}
 
 	var schemaReady bool
@@ -138,7 +136,7 @@ func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 		return fmt.Errorf("inspect authentication PostgreSQL privileges: %w", err)
 	}
 	if !privilegesReady {
-		return errors.New("bible_runtime is missing required staff authentication table privileges")
+		return errors.New("auth_runtime is missing required staff authentication table privileges")
 	}
 	return nil
 }
@@ -157,3 +155,10 @@ func mapDatabaseError(operation string, err error) error {
 }
 
 var _ pgxDatabase = (*pgxpool.Pool)(nil)
+
+func validateAuthRoleIdentity(currentRole string,bypassRLS,superuser bool)error{
+ if currentRole!="auth_runtime"||bypassRLS||superuser{
+  return fmt.Errorf("authentication database must connect as auth_runtime with NOSUPERUSER and NOBYPASSRLS (current role %q, bypassrls=%t, superuser=%t)",currentRole,bypassRLS,superuser)
+ }
+ return nil
+}

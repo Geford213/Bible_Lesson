@@ -24,9 +24,9 @@ func main() {
 		os.Exit(2)
 	}
 
-	userHTTP, err := service.NewHTTPClient(cfg.UserServiceURL, cfg.InternalServiceToken, cfg.HTTPTimeout)
+	userHTTP, err := service.NewHTTPClient(cfg.UserServiceURL, cfg.UserServiceToken, cfg.HTTPTimeout)
 	if err != nil { logger.Error("configure User Service client", "error", err); os.Exit(2) }
-	lessonsHTTP, err := service.NewHTTPClient(cfg.LessonsServiceURL, cfg.InternalServiceToken, cfg.HTTPTimeout)
+	lessonsHTTP, err := service.NewHTTPClient(cfg.LessonsServiceURL, cfg.LessonsServiceToken, cfg.HTTPTimeout)
 	if err != nil { logger.Error("configure Lessons Service client", "error", err); os.Exit(2) }
 
 	users := service.NewUserClient(userHTTP)

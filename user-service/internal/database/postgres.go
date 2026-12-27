@@ -19,14 +19,34 @@ func Open(ctx context.Context,cfg config.DatabaseConfig)(*Pools,error){
 	sysMax:=cfg.MaxConns/3;if sysMax<1{sysMax=1};runMax:=cfg.MaxConns-sysMax
 	sysMin:=cfg.MinConns/3;runMin:=cfg.MinConns-sysMin;if runMin>runMax{sysMin+=runMin-runMax;runMin=runMax}
 	runCfg:=cfg;runCfg.MaxConns=runMax;runCfg.MinConns=runMin
-	sysCfg:=cfg;sysCfg.User="bible_system";sysCfg.Password=cfg.SystemPassword;sysCfg.MaxConns=sysMax;sysCfg.MinConns=sysMin
-	runtime,err:=openPool(ctx,runCfg);if err!=nil{return nil,fmt.Errorf("open bible_runtime pool: %w",err)}
-	system,err:=openPool(ctx,sysCfg);if err!=nil{runtime.Close();return nil,fmt.Errorf("open bible_system pool: %w",err)}
+	sysCfg:=cfg;sysCfg.User=cfg.SystemUser;sysCfg.Password=cfg.SystemPassword;sysCfg.MaxConns=sysMax;sysCfg.MinConns=sysMin
+	runtime,err:=openPool(ctx,runCfg);if err!=nil{return nil,fmt.Errorf("open user_runtime pool: %w",err)}
+	system,err:=openPool(ctx,sysCfg);if err!=nil{runtime.Close();return nil,fmt.Errorf("open user_system pool: %w",err)}
 	return &Pools{Runtime:runtime,System:system},nil
 }
 func openPool(ctx context.Context,cfg config.DatabaseConfig)(*pgxpool.Pool,error){
 	u:=url.URL{Scheme:"postgres",User:url.UserPassword(cfg.User,cfg.Password),Host:net.JoinHostPort(cfg.Host,strconv.Itoa(int(cfg.Port))),Path:"/"+cfg.Name}
 	q:=url.Values{};q.Set("sslmode",cfg.SSLMode);u.RawQuery=q.Encode()
 	pc,err:=pgxpool.ParseConfig(u.String());if err!=nil{return nil,err};pc.MaxConns=cfg.MaxConns;pc.MinConns=cfg.MinConns;pc.ConnConfig.ConnectTimeout=cfg.ConnectTimeout
-	p,err:=pgxpool.NewWithConfig(ctx,pc);if err!=nil{return nil,err};if err=p.Ping(ctx);err!=nil{p.Close();return nil,err};return p,nil
+	p,err:=pgxpool.NewWithConfig(ctx,pc);if err!=nil{return nil,err};if err=p.Ping(ctx);err!=nil{p.Close();return nil,err}
+ expectedBypass:=cfg.User=="user_system"
+ if err=verifyRoleIdentity(ctx,p,cfg.User,expectedBypass);err!=nil{p.Close();return nil,err}
+ return p,nil
+}
+
+func verifyRoleIdentity(ctx context.Context,pool *pgxpool.Pool,expectedRole string,expectBypass bool)error{
+ var current string
+ var bypass,super bool
+ if err:=pool.QueryRow(ctx,`
+  SELECT current_user, r.rolbypassrls, r.rolsuper
+  FROM pg_roles r WHERE r.rolname=current_user
+ `).Scan(&current,&bypass,&super);err!=nil{return fmt.Errorf("inspect PostgreSQL role: %w",err)}
+ return validateRoleIdentity(current,bypass,super,expectedRole,expectBypass)
+}
+
+func validateRoleIdentity(current string,bypass,super bool,expectedRole string,expectBypass bool)error{
+ if current!=expectedRole||bypass!=expectBypass||super{
+  return fmt.Errorf("PostgreSQL role mismatch: expected %s with BYPASSRLS=%t and NOSUPERUSER (got %s, BYPASSRLS=%t, SUPERUSER=%t)",expectedRole,expectBypass,current,bypass,super)
+ }
+ return nil
 }

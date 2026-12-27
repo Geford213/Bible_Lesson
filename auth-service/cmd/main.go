@@ -72,7 +72,7 @@ func main() {
 
 	handler := httpapi.NewHandler(authAPI, httpapi.Config{
 		Logger: logger, CookieSecure: cfg.CookieSecure,
-		InternalServiceToken: cfg.InternalServiceToken,
+		InternalServiceTokens: cfg.InternalServiceTokens,
 		TelegramBotToken: cfg.TelegramBotToken,
 		MiniAppSessions: httpapi.NewRedisMiniAppSessionStore(redisClient),
 		MiniAppRateLimiter: httpapi.NewRedisMiniAppRequestRateLimiter(redisClient),
@@ -86,8 +86,8 @@ func main() {
 	mux.Handle("/health/ready", servicehttp.ReadinessHandler(serviceName, func(r *http.Request) error {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		if cfg.InternalServiceToken == "" {
-			return errors.New("INTERNAL_SERVICE_TOKEN is not configured")
+		if err := servicehttp.ValidateInternalServiceTokens(cfg.InternalServiceTokens); err != nil {
+			return fmt.Errorf("internal peer credentials: %w", err)
 		}
 		if len(cfg.MFAEncryptionKey) != 32 {
 			return errors.New("AUTH_MFA_ENCRYPTION_KEY is not configured")
