@@ -6,7 +6,6 @@ import (
  "io"
  "errors"
  "net/http"
- "strings"
  "time"
 
  "github.com/Quantum103/Tele_arch/lessons/internal/domain"
@@ -98,7 +97,6 @@ func writeMiniAppDomainError(w http.ResponseWriter,err error) {
  default:writeJSON(w,http.StatusInternalServerError,apiErrorResponse{Error:"internal_error"})
  }
 }
-var _ = strings.TrimSpace
 
 func (h *miniAppHandler) courses(w http.ResponseWriter,r *http.Request) {
  if _,ok:=h.getStudent(w,r);!ok{return}
@@ -106,4 +104,46 @@ func (h *miniAppHandler) courses(w http.ResponseWriter,r *http.Request) {
  if err!=nil { writeMiniAppDomainError(w,err);return }
  if courses==nil { courses=[]domain.Course{} }
  writeJSON(w,http.StatusOK,map[string]any{"courses":courses})
+}
+
+
+func (h *miniAppHandler) bootstrap(w http.ResponseWriter, r *http.Request) {
+ student, ok := h.getStudent(w,r)
+ if !ok { return }
+ categories, err := h.deps.Catalog.ListCourseCategories(r.Context())
+ if err != nil { writeMiniAppDomainError(w,err); return }
+ courses, err := h.deps.Catalog.ListCourses(r.Context())
+ if err != nil { writeMiniAppDomainError(w,err); return }
+ cabinet, err := h.deps.Cabinet.GetStudentCabinet(r.Context(),student.ID)
+ if err != nil { writeMiniAppDomainError(w,err); return }
+ active, activeErr := h.deps.Learning.ActiveCourse(r.Context(),student.ID)
+ var activeCourse *domain.CourseEnrollmentProgress
+ if activeErr == nil { activeCourse = &active } else if !errors.Is(activeErr,domain.ErrNotFound) {
+  writeMiniAppDomainError(w,activeErr); return
+ }
+ if categories == nil { categories = []domain.CourseCategory{} }
+ if courses == nil { courses = []domain.Course{} }
+ writeJSON(w,http.StatusOK,miniAppBootstrapResponse{
+  Student:miniAppStudentResponse{DisplayName:student.DisplayName},
+  Categories:categories,Courses:courses,Cabinet:miniAppCabinetFromDomain(cabinet),
+  ActiveCourse:activeCourse,
+ })
+}
+
+func (h *miniAppHandler) course(w http.ResponseWriter, r *http.Request) {
+ student, ok := h.getStudent(w,r)
+ if !ok { return }
+ courseID, ok := miniAppPathID(w,r,"courseID")
+ if !ok { return }
+ course, err := h.deps.Catalog.GetCourse(r.Context(),courseID)
+ if err != nil { writeMiniAppDomainError(w,err); return }
+ lessons, err := h.deps.Catalog.ListCourseLessons(r.Context(),courseID)
+ if err != nil { writeMiniAppDomainError(w,err); return }
+ active, activeErr := h.deps.Learning.ActiveCourse(r.Context(),student.ID)
+ var activeCourse *domain.CourseEnrollmentProgress
+ if activeErr == nil && active.Enrollment.CourseID == courseID { activeCourse = &active } else if activeErr != nil && !errors.Is(activeErr,domain.ErrNotFound) {
+  writeMiniAppDomainError(w,activeErr); return
+ }
+ if lessons == nil { lessons = []domain.Lesson{} }
+ writeJSON(w,http.StatusOK,miniAppCourseResponse{Course:course,Lessons:lessons,ActiveCourse:activeCourse})
 }
