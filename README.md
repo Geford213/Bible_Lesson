@@ -33,7 +33,7 @@ All branches were based on `bae95d3a7868ab60f6f4f0269d0dd3423a55deaa` and were m
 | `migration/notifications-bot` | `cab4454e4363576be3e6eb4bce8fd649433d1ad6` | `29e9bd593c40863d658729ebf279b655402f9e88` |
 | `migration/import-docx` | `3ba7fe861f305098bb769c8b1b30818ed1d2eb4f` | `27587b3b46608acdf4537c99b660927859a58b49` |
 | `migration/frontend` | `2964cea40aecd6c8eaf5d5175641eca1cfd6b89f` | `dc7fa568d882a0d11e7e4d0a14b0db1873b09866` |
-| `migration/gateway` | `f5d828d60d34516f0fb2667146c703ca859706c9` | `67c4e1c5e938ad3835084545d2845b36cb704f4e` |
+| `migration/gateway` | `f5d828d60d34516b0fb2667146c703ca859706c9` | `67c4e1c5e938ad3835084545d2845b36cb704f4e` |
 | `migration/deployment` | `e0f750d61441355ee81e9b4b667acc26a10f1de7` | `ded4e1f793ffe6e8af8545db481ed7730de813d2` |
 
 ## Public ingress and security boundaries
