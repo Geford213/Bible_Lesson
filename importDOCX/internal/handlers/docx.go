@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -33,17 +34,18 @@ type Handler struct {
 	lessons *client.LessonsClient
 	limiter *ratelimit.RedisLimiter
 	logger  *slog.Logger
+	trustedProxyCIDRs []*net.IPNet
 }
 
-func New(authClient *client.AuthClient, lessonsClient *client.LessonsClient, limiter *ratelimit.RedisLimiter, logger *slog.Logger) http.Handler {
+func New(authClient *client.AuthClient, lessonsClient *client.LessonsClient, limiter *ratelimit.RedisLimiter, logger *slog.Logger, trustedProxyCIDRs []*net.IPNet) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	h := &Handler{auth: authClient, lessons: lessonsClient, limiter: limiter, logger: logger}
+	h := &Handler{auth: authClient, lessons: lessonsClient, limiter: limiter, logger: logger, trustedProxyCIDRs: trustedProxyCIDRs}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/staff/admin/import/docx/preview", h.previewDOCX)
 	mux.HandleFunc("POST /api/v1/staff/admin/courses/{courseID}/import/docx", h.importDOCX)
-	return securityHeaders(mux)
+	return securityHeaders(withTrustedProxyCIDRs(mux, trustedProxyCIDRs))
 }
 
 func (h *Handler) previewDOCX(w http.ResponseWriter, r *http.Request) {
@@ -252,6 +254,41 @@ func writeUploadError(w http.ResponseWriter, err error) {
 		return
 	}
 	writeError(w, http.StatusBadRequest, "invalid_multipart")
+}
+
+// withTrustedProxyCIDRs prevents direct callers from spoofing the forwarded
+// scheme used by Origin validation. Gateway overwrites X-Forwarded-Proto.
+func withTrustedProxyCIDRs(next http.Handler, cidrs []*net.IPNet) http.Handler {
+	if len(cidrs) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			host = r.RemoteAddr
+		}
+		ip := net.ParseIP(strings.Trim(host, "[]"))
+		trusted := false
+		for _, cidr := range cidrs {
+			if ip != nil && cidr.Contains(ip) {
+				trusted = true
+				break
+			}
+		}
+		request := r.Clone(r.Context())
+		values := request.Header.Values("X-Forwarded-Proto")
+		if !trusted || len(values) != 1 {
+			request.Header.Set("X-Forwarded-Proto", "untrusted")
+		} else {
+			value := strings.ToLower(strings.TrimSpace(values[0]))
+			if value != "http" && value != "https" {
+				request.Header.Set("X-Forwarded-Proto", "untrusted")
+			} else {
+				request.Header.Set("X-Forwarded-Proto", value)
+			}
+		}
+		next.ServeHTTP(w, request)
+	})
 }
 
 func csrfMatches(r *http.Request) bool {
