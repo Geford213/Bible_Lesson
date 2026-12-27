@@ -15,7 +15,11 @@ var ErrUnauthorized=errors.New("auth service rejected session")
 var ErrUnavailable=errors.New("auth service unavailable")
 
 type Client struct { baseURL,token string; http *http.Client }
-func New(baseURL,token string)*Client{return &Client{baseURL:strings.TrimRight(baseURL,"/"),token:strings.TrimSpace(token),http:&http.Client{Timeout:5*time.Second}}}
+func New(baseURL,token string)*Client{
+ client:=&http.Client{Timeout:5*time.Second}
+ client.CheckRedirect=func(_ *http.Request,_ []*http.Request)error{return http.ErrUseLastResponse}
+ return &Client{baseURL:strings.TrimRight(baseURL,"/"),token:strings.TrimSpace(token),http:client}
+}
 type StaffIdentity struct {
 	StaffID int64 `json:"staff_id"`
 	DisplayName string `json:"display_name"`

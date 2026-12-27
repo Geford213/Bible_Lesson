@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -22,7 +23,6 @@ type StaffIdentity struct {
 	ExpiresAt          time.Time `json:"expires_at"`
 	MustChangePassword bool      `json:"must_change_password"`
 	MFAAuthenticated   bool      `json:"mfa_authenticated"`
-	CSRFTokenHash      [32]byte  `json:"csrf_token_hash"`
 }
 
 type AuthClient struct {
@@ -37,13 +37,26 @@ func NewAuthClient(baseURL, token string, httpClient *http.Client) (*AuthClient,
 	}
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 10 * time.Second}
+	} else {
+		clone := *httpClient
+		httpClient = &clone
+	}
+	// Internal credentials must never be forwarded to a redirect target.
+	httpClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
 	}
 	return &AuthClient{baseURL: strings.TrimRight(baseURL, "/"), token: token, http: httpClient}, nil
 }
 
 // ValidateSession asks Auth Service to validate the opaque session. The cookie
 // is never trusted as an identity or role assertion by this service.
-func (c *AuthClient) ValidateSession(ctx context.Context, sessionToken string) (StaffIdentity, int, error) {
+func (c *AuthClient) ValidateSession(ctx context.Context, sessionToken, csrfHeader, csrfCookie string) (StaffIdentity, int, error) {
+	if strings.TrimSpace(sessionToken) == "" ||
+		(csrfHeader == "") != (csrfCookie == "") ||
+		len(csrfHeader) > 128 || len(csrfCookie) > 128 ||
+		(csrfHeader != "" && subtle.ConstantTimeCompare([]byte(csrfHeader), []byte(csrfCookie)) != 1) {
+		return StaffIdentity{}, 0, errors.New("invalid session or CSRF credentials")
+	}
 	payload, err := json.Marshal(struct {
 		SessionToken string `json:"session_token"`
 	}{SessionToken: sessionToken})
@@ -58,6 +71,10 @@ func (c *AuthClient) ValidateSession(ctx context.Context, sessionToken string) (
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set(internalTokenHeader, c.token)
+	if csrfHeader != "" {
+		req.Header.Set("X-CSRF-Token", csrfHeader)
+		req.AddCookie(&http.Cookie{Name: "staff_csrf", Value: csrfCookie})
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {

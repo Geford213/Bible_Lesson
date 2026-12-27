@@ -60,10 +60,18 @@ type accessRequest struct {
 
 func New(cfg Config)(*AuthClient,*UserClient,error){
  token:=strings.TrimSpace(cfg.InternalToken);if token==""{return nil,nil,errors.New("INTERNAL_SERVICE_TOKEN is required")}
- client:=cfg.HTTPClient;if client==nil{client=&http.Client{Timeout:5*time.Second}}
+ client:=internalHTTPClient(cfg.HTTPClient,5*time.Second)
  authURL,err:=normalizeBaseURL(cfg.AuthBaseURL);if err!=nil{return nil,nil,fmt.Errorf("AUTH_SERVICE_URL: %w",err)}
  userURL,err:=normalizeBaseURL(cfg.UserBaseURL);if err!=nil{return nil,nil,fmt.Errorf("USER_SERVICE_URL: %w",err)}
  return &AuthClient{baseURL:authURL,token:token,http:client},&UserClient{baseURL:userURL,token:token,http:client},nil
+}
+
+// internalHTTPClient keeps service credentials inside the intended trust boundary.
+func internalHTTPClient(client *http.Client, fallback time.Duration) *http.Client {
+ if client==nil { client=&http.Client{Timeout:fallback} }
+ clone:=*client
+ clone.CheckRedirect=func(_ *http.Request,_ []*http.Request)error{return http.ErrUseLastResponse}
+ return &clone
 }
 func normalizeBaseURL(raw string)(string,error){
  u,err:=url.Parse(strings.TrimSpace(raw))

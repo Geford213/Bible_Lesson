@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -141,10 +140,18 @@ func (h *Handler) authorizeAdministrator(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return client.StaffIdentity{}, false
 	}
-	identity, status, err := h.auth.ValidateSession(r.Context(), cookie.Value)
+	csrfHeader, csrfCookie, csrfOK := requestCSRFCredentials(r)
+	if !csrfOK {
+		// Validate the opaque session first to preserve the established 401/403
+		// behavior; no browser cookies other than the CSRF proof are forwarded.
+		csrfHeader, csrfCookie = "", ""
+	}
+	identity, status, err := h.auth.ValidateSession(r.Context(), cookie.Value, csrfHeader, csrfCookie)
 	if err != nil {
 		if status == http.StatusUnauthorized {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
+		} else if status == http.StatusForbidden {
+			writeError(w, http.StatusForbidden, "csrf_token_invalid")
 		} else {
 			h.logger.Error("Auth Service session validation failed", "status", status, "error", err)
 			writeError(w, http.StatusServiceUnavailable, "authentication_service_unavailable")
@@ -164,7 +171,7 @@ func (h *Handler) authorizeAdministrator(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusForbidden, "origin_not_allowed")
 		return client.StaffIdentity{}, false
 	}
-	if !csrfMatches(r, identity) {
+	if !csrfOK {
 		writeError(w, http.StatusForbidden, "csrf_token_invalid")
 		return client.StaffIdentity{}, false
 	}
@@ -298,22 +305,27 @@ func withTrustedProxyCIDRs(next http.Handler, cidrs []*net.IPNet) http.Handler {
 	})
 }
 
-func csrfMatches(r *http.Request, identity client.StaffIdentity) bool {
-	header := r.Header.Get("X-CSRF-Token")
-	if header == "" || len(header) > 128 {
-		return false
+// requestCSRFCredentials accepts one matching header/cookie pair. Auth Service
+// validates the pair against the CSRF digest stored with the opaque session;
+// the digest itself is never returned across the service boundary.
+func requestCSRFCredentials(r *http.Request) (string, string, bool) {
+	headers := r.Header.Values("X-CSRF-Token")
+	if len(headers) != 1 || headers[0] == "" || len(headers[0]) > 128 {
+		return "", "", false
 	}
-	digest := sha256.Sum256([]byte(header))
-	if subtle.ConstantTimeCompare(digest[:], identity.CSRFTokenHash[:]) != 1 {
-		return false
-	}
+	var csrfCookie string
+	cookieCount := 0
 	for _, cookie := range r.Cookies() {
-		if cookie.Name == staffCSRFCookieName && len(cookie.Value) <= 128 &&
-			subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(header)) == 1 {
-			return true
+		if cookie.Name == staffCSRFCookieName {
+			cookieCount++
+			csrfCookie = cookie.Value
 		}
 	}
-	return false
+	if cookieCount != 1 || csrfCookie == "" || len(csrfCookie) > 128 ||
+		subtle.ConstantTimeCompare([]byte(headers[0]), []byte(csrfCookie)) != 1 {
+		return "", "", false
+	}
+	return headers[0], csrfCookie, true
 }
 
 // sameOrigin requires one well-formed Origin with the same scheme and
