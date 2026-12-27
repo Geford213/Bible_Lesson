@@ -69,6 +69,7 @@ func NewHandler(api AuthAPI, cfg Config) http.Handler {
 	internal := http.HandlerFunc(h.validateInternalSession)
 	mux.Handle("POST /internal/v1/auth/session/validate", servicehttp.RequireInternalToken(h.internalToken, internal))
 	registerMiniAppAuth(mux, h)
+	registerStaffLifecycleInternal(mux, h)
 
 	var handler http.Handler = securityHeaders(mux)
 	handler = NewMiniAppRequestRateLimitMiddleware(handler, h.telegramBotToken, h.miniAppRateLimiter)
