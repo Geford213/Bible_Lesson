@@ -161,6 +161,7 @@ func (c *UserClient) MarkStudentDeliveryFailed(ctx context.Context, deliveryID i
 func (c *UserClient) DeferStudentDelivery(ctx context.Context, deliveryID int64, leaseToken string, until time.Time) error {
 	body := map[string]any{"lease_token":leaseToken,"defer_until":until.UTC().Format(time.RFC3339Nano)}
 	return c.http.doJSON(ctx,http.MethodPost,fmt.Sprintf("/internal/v1/users/conversation-deliveries/student/%d/defer",deliveryID),body,nil,"")
+}
 
 func (c *UserClient) AuthorizeStudentDelivery(ctx context.Context, deliveryID int64, leaseToken string) (models.StudentDeliveryAuthorization, error) {
 	var result models.StudentDeliveryAuthorization
@@ -174,4 +175,3 @@ func (c *UserClient) CancelStudentDelivery(ctx context.Context, deliveryID int64
 	return c.http.doJSON(ctx,http.MethodPost,fmt.Sprintf("/internal/v1/users/conversation-deliveries/student/%d/cancelled",deliveryID),body,nil,"")
 }
 
-}
