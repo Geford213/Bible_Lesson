@@ -25,11 +25,21 @@ import (
 
 type NotificationEvents interface {
  ClaimDueStaffEventNotification(context.Context,time.Duration)(models.StaffEventNotification,error)
- MarkStaffEventNotificationSent(context.Context,int64)error
- DeferStaffEventNotification(context.Context,int64,time.Time)error
- ScheduleStaffEventNotificationRetry(context.Context,int64,string,time.Duration)error
- MarkStaffEventNotificationFailed(context.Context,int64,string)error
- MarkStaffEventNotificationCancelled(context.Context,int64)error
+ AuthorizeStaffEventNotification(context.Context,int64,int)(models.StaffNotificationAuthorization,error)
+ MarkStaffEventNotificationSent(context.Context,int64,...int)error
+ DeferStaffEventNotification(context.Context,int64,time.Time,...int)error
+ ScheduleStaffEventNotificationRetry(context.Context,int64,string,time.Duration,...int)error
+ MarkStaffEventNotificationFailed(context.Context,int64,string,...int)error
+ MarkStaffEventNotificationCancelled(context.Context,int64,...int)error
+}
+type ConversationDeliveries interface {
+ ClaimDueDelivery(context.Context,time.Duration,...string)(models.ConversationDelivery,error)
+ AuthorizeDelivery(context.Context,int64,int)(models.DeliveryAuthorization,error)
+ MarkDeliverySent(context.Context,int64,...int)error
+ DeferDelivery(context.Context,int64,time.Time,...int)error
+ ScheduleDeliveryRetry(context.Context,int64,string,time.Duration,...int)error
+ MarkDeliveryFailed(context.Context,int64,string,...int)error
+ MarkDeliveryCancelled(context.Context,int64,...int)error
 }
 type Dependencies struct {
  Auth *authclient.Client
@@ -40,6 +50,7 @@ type Dependencies struct {
  Referrals *service.StaffReferralService
  StaffTelegram *service.StaffTelegramService
  NotificationEvents NotificationEvents
+ ConversationDeliveries ConversationDeliveries
  InternalServiceToken string
  Audit StaffAuditRecorder
  CookieSecure bool
@@ -138,6 +149,13 @@ func(s *Server)routes(){
  internal.HandleFunc("PUT /internal/v1/users/staff/{staffID}/notifications/unread-reminder-interval",s.internalStaffUnreadReminderInterval)
  internal.HandleFunc("POST /internal/v1/users/staff/{staffID}/notifications/restore",s.internalStaffNotificationsRestore)
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/claim",s.internalEventClaim)
+ internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/authorize",s.internalEventAuthorize)
+ internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/complete",s.internalEventComplete)
+ internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/fail",s.internalEventFail)
+ internal.HandleFunc("POST /internal/v1/users/conversations/delivery-outbox/claim",s.internalConversationDeliveryClaim)
+ internal.HandleFunc("POST /internal/v1/users/conversations/delivery-outbox/{deliveryID}/authorize",s.internalConversationDeliveryAuthorize)
+ internal.HandleFunc("POST /internal/v1/users/conversations/delivery-outbox/{deliveryID}/complete",s.internalConversationDeliveryComplete)
+ internal.HandleFunc("POST /internal/v1/users/conversations/delivery-outbox/{deliveryID}/fail",s.internalConversationDeliveryFail)
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/sent",s.internalEventSent)
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/retry",s.internalEventRetry)
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/failed",s.internalEventFailed)
