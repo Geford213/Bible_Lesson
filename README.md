@@ -59,7 +59,7 @@ The Gateway route inventory is in [gateway/API_INVENTORY.md](gateway/API_INVENTO
 
    These calls will not become functional merely by sharing a network or service token. The matching HTTP handlers, request/response DTOs, service authentication, and integration tests must be implemented together.
 
-3. **Staff account lifecycle endpoints are stubs.** User Service explicitly maps `POST /api/v1/staff/admin/staff`, `PATCH /api/v1/staff/admin/staff/{staffID}/status`, `POST .../reset-password`, and `POST .../reset-mfa` to a handler returning HTTP 503 `auth_staff_management_contract_unavailable`. These original public operations are therefore not fully compatible.
+3. **Staff account lifecycle endpoints are stubs.** User Service explicitly maps `POST /api/v1/staff/admin/staff`, `PATCH /api/v1/staff/admin/staff/{staffID}/status`, `POST .../reset-password`, and `POST .../reset-mfa` to a handler returning HTTP 503 `auth_staff_management_contract_unavailable`. The original `POST /api/v1/staff/referral-link/lesson` endpoint is also absent from the User Service route table (the service only registers GET/POST on `/api/v1/staff/referral-link`). These original public operations are therefore not fully compatible.
 
 4. **WebSocket proxying is broken for the conversation events route.** The source API inventory identifies `GET /api/v1/staff/conversations/events` as a WebSocket endpoint. The exact Nginx location currently overrides the general API proxy and clears the `Connection` header without forwarding `Upgrade`; this prevents the WebSocket handshake.
 
