@@ -15,7 +15,7 @@ The original DOCX parser is ported without third-party DOCX parsing shortcuts. I
 
 Requests require a staff session validated through Auth Service, an MFA-authenticated administrator role, an unexpired session, no forced password change, same-origin POST, CSRF double-submit cookie/header, and the Redis content-write rate limiter. Responses are marked no-store. Only Gateway should expose public routes; this service does not register internal paths.
 
-Auth contract gap: the current Auth Service session/validate response does not return the session CSRF digest. This service therefore enforces same-origin plus exact constant-time staff_csrf cookie / X-CSRF-Token equality, but cannot independently bind that token to the validated session's digest. Auth Service must extend its internal identity contract before the original session-bound CSRF check can be restored exactly.
+Auth contract gaps: the current Auth Service session/validate response does not return the session CSRF digest, so this service enforces same-origin plus exact constant-time staff_csrf cookie / X-CSRF-Token equality but cannot independently bind the token to the validated session's digest. Auth Service must extend its internal identity contract before the original session-bound CSRF check can be restored exactly. In addition, the Auth Service command at the target base commit constructs its handler with a nil persistence adapter; its validation handler therefore returns unavailable and its readiness remains not-ready until Auth persistence is wired by the Auth migration.
 
 ## Internal HTTP dependencies
 
@@ -24,7 +24,7 @@ All service-to-service requests include X-Internal-Service-Token.
 - Auth: POST /internal/v1/auth/session/validate, body containing session_token.
 - Lessons draft authoring contract expected by this service: POST /internal/v1/lessons/courses/{courseID}/authoring/import-draft. It accepts a typed JSON draft payload with created_by_staff_id set only from the validated Auth identity and must persist it using Lessons AuthoringService in one transaction. It must return HTTP 201 and a lesson response containing positive id, matching course_id, and the imported title.
 
-At the target base commit, Lessons Service does not yet expose this Authoring API. The client fails closed and never reports a successful import when that dependency returns an error. The endpoint must be implemented in Lessons Service in its own migration task; this service deliberately does not access Lessons database tables.
+At the target base commit, Lessons Service does not yet expose this Authoring API. The client fails closed and never reports a successful import when that dependency returns an error. The endpoint must be implemented in Lessons Service in its own migration task; this service deliberately does not access Lessons database tables. The current Lessons process only exposes health endpoints, so its readiness check remains not-ready until the Authoring transport and persistence are wired.
 
 ## Configuration
 
