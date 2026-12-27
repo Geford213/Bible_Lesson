@@ -80,6 +80,15 @@ services:
       edge_net: {}
       services_net:
         ipv4_address: "${DOCKER_GATEWAY_SERVICES_IPV4:-172.30.251.2}"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+      lessons:
+        condition: service_healthy
+      importdocx:
+        condition: service_healthy
 
   auth-service:
     <<: *go-service
@@ -141,6 +150,9 @@ services:
       services_net:
         ipv4_address: "${DOCKER_USER_SERVICES_IPV4:-172.30.251.4}"
       egress_net: {}
+    depends_on:
+      auth-service:
+        condition: service_healthy
 
   lessons:
     <<: *go-service
@@ -165,6 +177,11 @@ services:
       services_net:
         ipv4_address: "${DOCKER_LESSONS_SERVICES_IPV4:-172.30.251.5}"
       egress_net: {}
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
 
   importdocx:
     <<: *go-service
