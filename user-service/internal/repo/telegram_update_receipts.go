@@ -105,7 +105,7 @@ func (r *TelegramUpdateReceiptRepository) MarkUpdateProcessed(ctx context.Contex
 		return mapDatabaseError("mark Telegram update receipt processed", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("%w: bot_key=%s update_id=%d", ErrTelegramUpdateClaimLost, botKey, updateID)
+		return fmt.Errorf("%w: %w: bot_key=%s update_id=%d", models.ErrConflict, ErrTelegramUpdateClaimLost, botKey, updateID)
 	}
 	return nil
 }
@@ -124,7 +124,7 @@ func (r *TelegramUpdateReceiptRepository) ReleaseUpdateClaim(ctx context.Context
 		return mapDatabaseError("release Telegram update receipt claim", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return ErrInvalidState
+		return models.ErrConflict
 	}
 	return nil
 }
