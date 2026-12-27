@@ -164,6 +164,7 @@ func(s *Server)routes(){
  internal.HandleFunc("GET /internal/v1/users/staff/{staffID}/notifications/preferences",s.internalStaffPreferences)
  internal.HandleFunc("PUT /internal/v1/users/staff/{staffID}/notifications/preferences",s.internalStaffPreferences)
  internal.HandleFunc("GET /internal/v1/users/staff/{staffID}/notifications",s.internalStaffNotifications)
+ internal.HandleFunc("GET /internal/v1/users/staff/{staffID}/dashboard/identity-statistics",s.internalDashboardIdentityStatistics)
  internal.HandleFunc("GET /internal/v1/users/staff/{staffID}/notifications/unread-reminder-interval",s.internalStaffUnreadReminderInterval)
  internal.HandleFunc("PUT /internal/v1/users/staff/{staffID}/notifications/unread-reminder-interval",s.internalStaffUnreadReminderInterval)
  internal.HandleFunc("POST /internal/v1/users/staff/{staffID}/notifications/restore",s.internalStaffNotificationsRestore)
