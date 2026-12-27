@@ -58,6 +58,7 @@ type Dependencies struct {
  InternalToken string
  Logger *slog.Logger
  Database interface{Ping(context.Context)error}
+ Notifications interface{CheckReady(context.Context)error}
 }
 type handlers struct {
  auth *clients.AuthClient
@@ -72,6 +73,7 @@ type handlers struct {
  internalToken string
  logger *slog.Logger
  database interface{Ping(context.Context)error}
+ notifications interface{CheckReady(context.Context)error}
  limiter *requestLimiter
 }
 type staffSessionContextKey struct{}
@@ -90,7 +92,7 @@ func NewHandler(d Dependencies)(http.Handler,error) {
  if strings.TrimSpace(d.InternalToken)=="" {return nil,errors.New("INTERNAL_SERVICE_TOKEN is required")}
  if d.Logger==nil {d.Logger=slog.Default()}
  h:=&handlers{auth:d.Auth,users:d.Users,catalog:d.Catalog,authoring:d.Authoring,courseLearning:d.CourseLearning,management:d.Dashboard,bible:d.Bible,
-  origin:origin.Scheme+"://"+origin.Host,internalToken:d.InternalToken,logger:d.Logger,database:d.Database,limiter:newRequestLimiter()}
+  origin:origin.Scheme+"://"+origin.Host,internalToken:d.InternalToken,logger:d.Logger,database:d.Database,notifications:d.Notifications,limiter:newRequestLimiter()}
  h.mini=&miniAppHandler{deps:MiniAppDependencies{Catalog:d.Catalog,Cabinet:d.Cabinet,Learning:d.Learning}}
  mux:=http.NewServeMux()
  mux.HandleFunc("GET /health/live",func(w http.ResponseWriter,_ *http.Request){writeJSON(w,http.StatusOK,map[string]string{"status":"ok"})})
@@ -153,10 +155,29 @@ func NewHandler(d Dependencies)(http.Handler,error) {
 }
 
 func(h *handlers)ready(w http.ResponseWriter,r *http.Request){
- if h.database==nil {writeJSON(w,http.StatusServiceUnavailable,map[string]string{"status":"not_ready"});return}
- ctx,cancel:=context.WithTimeout(r.Context(),2*time.Second);defer cancel()
- if err:=h.database.Ping(ctx);err!=nil {writeJSON(w,http.StatusServiceUnavailable,map[string]string{"status":"not_ready"});return}
- writeJSON(w,http.StatusOK,map[string]string{"status":"ready"})
+	ctx,cancel:=context.WithTimeout(r.Context(),3*time.Second)
+	defer cancel()
+	if h.database==nil || h.auth==nil || h.users==nil || h.notifications==nil {
+		writeJSON(w,http.StatusServiceUnavailable,map[string]string{"status":"not_ready"})
+		return
+	}
+	if err:=h.database.Ping(ctx);err!=nil {
+		writeJSON(w,http.StatusServiceUnavailable,map[string]string{"status":"not_ready"})
+		return
+	}
+	if err:=h.auth.CheckReady(ctx);err!=nil {
+		writeJSON(w,http.StatusServiceUnavailable,map[string]string{"status":"auth_not_ready"})
+		return
+	}
+	if err:=h.users.CheckReady(ctx);err!=nil {
+		writeJSON(w,http.StatusServiceUnavailable,map[string]string{"status":"user_not_ready"})
+		return
+	}
+	if err:=h.notifications.CheckReady(ctx);err!=nil {
+		writeJSON(w,http.StatusServiceUnavailable,map[string]string{"status":"notification_not_ready"})
+		return
+	}
+	writeJSON(w,http.StatusOK,map[string]string{"status":"ready"})
 }
 func(h *handlers)requireStaff(next http.Handler,roles ...string)http.Handler{
  return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
