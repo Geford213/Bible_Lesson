@@ -100,10 +100,10 @@ func(s *Server)routes(){
  // Auth owns credentials, MFA challenges, and staff account lifecycle. The
  // current Auth contract does not expose those operations, so fail closed.
  admin.HandleFunc("GET /api/v1/staff/admin/staff",s.staffListAccounts)
- admin.HandleFunc("POST /api/v1/staff/admin/staff",s.authManagementUnavailable)
- admin.HandleFunc("PATCH /api/v1/staff/admin/staff/{staffID}/status",s.authManagementUnavailable)
- admin.HandleFunc("POST /api/v1/staff/admin/staff/{staffID}/reset-password",s.authManagementUnavailable)
- admin.HandleFunc("POST /api/v1/staff/admin/staff/{staffID}/reset-mfa",s.authManagementUnavailable)
+ admin.HandleFunc("POST /api/v1/staff/admin/staff",s.staffCreateAccount)
+ admin.HandleFunc("PATCH /api/v1/staff/admin/staff/{staffID}/status",s.staffSetAccountStatus)
+ admin.HandleFunc("POST /api/v1/staff/admin/staff/{staffID}/reset-password",s.staffResetPassword)
+ admin.HandleFunc("POST /api/v1/staff/admin/staff/{staffID}/reset-mfa",s.staffResetMFA)
  s.mux.Handle("/api/v1/staff/admin/",middleware.StaffSession(s.deps.Auth,s.limit(30,time.Minute,s.auditStaffRequests(requireRoles(admin,"administrator"))),s.deps.TrustedProxyCIDRs...))
 
  studentStaff:=http.NewServeMux()
@@ -213,7 +213,6 @@ func mapError(w http.ResponseWriter,err error){
 func staffID(r *http.Request)(int64,error){identity,ok:=middleware.StaffIdentity(r);if !ok{return 0,fmt.Errorf("unauthorized")};return identity.StaffID,nil}
 func miniIdentity(r *http.Request)(authclient.MiniAppIdentity,error){v,ok:=middleware.MiniAppIdentity(r);if !ok{return authclient.MiniAppIdentity{},fmt.Errorf("unauthorized")};return v,nil}
 func clearMiniAppCookie(w http.ResponseWriter,secure bool){http.SetCookie(w,&http.Cookie{Name:"miniapp_session",Value:"",Path:"/api/v1/miniapp/",MaxAge:-1,HttpOnly:true,Secure:secure,SameSite:http.SameSiteLaxMode})}
-func (s *Server)authManagementUnavailable(w http.ResponseWriter,r *http.Request){writeError(w,http.StatusServiceUnavailable,"auth_staff_management_contract_unavailable")}
 func (s *Server)ensureConfigured(w http.ResponseWriter,ok bool){if !ok{writeError(w,http.StatusServiceUnavailable,"service_dependency_unavailable")}}
 
 type localLimiter struct{mu sync.Mutex;entries map[string]bucket;max int;period time.Duration}
