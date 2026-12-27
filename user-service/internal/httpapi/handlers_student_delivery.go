@@ -175,3 +175,26 @@ func (s *Server) internalStudentDeliveryDefer(w http.ResponseWriter, r *http.Req
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+
+func (s *Server) internalStudentDeliveryCancelled(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePositiveID(w, r.PathValue("deliveryID"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_delivery_id")
+		return
+	}
+	var input outboxLeaseRequest
+	if !decodeJSONRequest(w, r, &input, 2<<10) {
+		return
+	}
+	attempt, valid := outboxAttempt(input.LeaseToken)
+	if !valid {
+		writeError(w, http.StatusBadRequest, "invalid_lease_token")
+		return
+	}
+	if err := s.deps.ConversationDeliveries.MarkDeliveryCancelled(r.Context(), id, attempt); err != nil {
+		mapError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
