@@ -305,15 +305,24 @@ func scheduleResponseWaitTasksTx(
 }
 
 // createCuratorMessageTx writes a curator reply and its Telegram outbox record
-// using the caller's transaction. It is also used by automated review feedback.
+// using the caller's transaction. clientMessageID provides idempotency for
+// automated review feedback without coupling User Service to Lessons attempts.
 func (r *ConversationRepository) createCuratorMessageTx(
 	ctx context.Context,
 	tx pgx.Tx,
 	staffID, conversationID int64,
 	bodyText string,
+	clientMessageIDs ...string,
 ) (domain.ConversationMessage, error) {
 	body := strings.TrimSpace(bodyText)
 	if staffID <= 0 || conversationID <= 0 || body == "" {
+		return domain.ConversationMessage{}, ErrInvalidInput
+	}
+	clientMessageID := ""
+	if len(clientMessageIDs) > 0 {
+		clientMessageID = strings.TrimSpace(clientMessageIDs[0])
+	}
+	if len(clientMessageID) > 128 {
 		return domain.ConversationMessage{}, ErrInvalidInput
 	}
 	participantID, err := r.curatorParticipantTx(ctx, tx, staffID, conversationID)
@@ -321,40 +330,84 @@ func (r *ConversationRepository) createCuratorMessageTx(
 		return domain.ConversationMessage{}, err
 	}
 	var message domain.ConversationMessage
-	err = tx.QueryRow(ctx, `
-		INSERT INTO conversation_messages (conversation_id, sender_participant_id, message_type, body_text)
-		VALUES ($1, $2, 'text', $3) RETURNING id, created_at
-	`, conversationID, participantID, body).Scan(&message.ID, &message.CreatedAt)
-	if err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("сохранить ответ куратора", err)
+	if clientMessageID != "" {
+		err = tx.QueryRow(ctx, `
+			INSERT INTO conversation_messages
+				(conversation_id, sender_participant_id, message_type, body_text, client_message_id)
+			VALUES ($1, $2, 'text', $3, $4)
+			ON CONFLICT (conversation_id, sender_participant_id, client_message_id)
+			WHERE client_message_id IS NOT NULL
+			DO NOTHING
+			RETURNING id, created_at
+		`, conversationID, participantID, body, clientMessageID).Scan(&message.ID, &message.CreatedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			var existingBody string
+			err = tx.QueryRow(ctx, `
+				SELECT id, body_text, created_at
+				FROM conversation_messages
+				WHERE conversation_id = $1 AND sender_participant_id = $2 AND client_message_id = $3
+			`, conversationID, participantID, clientMessageID).Scan(&message.ID, &existingBody, &message.CreatedAt)
+			if err != nil {
+				return domain.ConversationMessage{}, mapDatabaseError("read replayed curator review feedback", err)
+			}
+			if existingBody != body {
+				return domain.ConversationMessage{}, ErrConflict
+			}
+			message.Replayed = true
+		} else if err != nil {
+			return domain.ConversationMessage{}, mapDatabaseError("save idempotent curator reply", err)
+		}
+	} else {
+		err = tx.QueryRow(ctx, `
+			INSERT INTO conversation_messages (conversation_id, sender_participant_id, message_type, body_text)
+			VALUES ($1, $2, 'text', $3)
+			RETURNING id, created_at
+		`, conversationID, participantID, body).Scan(&message.ID, &message.CreatedAt)
+		if err != nil {
+			return domain.ConversationMessage{}, mapDatabaseError("save curator reply", err)
+		}
 	}
-	if _, err := tx.Exec(ctx, "UPDATE conversations SET updated_at = now() WHERE id = $1", conversationID); err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("обновить активность диалога", err)
-	}
-
-	var recipientChatID int64
-	if err := tx.QueryRow(ctx, `
-		SELECT student.telegram_id
-		FROM conversations c
-		JOIN students student ON student.id = c.student_id
-		WHERE c.id = $1
-	`, conversationID).Scan(&recipientChatID); err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("получить Telegram chat ID получателя", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO conversation_message_deliveries
-			(message_id, channel, recipient_chat_id, delivery_status, next_attempt_at)
-		VALUES ($1, 'telegram', $2, 'pending', now())
-	`, message.ID, recipientChatID); err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("поставить ответ куратора в очередь доставки", err)
+	if !message.Replayed {
+		if _, err := tx.Exec(ctx, "UPDATE conversations SET updated_at = now() WHERE id = $1", conversationID); err != nil {
+			return domain.ConversationMessage{}, mapDatabaseError("update conversation activity", err)
+		}
+		var recipientChatID int64
+		if err := tx.QueryRow(ctx, `
+			SELECT student.telegram_id
+			FROM conversations conversation
+			JOIN students student ON student.id = conversation.student_id
+			WHERE conversation.id = $1
+		`, conversationID).Scan(&recipientChatID); err != nil {
+			return domain.ConversationMessage{}, mapDatabaseError("get Telegram chat ID for curator reply", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO conversation_message_deliveries
+				(message_id, channel, recipient_chat_id, delivery_status, next_attempt_at)
+			VALUES ($1, 'telegram', $2, 'pending', now())
+			ON CONFLICT (message_id, channel) DO NOTHING
+		`, message.ID, recipientChatID); err != nil {
+			return domain.ConversationMessage{}, mapDatabaseError("enqueue curator reply for Telegram delivery", err)
+		}
 	}
 	message.ConversationID, message.SenderParticipantID = conversationID, participantID
 	message.SenderType, message.MessageType, message.BodyText = "curator", "text", &body
-	message.DeliveryStatus = "pending"
+	if !message.Replayed {
+		message.DeliveryStatus = "pending"
+	} else {
+		_ = tx.QueryRow(ctx, `
+			SELECT delivery_status
+			FROM conversation_message_deliveries
+			WHERE message_id = $1 AND channel = 'telegram'
+		`, message.ID).Scan(&message.DeliveryStatus)
+	}
 	return message, nil
 }
 
 func (r *ConversationRepository) SendCuratorMessage(ctx context.Context, staffID, conversationID int64, bodyText string) (domain.ConversationMessage, error) {
+	return r.SendCuratorMessageIdempotent(ctx, staffID, conversationID, bodyText, "")
+}
+
+func (r *ConversationRepository) SendCuratorMessageIdempotent(ctx context.Context, staffID, conversationID int64, bodyText, clientMessageID string) (domain.ConversationMessage, error) {
 	ctx = withSystemAccess(ctx)
 	body := strings.TrimSpace(bodyText)
 	if staffID <= 0 || conversationID <= 0 || body == "" {
@@ -362,34 +415,35 @@ func (r *ConversationRepository) SendCuratorMessage(ctx context.Context, staffID
 	}
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("начать отправку ответа куратора", err)
+		return domain.ConversationMessage{}, mapDatabaseError("begin curator reply", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-
-	message, err := r.createCuratorMessageTx(ctx, tx, staffID, conversationID, body)
+	message, err := r.createCuratorMessageTx(ctx, tx, staffID, conversationID, body, clientMessageID)
 	if err != nil {
 		return domain.ConversationMessage{}, err
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE conversation_response_waits
-		SET responded_at = now(), updated_at = now()
-		WHERE conversation_id = $1 AND responded_at IS NULL
-	`, conversationID); err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("закрыть ожидание ответа ученика", err)
-	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE conversation_message_deliveries delivery
-		SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now()
-		FROM conversation_response_waits wait
-		WHERE wait.conversation_id = $1 AND delivery.response_wait_id = wait.id
-		  AND delivery.response_wait_generation = wait.generation
-		  AND delivery.channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation')
-		  AND delivery.delivery_status IN ('pending', 'processing', 'retry', 'failed')
+	if !message.Replayed {
+		if _, err := tx.Exec(ctx, `
+			UPDATE conversation_response_waits
+			SET responded_at = now(), updated_at = now()
+			WHERE conversation_id = $1 AND responded_at IS NULL
 		`, conversationID); err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("отменить напоминания после ответа куратора", err)
+			return domain.ConversationMessage{}, mapDatabaseError("close student response wait", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE conversation_message_deliveries delivery
+			SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now()
+			FROM conversation_response_waits wait
+			WHERE wait.conversation_id = $1 AND delivery.response_wait_id = wait.id
+			  AND delivery.response_wait_generation = wait.generation
+			  AND delivery.channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation')
+			  AND delivery.delivery_status IN ('pending', 'processing', 'retry', 'failed')
+		`, conversationID); err != nil {
+			return domain.ConversationMessage{}, mapDatabaseError("cancel curator reminders after reply", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return domain.ConversationMessage{}, mapDatabaseError("зафиксировать ответ куратора", err)
+		return domain.ConversationMessage{}, mapDatabaseError("commit curator reply", err)
 	}
 	return message, nil
 }
