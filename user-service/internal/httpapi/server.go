@@ -127,6 +127,7 @@ func(s *Server)routes(){
  referral.HandleFunc("POST /api/v1/staff/referral-link",s.staffReferralCreate)
  referral.HandleFunc("POST /api/v1/staff/referral-link/lesson",s.staffCreateLessonReferralLink)
  s.mux.Handle("/api/v1/staff/referral-link",middleware.StaffSession(s.deps.Auth,s.limit(30,time.Minute,s.auditStaffRequests(requireRoles(referral,"curator","administrator"))),s.deps.TrustedProxyCIDRs...))
+ s.mux.Handle("/api/v1/staff/referral-link/",middleware.StaffSession(s.deps.Auth,s.limit(30,time.Minute,s.auditStaffRequests(requireRoles(referral,"curator","administrator"))),s.deps.TrustedProxyCIDRs...))
 
  telegram:=http.NewServeMux()
  telegram.HandleFunc("GET /api/v1/staff/telegram/status",s.staffTelegramStatus)
