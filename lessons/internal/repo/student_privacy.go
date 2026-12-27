@@ -6,20 +6,9 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// StudentPrivacyRepository is constructed with the Lessons system pool and is
-// called only through the authenticated internal privacy API.
-type StudentPrivacyRepository struct {
-	pool *pgxpool.Pool
-}
-
-func NewStudentPrivacyRepository(pool *pgxpool.Pool) *StudentPrivacyRepository {
-	return &StudentPrivacyRepository{pool: pool}
-}
-
-func (r *StudentPrivacyRepository) ExportStudentLearningData(ctx context.Context, studentID int64) (json.RawMessage, error) {
+func (r *DashboardStatisticsRepository) ExportStudentLearningData(ctx context.Context, studentID int64) (json.RawMessage, error) {
 	if r == nil || r.pool == nil || studentID <= 0 {
 		return nil, ErrInvalidInput
 	}
@@ -92,7 +81,7 @@ func (r *StudentPrivacyRepository) ExportStudentLearningData(ctx context.Context
 	return json.RawMessage(payload), nil
 }
 
-func (r *StudentPrivacyRepository) DeleteStudentLearningData(ctx context.Context, studentID int64) error {
+func (r *DashboardStatisticsRepository) DeleteStudentLearningData(ctx context.Context, studentID int64) error {
 	if r == nil || r.pool == nil || studentID <= 0 {
 		return ErrInvalidInput
 	}
