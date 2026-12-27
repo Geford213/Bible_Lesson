@@ -21,113 +21,206 @@ type Upstreams struct {
 }
 
 type route struct {
-	prefix  string
+	path    string
+	pattern bool
 	target  *httputil.ReverseProxy
 	service string
 }
 
+type routeDefinition struct {
+	path    string
+	pattern bool
+	service string
+	rawURL  string
+}
+
+// Proxy is the public API edge. It intentionally contains no business logic:
+// authentication, authorization, CSRF and request validation remain owned by
+// the service that implements each endpoint.
 type Proxy struct {
 	routes []route
 }
 
 func NewProxy(upstreams Upstreams, internalToken string) (*Proxy, error) {
-	definitions := []struct {
-		prefix  string
-		service string
-		rawURL  string
-	}{
-		{"/api/v1/staff/admin/import/docx/", "importDOCX", upstreams.ImportDOCX},
-		{"/api/v1/staff/auth/", "auth-service", upstreams.Auth},
-		{"/api/v1/miniapp/auth/", "auth-service", upstreams.Auth},
-		{"/api/v1/staff/admin/staff", "user-service", upstreams.User},
-		{"/api/v1/staff/admin/students", "user-service", upstreams.User},
-		{"/api/v1/staff/students", "user-service", upstreams.User},
-		{"/api/v1/staff/conversations", "user-service", upstreams.User},
-		{"/api/v1/staff/telegram/", "user-service", upstreams.User},
-		{"/api/v1/staff/referral-link", "user-service", upstreams.User},
-		{"/api/v1/miniapp/registration", "user-service", upstreams.User},
-		{"/api/v1/miniapp/privacy/", "user-service", upstreams.User},
-		{"/api/v1/miniapp/conversation", "user-service", upstreams.User},
-		{"/api/v1/staff/course-learning/", "lessons", upstreams.Lessons},
-		{"/api/v1/staff/admin/dashboard/", "lessons", upstreams.Lessons},
-		{"/api/v1/staff/admin/course-categories", "lessons", upstreams.Lessons},
-		{"/api/v1/staff/admin/courses", "lessons", upstreams.Lessons},
-		{"/api/v1/staff/courses", "lessons", upstreams.Lessons},
-		{"/api/v1/courses", "lessons", upstreams.Lessons},
-		{"/api/v1/miniapp/bootstrap", "lessons", upstreams.Lessons},
-		{"/api/v1/miniapp/courses/", "lessons", upstreams.Lessons},
-		{"/api/v1/miniapp/course-runs/", "lessons", upstreams.Lessons},
-		{"/api/v1/miniapp/lesson-enrollments/", "lessons", upstreams.Lessons},
+	internalToken = strings.TrimSpace(internalToken)
+	if internalToken == "" {
+		return nil, errors.New("internal service token is required")
 	}
 
-	p := &Proxy{}
+	definitions := []routeDefinition{
+		// DOCX course imports are more specific than the lessons course-authoring
+		// routes. Longest-match ordering makes this exception deterministic.
+		{"/api/v1/staff/admin/courses/*/import/docx/**", true, "importDOCX", upstreams.ImportDOCX},
+		{"/api/v1/staff/admin/import/docx/", false, "importDOCX", upstreams.ImportDOCX},
+
+		// Auth Service owns staff and Mini App authentication.
+		{"/api/v1/staff/auth/", false, "auth-service", upstreams.Auth},
+		{"/api/v1/miniapp/auth/", false, "auth-service", upstreams.Auth},
+
+		// User Service owns staff accounts, student profiles, conversations,
+		// staff Telegram preferences and referral links.
+		{"/api/v1/staff/admin/staff", false, "user-service", upstreams.User},
+		{"/api/v1/staff/admin/students", false, "user-service", upstreams.User},
+		{"/api/v1/staff/admin/audit-events", false, "user-service", upstreams.User},
+		{"/api/v1/staff/students", false, "user-service", upstreams.User},
+		{"/api/v1/staff/conversations", false, "user-service", upstreams.User},
+		{"/api/v1/staff/telegram", false, "user-service", upstreams.User},
+		{"/api/v1/staff/referral-link", false, "user-service", upstreams.User},
+		{"/api/v1/miniapp/registration", false, "user-service", upstreams.User},
+		{"/api/v1/miniapp/privacy/", false, "user-service", upstreams.User},
+		{"/api/v1/miniapp/conversation", false, "user-service", upstreams.User},
+
+		// Lessons owns public catalog, authoring, course runs and review flows.
+		{"/api/v1/courses", false, "lessons", upstreams.Lessons},
+		{"/api/v1/lessons", false, "lessons", upstreams.Lessons},
+		{"/api/v1/staff/course-learning/", false, "lessons", upstreams.Lessons},
+		{"/api/v1/staff/admin/dashboard", false, "lessons", upstreams.Lessons},
+		{"/api/v1/staff/admin/course-categories", false, "lessons", upstreams.Lessons},
+		{"/api/v1/staff/admin/courses", false, "lessons", upstreams.Lessons},
+		{"/api/v1/staff/admin/lesson-versions", false, "lessons", upstreams.Lessons},
+		{"/api/v1/staff/admin/lessons", false, "lessons", upstreams.Lessons},
+		{"/api/v1/staff/courses", false, "lessons", upstreams.Lessons},
+		{"/api/v1/miniapp/bootstrap", false, "lessons", upstreams.Lessons},
+		{"/api/v1/miniapp/courses/", false, "lessons", upstreams.Lessons},
+		{"/api/v1/miniapp/course-runs/", false, "lessons", upstreams.Lessons},
+		{"/api/v1/miniapp/lesson-enrollments/", false, "lessons", upstreams.Lessons},
+	}
+
+	targets := make(map[string]*httputil.ReverseProxy, 4)
+	rawURLs := map[string]string{
+		"auth-service": upstreams.Auth,
+		"user-service": upstreams.User,
+		"lessons":      upstreams.Lessons,
+		"importDOCX":   upstreams.ImportDOCX,
+	}
+	p := &Proxy{routes: make([]route, 0, len(definitions))}
 	for _, definition := range definitions {
-		target, err := parseUpstream(definition.rawURL)
-		if err != nil {
-			return nil, fmt.Errorf("invalid upstream for %s: %w", definition.service, err)
-		}
-		proxy := httputil.NewSingleHostReverseProxy(target)
-		originalDirector := proxy.Director
-		proxy.Director = func(req *http.Request) {
-			publicHost := req.Host
-			originalDirector(req)
-			req.Header.Set("X-Forwarded-Host", publicHost)
-			if req.TLS != nil {
-				req.Header.Set("X-Forwarded-Proto", "https")
-			} else {
-				req.Header.Set("X-Forwarded-Proto", "http")
+		target := targets[definition.service]
+		if target == nil {
+			upstream, err := parseUpstream(rawURLs[definition.service])
+			if err != nil {
+				return nil, fmt.Errorf("invalid upstream for %s: %w", definition.service, err)
 			}
-			// Never trust a client-supplied internal token.
-			req.Header.Set(servicehttp.InternalServiceTokenHeader, internalToken)
-		}
-		proxy.FlushInterval = -1
-		proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
-			writeError(w, http.StatusServiceUnavailable, "service_unavailable")
+			target = newReverseProxy(upstream, internalToken)
+			targets[definition.service] = target
 		}
 		p.routes = append(p.routes, route{
-			prefix: definition.prefix, target: proxy, service: definition.service,
+			path: definition.path, pattern: definition.pattern,
+			target: target, service: definition.service,
 		})
 	}
+
+	// More specific routes must win when a public path can match more than one
+	// definition (notably course DOCX import vs. lesson authoring).
 	sort.SliceStable(p.routes, func(i, j int) bool {
-		return len(p.routes[i].prefix) > len(p.routes[j].prefix)
+		if len(p.routes[i].path) == len(p.routes[j].path) {
+			return strings.Count(p.routes[i].path, "*") < strings.Count(p.routes[j].path, "*")
+		}
+		return len(p.routes[i].path) > len(p.routes[j].path)
 	})
 	return p, nil
 }
 
+func newReverseProxy(target *url.URL, internalToken string) *httputil.ReverseProxy {
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	originalDirector := proxy.Director
+	proxy.Director = func(req *http.Request) {
+		publicHost := req.Host
+		originalDirector(req)
+		req.Header.Set("X-Forwarded-Host", publicHost)
+		if req.TLS != nil {
+			req.Header.Set("X-Forwarded-Proto", "https")
+		} else {
+			req.Header.Set("X-Forwarded-Proto", "http")
+		}
+		// Replace, never append to or trust, a client-supplied internal token.
+		req.Header.Set(servicehttp.InternalServiceTokenHeader, internalToken)
+	}
+
+	// Flush streaming responses immediately. ReverseProxy also has native
+	// Upgrade handling for WebSocket connections; no body buffering is added.
+	proxy.FlushInterval = -1
+	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
+		writeError(w, http.StatusServiceUnavailable, "service_unavailable")
+	}
+	return proxy
+}
+
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch r.URL.Path {
-	case "/health/live":
-		servicehttp.LiveHandler("gateway").ServeHTTP(w, r)
-		return
-	case "/health/ready":
-		servicehttp.ReadinessHandler("gateway", func(*http.Request) error { return nil }).ServeHTTP(w, r)
+	if r.URL.Path == "/health/live" || r.URL.Path == "/health/ready" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if r.URL.Path == "/health/live" {
+			servicehttp.LiveHandler("gateway").ServeHTTP(w, r)
+		} else {
+			servicehttp.ReadinessHandler("gateway", func(*http.Request) error { return nil }).ServeHTTP(w, r)
+		}
 		return
 	}
 
-	// Course-import paths overlap the lessons API path. Resolve this bounded
-	// context first, then let normal course operations fall through to lessons.
-	if strings.Contains(r.URL.Path, "/import/docx") {
-		if proxy := p.findService("importDOCX"); proxy != nil {
-			proxy.ServeHTTP(w, r)
-			return
-		}
+	// Service-only contracts are never reachable through the public edge,
+	// regardless of method or any caller-supplied forwarding headers.
+	if isInternalPath(r.URL.Path) {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
 	}
-	for _, candidate := range p.routes {
-		if strings.HasPrefix(r.URL.Path, candidate.prefix) {
-			candidate.target.ServeHTTP(w, r)
-			return
-		}
+
+	if candidate := p.findRoute(r.URL.Path); candidate != nil {
+		candidate.target.ServeHTTP(w, r)
+		return
 	}
 	writeError(w, http.StatusNotFound, "not_found")
 }
 
-func (p *Proxy) findService(service string) *httputil.ReverseProxy {
-	for _, candidate := range p.routes {
-		if candidate.service == service {
-			return candidate.target
+func (p *Proxy) findRoute(path string) *route {
+	for i := range p.routes {
+		if routeMatches(path, p.routes[i]) {
+			return &p.routes[i]
 		}
 	}
 	return nil
+}
+
+func routeMatches(path string, candidate route) bool {
+	if candidate.pattern {
+		return matchPathPattern(candidate.path, path)
+	}
+	prefix := strings.TrimSuffix(candidate.path, "/")
+	return path == prefix || strings.HasPrefix(path, prefix+"/")
+}
+
+// matchPathPattern supports * for one segment and ** for the remaining path.
+// It is used only for the known nested course import exception.
+func matchPathPattern(pattern, path string) bool {
+	patternParts := splitPath(pattern)
+	pathParts := splitPath(path)
+	for i, part := range patternParts {
+		if part == "**" {
+			return true
+		}
+		if i >= len(pathParts) {
+			return false
+		}
+		if part != "*" && part != pathParts[i] {
+			return false
+		}
+	}
+	return len(patternParts) == len(pathParts)
+}
+
+func splitPath(path string) []string {
+	path = strings.Trim(path, "/")
+	if path == "" {
+		return nil
+	}
+	return strings.Split(path, "/")
+}
+
+func isInternalPath(path string) bool {
+	return path == "/internal" || strings.HasPrefix(path, "/internal/")
 }
 
 func parseUpstream(raw string) (*url.URL, error) {
