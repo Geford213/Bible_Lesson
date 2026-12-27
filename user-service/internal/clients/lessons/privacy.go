@@ -13,10 +13,9 @@ import (
 )
 
 // Client isolates learning-data privacy operations from User Service persistence.
-// The endpoints are an integration contract for Lessons Service; until Lessons
-// implements them, the calls fail closed rather than touching its database.
+// The client keeps student-learning export, deletion and progress reads inside Lessons Service.
 type Client struct { baseURL,token string; http *http.Client }
-func New(baseURL,token string)*Client{return &Client{baseURL:strings.TrimRight(baseURL,"/"),token:strings.TrimSpace(token),http:&http.Client{Timeout:10*time.Second}}}
+func New(baseURL,token string)*Client{return &Client{baseURL:strings.TrimRight(baseURL,"/"),token:strings.TrimSpace(token),http:&http.Client{Timeout:30*time.Second}}}
 func(c *Client) request(ctx context.Context,method,path string,body any,out any)error{
 	if c==nil||c.baseURL==""||c.token==""{return fmt.Errorf("Lessons privacy contract is not configured")}
 	var b bytes.Buffer;if body!=nil{if err:=json.NewEncoder(&b).Encode(body);err!=nil{return err}}
