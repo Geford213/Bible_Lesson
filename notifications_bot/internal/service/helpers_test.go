@@ -1,7 +1,6 @@
 package service
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -77,13 +76,5 @@ func TestFormatStaffEventNotification(t *testing.T) {
 	}
 	if empty := formatStaffEventNotification(models.StaffEventNotification{EventType: "unknown"}); empty != "" {
 		t.Fatalf("unsupported event should be empty, got %q", empty)
-	}
-}
-
-func TestNotificationBotDeduplicatorRequiresLeaseOwnerOnComplete(t *testing.T) {
-	// This sentinel assertion documents the HTTP adapter's error contract:
-	// an expired or superseded lease maps to a conflict and is not a success.
-	if !errors.Is(models.ErrConflict, models.ErrConflict) {
-		t.Fatal("conflict sentinel is not stable")
 	}
 }
