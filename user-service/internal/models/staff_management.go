@@ -46,6 +46,7 @@ type AdminStudent struct {
 	TelegramUsername       *string              `json:"telegram_username,omitempty"`
 	PreferredName          *string              `json:"preferred_name,omitempty"`
 	AccountStatus          string               `json:"account_status"`
+	CourseModePolicy       string               `json:"course_mode_policy"`
 	RegisteredAt           time.Time            `json:"registered_at"`
 	LastActiveAt           *time.Time           `json:"last_active_at,omitempty"`
 	CuratorStaffID         *int64               `json:"curator_staff_id,omitempty"`
