@@ -57,7 +57,7 @@ const (
 	ErrorServerFailure      ErrorKind = "telegram_server_error"
 	ErrorTimeout            ErrorKind = "request_timeout"
 	ErrorCancelled          ErrorKind = "request_cancelled"
-	ErrorNetwork             ErrorKind = "network_error"
+	ErrorNetwork            ErrorKind = "network_error"
 )
 
 type HTTPClient struct {
@@ -158,7 +158,6 @@ func (c *HTTPClient) call(ctx context.Context, method string, payload any, resul
 		if requestCtx.Err() != nil {
 			return requestCtx.Err()
 		}
-		// net/http errors can contain the bot-token URL; never return the raw error.
 		return errors.New("network request to Telegram Bot API failed")
 	}
 	defer resp.Body.Close()
@@ -218,11 +217,12 @@ func ClassifyError(err error) ErrorKind {
 			(strings.Contains(description, "message to edit not found") || strings.Contains(description, "message not found")):
 			return ErrorMessageNotFound
 		case status == http.StatusBadRequest &&
-			(strings.Contains(description, "message can't be edited") || strings.Contains(description, "message can not be edited")):
+			(strings.Contains(description, "message can't be edited") ||
+				strings.Contains(description, "message can not be edited")):
 			return ErrorMessageNotEditable
-		case status == http.StatusTooManyRequests:
+		case status == http.StatusTooManyRequests || apiErr.Code == http.StatusTooManyRequests:
 			return ErrorRateLimited
-		case status >= http.StatusInternalServerError:
+		case status >= http.StatusInternalServerError || apiErr.Code >= http.StatusInternalServerError:
 			return ErrorServerFailure
 		default:
 			return ErrorAPIFailure

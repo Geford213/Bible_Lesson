@@ -12,7 +12,6 @@ import (
 	_ "time/tzdata"
 	"unicode/utf8"
 
-	"github.com/Quantum103/Tele_arch/notifications_bot/internal/models"
 	"github.com/Quantum103/Tele_arch/notifications_bot/internal/telegram"
 )
 
