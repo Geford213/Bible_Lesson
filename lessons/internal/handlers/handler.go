@@ -15,6 +15,7 @@ import (
  "github.com/Quantum103/Tele_arch/lessons/internal/clients"
  "github.com/Quantum103/Tele_arch/lessons/internal/domain"
  "github.com/Quantum103/Tele_arch/lessons/internal/bibletext"
+ "github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
 )
 
 const maxStaffLoginBodyBytes int64 = 16 << 10
@@ -55,7 +56,8 @@ type Dependencies struct {
  Cabinet interface{GetStudentCabinet(context.Context,int64)(domain.StudentCabinet,error)}
  Learning MiniAppLearningAPI
  PublicOrigin string
- InternalToken string
+ InternalServiceTokens map[string]string
+ InternalToken string // deprecated; never used as an authentication fallback
  Logger *slog.Logger
  Database interface{Ping(context.Context)error}
  Notifications interface{CheckReady(context.Context)error}
@@ -70,7 +72,8 @@ type handlers struct {
  bible BibleChapterAPI
  mini *miniAppHandler
  origin string
- internalToken string
+ internalTokens map[string]string
+ internalToken string // deprecated; never used as an authentication fallback
  logger *slog.Logger
  database interface{Ping(context.Context)error}
  notifications interface{CheckReady(context.Context)error}
@@ -92,7 +95,7 @@ func NewHandler(d Dependencies)(http.Handler,error) {
  if strings.TrimSpace(d.InternalToken)=="" {return nil,errors.New("INTERNAL_SERVICE_TOKEN is required")}
  if d.Logger==nil {d.Logger=slog.Default()}
  h:=&handlers{auth:d.Auth,users:d.Users,catalog:d.Catalog,authoring:d.Authoring,courseLearning:d.CourseLearning,management:d.Dashboard,bible:d.Bible,
-  origin:origin.Scheme+"://"+origin.Host,internalToken:d.InternalToken,logger:d.Logger,database:d.Database,notifications:d.Notifications,limiter:newRequestLimiter()}
+  origin:origin.Scheme+"://"+origin.Host,internalTokens:d.InternalServiceTokens,logger:d.Logger,database:d.Database,notifications:d.Notifications,limiter:newRequestLimiter()}
  h.mini=&miniAppHandler{deps:MiniAppDependencies{Catalog:d.Catalog,Cabinet:d.Cabinet,Learning:d.Learning}}
  mux:=http.NewServeMux()
  mux.HandleFunc("GET /health/live",func(w http.ResponseWriter,_ *http.Request){writeJSON(w,http.StatusOK,map[string]string{"status":"ok"})})
@@ -220,13 +223,7 @@ func(h *handlers)miniAppSession(next http.Handler)http.Handler{
  })
 }
 func(h *handlers)requireInternal(next http.Handler)http.Handler{
- return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
-  header:=r.Header.Get("X-Internal-Service-Token")
-  if len(header)!=len(h.internalToken)||subtle.ConstantTimeCompare([]byte(header),[]byte(h.internalToken))!=1{
-   writeJSON(w,http.StatusUnauthorized,apiErrorResponse{Error:"unauthorized"});return
-  }
-  next.ServeHTTP(w,r)
- })
+ return servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service", "lessons_bot", "importdocx"}, next)
 }
 func(h *handlers)validOrigin(r *http.Request)bool{
  raw:=strings.TrimSpace(r.Header.Get("Origin"))

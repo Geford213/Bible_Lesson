@@ -36,10 +36,10 @@ func run()error{
  httpClient:=&http.Client{Timeout:5*time.Second}
  authClient,userClient,err:=clients.New(clients.Config{
   AuthBaseURL:cfg.AuthServiceURL,UserBaseURL:cfg.UserServiceURL,
-  InternalToken:cfg.InternalServiceToken,HTTPClient:httpClient,
+  AuthServiceToken:cfg.AuthServiceToken,UserServiceToken:cfg.UserServiceToken,HTTPClient:httpClient,
  })
  if err!=nil{return fmt.Errorf("configure Auth/User Service clients: %w",err)}
- notificationClient,err:=clients.NewNotificationClient(cfg.NotificationsServiceURL,cfg.InternalServiceToken,httpClient)
+ notificationClient,err:=clients.NewNotificationClient(cfg.NotificationsServiceURL,cfg.UserServiceToken,httpClient)
  if err!=nil{return fmt.Errorf("configure Notifications Service client: %w",err)}
 
  catalogRepo:=repository.NewCatalogRepository(systemPool)
@@ -68,7 +68,7 @@ func run()error{
   Auth:authClient,Users:userClient,Catalog:catalogService,Authoring:authoringService,
   CourseLearning:curatorLearningService,Dashboard:dashboardService,
   Cabinet:cabinetService,Learning:learningService,Bible:bibleService,
-  PublicOrigin:cfg.PublicOrigin,InternalToken:cfg.InternalServiceToken,
+  PublicOrigin:cfg.PublicOrigin,InternalServiceTokens:cfg.InternalServiceTokens,
   Logger:logger,Database:runtimePool,Notifications:notificationClient,
  })
  if err!=nil{return fmt.Errorf("build Lessons HTTP API: %w",err)}

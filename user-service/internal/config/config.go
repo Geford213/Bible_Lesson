@@ -8,11 +8,16 @@ import (
  "strconv"
  "strings"
  "time"
+
+ "github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
 )
 type Config struct{
  HTTPAddr string
  TelegramBotUsername string
- InternalServiceToken string
+ InternalServiceTokens map[string]string
+ AuthServiceToken string
+ LessonsServiceToken string
+ InternalServiceToken string // deprecated; not used for internal authentication
  AuthServiceURL string
  LessonsServiceURL string
  CookieSecure bool
@@ -32,7 +37,15 @@ func Load()(Config,error){
  var c Config
  c.HTTPAddr=env("USER_SERVICE_HTTP_ADDR",":8082")
  c.TelegramBotUsername=strings.TrimPrefix(env("TELEGRAM_BOT_USERNAME",""),"@")
- c.InternalServiceToken=strings.TrimSpace(os.Getenv("INTERNAL_SERVICE_TOKEN"));if c.InternalServiceToken==""{return c,fmt.Errorf("INTERNAL_SERVICE_TOKEN is required")}
+ c.InternalServiceTokens=map[string]string{
+  "lessons": strings.TrimSpace(os.Getenv("USER_TOKEN_LESSONS")),
+  "lessons_bot": strings.TrimSpace(os.Getenv("USER_TOKEN_LESSONS_BOT")),
+  "notifications_bot": strings.TrimSpace(os.Getenv("USER_TOKEN_NOTIFICATIONS_BOT")),
+ }
+ if e:=servicehttp.ValidateInternalServiceTokens(c.InternalServiceTokens);e!=nil{return c,fmt.Errorf("User Service inbound peer credentials: %w",e)}
+ c.AuthServiceToken=strings.TrimSpace(os.Getenv("AUTH_SERVICE_TOKEN"))
+ c.LessonsServiceToken=strings.TrimSpace(os.Getenv("LESSONS_SERVICE_TOKEN"))
+ if e:=servicehttp.ValidateInternalServiceTokens(map[string]string{"auth-service":c.AuthServiceToken,"lessons":c.LessonsServiceToken});e!=nil{return c,fmt.Errorf("User Service outbound peer credentials: %w",e)}
  c.AuthServiceURL=strings.TrimRight(env("AUTH_SERVICE_URL","http://auth-service:8081"),"/")
  c.LessonsServiceURL=strings.TrimRight(os.Getenv("LESSONS_SERVICE_URL"),"/")
  c.CookieSecure=env("COOKIE_SECURE","true")=="true"

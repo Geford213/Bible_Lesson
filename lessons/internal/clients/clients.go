@@ -14,6 +14,7 @@ import (
  "time"
 
  "github.com/Quantum103/Tele_arch/lessons/internal/domain"
+ "github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
 )
 
 var ErrDependencyUnavailable = errors.New("required service unavailable")
@@ -21,7 +22,9 @@ var ErrDependencyUnavailable = errors.New("required service unavailable")
 type Config struct {
  AuthBaseURL string
  UserBaseURL string
- InternalToken string
+ AuthServiceToken string
+ UserServiceToken string
+ InternalToken string // deprecated; ignored
  HTTPClient *http.Client
 }
 type AuthClient struct { baseURL,token string; http *http.Client }
@@ -59,11 +62,13 @@ type accessRequest struct {
 }
 
 func New(cfg Config)(*AuthClient,*UserClient,error){
- token:=strings.TrimSpace(cfg.InternalToken);if token==""{return nil,nil,errors.New("INTERNAL_SERVICE_TOKEN is required")}
+ authToken:=strings.TrimSpace(cfg.AuthServiceToken)
+ userToken:=strings.TrimSpace(cfg.UserServiceToken)
+ if err:=servicehttp.ValidateInternalServiceTokens(map[string]string{"auth-service":authToken,"user-service":userToken});err!=nil{return nil,nil,fmt.Errorf("service peer credentials: %w",err)}
  client:=internalHTTPClient(cfg.HTTPClient,5*time.Second)
  authURL,err:=normalizeBaseURL(cfg.AuthBaseURL);if err!=nil{return nil,nil,fmt.Errorf("AUTH_SERVICE_URL: %w",err)}
  userURL,err:=normalizeBaseURL(cfg.UserBaseURL);if err!=nil{return nil,nil,fmt.Errorf("USER_SERVICE_URL: %w",err)}
- return &AuthClient{baseURL:authURL,token:token,http:client},&UserClient{baseURL:userURL,token:token,http:client},nil
+ return &AuthClient{baseURL:authURL,token:authToken,http:client},&UserClient{baseURL:userURL,token:userToken,http:client},nil
 }
 
 // internalHTTPClient keeps service credentials inside the intended trust boundary.
