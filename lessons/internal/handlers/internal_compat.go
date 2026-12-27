@@ -15,6 +15,8 @@ func (h *handlers) internalCompatibilityRoutes() http.Handler {
 	mux.HandleFunc("POST /internal/v1/lessons/courses/{courseID}/authoring/import-draft", h.internalImportDraftLesson)
 	mux.HandleFunc("POST /internal/v1/lessons/students/progress/summary", h.internalStudentProgressSummaries)
 	mux.HandleFunc("GET /internal/v1/lessons/students/{studentID}/cabinet", h.internalStudentCabinet)
+	mux.HandleFunc("POST /internal/v1/lessons/privacy/export", h.internalStudentPrivacyExport)
+	mux.HandleFunc("POST /internal/v1/lessons/privacy/delete", h.internalStudentPrivacyDelete)
 
 	mux.HandleFunc("GET /internal/v1/catalog/courses", func(w http.ResponseWriter, r *http.Request) {
 		items, err := h.catalog.ListCourses(r.Context())
