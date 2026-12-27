@@ -17,15 +17,13 @@ func(r *StaffManagementRepository)ListStaffAccounts(ctx context.Context,actorID 
  if r==nil||r.pool==nil||actorID<=0{return nil,ErrInvalidInput}
  if err:=requireActiveRole(ctx,r.pool,actorID,"administrator");err!=nil{return nil,err}
  rows,err:=r.pool.Query(ctx,`SELECT account.id,account.display_name,COALESCE(account.email,''),account.account_status,
- account.must_change_password,account.created_at,account.mfa_enabled,account.mfa_last_reset_at,
- reset_by.display_name,
+ account.must_change_password,account.created_at,account.mfa_enabled,
  ARRAY(SELECT role.role_code FROM staff_role_assignments assignment JOIN staff_roles role ON role.id=assignment.role_id
  WHERE assignment.staff_id=account.id AND assignment.revoked_at IS NULL ORDER BY role.role_code)
  FROM staff_accounts account
- LEFT JOIN staff_accounts reset_by ON reset_by.id=account.mfa_last_reset_by_staff_id
  ORDER BY account.created_at DESC,account.id DESC`)
  if err!=nil{return nil,mapDatabaseError("list staff profiles",err)};defer rows.Close()
  result:=make([]models.StaffAccountSummary,0)
- for rows.Next(){var v models.StaffAccountSummary;if err:=rows.Scan(&v.ID,&v.DisplayName,&v.Email,&v.AccountStatus,&v.MustChangePassword,&v.CreatedAt,&v.MFAEnabled,&v.MFALastResetAt,&v.MFALastResetByDisplayName,&v.Roles);err!=nil{return nil,mapDatabaseError("scan staff profile",err)};if v.Roles==nil{v.Roles=[]string{}};result=append(result,v)}
+ for rows.Next(){var v models.StaffAccountSummary;if err:=rows.Scan(&v.ID,&v.DisplayName,&v.Email,&v.AccountStatus,&v.MustChangePassword,&v.CreatedAt,&v.MFAEnabled,&v.Roles);err!=nil{return nil,mapDatabaseError("scan staff profile",err)};if v.Roles==nil{v.Roles=[]string{}};result=append(result,v)}
  if err:=rows.Err();err!=nil{return nil,mapDatabaseError("iterate staff profiles",err)};return result,nil
 }
