@@ -95,7 +95,7 @@ func (r *DashboardStatisticsRepository) GetStudentProgressSummaries(
 					WHERE review.decision = 'needs_revision'
 				)::integer AS needs_revision_answers
 			FROM course_enrollment_lessons cel
-			JOIN lesson_enrollments le
+			LEFT JOIN lesson_enrollments le
 			  ON le.course_enrollment_id = cel.course_enrollment_id
 			 AND le.lesson_id = cel.lesson_id
 			 AND le.lesson_version_id = cel.lesson_version_id
