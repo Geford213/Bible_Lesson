@@ -89,11 +89,8 @@ func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 	`).Scan(&currentRole, &bypassRLS, &superuser); err != nil {
 		return fmt.Errorf("inspect authentication PostgreSQL role: %w", err)
 	}
-	if currentRole != "auth_runtime" || bypassRLS || superuser {
-		return fmt.Errorf(
-			"authentication database must connect as auth_runtime with NOSUPERUSER and NOBYPASSRLS (current role %q, bypassrls=%t, superuser=%t)",
-			currentRole, bypassRLS, superuser,
-		)
+	if err := validateAuthRoleIdentity(currentRole, bypassRLS, superuser); err != nil {
+		return err
 	}
 
 	var schemaReady bool
@@ -157,3 +154,10 @@ func mapDatabaseError(operation string, err error) error {
 }
 
 var _ pgxDatabase = (*pgxpool.Pool)(nil)
+
+func validateAuthRoleIdentity(currentRole string,bypassRLS,superuser bool)error{
+ if currentRole!="auth_runtime"||bypassRLS||superuser{
+  return fmt.Errorf("authentication database must connect as auth_runtime with NOSUPERUSER and NOBYPASSRLS (current role %q, bypassrls=%t, superuser=%t)",currentRole,bypassRLS,superuser)
+ }
+ return nil
+}

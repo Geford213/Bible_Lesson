@@ -41,6 +41,10 @@ func verifyRoleIdentity(ctx context.Context,pool *pgxpool.Pool,expectedRole stri
   SELECT current_user, r.rolbypassrls, r.rolsuper
   FROM pg_roles r WHERE r.rolname=current_user
  `).Scan(&current,&bypass,&super);err!=nil{return fmt.Errorf("inspect PostgreSQL role: %w",err)}
+ return validateRoleIdentity(current,bypass,super,expectedRole,expectBypass)
+}
+
+func validateRoleIdentity(current string,bypass,super bool,expectedRole string,expectBypass bool)error{
  if current!=expectedRole||bypass!=expectBypass||super{
   return fmt.Errorf("PostgreSQL role mismatch: expected %s with BYPASSRLS=%t and NOSUPERUSER (got %s, BYPASSRLS=%t, SUPERUSER=%t)",expectedRole,expectBypass,current,bypass,super)
  }
