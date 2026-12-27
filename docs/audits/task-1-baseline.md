@@ -112,3 +112,7 @@ A local clone was also attempted, but the execution environment could not resolv
 
 Audit branch: `audit/task-1-baseline`.  
 Baseline parent: `98b292d98410ca93baeeafb6145ff56f17e66a24`.
+
+## CI trigger coverage for audit branches
+
+The three workflows originally triggered pushes only for `main` and `migration/**`, so commits on the dedicated `audit/**` branches would not receive automatic validation. This task adds `audit/**` to the push filters of the Go modules, frontend build, and container validation workflows. The workflow run for this commit will therefore validate the audit branch itself.
