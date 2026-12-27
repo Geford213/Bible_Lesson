@@ -314,7 +314,7 @@ func (r *StaffEventNotificationRepository) EnqueueStudentLessonCompleted(ctx con
 	if r == nil || r.pool == nil || studentID <= 0 || enrollmentID <= 0 {
 		return ErrInvalidInput
 	}
-	_, err := r.pool.Exec(ctx, \`
+	_, err := r.pool.Exec(ctx, `
 		WITH recipients AS (
 			SELECT assignment.curator_staff_id AS staff_id
 			FROM public.student_curator_assignments assignment
@@ -347,7 +347,7 @@ func (r *StaffEventNotificationRepository) EnqueueStudentLessonCompleted(ctx con
 		SELECT 'student_lesson_completed', $1, $2, recipients.staff_id
 		FROM recipients
 		ON CONFLICT DO NOTHING
-	\`, studentID, enrollmentID)
+	`, studentID, enrollmentID)
 	if err != nil {
 		return mapDatabaseError("enqueue lesson completion staff notifications", err)
 	}
