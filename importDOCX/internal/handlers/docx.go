@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -163,7 +164,7 @@ func (h *Handler) authorizeAdministrator(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusForbidden, "origin_not_allowed")
 		return client.StaffIdentity{}, false
 	}
-	if !csrfMatches(r) {
+	if !csrfMatches(r, identity) {
 		writeError(w, http.StatusForbidden, "csrf_token_invalid")
 		return client.StaffIdentity{}, false
 	}
@@ -297,9 +298,13 @@ func withTrustedProxyCIDRs(next http.Handler, cidrs []*net.IPNet) http.Handler {
 	})
 }
 
-func csrfMatches(r *http.Request) bool {
+func csrfMatches(r *http.Request, identity client.StaffIdentity) bool {
 	header := r.Header.Get("X-CSRF-Token")
 	if header == "" || len(header) > 128 {
+		return false
+	}
+	digest := sha256.Sum256([]byte(header))
+	if subtle.ConstantTimeCompare(digest[:], identity.CSRFTokenHash[:]) != 1 {
 		return false
 	}
 	for _, cookie := range r.Cookies() {
