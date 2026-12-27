@@ -68,7 +68,6 @@ func (r *ConversationDeliveryRepository) MarkDeliverySent(ctx context.Context, d
 			ON CONFLICT (message_id, channel) DO UPDATE SET
 			    recipient_staff_id = EXCLUDED.recipient_staff_id,
 			    delivery_status = 'pending',
-			    attempt_count = 0,
 			    next_attempt_at = EXCLUDED.next_attempt_at,
 			    locked_at = NULL,
 			    sent_at = NULL,
@@ -140,7 +139,6 @@ func (r *ConversationDeliveryRepository) MarkDeliverySent(ctx context.Context, d
 			        ), 60))
 			        ELSE reminder.next_attempt_at
 			    END,
-			    attempt_count = 0,
 			    locked_at = NULL,
 			    sent_at = NULL,
 			    last_notified_at = now(),
