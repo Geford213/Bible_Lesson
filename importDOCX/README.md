@@ -1,0 +1,38 @@
+# importDOCX Service
+
+Independent Go service for safe DOCX preview and validated Bible-lesson draft import.
+
+## Public API
+
+- POST /api/v1/staff/admin/import/docx/preview
+- POST /api/v1/staff/admin/courses/{courseID}/import/docx
+
+Both endpoints accept multipart/form-data with exactly one document part and a .docx filename. Raw upload size is limited to 8 MiB; the HTTP body additionally permits 64 KiB of multipart framing. Preview returns the original JSON shape with text and Unicode character count. Import validates the complete lesson and asks Lessons Service to save a draft.
+
+## Security
+
+The original DOCX parser is ported without third-party DOCX parsing shortcuts. It keeps bounded in-memory ZIP processing, OOXML/XML validation, relationship restrictions, path traversal checks, extracted-text limits, lesson validation, and Bible-reference parsing. Uploaded archives are not extracted to disk.
+
+Requests require a staff session validated through Auth Service, an MFA-authenticated administrator role, an unexpired session, no forced password change, same-origin POST, CSRF double-submit cookie/header, and the Redis content-write rate limiter. Responses are marked no-store. Only Gateway should expose public routes; this service does not register internal paths.
+
+Auth contract gap: the current Auth Service session/validate response does not return the session CSRF digest. This service therefore enforces same-origin plus exact constant-time staff_csrf cookie / X-CSRF-Token equality, but cannot independently bind that token to the validated session's digest. Auth Service must extend its internal identity contract before the original session-bound CSRF check can be restored exactly.
+
+## Internal HTTP dependencies
+
+All service-to-service requests include X-Internal-Service-Token.
+
+- Auth: POST /internal/v1/auth/session/validate, body containing session_token.
+- Lessons draft authoring contract expected by this service: POST /internal/v1/lessons/courses/{courseID}/authoring/import-draft. It accepts a typed JSON draft payload with created_by_staff_id set only from the validated Auth identity and must persist it using Lessons AuthoringService in one transaction. It must return HTTP 201 and a lesson response containing positive id, matching course_id, and the imported title.
+
+At the target base commit, Lessons Service does not yet expose this Authoring API. The client fails closed and never reports a successful import when that dependency returns an error. The endpoint must be implemented in Lessons Service in its own migration task; this service deliberately does not access Lessons database tables.
+
+## Configuration
+
+- IMPORTDOCX_HTTP_ADDR (default :8084)
+- INTERNAL_SERVICE_TOKEN (required; shared with Gateway/Auth/Lessons)
+- AUTH_SERVICE_URL (default http://auth-service:8081)
+- LESSONS_SERVICE_URL (default http://lessons:8083)
+- REDIS_ADDR (default redis:6379)
+- REDIS_PASSWORD, REDIS_DB
+
+Readiness checks Redis, Auth Service and Lessons Service readiness. The service remains not-ready while any required dependency is unavailable.
