@@ -2,18 +2,20 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
 )
 
 type Config struct {
-	HTTPAddr       string
-	InternalToken  string
-	AuthServiceURL string
-	UserServiceURL string
-	LessonsURL     string
-	ImportDOCXURL  string
+	HTTPAddr          string
+	InternalToken     string
+	AuthServiceURL    string
+	UserServiceURL    string
+	LessonsURL        string
+	ImportDOCXURL     string
+	TrustedProxyCIDRs []*net.IPNet
 }
 
 func Load() (Config, error) {
@@ -29,9 +31,9 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKEN is required")
 	}
 	for name, raw := range map[string]string{
-		"AUTH_SERVICE_URL": cfg.AuthServiceURL,
-		"USER_SERVICE_URL": cfg.UserServiceURL,
-		"LESSONS_SERVICE_URL": cfg.LessonsURL,
+		"AUTH_SERVICE_URL":      cfg.AuthServiceURL,
+		"USER_SERVICE_URL":      cfg.UserServiceURL,
+		"LESSONS_SERVICE_URL":   cfg.LessonsURL,
 		"IMPORTDOCX_SERVICE_URL": cfg.ImportDOCXURL,
 	} {
 		u, err := url.Parse(raw)
@@ -39,6 +41,16 @@ func Load() (Config, error) {
 			(u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
 			u.RawQuery != "" || u.Fragment != "" {
 			return Config{}, fmt.Errorf("%s must be an absolute http(s) URL without credentials, query or fragment", name)
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS")); raw != "" {
+		for _, value := range strings.Split(raw, ",") {
+			value = strings.TrimSpace(value)
+			_, network, err := net.ParseCIDR(value)
+			if err != nil {
+				return Config{}, fmt.Errorf("TRUSTED_PROXY_CIDRS contains invalid CIDR %q: %w", value, err)
+			}
+			cfg.TrustedProxyCIDRs = append(cfg.TrustedProxyCIDRs, network)
 		}
 	}
 	return cfg, nil
