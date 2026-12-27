@@ -59,12 +59,12 @@ func (r *CuratorLearningRepository) ListReviewQueue(ctx context.Context, staffID
     ORDER BY attempt.created_at DESC,attempt.id DESC LIMIT 1
   ) latest ON TRUE
   LEFT JOIN answer_attempt_reviews review ON review.answer_attempt_id=latest.id
-  WHERE ce.student_id=ANY($1::bigint[]) AND ce.mode='curator' AND ce.curator_staff_id=$2
+  WHERE ce.student_id=ANY($1::bigint[]) AND ce.mode='curator'
     AND ce.status IN('in_progress','completed') AND lesson.status='completed'
   GROUP BY ce.student_id,ce.course_id,course.title,ce.id,cel.lesson_id,lv.title,lesson.status
   HAVING count(*) FILTER(WHERE latest.id IS NOT NULL AND latest.processing_status='pending' AND review.id IS NULL)>0
   ORDER BY min(latest.created_at) FILTER(WHERE latest.processing_status='pending' AND review.id IS NULL),ce.student_id,ce.id,cel.lesson_id
- `,ids,staffID)
+ `,ids)
  if err!=nil{return nil,mapDatabaseError("получить очередь проверки куратора",err)}
  defer rows.Close()
  items:=make([]domain.CuratorReviewQueueItem,0)
@@ -92,7 +92,7 @@ func (r *CuratorLearningRepository) ListCourseLessons(ctx context.Context, curat
   SELECT ce.id,ce.student_id,ce.course_id,c.title,ce.run_number,ce.mode,ce.curator_staff_id,
          ce.status,ce.started_at,ce.completed_at,ce.created_at,ce.updated_at
   FROM course_enrollments ce JOIN courses c ON c.id=ce.course_id
-  WHERE ce.id=$1 AND ce.student_id=$2
+  WHERE ce.id=$1 AND ce.student_id=$2 AND ce.mode='curator'
  `,courseEnrollmentID,studentID).Scan(
   &result.Enrollment.ID,&result.Enrollment.StudentID,&result.Enrollment.CourseID,&result.Enrollment.CourseTitle,
   &result.Enrollment.RunNumber,&result.Enrollment.Mode,&curatorID,&result.Enrollment.Status,

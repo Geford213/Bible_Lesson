@@ -113,7 +113,7 @@ func (r *CuratorLearningRepository) ListLessonAnswers(
 		        WHERE aa.enrollment_id = le.id AND aa.question_id = q.id
 		    ) history_attempt
 		) history ON TRUE
-		WHERE ce.id = $2 AND ce.student_id = $1
+		WHERE ce.id = $2 AND ce.student_id = $1 AND ce.mode = 'curator'
 
 		ORDER BY q.question_number, q.id
 	`, studentID, courseEnrollmentID, lessonID)
