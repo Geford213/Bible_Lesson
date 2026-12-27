@@ -20,9 +20,18 @@ func NewConversationDeliveryRepository(pool *pgxpool.Pool) *ConversationDelivery
 }
 
 // ClaimDueDelivery захватывает задачу PostgreSQL-lease; после рестарта просроченный processing снова доступен.
-func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, lease time.Duration) (domain.ConversationDelivery, error) {
+func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, lease time.Duration, channels ...string) (domain.ConversationDelivery, error) {
 	if lease <= 0 {
 		lease = time.Minute
+	}
+	if len(channels) == 0 {
+		channels = []string{"telegram", "curator_telegram", "curator_transfer", "curator_reminder_4h", "curator_reminder_24h", "curator_unread_reminder", "admin_escalation"}
+	}
+	allowed := map[string]bool{"telegram": true, "curator_telegram": true, "curator_transfer": true, "curator_reminder_4h": true, "curator_reminder_24h": true, "curator_unread_reminder": true, "admin_escalation": true}
+	for _, channel := range channels {
+		if !allowed[channel] {
+			return domain.ConversationDelivery{}, ErrInvalidInput
+		}
 	}
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -32,11 +41,12 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 	var deliveryID int64
 	err = tx.QueryRow(ctx, `
 		SELECT id FROM conversation_message_deliveries
-		WHERE (delivery_status IN ('pending', 'retry') AND next_attempt_at <= now())
-		   OR (delivery_status = 'processing' AND locked_at < now() - ($1::double precision * interval '1 second'))
+		WHERE ((delivery_status IN ('pending', 'retry') AND next_attempt_at <= now())
+		   OR (delivery_status = 'processing' AND locked_at < now() - ($1::double precision * interval '1 second')))
+		  AND channel = ANY($2::text[])
 		ORDER BY next_attempt_at ASC, id ASC
 		FOR UPDATE SKIP LOCKED LIMIT 1
-	`, lease.Seconds()).Scan(&deliveryID)
+	`, lease.Seconds(), channels).Scan(&deliveryID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ConversationDelivery{}, ErrNotFound
 	}
@@ -62,7 +72,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 	err = tx.QueryRow(ctx, `
 		SELECT delivery.id, delivery.message_id, delivery.channel,
 		       COALESCE(delivery.recipient_chat_id, 0), COALESCE(delivery.recipient_staff_id, 0),
-		       delivery.attempt_count, COALESCE(message.body_text, ''), conversation.id, student.display_name,
+		       delivery.attempt_count, COALESCE(message.body_text, ''), conversation.id, student.display_name, delivery.created_at,
 		       EXISTS (
 		           SELECT 1 FROM student_chat_modes screen_mode
 		           WHERE screen_mode.student_id = conversation.student_id
@@ -126,7 +136,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 	`, deliveryID).Scan(
 		&delivery.ID, &delivery.MessageID, &delivery.Channel,
 		&delivery.RecipientChatID, &delivery.RecipientStaffID, &delivery.AttemptCount,
-		&delivery.BodyText, &delivery.ConversationID, &delivery.StudentDisplayName, &delivery.StudentInLessonMode, &delivery.MessageSenderDisplayName,
+		&delivery.BodyText, &delivery.ConversationID, &delivery.StudentDisplayName, &delivery.CreatedAt, &delivery.StudentInLessonMode, &delivery.MessageSenderDisplayName,
 		&currentCuratorID, &currentTelegramID, &accountStatus, &hasCuratorRole, &delivery.CuratorDisplayName,
 		&adminStaffID, &adminTelegramID,
 		&waitID, &waitGeneration, &waitMessageID, &waitRespondedAt, &waitOpenedAt, &waitValid,
