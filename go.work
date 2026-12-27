@@ -1,0 +1,12 @@
+go 1.27.0
+
+use (
+	./shared
+	./gateway
+	./auth-service
+	./user-service
+	./lessons
+	./lessons_bot
+	./notifications_bot
+	./importDOCX
+)
