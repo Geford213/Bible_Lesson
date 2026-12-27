@@ -75,6 +75,7 @@ type ConversationDelivery struct {
 	PreparationErrorCode     string        `json:"preparation_error_code"`
 	CuratorDisplayName       string        `json:"curator_display_name"`
 	WaitedFor                time.Duration `json:"waited_for"`
+	WaitedForSeconds         int64         `json:"waited_for_seconds"`
 	LastCuratorStatus        string        `json:"last_curator_status"`
 	ReminderEnabled          bool          `json:"reminder_enabled"`
 	NotificationsEnabled     bool          `json:"notifications_enabled"`
