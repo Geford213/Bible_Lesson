@@ -8,7 +8,7 @@ func NewNotificationClient(baseURL,token string,httpClient *http.Client)(*Notifi
  return &NotificationClient{baseURL:base,token:token,http:httpClient},nil
 }
 func(c *NotificationClient)NotifyLessonCompleted(ctx context.Context,studentID,enrollmentID int64)error{
- return doInternalJSON(ctx,c.http,c.baseURL,c.token,http.MethodPost,"/internal/v1/notifications/lesson-completed",map[string]any{
+ return doInternalJSON(ctx,c.http,c.baseURL,c.token,http.MethodPost,"/internal/v1/users/notifications/lesson-completed",map[string]any{
   "student_id":studentID,"lesson_enrollment_id":enrollmentID,"idempotency_key":"lesson-completed-"+strconv.FormatInt(enrollmentID,10),
  },nil)
 }
