@@ -172,6 +172,7 @@ func(s *Server)routes(){
  internal.HandleFunc("POST /internal/v1/users/conversation-deliveries/student/{deliveryID}/sent",s.internalStudentDeliverySent)
  internal.HandleFunc("POST /internal/v1/users/conversation-deliveries/student/{deliveryID}/retry",s.internalStudentDeliveryRetry)
  internal.HandleFunc("POST /internal/v1/users/conversation-deliveries/student/{deliveryID}/failed",s.internalStudentDeliveryFailed)
+ internal.HandleFunc("POST /internal/v1/users/conversation-deliveries/student/{deliveryID}/cancelled",s.internalStudentDeliveryCancelled)
  internal.HandleFunc("POST /internal/v1/users/conversation-deliveries/student/{deliveryID}/defer",s.internalStudentDeliveryDefer)
  internal.HandleFunc("POST /internal/v1/users/conversations/delivery-outbox/claim",s.internalConversationDeliveryClaim)
  internal.HandleFunc("POST /internal/v1/users/conversations/delivery-outbox/{deliveryID}/authorize",s.internalConversationDeliveryAuthorize)
