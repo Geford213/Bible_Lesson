@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Quantum103/Tele_arch/user-service/internal/models"
+	models "github.com/Quantum103/Tele_arch/user-service/internal/models"
 )
 
 func (r *StaffManagementRepository) GetDashboardIdentityStatistics(
