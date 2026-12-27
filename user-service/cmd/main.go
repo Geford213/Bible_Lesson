@@ -44,11 +44,11 @@ func main(){
  conversationService:=service.NewConversationService(conversationRepo)
  studentService:=service.NewStudentService(studentsRepo)
  staffManagementService:=service.NewStaffManagementService(staffRepo)
+ authClient:=auth.New(cfg.AuthServiceURL,cfg.InternalServiceToken)
+ lessonsClient:=lessonsclient.New(cfg.LessonsServiceURL,cfg.InternalServiceToken)
  referralService:=service.NewStaffReferralService(staffRepo,conversationService)
  referralService.SetLessonReferralCatalog(lessonsClient)
  staffTelegramService:=service.NewStaffTelegramService(telegramRepo)
- authClient:=auth.New(cfg.AuthServiceURL,cfg.InternalServiceToken)
- lessonsClient:=lessonsclient.New(cfg.LessonsServiceURL,cfg.InternalServiceToken)
 
  handler:=httpapi.New(httpapi.Dependencies{
   Auth:authClient,Lessons:lessonsClient,Students:studentService,Management:staffManagementService,
