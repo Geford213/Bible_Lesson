@@ -37,6 +37,7 @@ func main(){
  conversationRepo:=repo.NewConversationRepositoryWithPools(pools.Runtime,pools.System)
  telegramRepo:=repo.NewStaffTelegramRepository(pools.System)
  eventRepo:=repo.NewStaffEventNotificationRepository(pools.System)
+ conversationDeliveryRepo:=repo.NewConversationDeliveryRepository(pools.System)
 
  conversationService:=service.NewConversationService(conversationRepo)
  studentService:=service.NewStudentService(studentsRepo)
@@ -49,7 +50,7 @@ func main(){
  handler:=httpapi.New(httpapi.Dependencies{
   Auth:authClient,Lessons:lessonsClient,Students:studentService,Management:staffManagementService,
   Conversations:conversationService,Referrals:referralService,StaffTelegram:staffTelegramService,
-  NotificationEvents:eventRepo,Audit:staffRepo,InternalServiceToken:cfg.InternalServiceToken,CookieSecure:cfg.CookieSecure,BotUsername:cfg.TelegramBotUsername,TrustedProxyCIDRs:cfg.TrustedProxyCIDRs,
+  NotificationEvents:eventRepo,ConversationDeliveries:conversationDeliveryRepo,Audit:staffRepo,InternalServiceToken:cfg.InternalServiceToken,CookieSecure:cfg.CookieSecure,BotUsername:cfg.TelegramBotUsername,TrustedProxyCIDRs:cfg.TrustedProxyCIDRs,
  })
  server:=&http.Server{
   Addr:cfg.HTTPAddr,Handler:handler,ReadTimeout:cfg.ReadTimeout,ReadHeaderTimeout:cfg.ReadHeaderTimeout,
