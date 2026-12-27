@@ -119,18 +119,18 @@ func (c *UserClient) ClaimUpdate(ctx context.Context, updateID int64) (string, b
 		Processed bool `json:"processed"`
 	}
 	body := map[string]any{"bot_key":"learning","update_id":updateID}
-	err := c.http.doJSON(ctx, http.MethodPost, "/internal/v1/telegram/update-receipts/claim", body, &result, "")
+	err := c.http.doJSON(ctx, http.MethodPost, "/internal/v1/users/telegram/update-receipts/claim", body, &result, "")
 	return result.Token, result.Claimed, result.Processed, err
 }
 
 func (c *UserClient) MarkUpdateProcessed(ctx context.Context, updateID int64, token string) error {
 	body := map[string]any{"bot_key":"learning","update_id":updateID,"token":token}
-	return c.http.doJSON(ctx, http.MethodPost, "/internal/v1/telegram/update-receipts/complete", body, nil, "")
+	return c.http.doJSON(ctx, http.MethodPost, "/internal/v1/users/telegram/update-receipts/complete", body, nil, "")
 }
 
 func (c *UserClient) ReleaseUpdateClaim(ctx context.Context, updateID int64, token string) error {
 	body := map[string]any{"bot_key":"learning","update_id":updateID,"token":token}
-	return c.http.doJSON(ctx, http.MethodPost, "/internal/v1/telegram/update-receipts/release", body, nil, "")
+	return c.http.doJSON(ctx, http.MethodPost, "/internal/v1/users/telegram/update-receipts/release", body, nil, "")
 }
 
 func (c *UserClient) ClaimStudentDelivery(ctx context.Context, leaseSeconds int) (models.StudentDelivery, error) {
