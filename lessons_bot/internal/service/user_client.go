@@ -42,7 +42,7 @@ func (c *UserClient) AssignStudentByReferral(ctx context.Context, studentID int6
 
 func (c *UserClient) AssignStudentByLessonReferral(ctx context.Context, studentID int64, code string) (models.LessonReferralAssignmentResult, error) {
 	var result models.LessonReferralAssignmentResult
-	body := map[string]any{"student_id": studentID, "referral_code": code}
+	body := map[string]any{"student_id": studentID, "code": code}
 	key := fmt.Sprintf("student-lesson-referral:%d:%s", studentID, code)
 	err := c.http.doJSON(ctx, http.MethodPost, "/internal/v1/users/students/referrals/lesson-redeem", body, &result, key)
 	return result, err
