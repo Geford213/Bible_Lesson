@@ -129,14 +129,10 @@ func doInternalJSON(ctx context.Context, httpClient *http.Client, baseURL, token
 	return resp.StatusCode, nil
 }
 
-type staffLookupRequest struct {
-	TelegramUserID int64 `json:"telegram_user_id"`
-}
-
 type staffBindRequest struct {
-	TelegramUserID   int64  `json:"telegram_user_id"`
-	TelegramUsername string `json:"telegram_username"`
-	LinkToken        string `json:"link_token"`
+	TelegramID int64 `json:"telegram_id"`
+	Username string `json:"username"`
+	Token string `json:"token"`
 }
 
 func (c *UserServiceClient) FindByTelegramID(ctx context.Context, telegramID int64) (models.StaffTelegramAccount, error) {
@@ -144,8 +140,7 @@ func (c *UserServiceClient) FindByTelegramID(ctx context.Context, telegramID int
 		return models.StaffTelegramAccount{}, models.ErrInvalidInput
 	}
 	var account models.StaffTelegramAccount
-	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/staff/telegram/accounts/lookup",
-		staffLookupRequest{TelegramUserID: telegramID}, &account)
+	_, err := c.doJSON(ctx, http.MethodGet, "/internal/v1/users/staff/telegram/"+strconv.FormatInt(telegramID, 10), nil, &account)
 	return account, err
 }
 
@@ -154,8 +149,8 @@ func (c *UserServiceClient) BindTelegramAccount(ctx context.Context, telegramID 
 		return models.StaffTelegramAccount{}, models.ErrInvalidInput
 	}
 	var account models.StaffTelegramAccount
-	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/staff/telegram/accounts/bind",
-		staffBindRequest{TelegramUserID: telegramID, TelegramUsername: username, LinkToken: token}, &account)
+	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/users/staff/telegram/bind",
+		staffBindRequest{TelegramID: telegramID, Username: username, Token: token}, &account)
 	return account, err
 }
 
@@ -163,7 +158,7 @@ func (c *UserServiceClient) RestoreNotifications(ctx context.Context, staffID in
 	if staffID <= 0 {
 		return models.ErrInvalidInput
 	}
-	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/staff/notifications/restore",
+	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/users/staff/"+strconv.FormatInt(staffID, 10)+"/notifications/restore",
 		struct {
 			StaffID int64 `json:"staff_id"`
 		}{StaffID: staffID}, nil)
@@ -187,7 +182,7 @@ func (c *UserServiceClient) SetUnreadMessageReminderInterval(ctx context.Context
 		return models.ErrInvalidInput
 	}
 	_, err := c.doJSON(ctx, http.MethodPut,
-		"/internal/v1/staff/notifications/"+strconv.FormatInt(staffID, 10)+"/unread-reminder-interval",
+		"/internal/v1/users/staff/"+strconv.FormatInt(staffID, 10)+"/notifications/unread-reminder-interval",
 		struct {
 			IntervalMinutes int `json:"interval_minutes"`
 		}{IntervalMinutes: minutes}, nil)
