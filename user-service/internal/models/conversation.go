@@ -60,40 +60,41 @@ type CreateStudentMiniAppConversationMessageParams struct {
 
 // ConversationDelivery — задание на доставку ответа куратора в Telegram.
 type ConversationDelivery struct {
-	ID                       int64
-	MessageID                int64
-	Channel                  string
-	RecipientChatID          int64
-	RecipientStaffID         int64
-	ConversationID           int64
-	StudentDisplayName       string
-	MessageSenderDisplayName string
-	StudentInLessonMode      bool
-	BodyText                 string
-	AttemptCount             int
-	PreparationErrorCode     string
-	CuratorDisplayName       string
-	WaitedFor                time.Duration
-	LastCuratorStatus        string
-	ReminderEnabled          bool
-	NotificationsEnabled     bool
-	QuietHoursEnabled        bool
-	Timezone                 string
-	QuietStart               string
-	QuietEnd                 string
-	DeliveryKind             string
-	ResponseWaitID           int64
-	ResponseWaitGeneration   int
+	ID                       int64         `json:"id"`
+	MessageID                int64         `json:"message_id"`
+	Channel                  string        `json:"channel"`
+	RecipientChatID          int64         `json:"recipient_chat_id"`
+	RecipientStaffID         int64         `json:"recipient_staff_id"`
+	ConversationID           int64         `json:"conversation_id"`
+	StudentDisplayName       string        `json:"student_display_name"`
+	MessageSenderDisplayName string        `json:"message_sender_display_name"`
+	StudentInLessonMode      bool          `json:"student_in_lesson_mode"`
+	BodyText                 string        `json:"body_text"`
+	AttemptCount             int           `json:"attempt_count"`
+	PreparationErrorCode     string        `json:"preparation_error_code"`
+	CuratorDisplayName       string        `json:"curator_display_name"`
+	WaitedFor                time.Duration `json:"waited_for"`
+	LastCuratorStatus        string        `json:"last_curator_status"`
+	ReminderEnabled          bool          `json:"reminder_enabled"`
+	NotificationsEnabled     bool          `json:"notifications_enabled"`
+	QuietHoursEnabled        bool          `json:"quiet_hours_enabled"`
+	Timezone                 string        `json:"timezone"`
+	QuietStart               string        `json:"quiet_start"`
+	QuietEnd                 string        `json:"quiet_end"`
+	DeliveryKind             string        `json:"delivery_kind"`
+	ResponseWaitID           int64         `json:"response_wait_id"`
+	ResponseWaitGeneration   int           `json:"response_wait_generation"`
 }
 
 type DeliveryAuthorization struct {
-	Current                       bool
-	NotificationsEnabled          bool
-	RemindersEnabled              bool
-	QuietHoursEnabled             bool
-	UnreadMessage                 bool
-	UnreadReminderIntervalMinutes int
-	Timezone                      string
-	QuietStart                    string
-	QuietEnd                      string
+	Current                       bool   `json:"current"`
+	RecipientChatID               int64  `json:"recipient_chat_id"`
+	NotificationsEnabled          bool   `json:"notifications_enabled"`
+	RemindersEnabled              bool   `json:"reminders_enabled"`
+	QuietHoursEnabled             bool   `json:"quiet_hours_enabled"`
+	UnreadMessage                 bool   `json:"unread_message"`
+	UnreadReminderIntervalMinutes int    `json:"unread_reminder_interval_minutes"`
+	Timezone                      string `json:"timezone"`
+	QuietStart                    string `json:"quiet_start"`
+	QuietEnd                      string `json:"quiet_end"`
 }
