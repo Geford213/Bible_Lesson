@@ -324,7 +324,7 @@ erDiagram
     }
     ANSWER_ATTEMPT_REVIEWS {
         bigint id PK
-        bigint attempt_id
+        bigint answer_attempt_id
     }
 ```
 
