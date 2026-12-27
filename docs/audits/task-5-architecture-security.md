@@ -36,7 +36,7 @@ The branch is isolated; `main` was not changed and no merge/PR was performed.
 | Frontend | Staff UI and Telegram Mini App assets; same-origin requests through Nginx/Gateway | No direct database or internal service credentials |
 | shared | Transport, health and internal-auth primitives only | No database connection |
 
-The independent Go module manifests do not declare compile-time imports from one service module into another. Inter-service behaviour is expressed through HTTP clients and service-owned handlers. The `shared` module contains technical transport primitives rather than domain models.
+The service module manifests declare `shared` as the only local cross-module dependency; none declares another service module as a direct `require`. The application command entry points and clients reviewed express runtime service calls through HTTP contracts. This manifest/entry-point check is not a substitute for an exhaustive generated import-graph build. The `shared` module contains technical transport primitives rather than domain models.
 
 ## 3. Runtime dependency map
 
@@ -174,6 +174,8 @@ This reduces blast radius if one caller token is disclosed. It does not replace 
 This branch contains:
 
 - shared peer-token tests: minimum length, token uniqueness, caller identity, unknown/duplicate header rejection and per-caller route allowlist allow/deny cases;
+- User Service owner-ACL tests: Lessons, Lessons Bot and Notifications Bot can call only their intended HTTP contracts, with cross-caller denials;
+- Lessons owner-ACL tests: User Service and importDOCX remain limited to their narrow API scopes, while bot-owned GET/POST learning operations are allowed only for Lessons Bot;
 - Gateway proxy regression updated to assert that a client-supplied internal token is stripped and is not forwarded upstream;
 - service role identity tests for wrong/shared role names, unexpected BYPASSRLS, missing BYPASSRLS on system roles and superuser rejection;
 - optional PostgreSQL integration tests (both User and Lessons) proving that transaction-local student/Telegram GUC context is cleared after commit and rollback on a single reused pool connection;
@@ -183,7 +185,15 @@ The new/retained Go test files have **not** been executed in this environment. T
 
 ## 9. Validation and limitations
 
-No repository clone or local Go/Docker toolchain with the declared Go 1.27 version was available to run the full suites in this task. Previous TASK 1–4 Actions attempts returned jobs with `runner_id=0`, empty runner name and no steps; those failures occurred before test/build commands ran. Current TASK 5 workflow execution must be checked separately. Do not interpret an unassigned runner as a source-code test failure or as a passing test result.
+No local Go/Docker build or test commands were executed for this audit. On final code commit `bed44b13531f327012a770eec3303302bd4e344c`, GitHub Actions produced these runs:
+
+| Workflow | Run ID | Result | Runner evidence |
+|---|---:|---|---|
+| Go modules | `52165052979` | failure before steps | all nine module jobs: `runner_id=0`, empty runner name, `steps=0` |
+| Container validation | `52165053049` | failure before steps | `runner_id=0`, empty runner name, `steps=0` |
+| Frontend build | `52165053124` | failure before steps | `runner_id=0`, empty runner name, `steps=0` |
+
+These jobs did not execute Go, npm, Docker, Compose or Nginx commands. The failures therefore do not prove source/test failure and do not establish a passing build. Re-run the workflows on a functioning runner before promotion.
 
 Not completed by this audit:
 
@@ -207,7 +217,7 @@ Not completed by this audit:
 
 ## Status
 
-- Service/package boundaries: statically reviewed; no direct cross-service Go imports were found in module manifests. Runtime dependency cycle and cross-owned staff tables are documented.
+- Service/package boundaries: reviewed at module manifest, command and HTTP-client boundary level; direct service-to-service `go.mod` requirements were not found. Runtime dependency cycle and cross-owned staff tables are documented.
 - Per-peer internal authentication and route authorization: implemented with regression tests.
 - Gateway public/internal isolation: implemented with regression test.
 - PostgreSQL runtime identity separation checks: implemented; DB role provisioning and grants remain external.
