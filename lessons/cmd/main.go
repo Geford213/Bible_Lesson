@@ -9,6 +9,7 @@ import (
  "os/signal"
  "syscall"
  "time"
+ _ "time/tzdata"
 
  "github.com/Quantum103/Tele_arch/lessons/internal/bibletext"
  "github.com/Quantum103/Tele_arch/lessons/internal/clients"
