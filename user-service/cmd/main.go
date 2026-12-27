@@ -39,6 +39,7 @@ func main(){
  telegramRepo:=repo.NewStaffTelegramRepository(pools.System)
  eventRepo:=repo.NewStaffEventNotificationRepository(pools.System)
  conversationDeliveryRepo:=repo.NewConversationDeliveryRepository(pools.System)
+ updateReceiptRepo:=repo.NewTelegramUpdateReceiptRepository(pools.Runtime)
 
  conversationService:=service.NewConversationService(conversationRepo)
  studentService:=service.NewStudentService(studentsRepo)
@@ -51,7 +52,7 @@ func main(){
  handler:=httpapi.New(httpapi.Dependencies{
   Auth:authClient,Lessons:lessonsClient,Students:studentService,Management:staffManagementService,
   Conversations:conversationService,Referrals:referralService,StaffTelegram:staffTelegramService,
-  NotificationEvents:eventRepo,ConversationDeliveries:conversationDeliveryRepo,
+  NotificationEvents:eventRepo,ConversationDeliveries:conversationDeliveryRepo,TelegramUpdateReceipts:updateReceiptRepo,
   ReadyCheck:func(ctx context.Context) error {
    if err:=pools.Runtime.Ping(ctx);err!=nil{return fmt.Errorf("runtime database: %w",err)}
    if err:=pools.System.Ping(ctx);err!=nil{return fmt.Errorf("system database: %w",err)}
