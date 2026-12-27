@@ -18,7 +18,6 @@ type StaffManagementStore interface {
 	EndStudentCuratorAssignment(context.Context, int64, int64) error
 	AssignStaffRole(context.Context, int64, int64, string) error
 	RevokeStaffRole(context.Context, int64, int64, string) error
-	ActivateProvisionedStaffAccount(context.Context, int64, int64, string) (models.StaffAccountSummary, error)
 }
 
 type StaffAccountAuth interface {
@@ -122,7 +121,13 @@ func (s *StaffManagementService) CreateStaffAccount(ctx context.Context, actorID
 	if err != nil {
 		return models.CreatedStaffAccount{}, err
 	}
-	account, err := s.store.ActivateProvisionedStaffAccount(ctx, actorID, provision.StaffID, roleCode)
+	activator, ok := s.store.(interface {
+		ActivateProvisionedStaffAccount(context.Context, int64, int64, string) (models.StaffAccountSummary, error)
+	})
+	if !ok {
+		return models.CreatedStaffAccount{}, models.ErrInvalidState
+	}
+	account, err := activator.ActivateProvisionedStaffAccount(ctx, actorID, provision.StaffID, roleCode)
 	if err != nil {
 		// Auth deliberately created this account inactive. Do not return or log
 		// the one-time password when role assignment/activation fails.
