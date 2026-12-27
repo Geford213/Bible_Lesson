@@ -328,9 +328,9 @@ func (s *Server) internalNotifyLessonCompleted(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var input struct {
-		StudentID int64 `json:"student_id"\`
-		LessonEnrollmentID int64 `json:"lesson_enrollment_id"\`
-		IdempotencyKey string `json:"idempotency_key"\`
+		StudentID int64 `json:"student_id"`
+		LessonEnrollmentID int64 `json:"lesson_enrollment_id"`
+		IdempotencyKey string `json:"idempotency_key"`
 	}
 	if !decodeJSONRequest(w, r, &input, 4<<10) {
 		return
