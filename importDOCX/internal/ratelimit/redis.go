@@ -29,12 +29,12 @@ func NewRedisLimiter(client redis.UniversalClient) *RedisLimiter {
 			"  redis.call('EXPIRE', key, 86400)\n" +
 			"  return tokens\n" +
 			"end\n" +
-			"local globalTokens = refill(KEYS[1], tonumber(ARGV[2]), tonumber(ARGV[3]))\n" +
-			"local actionTokens = refill(KEYS[2], tonumber(ARGV[4]), tonumber(ARGV[5]))\n" +
+			"local globalTokens = refill(KEYS[1], tonumber(ARGV[1]), tonumber(ARGV[2]))\n" +
+			"local actionTokens = refill(KEYS[2], tonumber(ARGV[3]), tonumber(ARGV[4]))\n" +
 			"if globalTokens < 1 or actionTokens < 1 then\n" +
 			"  local globalWait = 0; local actionWait = 0\n" +
-			"  if globalTokens < 1 then globalWait = math.ceil((1-globalTokens)*tonumber(ARGV[3])) end\n" +
-			"  if actionTokens < 1 then actionWait = math.ceil((1-actionTokens)*tonumber(ARGV[5])) end\n" +
+			"  if globalTokens < 1 then globalWait = math.ceil((1-globalTokens)*tonumber(ARGV[2])) end\n" +
+			"  if actionTokens < 1 then actionWait = math.ceil((1-actionTokens)*tonumber(ARGV[4])) end\n" +
 			"  return math.max(globalWait, actionWait)\n" +
 			"end\n" +
 			"redis.call('HINCRBYFLOAT', KEYS[1], 'tokens', -1)\n" +
