@@ -74,7 +74,6 @@ services:
       USER_SERVICE_URL: "http://user-service:8082"
       LESSONS_SERVICE_URL: "http://lessons:8083"
       IMPORTDOCX_SERVICE_URL: "http://importdocx:8084"
-      TRUSTED_PROXY_CIDRS: "${DOCKER_NGINX_IPV4:-172.30.250.10}/32"
     expose:
       - "8080"
     networks:
