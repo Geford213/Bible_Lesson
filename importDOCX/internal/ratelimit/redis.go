@@ -18,7 +18,8 @@ type RedisLimiter struct {
 
 func NewRedisLimiter(client redis.UniversalClient) *RedisLimiter {
 	script := redis.NewScript(
-		"local now = tonumber(ARGV[1])\n" +
+		"local clock = redis.call('TIME')\n" +
+			"local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)\n" +
 			"local function refill(key, capacity, period)\n" +
 			"  local values = redis.call('HMGET', key, 'tokens', 'timestamp')\n" +
 			"  local tokens = tonumber(values[1]) or capacity\n" +
@@ -49,10 +50,10 @@ func (l *RedisLimiter) Allow(ctx context.Context, staffID int64) (time.Duration,
 	if l == nil || l.client == nil || l.script == nil || staffID <= 0 {
 		return 0, errors.New("staff rate limiter is not configured")
 	}
-	globalKey := fmt.Sprintf("telearch:staff:%d:global", staffID)
-	actionKey := fmt.Sprintf("telearch:staff:%d:content_write", staffID)
+	globalKey := fmt.Sprintf("telearch:staff:{%d}:global", staffID)
+	actionKey := fmt.Sprintf("telearch:staff:{%d}:content_write", staffID)
 	retryMS, err := l.script.Run(ctx, l.client, []string{globalKey, actionKey},
-		time.Now().UnixMilli(), 30, 2000, 20, 3000).Int64()
+		30, 2000, 20, 3000).Int64()
 	if err != nil {
 		return 0, err
 	}
