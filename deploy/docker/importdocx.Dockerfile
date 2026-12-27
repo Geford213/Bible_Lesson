@@ -30,5 +30,5 @@ COPY --from=build /out/service /service
 COPY --from=build /out/healthcheck /healthcheck
 USER 65532:65532
 EXPOSE 8084
-HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=5 CMD ["/healthcheck", "http://127.0.0.1:8084/health/live"]
+HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=5 CMD ["/healthcheck", "http://127.0.0.1:8084/health/ready"]
 ENTRYPOINT ["/service"]
