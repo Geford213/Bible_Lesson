@@ -45,7 +45,8 @@ type AuthAPI interface {
 type Config struct {
 	Logger                 *slog.Logger
 	CookieSecure           bool
-	InternalServiceToken   string
+	InternalServiceTokens  map[string]string
+	InternalServiceToken   string // deprecated; never used as an authentication fallback
 	LoginLimiter           StaffLoginRateLimiter
 	SensitiveActionLimiter StaffSensitiveActionRateLimiter
 	TrustedProxyCIDRs      []*net.IPNet

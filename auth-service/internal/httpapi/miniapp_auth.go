@@ -45,13 +45,13 @@ func registerMiniAppAuth(mux *http.ServeMux, h *Handler) {
 	mux.HandleFunc("GET /api/v1/miniapp/auth/session", mini.checkSession)
 	mux.HandleFunc("POST /api/v1/miniapp/auth/logout", mini.logoutSession)
 	mux.Handle("POST /internal/v1/auth/miniapp/session/validate",
-		h.internalServiceAuth(http.HandlerFunc(h.validateInternalMiniAppSession)))
+		servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service", "lessons"}, http.HandlerFunc(h.validateInternalMiniAppSession)))
 	mux.Handle("POST /internal/v1/auth/miniapp/sessions/revoke-user",
-		h.internalServiceAuth(http.HandlerFunc(h.revokeInternalMiniAppSessions)))
+		servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.revokeInternalMiniAppSessions)))
 }
 
 func (h *Handler) internalServiceAuth(next http.Handler) http.Handler {
-	return servicehttp.RequireInternalToken(h.internalToken, next)
+	return servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, next)
 }
 
 type internalMiniAppSessionValidateRequest struct {

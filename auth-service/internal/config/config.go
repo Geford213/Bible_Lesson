@@ -7,13 +7,16 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
 )
 
 type Config struct {
 	HTTPAddr             string
 	DatabaseURL          string
 	CookieSecure         bool
-	InternalServiceToken string
+	InternalServiceTokens map[string]string
+	InternalServiceToken string // deprecated; not used for internal authentication
 	MFAEncryptionKey     []byte
 	TelegramBotToken     string
 	RedisAddr            string
@@ -37,7 +40,14 @@ func Load() (Config, error) {
 		}
 		cfg.CookieSecure = value
 	}
-	cfg.InternalServiceToken = strings.TrimSpace(os.Getenv("INTERNAL_SERVICE_TOKEN"))
+	cfg.InternalServiceTokens = map[string]string{
+		"user-service": strings.TrimSpace(os.Getenv("AUTH_TOKEN_USER_SERVICE")),
+		"lessons": strings.TrimSpace(os.Getenv("AUTH_TOKEN_LESSONS")),
+		"importdocx": strings.TrimSpace(os.Getenv("AUTH_TOKEN_IMPORTDOCX")),
+	}
+	if err := servicehttp.ValidateInternalServiceTokens(cfg.InternalServiceTokens); err != nil {
+		return Config{}, fmt.Errorf("AUTH internal peer credentials: %w", err)
+	}
 	cfg.TelegramBotToken = strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN"))
 	if raw := strings.TrimSpace(os.Getenv("AUTH_MFA_ENCRYPTION_KEY")); raw != "" {
 		key, err := base64.RawStdEncoding.DecodeString(raw)
