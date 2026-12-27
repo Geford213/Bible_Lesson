@@ -262,7 +262,7 @@ func (r *StudentRepository) GetCourseModePolicy(ctx context.Context, studentID i
 
 // HasActiveCurator reports whether the student currently has an eligible active assignment.
 func (r *StudentRepository) HasActiveCurator(ctx context.Context, studentID int64) (bool, error) {
-	ctx = withStudentRLS(ctx, studentID)
+	ctx = withSystemAccess(ctx)
 	if studentID <= 0 {
 		return false, ErrInvalidInput
 	}
@@ -275,6 +275,14 @@ func (r *StudentRepository) HasActiveCurator(ctx context.Context, studentID int6
 			WHERE assignment.student_id = $1
 			  AND assignment.status = 'active'
 			  AND staff.account_status = 'active'
+			  AND EXISTS (
+				  SELECT 1
+				  FROM staff_role_assignments role_assignment
+				  JOIN staff_roles role ON role.id = role_assignment.role_id
+				  WHERE role_assignment.staff_id = staff.id
+				    AND role_assignment.revoked_at IS NULL
+				    AND role.role_code IN ('curator', 'administrator')
+			  )
 		)
 		FROM students
 		WHERE id = $1
