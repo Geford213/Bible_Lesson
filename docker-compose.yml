@@ -182,7 +182,6 @@ services:
       REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
       REDIS_DB: "${REDIS_DB:-0}"
       TRUSTED_UPSTREAM_PROXY_CIDR: "${DOCKER_GATEWAY_SERVICES_IPV4:-172.30.251.2}/32"
-      DATABASE_SSLMODE: "${DATABASE_SSLMODE:-verify-full}"
     expose:
       - "8084"
     depends_on:
