@@ -155,3 +155,33 @@ func mapInternalStatus(status int)error{
  default:if status>=500{return fmt.Errorf("%w: HTTP %d",ErrDependencyUnavailable,status)};return fmt.Errorf("internal dependency returned HTTP %d",status)
  }
 }
+
+
+// CheckReady verifies Auth Service readiness without using a business endpoint.
+func (c *AuthClient) CheckReady(ctx context.Context) error {
+	return checkServiceReady(ctx, c.http, c.baseURL)
+}
+
+// CheckReady verifies User Service readiness, including its required Auth and DB dependencies.
+func (c *UserClient) CheckReady(ctx context.Context) error {
+	return checkServiceReady(ctx, c.http, c.baseURL)
+}
+
+func checkServiceReady(ctx context.Context, client *http.Client, baseURL string) error {
+	if client == nil || strings.TrimSpace(baseURL) == "" {
+		return ErrDependencyUnavailable
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/health/ready", nil)
+	if err != nil {
+		return fmt.Errorf("%w: create readiness request: %v", ErrDependencyUnavailable, err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: readiness request failed: %v", ErrDependencyUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("%w: readiness returned HTTP %d", ErrDependencyUnavailable, resp.StatusCode)
+	}
+	return nil
+}
