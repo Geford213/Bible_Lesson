@@ -164,7 +164,7 @@ func TestRouteMatchingUsesLongestMatchAndPathBoundaries(t *testing.T) {
 	}
 }
 
-func TestProxyPreservesRequestAndResponseAndOverwritesInternalToken(t *testing.T) {
+func TestProxyPreservesRequestAndResponseAndStripsInternalToken(t *testing.T) {
 	type observed struct {
 		method, requestURI, body, cookie, token, customHeader string
 	}
@@ -229,7 +229,7 @@ func TestProxyPreservesRequestAndResponseAndOverwritesInternalToken(t *testing.T
 		got.requestURI != "/api/v1/staff/admin/staff/42/status?source=panel&active=false" ||
 		got.body != "request-body" ||
 		got.cookie != "staff_session=opaque; staff_csrf=csrf" ||
-		got.token != "gateway-secret" ||
+		got.token != "" ||
 		got.customHeader != "must-survive" {
 		t.Fatalf("request contract was not preserved: %+v", got)
 	}

@@ -7,11 +7,15 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+ "github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
 )
 
 type Config struct {
 	HTTPAddr             string
-	InternalServiceToken string
+	AuthServiceToken string
+	LessonsServiceToken string
+	InternalServiceToken string // deprecated; not used
 	AuthServiceURL       string
 	LessonsServiceURL    string
 	RedisAddr            string
@@ -23,14 +27,15 @@ type Config struct {
 func Load() (Config, error) {
 	cfg := Config{
 		HTTPAddr:             env("IMPORTDOCX_HTTP_ADDR", ":8084"),
-		InternalServiceToken: strings.TrimSpace(os.Getenv("INTERNAL_SERVICE_TOKEN")),
+		AuthServiceToken: strings.TrimSpace(os.Getenv("AUTH_SERVICE_TOKEN")),
+		LessonsServiceToken: strings.TrimSpace(os.Getenv("LESSONS_SERVICE_TOKEN")),
 		AuthServiceURL:       env("AUTH_SERVICE_URL", "http://auth-service:8081"),
 		LessonsServiceURL:    env("LESSONS_SERVICE_URL", "http://lessons:8083"),
 		RedisAddr:            env("REDIS_ADDR", "redis:6379"),
 		RedisPassword:        os.Getenv("REDIS_PASSWORD"),
 	}
-	if cfg.InternalServiceToken == "" {
-		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKEN is required")
+	if err := servicehttp.ValidateInternalServiceTokens(map[string]string{"auth-service": cfg.AuthServiceToken, "lessons": cfg.LessonsServiceToken}); err != nil {
+		return Config{}, fmt.Errorf("importDOCX outbound peer credentials: %w", err)
 	}
 	if err := validateURL("AUTH_SERVICE_URL", cfg.AuthServiceURL); err != nil {
 		return Config{}, err

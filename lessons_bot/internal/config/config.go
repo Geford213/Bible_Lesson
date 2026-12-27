@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+ "github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
 )
 
 type Config struct {
@@ -14,7 +16,9 @@ type Config struct {
 	TelegramWebAppURL string
 	UserServiceURL string
 	LessonsServiceURL string
-	InternalServiceToken string
+	UserServiceToken string
+ LessonsServiceToken string
+ InternalServiceToken string // deprecated; not used
 	HTTPAddr string
 	HTTPTimeout time.Duration
 	UpdateWorkers int
@@ -27,14 +31,15 @@ func Load() (Config, error) {
 		TelegramWebAppURL: strings.TrimSpace(os.Getenv("TELEGRAM_WEBAPP_URL")),
 		UserServiceURL: strings.TrimSpace(os.Getenv("USER_SERVICE_URL")),
 		LessonsServiceURL: strings.TrimSpace(os.Getenv("LESSONS_SERVICE_URL")),
-		InternalServiceToken: strings.TrimSpace(os.Getenv("INTERNAL_SERVICE_TOKEN")),
+		UserServiceToken: strings.TrimSpace(os.Getenv("USER_SERVICE_TOKEN")),
+		LessonsServiceToken: strings.TrimSpace(os.Getenv("LESSONS_SERVICE_TOKEN")),
 		HTTPAddr: strings.TrimSpace(os.Getenv("LESSONS_BOT_HTTP_ADDR")),
 		HTTPTimeout: 10 * time.Second,
 		UpdateWorkers: 4,
 		UpdateQueueCapacity: 16,
 	}
 	if cfg.TelegramBotToken == "" { return Config{}, fmt.Errorf("TELEGRAM_BOT_TOKEN is required") }
-	if cfg.InternalServiceToken == "" { return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKEN is required") }
+	if err := servicehttp.ValidateInternalServiceTokens(map[string]string{"user-service": cfg.UserServiceToken, "lessons": cfg.LessonsServiceToken}); err != nil { return Config{}, fmt.Errorf("Lessons Bot outbound peer credentials: %w", err) }
 	if err := validateServiceURL("USER_SERVICE_URL", cfg.UserServiceURL); err != nil { return Config{}, err }
 	if err := validateServiceURL("LESSONS_SERVICE_URL", cfg.LessonsServiceURL); err != nil { return Config{}, err }
 	if cfg.HTTPAddr == "" { cfg.HTTPAddr = ":8085" }

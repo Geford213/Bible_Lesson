@@ -46,11 +46,7 @@ type Proxy struct {
 }
 
 func NewProxy(upstreams Upstreams, internalToken string, trustedProxyCIDRs ...*net.IPNet) (*Proxy, error) {
-	internalToken = strings.TrimSpace(internalToken)
-	if internalToken == "" {
-		return nil, errors.New("internal service token is required")
-	}
-
+	
 	definitions := []routeDefinition{
 		// DOCX course imports are more specific than the lessons course-authoring
 		// routes. Longest-match ordering makes this exception deterministic.
@@ -113,7 +109,7 @@ func NewProxy(upstreams Upstreams, internalToken string, trustedProxyCIDRs ...*n
 			if err != nil {
 				return nil, fmt.Errorf("invalid upstream for %s: %w", definition.service, err)
 			}
-			target = newReverseProxy(upstream, internalToken, trustedProxyCIDRs...)
+			target = newReverseProxy(upstream, trustedProxyCIDRs...)
 			targets[definition.service] = target
 		}
 		p.routes = append(p.routes, route{
@@ -133,7 +129,7 @@ func NewProxy(upstreams Upstreams, internalToken string, trustedProxyCIDRs ...*n
 	return p, nil
 }
 
-func newReverseProxy(target *url.URL, internalToken string, trustedProxyCIDRs ...*net.IPNet) *httputil.ReverseProxy {
+func newReverseProxy(target *url.URL, trustedProxyCIDRs ...*net.IPNet) *httputil.ReverseProxy {
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	originalDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
@@ -160,8 +156,9 @@ func newReverseProxy(target *url.URL, internalToken string, trustedProxyCIDRs ..
 		req.Header.Set("X-Forwarded-Host", publicHost)
 		req.Header.Set("X-Forwarded-Proto", forwardedProto)
 		req.Header.Set("X-Forwarded-For", forwardedFor)
-		// Replace, never append to or trust, a client-supplied internal token.
-		req.Header.Set(servicehttp.InternalServiceTokenHeader, internalToken)
+		// Public requests never carry service credentials. Strip client-supplied
+		// values instead of injecting a shared secret into every upstream request.
+		req.Header.Del(servicehttp.InternalServiceTokenHeader)
 	}
 
 	// Flush streaming responses immediately. ReverseProxy also has native

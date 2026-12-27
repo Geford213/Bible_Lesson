@@ -6,6 +6,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+ "github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
 )
 
 type Config struct {
@@ -13,7 +15,8 @@ type Config struct {
 	TelegramBotToken         string
 	UserServiceBaseURL       string
 	ConversationServiceURL   string
-	InternalServiceToken     string
+	UserServiceToken         string
+	InternalServiceToken     string // deprecated; not used
 	WorkerID                 string
 	PanelURL                 string
 	MaxInflight              int
@@ -25,7 +28,7 @@ func Load() (Config, error) {
 		TelegramBotToken:       strings.TrimSpace(os.Getenv("NOTIFICATION_TELEGRAM_BOT_TOKEN")),
 		UserServiceBaseURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("USER_SERVICE_BASE_URL")), "/"),
 		ConversationServiceURL: strings.TrimRight(strings.TrimSpace(os.Getenv("CONVERSATIONS_SERVICE_BASE_URL")), "/"),
-		InternalServiceToken:   strings.TrimSpace(os.Getenv("INTERNAL_SERVICE_TOKEN")),
+		UserServiceToken:       strings.TrimSpace(os.Getenv("USER_SERVICE_TOKEN")),
 		WorkerID:               strings.TrimSpace(os.Getenv("NOTIFICATIONS_BOT_WORKER_ID")),
 		PanelURL:               strings.TrimSpace(os.Getenv("STAFF_PANEL_URL")),
 		MaxInflight:            1,
@@ -36,8 +39,8 @@ func Load() (Config, error) {
 	if cfg.TelegramBotToken == "" {
 		return Config{}, fmt.Errorf("NOTIFICATION_TELEGRAM_BOT_TOKEN is required")
 	}
-	if cfg.InternalServiceToken == "" {
-		return Config{}, fmt.Errorf("INTERNAL_SERVICE_TOKEN is required")
+	if err := servicehttp.ValidateInternalServiceTokens(map[string]string{"user-service": cfg.UserServiceToken}); err != nil {
+		return Config{}, fmt.Errorf("Notifications Bot outbound peer credentials: %w", err)
 	}
 	if err := validateServiceURL(cfg.UserServiceBaseURL, "USER_SERVICE_BASE_URL"); err != nil {
 		return Config{}, err
