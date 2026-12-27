@@ -30,3 +30,12 @@ type UpdateStudentProfileParams struct {
 	TelegramUsername *string
 	PreferredName    *string
 }
+
+
+// StudentLearningContext is the User-owned identity/assignment projection used by Lessons.
+type StudentLearningContext struct {
+	StudentID int64 `json:"student_id"`
+	AccountStatus string `json:"account_status"`
+	CourseModePolicy string `json:"course_mode_policy"`
+	ActiveCuratorStaffID *int64 `json:"active_curator_staff_id,omitempty"`
+}
