@@ -11,7 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-var staffSensitiveActionRateLimitScript = redis.NewScript(\`
+var staffSensitiveActionRateLimitScript = redis.NewScript(`
 local redis_time = redis.call('TIME')
 local now = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
 
@@ -66,7 +66,7 @@ action_tokens = action_tokens - 1
 save(KEYS[1], global_tokens, global_updated, global_ttl_ms)
 save(KEYS[2], action_tokens, action_updated, action_ttl_ms)
 return 0
-\`)
+`)
 
 type RedisLimiter struct {
 	client redis.UniversalClient
