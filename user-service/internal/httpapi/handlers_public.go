@@ -76,9 +76,8 @@ func(s *Server)miniPrivacyDelete(w http.ResponseWriter,r *http.Request){
  var body struct{Confirmation string `json:"confirmation"`}
  if !decodeJSONRequest(w,r,&body,4<<10){return}
  if strings.TrimSpace(body.Confirmation)!="DELETE"{writeError(w,http.StatusBadRequest,"confirmation_required");return}
- if err:=s.deps.Lessons.Delete(r.Context(),student.ID);err!=nil{writeError(w,http.StatusServiceUnavailable,"personal_data_unavailable");return}
  if err:=s.deps.Auth.RevokeMiniAppSessions(r.Context(),student.TelegramID);err!=nil{writeError(w,http.StatusServiceUnavailable,"personal_data_unavailable");return}
- if err:=s.deps.Students.DeletePersonalData(r.Context(),student.ID);err!=nil{mapError(w,err);return}
+ if err:=s.deps.Lessons.Delete(r.Context(),student.ID);err!=nil{writeError(w,http.StatusServiceUnavailable,"personal_data_unavailable");return}if err:=s.deps.Students.DeletePersonalData(r.Context(),student.ID);err!=nil{mapError(w,err);return}
  clearMiniAppCookie(w,s.deps.CookieSecure);w.WriteHeader(http.StatusNoContent)
 }
 func(s *Server)miniConversationGet(w http.ResponseWriter,r *http.Request){
