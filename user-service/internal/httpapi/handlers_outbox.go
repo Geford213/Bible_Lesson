@@ -30,7 +30,7 @@ func outboxAttempt(token string) (int, bool) {
 	return attempt, err == nil && attempt > 0
 }
 
-func (s *Server) internalEventClaim(w http.ResponseWriter, r *http.Request) {
+func (s *Server) internalEventOutboxClaim(w http.ResponseWriter, r *http.Request) {
 	if s.deps.NotificationEvents == nil {
 		writeError(w, http.StatusServiceUnavailable, "notification_event_storage_unavailable")
 		return
