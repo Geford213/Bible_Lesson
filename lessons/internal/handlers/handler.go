@@ -39,6 +39,7 @@ type StaffAuthoringAPI interface {
  UpdateDraftLessonVersion(context.Context,int64,string,*string,int64)error
  CreateDraftRevision(context.Context,int64,int64)(domain.Lesson,error)
  CreateQuestion(context.Context,domain.CreateQuestionParams)(domain.LessonQuestion,error)
+ ImportDraftLesson(context.Context,domain.ImportDraftLessonParams)(domain.Lesson,error)
  UpdateQuestion(context.Context,int64,domain.CreateQuestionParams,int64)(domain.LessonQuestion,error)
  PublishCourse(context.Context,int64,int64)error
  PublishLessonVersion(context.Context,int64,int64)error
