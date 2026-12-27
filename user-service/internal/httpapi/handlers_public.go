@@ -14,6 +14,32 @@ import (
  "github.com/coder/websocket"
 )
 
+
+type miniConversationInfo struct { ID int64 `json:"id"`; Status string `json:"status"` }
+type miniConversationMessage struct {
+ ID int64 `json:"id"`
+ SenderType string `json:"sender_type"`
+ MessageType string `json:"message_type"`
+ BodyText *string `json:"body_text,omitempty"`
+ CreatedAt time.Time `json:"created_at"`
+}
+type miniConversationResponse struct {
+ Conversation miniConversationInfo `json:"conversation"`
+ Messages []miniConversationMessage `json:"messages"`
+ HasMore bool `json:"has_more"`
+ UnreadCount int64 `json:"unread_count"`
+}
+type miniConversationMessagesResponse struct {
+ Messages []miniConversationMessage `json:"messages"`
+ HasMore bool `json:"has_more"`
+}
+func miniConversationMessagesFromDomain(messages []models.ConversationMessage)[]miniConversationMessage{
+ out:=make([]miniConversationMessage,0,len(messages));for _,m:=range messages{out=append(out,miniConversationMessageFromDomain(m))};return out
+}
+func miniConversationMessageFromDomain(m models.ConversationMessage)miniConversationMessage{
+ return miniConversationMessage{ID:m.ID,SenderType:m.SenderType,MessageType:m.MessageType,BodyText:m.BodyText,CreatedAt:m.CreatedAt}
+}
+
 func(s *Server)miniRegister(w http.ResponseWriter,r *http.Request){
  if s.deps.Students==nil{writeError(w,http.StatusServiceUnavailable,"student_service_unavailable");return}
  identity,err:=miniIdentity(r);if err!=nil{writeError(w,http.StatusUnauthorized,"telegram_auth_invalid");return}
@@ -48,7 +74,7 @@ func(s *Server)miniPrivacyDelete(w http.ResponseWriter,r *http.Request){
  if s.deps.Students==nil||s.deps.Lessons==nil||s.deps.Auth==nil{writeError(w,http.StatusServiceUnavailable,"personal_data_unavailable");return}
  student,ok:=s.miniStudent(w,r,true);if !ok{return}
  var body struct{Confirmation string `json:"confirmation"`}
- if err:=decodeJSON(w,r,&body,4<<10);err!=nil{writeError(w,http.StatusBadRequest,"invalid_request");return}
+ if !decodeJSONRequest(w,r,&body,4<<10){return}
  if strings.TrimSpace(body.Confirmation)!="DELETE"{writeError(w,http.StatusBadRequest,"confirmation_required");return}
  if err:=s.deps.Lessons.Delete(r.Context(),student.ID);err!=nil{writeError(w,http.StatusServiceUnavailable,"personal_data_unavailable");return}
  if err:=s.deps.Auth.RevokeMiniAppSessions(r.Context(),student.TelegramID);err!=nil{writeError(w,http.StatusServiceUnavailable,"personal_data_unavailable");return}
@@ -60,22 +86,22 @@ func(s *Server)miniConversationGet(w http.ResponseWriter,r *http.Request){
  conv,err:=s.deps.Conversations.GetForStudent(r.Context(),student.ID);if errors.Is(err,models.ErrNotFound){conv=models.Conversation{StudentID:student.ID,Status:"not_created"}}else if err!=nil{mapError(w,err);return}
  messages:=make([]models.ConversationMessage,0);if conv.ID>0{messages,err=s.deps.Conversations.ListMessagesForStudent(r.Context(),student.ID,conv.ID,0,51);if err!=nil{mapError(w,err);return}}
  more:=len(messages)>50;if more{messages=messages[:50]};unread,err:=s.deps.Conversations.UnreadCountForStudent(r.Context(),student.ID);if err!=nil{mapError(w,err);return}
- writeJSON(w,http.StatusOK,map[string]any{"conversation":map[string]any{"id":conv.ID,"status":conv.Status},"messages":messages,"has_more":more,"unread_count":unread})
+ writeJSON(w,http.StatusOK,miniConversationResponse{Conversation:miniConversationInfo{ID:conv.ID,Status:conv.Status},Messages:miniConversationMessagesFromDomain(messages),HasMore:more,UnreadCount:unread})
 }
 func(s *Server)miniConversationUnread(w http.ResponseWriter,r *http.Request){student,ok:=s.miniStudent(w,r,false);if !ok{return};n,err:=s.deps.Conversations.UnreadCountForStudent(r.Context(),student.ID);if err!=nil{mapError(w,err);return};writeJSON(w,http.StatusOK,map[string]int64{"unread_count":n})}
 func(s *Server)miniConversationMessages(w http.ResponseWriter,r *http.Request){
  student,ok:=s.miniStudent(w,r,false);if !ok{return};before,err:=queryID(r,"before_message_id");if err!=nil||before==0{writeError(w,http.StatusBadRequest,"invalid_before_message_id");return}
  conv,err:=s.deps.Conversations.GetForStudent(r.Context(),student.ID);if errors.Is(err,models.ErrNotFound){writeJSON(w,http.StatusOK,map[string]any{"messages":[]models.ConversationMessage{},"has_more":false});return};if err!=nil{mapError(w,err);return}
  messages,err:=s.deps.Conversations.ListMessagesForStudent(r.Context(),student.ID,conv.ID,before,51);if err!=nil{mapError(w,err);return};more:=len(messages)>50;if more{messages=messages[:50]};if messages==nil{messages=[]models.ConversationMessage{}}
- writeJSON(w,http.StatusOK,map[string]any{"messages":messages,"has_more":more})
+ writeJSON(w,http.StatusOK,miniConversationMessagesResponse{Messages:miniConversationMessagesFromDomain(messages),HasMore:more})
 }
 func(s *Server)miniConversationRead(w http.ResponseWriter,r *http.Request){student,ok:=s.miniStudent(w,r,false);if !ok{return};conv,err:=s.deps.Conversations.GetOrCreateForStudent(r.Context(),student.ID);if err!=nil{mapError(w,err);return};if _,err=s.deps.Conversations.MarkReadForStudent(r.Context(),student.ID,conv.ID);err!=nil{mapError(w,err);return};w.WriteHeader(http.StatusNoContent)}
 func(s *Server)miniConversationSend(w http.ResponseWriter,r *http.Request){
  student,ok:=s.miniStudent(w,r,false);if !ok{return};var body struct{IdempotencyKey string `json:"idempotency_key"`;BodyText string `json:"body_text"`}
- if err:=decodeJSON(w,r,&body,16<<10);err!=nil{writeError(w,http.StatusBadRequest,"invalid_request");return};if strings.TrimSpace(body.IdempotencyKey)==""||len(body.IdempotencyKey)>128{writeError(w,http.StatusBadRequest,"invalid_message");return}
+ if !decodeJSONRequest(w,r,&body,16<<10){return};if strings.TrimSpace(body.IdempotencyKey)==""||len(body.IdempotencyKey)>128{writeError(w,http.StatusBadRequest,"invalid_message");return}
  conv,err:=s.deps.Conversations.GetOrCreateForStudent(r.Context(),student.ID);if err!=nil{mapError(w,err);return}
  msg,err:=s.deps.Conversations.CreateStudentMiniAppMessage(r.Context(),models.CreateStudentMiniAppConversationMessageParams{StudentID:student.ID,ConversationID:conv.ID,ClientMessageID:body.IdempotencyKey,BodyText:body.BodyText})
- if err!=nil{mapError(w,err);return};writeJSON(w,http.StatusCreated,msg)
+ if err!=nil{mapError(w,err);return};writeJSON(w,http.StatusCreated,miniConversationMessageFromDomain(msg))
 }
 
 func(s *Server)studentListForStaff(w http.ResponseWriter,r *http.Request,actor int64){
@@ -93,17 +119,17 @@ func(s *Server)studentListForStaff(w http.ResponseWriter,r *http.Request,actor i
 }
 func(s *Server)staffAdminStudents(w http.ResponseWriter,r *http.Request){id,err:=staffID(r);if err!=nil{writeError(w,http.StatusUnauthorized,"unauthorized");return};s.studentListForStaff(w,r,id)}
 func(s *Server)staffStudentsList(w http.ResponseWriter,r *http.Request){id,err:=staffID(r);if err!=nil{writeError(w,http.StatusUnauthorized,"unauthorized");return};s.studentListForStaff(w,r,id)}
-func(s *Server)staffAdminAssignCurator(w http.ResponseWriter,r *http.Request){actor,err:=staffID(r);if err!=nil{writeError(w,401,"unauthorized");return};studentID,err:=idParam(r,"studentID");if err!=nil{writeError(w,400,"invalid_id");return};var body struct{CuratorStaffID int64 `json:"curator_staff_id"`};if err=decodeJSON(w,r,&body,4<<10);err!=nil||body.CuratorStaffID<=0{writeError(w,400,"invalid_request");return};if err=s.deps.Management.AssignStudentCurator(r.Context(),actor,studentID,body.CuratorStaffID);err!=nil{mapError(w,err);return};w.WriteHeader(http.StatusNoContent)}
+func(s *Server)staffAdminAssignCurator(w http.ResponseWriter,r *http.Request){actor,err:=staffID(r);if err!=nil{writeError(w,401,"unauthorized");return};studentID,err:=idParam(r,"studentID");if err!=nil{writeError(w,400,"invalid_id");return};var body struct{CuratorStaffID int64 `json:"curator_staff_id"`};if !decodeJSONRequest(w,r,&body,4<<10){return};if body.CuratorStaffID<=0{writeError(w,400,"invalid_request");return};if err=s.deps.Management.AssignStudentCurator(r.Context(),actor,studentID,body.CuratorStaffID);err!=nil{mapError(w,err);return};w.WriteHeader(http.StatusNoContent)}
 func(s *Server)staffAdminEndCurator(w http.ResponseWriter,r *http.Request){actor,err:=staffID(r);if err!=nil{writeError(w,401,"unauthorized");return};studentID,err:=idParam(r,"studentID");if err!=nil{writeError(w,400,"invalid_id");return};if err=s.deps.Management.EndStudentCuratorAssignment(r.Context(),actor,studentID);err!=nil{mapError(w,err);return};w.WriteHeader(http.StatusNoContent)}
-func(s *Server)staffAssignRole(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};target,e:=idParam(r,"staffID");if e!=nil{writeError(w,400,"invalid_id");return};var body struct{RoleCode string `json:"role_code"`};if e=decodeJSON(w,r,&body,4<<10);e!=nil{writeError(w,400,"invalid_request");return};if e=s.deps.Management.AssignStaffRole(r.Context(),actor,target,body.RoleCode);e!=nil{mapError(w,e);return};writeJSON(w,http.StatusCreated,map[string]any{"staff_id":target,"role_code":body.RoleCode})}
-func(s *Server)staffRevokeRole(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};target,e:=idParam(r,"staffID");if e!=nil{writeError(w,400,"invalid_id");return};role:=r.PathValue("roleCode");if e=s.deps.Management.RevokeStaffRole(r.Context(),actor,target,role);e!=nil{mapError(w,e);return};w.WriteHeader(http.StatusNoContent)}
-func(s *Server)staffSetStudentLabel(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};studentID,e:=idParam(r,"studentID");if e!=nil{writeError(w,400,"invalid_id");return};var body struct{Label *string `json:"label"`};if e=decodeJSON(w,r,&body,4<<10);e!=nil{writeError(w,400,"invalid_request");return};if body.Label==nil{writeError(w,400,"invalid_input");return};if e=s.deps.Management.SetStudentLabel(r.Context(),actor,studentID,*body.Label);e!=nil{mapError(w,e);return};w.WriteHeader(http.StatusNoContent)}
+func(s *Server)staffAssignRole(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};target,e:=idParam(r,"staffID");if e!=nil{writeError(w,400,"invalid_id");return};var body struct{RoleCode string `json:"role_code"`};if !decodeJSONRequest(w,r,&body,4<<10){return};if actor==target{writeError(w,400,"self_role_change_forbidden");return};body.RoleCode=strings.TrimSpace(body.RoleCode);if body.RoleCode!="administrator"&&body.RoleCode!="curator"{writeError(w,400,"invalid_role");return};if e=s.deps.Management.AssignStaffRole(r.Context(),actor,target,body.RoleCode);e!=nil{mapError(w,e);return};writeJSON(w,http.StatusCreated,map[string]any{"staff_id":target,"role_code":body.RoleCode})}
+func(s *Server)staffRevokeRole(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};target,e:=idParam(r,"staffID");if e!=nil{writeError(w,400,"invalid_id");return};role:=r.PathValue("roleCode");if actor==target{writeError(w,400,"self_role_change_forbidden");return};if role!="administrator"&&role!="curator"{writeError(w,400,"invalid_role");return};if e=s.deps.Management.RevokeStaffRole(r.Context(),actor,target,role);e!=nil{mapError(w,e);return};w.WriteHeader(http.StatusNoContent)}
+func(s *Server)staffSetStudentLabel(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};studentID,e:=idParam(r,"studentID");if e!=nil{writeError(w,400,"invalid_id");return};var body struct{Label *string `json:"label"`};if !decodeJSONRequest(w,r,&body,4<<10){return};if body.Label==nil{writeError(w,400,"invalid_input");return};if e=s.deps.Management.SetStudentLabel(r.Context(),actor,studentID,*body.Label);e!=nil{mapError(w,e);return};w.WriteHeader(http.StatusNoContent)}
 func(s *Server)staffEnsureConversation(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};studentID,e:=idParam(r,"studentID");if e!=nil{writeError(w,400,"invalid_id");return};c,e:=s.deps.Conversations.EnsureForCurator(r.Context(),actor,studentID);if e!=nil{mapError(w,e);return};writeJSON(w,http.StatusOK,c)}
 
 func(s *Server)staffConversationsList(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};items,e:=s.deps.Conversations.ListForCurator(r.Context(),actor);if e!=nil{mapError(w,e);return};if items==nil{items=[]models.ConversationSummary{}};writeJSON(w,200,map[string]any{"conversations":items})}
 func(s *Server)staffConversationsUnread(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};n,e:=s.deps.Conversations.UnreadCountForCurator(r.Context(),actor);if e!=nil{mapError(w,e);return};writeJSON(w,200,map[string]int64{"unread_count":n})}
 func(s *Server)staffConversationMessages(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};cid,e:=idParam(r,"conversationID");if e!=nil{writeError(w,400,"invalid_id");return};before,e:=queryID(r,"before_message_id");if e!=nil{writeError(w,400,"invalid_before_message_id");return};limit:=50;if raw:=r.URL.Query().Get("limit");raw!=""{n,x:=strconv.Atoi(raw);if x!=nil||n<1||n>100{writeError(w,400,"invalid_limit");return};limit=n};items,e:=s.deps.Conversations.ListMessagesForCurator(r.Context(),actor,cid,before,limit);if e!=nil{mapError(w,e);return};if items==nil{items=[]models.ConversationMessage{}};writeJSON(w,200,map[string]any{"messages":items})}
-func(s *Server)staffConversationSend(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};cid,e:=idParam(r,"conversationID");if e!=nil{writeError(w,400,"invalid_id");return};var body struct{BodyText string `json:"body_text"`};if e=decodeJSON(w,r,&body,16<<10);e!=nil{writeError(w,400,"invalid_request");return};msg,e:=s.deps.Conversations.SendCuratorMessage(r.Context(),actor,cid,strings.TrimSpace(body.BodyText));if e!=nil{mapError(w,e);return};writeJSON(w,http.StatusCreated,msg)}
+func(s *Server)staffConversationSend(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};cid,e:=idParam(r,"conversationID");if e!=nil{writeError(w,400,"invalid_id");return};var body struct{BodyText string `json:"body_text"`};if !decodeJSONRequest(w,r,&body,16<<10){return};msg,e:=s.deps.Conversations.SendCuratorMessage(r.Context(),actor,cid,strings.TrimSpace(body.BodyText));if e!=nil{mapError(w,e);return};writeJSON(w,http.StatusCreated,msg)}
 func(s *Server)staffConversationRead(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};cid,e:=idParam(r,"conversationID");if e!=nil{writeError(w,400,"invalid_id");return};n,e:=s.deps.Conversations.MarkReadForCurator(r.Context(),actor,cid);if e!=nil{mapError(w,e);return};writeJSON(w,200,map[string]int64{"marked_read":n})}
 func(s *Server)staffConversationEvents(w http.ResponseWriter,r *http.Request){
  identity,ok:=middleware.StaffIdentity(r);if !ok{writeError(w,401,"unauthorized");return}
@@ -121,12 +147,12 @@ func(s *Server)staffTelegramStatus(w http.ResponseWriter,r *http.Request){id,e:=
 func(s *Server)staffTelegramLinkToken(w http.ResponseWriter,r *http.Request){
  id,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return}
  var body struct{}
- if e=decodeJSON(w,r,&body,2<<10);e!=nil{writeError(w,400,"invalid_request");return}
+ if !decodeJSONRequest(w,r,&body,2<<10){return}
  v,e:=s.deps.StaffTelegram.IssueLinkToken(r.Context(),id);if e!=nil{mapError(w,e);return}
  writeJSON(w,http.StatusCreated,v)
 }
 func(s *Server)staffTelegramNotifications(w http.ResponseWriter,r *http.Request){id,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};v,e:=s.deps.StaffTelegram.ListNotifications(r.Context(),id);if e!=nil{mapError(w,e);return};if v==nil{v=[]models.CuratorNotification{}};writeJSON(w,200,map[string]any{"notifications":v})}
-func(s *Server)staffTelegramPreferences(w http.ResponseWriter,r *http.Request){id,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};if r.Method==http.MethodGet{v,e:=s.deps.StaffTelegram.GetNotificationPreferences(r.Context(),id);if e!=nil{mapError(w,e);return};writeJSON(w,200,v);return};var v models.StaffNotificationPreferences;if e=decodeJSON(w,r,&v,4<<10);e!=nil{writeError(w,400,"invalid_request");return};if e=s.deps.StaffTelegram.UpdateNotificationPreferences(r.Context(),id,v);e!=nil{mapError(w,e);return};writeJSON(w,200,v)}
+func(s *Server)staffTelegramPreferences(w http.ResponseWriter,r *http.Request){id,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};if r.Method==http.MethodGet{v,e:=s.deps.StaffTelegram.GetNotificationPreferences(r.Context(),id);if e!=nil{mapError(w,e);return};writeJSON(w,200,v);return};var v models.StaffNotificationPreferences;if !decodeJSONRequest(w,r,&v,4<<10){return};if e=s.deps.StaffTelegram.UpdateNotificationPreferences(r.Context(),id,v);e!=nil{mapError(w,e);return};writeJSON(w,200,v)}
 
 
 func(s *Server)staffListAccounts(w http.ResponseWriter,r *http.Request){

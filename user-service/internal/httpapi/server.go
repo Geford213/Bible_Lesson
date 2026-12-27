@@ -147,6 +147,15 @@ func(s *Server)limit(max int,period time.Duration,next http.Handler)http.Handler
 func writeJSON(w http.ResponseWriter,status int,v any){w.Header().Set("Content-Type","application/json; charset=utf-8");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(v)}
 func writeError(w http.ResponseWriter,status int,code string){writeJSON(w,status,map[string]string{"error":code})}
 func decodeJSON(w http.ResponseWriter,r *http.Request,dst any,max int64)error{defer r.Body.Close();media,_,e:=mime.ParseMediaType(r.Header.Get("Content-Type"));if e!=nil||media!="application/json"{return fmt.Errorf("content_type_must_be_json")};dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,max));dec.DisallowUnknownFields();if e=dec.Decode(dst);e!=nil{return e};var extra any;if e=dec.Decode(&extra);!errors.Is(e,io.EOF){return fmt.Errorf("invalid_json_body")};return nil}
+func decodeJSONRequest(w http.ResponseWriter,r *http.Request,dst any,max int64)bool{
+ err:=decodeJSON(w,r,dst,max)
+ if err==nil{return true}
+ var tooLarge *http.MaxBytesError
+ if errors.As(err,&tooLarge){writeError(w,http.StatusRequestEntityTooLarge,"request_too_large");return false}
+ if err.Error()=="content_type_must_be_json"{writeError(w,http.StatusUnsupportedMediaType,"content_type_must_be_json");return false}
+ writeError(w,http.StatusBadRequest,"invalid_request")
+ return false
+}
 func idParam(r *http.Request,name string)(int64,error){v,e:=strconv.ParseInt(r.PathValue(name),10,64);if e!=nil||v<=0{return 0,fmt.Errorf("invalid id")};return v,nil}
 func queryID(r *http.Request,name string)(int64,error){raw:=r.URL.Query().Get(name);if raw==""{return 0,nil};v,e:=strconv.ParseInt(raw,10,64);if e!=nil||v<0{return 0,fmt.Errorf("invalid query id")};return v,nil}
 func mapError(w http.ResponseWriter,err error){
