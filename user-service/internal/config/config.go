@@ -29,7 +29,7 @@ type Config struct{
 type DatabaseConfig struct{
  Host string
  Port uint16
- Name,User,Password,SystemPassword,SSLMode string
+ Name,User,SystemUser,Password,SystemPassword,SSLMode string
  ConnectTimeout time.Duration
  MaxConns,MinConns int32
 }
@@ -51,9 +51,9 @@ func Load()(Config,error){
  c.CookieSecure=env("COOKIE_SECURE","true")=="true"
  c.ReadTimeout=15*time.Second;c.ReadHeaderTimeout=5*time.Second;c.WriteTimeout=30*time.Second;c.IdleTimeout=60*time.Second
  if raw:=strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS"));raw!=""{for _,part:=range strings.Split(raw,","){_,n,e:=net.ParseCIDR(strings.TrimSpace(part));if e!=nil{return c,fmt.Errorf("invalid TRUSTED_PROXY_CIDRS: %w",e)};c.TrustedProxyCIDRs=append(c.TrustedProxyCIDRs,n)}}
- c.Database.Host=strings.TrimSpace(os.Getenv("DATABASE_HOST"));c.Database.Name=strings.TrimSpace(os.Getenv("DATABASE_NAME"));c.Database.User=strings.TrimSpace(os.Getenv("DATABASE_USER"));c.Database.Password=os.Getenv("DATABASE_PASSWORD");c.Database.SystemPassword=os.Getenv("DATABASE_SYSTEM_PASSWORD");c.Database.SSLMode=env("DATABASE_SSLMODE","disable")
+ c.Database.Host=strings.TrimSpace(os.Getenv("DATABASE_HOST"));c.Database.Name=strings.TrimSpace(os.Getenv("DATABASE_NAME"));c.Database.User=env("DATABASE_USER","user_runtime");c.Database.SystemUser=env("DATABASE_SYSTEM_USER","user_system");c.Database.Password=os.Getenv("DATABASE_PASSWORD");c.Database.SystemPassword=os.Getenv("DATABASE_SYSTEM_PASSWORD");c.Database.SSLMode=env("DATABASE_SSLMODE","disable")
  if c.Database.Host==""||c.Database.Name==""||c.Database.User==""||c.Database.Password==""{return c,fmt.Errorf("DATABASE_HOST, DATABASE_NAME, DATABASE_USER and DATABASE_PASSWORD are required")}
- if c.Database.User!="bible_runtime"{return c,fmt.Errorf("DATABASE_USER must be bible_runtime")}
+ if c.Database.User!="user_runtime"{return c,fmt.Errorf("DATABASE_USER must be user_runtime")};if c.Database.SystemUser!="user_system"{return c,fmt.Errorf("DATABASE_SYSTEM_USER must be user_system")};if c.Database.User==c.Database.SystemUser{return c,fmt.Errorf("runtime and system PostgreSQL users must differ")}
  if c.Database.SystemPassword==""||c.Database.SystemPassword==c.Database.Password{return c,fmt.Errorf("DATABASE_SYSTEM_PASSWORD must be set and differ from DATABASE_PASSWORD")}
  port,e:=strconv.Atoi(env("DATABASE_PORT","5432"));if e!=nil||port<1||port>65535{return c,fmt.Errorf("invalid DATABASE_PORT")};c.Database.Port=uint16(port)
  switch c.Database.SSLMode{case "disable","allow","prefer","require","verify-ca","verify-full":default:return c,fmt.Errorf("invalid DATABASE_SSLMODE")}

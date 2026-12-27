@@ -89,9 +89,9 @@ func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 	`).Scan(&currentRole, &bypassRLS, &superuser); err != nil {
 		return fmt.Errorf("inspect authentication PostgreSQL role: %w", err)
 	}
-	if currentRole != "bible_runtime" || bypassRLS || superuser {
+	if currentRole != "auth_runtime" || bypassRLS || superuser {
 		return fmt.Errorf(
-			"authentication database must connect as bible_runtime with NOSUPERUSER and NOBYPASSRLS (current role %q, bypassrls=%t, superuser=%t)",
+			"authentication database must connect as auth_runtime with NOSUPERUSER and NOBYPASSRLS (current role %q, bypassrls=%t, superuser=%t)",
 			currentRole, bypassRLS, superuser,
 		)
 	}
@@ -138,7 +138,7 @@ func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 		return fmt.Errorf("inspect authentication PostgreSQL privileges: %w", err)
 	}
 	if !privilegesReady {
-		return errors.New("bible_runtime is missing required staff authentication table privileges")
+		return errors.New("auth_runtime is missing required staff authentication table privileges")
 	}
 	return nil
 }

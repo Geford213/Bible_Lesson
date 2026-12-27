@@ -18,7 +18,7 @@
 | `web` | React/Vite staff frontend and Mini App assets. |
 | `deploy`, `nginx`, `docker-compose.yml` | Container build, private service networks, edge reverse proxy and runtime configuration. |
 
-Each Go service is a separate module. The root `go.work` is for local development; CI is configured to build modules independently with `GOWORK=off`. PostgreSQL provisioning, schema installation, SQL migrations and role bootstrap are intentionally outside this integration.
+Each Go service is a separate module. The root `go.work` is for local development; CI is configured to build modules independently with `GOWORK=off`. PostgreSQL provisioning, schema installation, SQL migrations, role bootstrap and grants are external prerequisites. Runtime services now fail closed unless they connect through service-specific runtime/system identities; this validates role identity and RLS bypass flags, but does not prove that the external table grants and RLS policies are correctly provisioned.
 
 ## Merged migration branches
 

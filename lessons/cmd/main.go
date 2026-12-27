@@ -30,8 +30,8 @@ func run()error{
  cfg,err:=config.Load();if err!=nil{return fmt.Errorf("load Lessons configuration: %w",err)}
  ctx,cancel:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer cancel()
 
- runtimePool,err:=database.OpenPool(ctx,cfg.DatabaseURL,20);if err!=nil{return fmt.Errorf("connect runtime PostgreSQL: %w",err)};defer runtimePool.Close()
- systemPool,err:=database.OpenPool(ctx,cfg.SystemDatabaseURL,8);if err!=nil{return fmt.Errorf("connect system PostgreSQL: %w",err)};defer systemPool.Close()
+ runtimePool,err:=database.OpenPool(ctx,cfg.DatabaseURL,20,"lessons_runtime",false);if err!=nil{return fmt.Errorf("connect runtime PostgreSQL: %w",err)};defer runtimePool.Close()
+ systemPool,err:=database.OpenPool(ctx,cfg.SystemDatabaseURL,8,"lessons_system",true);if err!=nil{return fmt.Errorf("connect system PostgreSQL: %w",err)};defer systemPool.Close()
 
  httpClient:=&http.Client{Timeout:5*time.Second}
  authClient,userClient,err:=clients.New(clients.Config{
