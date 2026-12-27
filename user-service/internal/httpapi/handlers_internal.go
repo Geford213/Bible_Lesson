@@ -174,3 +174,37 @@ func (s *Server) internalStudentConversationRead(w http.ResponseWriter, r *http.
 	}
 	writeJSON(w, http.StatusOK, map[string]int64{"marked_read_count": count})
 }
+
+
+func (s *Server) internalStaffUnreadReminderInterval(w http.ResponseWriter, r *http.Request) {
+	if s.deps.StaffTelegram == nil {
+		writeError(w, http.StatusServiceUnavailable, "staff_telegram_unavailable")
+		return
+	}
+	staffID, err := idParam(r, "staffID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_staff_id")
+		return
+	}
+	if r.Method == http.MethodGet {
+		minutes, err := s.deps.StaffTelegram.GetUnreadMessageReminderInterval(r.Context(), staffID)
+		if err != nil {
+			mapError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]int{"interval_minutes": minutes})
+		return
+	}
+	var input struct {
+		IntervalMinutes int `json:"interval_minutes"`
+	}
+	if err := decodeJSON(w, r, &input, 2<<10); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if err := s.deps.StaffTelegram.SetUnreadMessageReminderInterval(r.Context(), staffID, input.IntervalMinutes); err != nil {
+		mapError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
