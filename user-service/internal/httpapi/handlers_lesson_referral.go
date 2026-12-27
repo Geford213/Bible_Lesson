@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"strings"
 
-	models "github.com/Quantum103/Tele_arch/user-service/internal/models"
 )
 
 func (s *Server) staffCreateLessonReferralLink(w http.ResponseWriter, r *http.Request) {
@@ -54,4 +53,3 @@ func validTelegramStartParameter(value string) bool {
 	return true
 }
 
-var _ = models.StaffLessonReferralLink{}
