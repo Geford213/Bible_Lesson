@@ -6,6 +6,6 @@ type StudentCabinetMetadata struct {
 }
 func(c *UserClient)GetStudentCabinetMetadata(ctx context.Context,studentID int64)(StudentCabinetMetadata,error){
  var out StudentCabinetMetadata
- err:=c.request(ctx,http.MethodGet,"/internal/v1/users/students/"+strconv.FormatInt(studentID,10)+"/cabinet-metadata",nil,&out)
+ err:=c.request(ctx,http.MethodGet,"/internal/v1/users/students/"+strconv.FormatInt(studentID,10)+"/profile",nil,&out)
  return out,err
 }
