@@ -130,6 +130,35 @@ func csrfMatches(r *http.Request, identity domain.StaffSessionIdentity) bool {
 	return false
 }
 
+// internalCSRFCredentialsProvided distinguishes legacy internal validation
+// calls from callers that explicitly forward browser CSRF material.
+func internalCSRFCredentialsProvided(r *http.Request) bool {
+	if len(r.Header.Values("X-CSRF-Token")) > 0 {
+		return true
+	}
+	for _, cookie := range r.Cookies() {
+		if cookie.Name == staffCSRFCookieName {
+			return true
+		}
+	}
+	return false
+}
+
+// internalCSRFCredentialsMatch requires exactly one forwarded header and cookie
+// and verifies both against the CSRF digest stored on the validated session.
+func internalCSRFCredentialsMatch(r *http.Request, identity domain.StaffSessionIdentity) bool {
+	if len(r.Header.Values("X-CSRF-Token")) != 1 {
+		return false
+	}
+	cookieCount := 0
+	for _, cookie := range r.Cookies() {
+		if cookie.Name == staffCSRFCookieName {
+			cookieCount++
+		}
+	}
+	return cookieCount == 1 && csrfMatches(r, identity)
+}
+
 func setNoStoreHeaders(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
