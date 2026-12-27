@@ -33,6 +33,29 @@ jobs:
         run: |
           set -euo pipefail
           cp .env.example .env
+          # Compose requires non-empty per-caller credentials. Use unique,
+          # disposable values for config validation only; never start services
+          # with these values or promote them to a deployment.
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path(".env")
+          values = path.read_text(encoding="utf-8").splitlines()
+          peer_keys = [
+              "AUTH_TOKEN_USER_SERVICE", "AUTH_TOKEN_LESSONS", "AUTH_TOKEN_IMPORTDOCX",
+              "USER_TOKEN_LESSONS", "USER_TOKEN_LESSONS_BOT", "USER_TOKEN_NOTIFICATIONS_BOT",
+              "LESSONS_TOKEN_USER_SERVICE", "LESSONS_TOKEN_LESSONS_BOT", "LESSONS_TOKEN_IMPORTDOCX",
+          ]
+          for key in peer_keys:
+              prefix = key + "="
+              for index, line in enumerate(values):
+                  if line.startswith(prefix):
+                      values[index] = prefix + "ci-only-validation-" + key.lower() + "-not-a-secret"
+                      break
+              else:
+                  raise SystemExit(f"missing Compose validation variable: {key}")
+          path.write_text("\n".join(values) + "\n", encoding="utf-8")
+          PY
           docker compose config --quiet
           docker compose config --format json > /tmp/compose.json
           python3 - <<'PY'
@@ -95,6 +118,13 @@ jobs:
           assert services["importdocx"]["environment"]["LESSONS_SERVICE_URL"] == "http://lessons:8083"
           assert services["gateway"]["environment"]["TRUSTED_PROXY_CIDRS"] == "172.30.250.10/32"
           assert services["lessons"]["environment"]["LESSONS_PUBLIC_ORIGIN"] == "https://example.com"
+          # The edge must not receive or inject a shared internal credential.
+          assert "INTERNAL_SERVICE_TOKEN" not in services["gateway"].get("environment", {})
+          for service in services.values():
+              assert "INTERNAL_SERVICE_TOKEN" not in service.get("environment", {})
+          assert {"AUTH_TOKEN_USER_SERVICE", "AUTH_TOKEN_LESSONS", "AUTH_TOKEN_IMPORTDOCX"} <= set(services["auth-service"]["environment"])
+          assert {"USER_TOKEN_LESSONS", "USER_TOKEN_LESSONS_BOT", "USER_TOKEN_NOTIFICATIONS_BOT"} <= set(services["user-service"]["environment"])
+          assert {"LESSONS_TOKEN_USER_SERVICE", "LESSONS_TOKEN_LESSONS_BOT", "LESSONS_TOKEN_IMPORTDOCX"} <= set(services["lessons"]["environment"])
           assert "egress_net" not in services["gateway"].get("networks", {})
           assert "redis_net" not in services["nginx"].get("networks", {})
           redis_command = " ".join(services["redis"].get("command", []))

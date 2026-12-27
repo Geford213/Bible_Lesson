@@ -57,6 +57,12 @@ jobs:
           GOWORK: "off"
         run: go mod download
 
+      - name: Verify go.mod and go.sum are tidy
+        working-directory: ${{ matrix.module }}
+        env:
+          GOWORK: "off"
+        run: go mod tidy -diff
+
       - name: Test, vet and build the module independently
         working-directory: ${{ matrix.module }}
         env:
