@@ -320,3 +320,29 @@ func (s *Server) internalConversationDeliveryFail(w http.ResponseWriter, r *http
 	w.WriteHeader(http.StatusNoContent)
 }
 
+
+
+func (s *Server) internalNotifyLessonCompleted(w http.ResponseWriter, r *http.Request) {
+	if s.deps.NotificationEvents == nil {
+		writeError(w, http.StatusServiceUnavailable, "notification_event_storage_unavailable")
+		return
+	}
+	var input struct {
+		StudentID int64 \`json:"student_id"\`
+		LessonEnrollmentID int64 \`json:"lesson_enrollment_id"\`
+		IdempotencyKey string \`json:"idempotency_key"\`
+	}
+	if !decodeJSONRequest(w, r, &input, 4<<10) {
+		return
+	}
+	expectedKey := "lesson-completed-" + strconv.FormatInt(input.LessonEnrollmentID, 10)
+	if input.StudentID <= 0 || input.LessonEnrollmentID <= 0 || input.IdempotencyKey != expectedKey {
+		writeError(w, http.StatusBadRequest, "invalid_lesson_completion_event")
+		return
+	}
+	if err := s.deps.NotificationEvents.EnqueueStudentLessonCompleted(r.Context(), input.StudentID, input.LessonEnrollmentID); err != nil {
+		mapError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
