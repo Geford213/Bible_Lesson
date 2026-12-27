@@ -125,6 +125,7 @@ func(s *Server)routes(){
  referral:=http.NewServeMux()
  referral.HandleFunc("GET /api/v1/staff/referral-link",s.staffReferralGet)
  referral.HandleFunc("POST /api/v1/staff/referral-link",s.staffReferralCreate)
+ referral.HandleFunc("POST /api/v1/staff/referral-link/lesson",s.staffCreateLessonReferralLink)
  s.mux.Handle("/api/v1/staff/referral-link",middleware.StaffSession(s.deps.Auth,s.limit(30,time.Minute,s.auditStaffRequests(requireRoles(referral,"curator","administrator"))),s.deps.TrustedProxyCIDRs...))
 
  telegram:=http.NewServeMux()
@@ -148,6 +149,7 @@ func(s *Server)routes(){
  internal.HandleFunc("POST /internal/v1/users/students/{studentID}/conversations/{conversationID}/read",s.internalStudentConversationRead)
  internal.HandleFunc("GET /internal/v1/users/students/{studentID}/cabinet",s.internalStudentCabinet)
  internal.HandleFunc("POST /internal/v1/users/students/referrals/redeem",s.internalReferralRedeem)
+ internal.HandleFunc("POST /internal/v1/users/students/referrals/lesson-redeem",s.internalLessonReferralRedeem)
  internal.HandleFunc("GET /internal/v1/users/staff/telegram/{telegramID}",s.internalStaffByTelegram)
  internal.HandleFunc("POST /internal/v1/users/staff/telegram/bind",s.internalStaffTelegramBind)
  internal.HandleFunc("GET /internal/v1/users/staff/{staffID}/notifications/preferences",s.internalStaffPreferences)
