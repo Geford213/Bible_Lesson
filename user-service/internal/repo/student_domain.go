@@ -237,3 +237,53 @@ func (r *StudentRepository) EnsureCuratorAssigned(ctx context.Context, studentID
 	}
 	return nil
 }
+
+
+// GetCourseModePolicy returns the referral policy owned by User Service.
+func (r *StudentRepository) GetCourseModePolicy(ctx context.Context, studentID int64) (string, error) {
+	ctx = withStudentRLS(ctx, studentID)
+	if studentID <= 0 {
+		return "", ErrInvalidInput
+	}
+	var policy string
+	err := r.pool.QueryRow(ctx, `
+		SELECT COALESCE(NULLIF(course_mode_policy, ''), 'choice')
+		FROM students
+		WHERE id = $1
+	`, studentID).Scan(&policy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", mapDatabaseError("получить политику режима курса ученика", err)
+	}
+	return policy, nil
+}
+
+// HasActiveCurator reports whether the student currently has an eligible active assignment.
+func (r *StudentRepository) HasActiveCurator(ctx context.Context, studentID int64) (bool, error) {
+	ctx = withStudentRLS(ctx, studentID)
+	if studentID <= 0 {
+		return false, ErrInvalidInput
+	}
+	var hasCurator bool
+	err := r.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM student_curator_assignments assignment
+			JOIN staff_accounts staff ON staff.id = assignment.curator_staff_id
+			WHERE assignment.student_id = $1
+			  AND assignment.status = 'active'
+			  AND staff.account_status = 'active'
+		)
+		FROM students
+		WHERE id = $1
+	`, studentID).Scan(&hasCurator)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, mapDatabaseError("проверить активное назначение куратора", err)
+	}
+	return hasCurator, nil
+}
