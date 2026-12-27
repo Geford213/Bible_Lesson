@@ -82,7 +82,7 @@ jobs:
           assert set(services["auth-service"].get("networks", {})) == {"services_net", "redis_net", "egress_net"}
           assert set(services["user-service"].get("networks", {})) == {"services_net", "egress_net"}
           assert set(services["lessons"].get("networks", {})) == {"services_net", "egress_net"}
-          assert set(services["importdocx"].get("networks", {})) == {"services_net", "egress_net"}
+          assert set(services["importdocx"].get("networks", {})) == {"services_net", "redis_net", "egress_net"}
           assert set(services["lessons-bot"].get("networks", {})) == {"services_net", "egress_net"}
           assert set(services["notifications-bot"].get("networks", {})) == {"services_net", "egress_net"}
           assert services["redis"]["networks"]["redis_net"] == {"ipv4_address": "172.30.252.2"}
