@@ -3,6 +3,7 @@ package main
 import (
  "context"
  "errors"
+ "fmt"
  "log/slog"
  "net/http"
  "os"
@@ -50,7 +51,14 @@ func main(){
  handler:=httpapi.New(httpapi.Dependencies{
   Auth:authClient,Lessons:lessonsClient,Students:studentService,Management:staffManagementService,
   Conversations:conversationService,Referrals:referralService,StaffTelegram:staffTelegramService,
-  NotificationEvents:eventRepo,ConversationDeliveries:conversationDeliveryRepo,Audit:staffRepo,InternalServiceToken:cfg.InternalServiceToken,CookieSecure:cfg.CookieSecure,BotUsername:cfg.TelegramBotUsername,TrustedProxyCIDRs:cfg.TrustedProxyCIDRs,
+  NotificationEvents:eventRepo,ConversationDeliveries:conversationDeliveryRepo,
+  ReadyCheck:func(ctx context.Context) error {
+   if err:=pools.Runtime.Ping(ctx);err!=nil{return fmt.Errorf("runtime database: %w",err)}
+   if err:=pools.System.Ping(ctx);err!=nil{return fmt.Errorf("system database: %w",err)}
+   if err:=authClient.CheckReady(ctx);err!=nil{return fmt.Errorf("auth service: %w",err)}
+   return nil
+  },
+  Audit:staffRepo,InternalServiceToken:cfg.InternalServiceToken,CookieSecure:cfg.CookieSecure,BotUsername:cfg.TelegramBotUsername,TrustedProxyCIDRs:cfg.TrustedProxyCIDRs,
  })
  server:=&http.Server{
   Addr:cfg.HTTPAddr,Handler:handler,ReadTimeout:cfg.ReadTimeout,ReadHeaderTimeout:cfg.ReadHeaderTimeout,
