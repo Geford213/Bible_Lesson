@@ -162,3 +162,19 @@ func (s *StaffManagementService) ResetStaffMFA(
 	return s.auth.ResetStaffMFAByAdmin(ctx, actorID, targetID, sessionToken,
 		currentPassword, totpCode, confirmationEmail, reason)
 }
+
+
+type staffStudentAccessStore interface {
+	CanStaffAccessStudent(context.Context, int64, int64) error
+}
+
+func (s *StaffManagementService) CanAccessStudent(ctx context.Context, staffID, studentID int64) error {
+	if s == nil || s.store == nil || staffID <= 0 || studentID <= 0 {
+		return models.ErrInvalidInput
+	}
+	store, ok := s.store.(staffStudentAccessStore)
+	if !ok {
+		return models.ErrInvalidState
+	}
+	return store.CanStaffAccessStudent(ctx, staffID, studentID)
+}
