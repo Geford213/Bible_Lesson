@@ -1,0 +1,25 @@
+# Keep secrets and local artifacts out of every root-context image build.
+.git
+.github
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/.vite
+**/coverage
+**/bin
+**/tmp
+**/*.log
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.kubeconfig
+**/*.dump
+**/*.backup
+**/*.sql.gz
+secrets/
+backups/
