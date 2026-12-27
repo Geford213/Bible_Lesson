@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	authclient "github.com/Quantum103/Tele_arch/user-service/internal/clients/auth"
-	"github.com/Quantum103/Tele_arch/user-service/internal/models"
+	models "github.com/Quantum103/Tele_arch/user-service/internal/models"
 )
 
 type StaffManagementStore interface {
