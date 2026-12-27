@@ -38,7 +38,7 @@ func (c *UserServiceClient) ClaimDueStaffEventNotification(ctx context.Context, 
 		Delivery   models.StaffEventNotification `json:"delivery"`
 		LeaseToken string                        `json:"lease_token"`
 	}
-	status, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/staff/notifications/outbox/claim", struct {
+	status, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/users/staff/event-notifications/claim", struct {
 		WorkerID     string `json:"worker_id"`
 		LeaseSeconds int64  `json:"lease_seconds"`
 	}{WorkerID: c.workerID, LeaseSeconds: int64(lease.Seconds())}, &result)
@@ -57,7 +57,7 @@ func (c *UserServiceClient) AuthorizeStaffEventNotification(ctx context.Context,
 		return models.StaffNotificationAuthorization{}, models.ErrInvalidInput
 	}
 	var result models.StaffNotificationAuthorization
-	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/staff/notifications/outbox/"+strconv.FormatInt(id, 10)+"/authorize",
+	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/users/staff/event-notifications/"+strconv.FormatInt(id, 10)+"/authorize",
 		struct {
 			LeaseToken string `json:"lease_token"`
 		}{LeaseToken: leaseToken}, &result)
@@ -71,7 +71,7 @@ func (c *UserServiceClient) CompleteStaffEventNotification(ctx context.Context, 
 	if outcome != "sent" && outcome != "cancelled" && outcome != "deferred" {
 		return models.ErrInvalidInput
 	}
-	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/staff/notifications/outbox/"+strconv.FormatInt(id, 10)+"/complete",
+	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/users/staff/event-notifications/"+strconv.FormatInt(id, 10)+"/complete",
 		newOutboxCompletion(leaseToken, outcome, next), nil)
 	return err
 }
@@ -80,7 +80,7 @@ func (c *UserServiceClient) FailStaffEventNotification(ctx context.Context, id i
 	if id <= 0 || leaseToken == "" || code == "" {
 		return models.ErrInvalidInput
 	}
-	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/staff/notifications/outbox/"+strconv.FormatInt(id, 10)+"/fail",
+	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/users/staff/event-notifications/"+strconv.FormatInt(id, 10)+"/fail",
 		outboxFailure{LeaseToken: leaseToken, ErrorCode: code, Permanent: permanent, RetryAfterSeconds: int64(delay.Seconds())}, nil)
 	return err
 }
