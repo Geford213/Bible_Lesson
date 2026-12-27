@@ -16,3 +16,9 @@ type StudentDelivery struct {
 	AttemptCount int `json:"attempt_count"`
 	CreatedAt time.Time `json:"created_at"`
 }
+
+
+type StudentDeliveryAuthorization struct {
+	Current bool `json:"current"`
+	RecipientChatID int64 `json:"recipient_chat_id"`
+}
