@@ -22,6 +22,7 @@ type StaffIdentity struct {
 	ExpiresAt          time.Time `json:"expires_at"`
 	MustChangePassword bool      `json:"must_change_password"`
 	MFAAuthenticated   bool      `json:"mfa_authenticated"`
+	CSRFTokenHash      [32]byte  `json:"csrf_token_hash"`
 }
 
 type AuthClient struct {
