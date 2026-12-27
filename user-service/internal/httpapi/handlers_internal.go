@@ -208,3 +208,24 @@ func (s *Server) internalStaffUnreadReminderInterval(w http.ResponseWriter, r *h
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+
+func (s *Server) internalLessonReferralRedeem(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Referrals == nil {
+		writeError(w, http.StatusServiceUnavailable, "referral_service_unavailable")
+		return
+	}
+	var input struct {
+		StudentID int64 `json:"student_id"`
+		Code string `json:"code"`
+	}
+	if !decodeJSONRequest(w, r, &input, 4<<10) {
+		return
+	}
+	result, err := s.deps.Referrals.AssignStudentByLessonReferral(r.Context(), input.StudentID, input.Code)
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
