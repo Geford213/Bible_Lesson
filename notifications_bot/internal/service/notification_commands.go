@@ -15,7 +15,7 @@ func (b *NotificationBot) handleStart(ctx context.Context, chatID int64, user te
 	}
 	if err != nil {
 		b.logger.Error("failed to find staff account for notification bot", "telegram_user_id", user.ID, "error", err)
-		return false
+		return b.send(ctx, chatID, "Не удалось проверить привязку. Повторите /start позже.")
 	}
 	if account.AccountStatus != "active" || !account.HasStaffRole() {
 		return b.send(ctx, chatID, "Эта учётная запись неактивна или больше не имеет роли куратора/администратора. Обратитесь к администратору.")
@@ -74,7 +74,7 @@ func (b *NotificationBot) handleSettings(ctx context.Context, chatID int64, user
 	if err != nil {
 		b.logger.Error("failed to verify staff account before opening notification settings",
 			"telegram_user_id", user.ID, "error", err)
-		return false
+		return b.send(ctx, chatID, "Не удалось загрузить настройки. Повторите /settings позже.")
 	}
 	if account.AccountStatus != "active" || !account.HasStaffRole() {
 		return b.send(ctx, chatID, "Настройки доступны только активным кураторам и администраторам.")

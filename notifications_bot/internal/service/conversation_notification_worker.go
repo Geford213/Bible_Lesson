@@ -113,8 +113,7 @@ func (w *ConversationNotificationWorker) deliver(ctx context.Context, delivery m
 	}
 	delivery.RecipientChatID = authorization.RecipientChatID
 	delivery.NotificationsEnabled = authorization.NotificationsEnabled
-	delivery.ReminderEnabled = authorization.RemindersEnabled
-	delivery.QuietHoursEnabled = authorization.QuietHoursEnabled
+		delivery.QuietHoursEnabled = authorization.QuietHoursEnabled
 	delivery.Timezone = authorization.Timezone
 	delivery.QuietStart = authorization.QuietStart
 	delivery.QuietEnd = authorization.QuietEnd
@@ -123,7 +122,8 @@ func (w *ConversationNotificationWorker) deliver(ctx context.Context, delivery m
 		complete("cancelled", time.Time{})
 		return
 	}
-	if (delivery.Channel == "curator_reminder_4h" || delivery.Channel == "curator_reminder_24h") && !delivery.ReminderEnabled {
+	if (delivery.Channel == "curator_reminder_4h" || delivery.Channel == "curator_reminder_24h") &&
+		(!authorization.RemindersEnabled || !delivery.ReminderEnabled) {
 		complete("cancelled", time.Time{})
 		return
 	}
@@ -205,7 +205,9 @@ func (w *ConversationNotificationWorker) buildMessage(delivery models.Conversati
 	default:
 		return "", nil
 	}
-	if conversationLink != "" && (delivery.Channel == "curator_telegram" || delivery.Channel == "admin_escalation") {
+	if conversationLink != "" && (delivery.Channel == "curator_telegram" || delivery.Channel == "curator_transfer" ||
+		delivery.Channel == "curator_reminder_4h" || delivery.Channel == "curator_reminder_24h" ||
+		delivery.Channel == "curator_unread_reminder" || delivery.Channel == "admin_escalation") {
 		markup := &telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{{
 			{Text: "Открыть диалог", URL: conversationLink},
 		}}}

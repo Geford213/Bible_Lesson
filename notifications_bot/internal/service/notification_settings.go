@@ -52,7 +52,7 @@ func (b *NotificationBot) sendReminderSettings(ctx context.Context, chatID, mess
 	interval, err := b.settings.GetUnreadMessageReminderInterval(ctx, staffID)
 	if err != nil {
 		b.logger.Error("failed to load unread reminder settings", "staff_id", staffID, "error", err)
-		return false
+		return b.send(ctx, chatID, "Не удалось загрузить настройки. Повторите /settings позже.")
 	}
 	return b.editReminderSettings(ctx, chatID, messageID, staffID, interval)
 }
@@ -75,7 +75,7 @@ func (b *NotificationBot) editReminderSettings(ctx context.Context, chatID, mess
 	if err != nil {
 		b.logger.Warn("failed to display unread reminder settings",
 			"staff_id", staffID, "error_kind", telegram.ClassifyError(err), "error", err)
-		return false
+		return telegram.IsFatalError(err)
 	}
 	return true
 }
@@ -84,10 +84,10 @@ func (b *NotificationBot) sendSettingsShortcut(ctx context.Context, chatID int64
 	markup := &telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{{
 		{Text: "Настроить повторы уведомлений", CallbackData: "unread:settings"},
 	}}}
-	if _, err := b.api.SendMessageWithKeyboard(ctx, chatID, message, markup); err != nil {
+	if _, err := b.api.SendMessageWithKeyboard(ctx, chatID, message+"\n\nИзменить частоту повторов можно здесь или командой /settings.", markup); err != nil {
 		b.logger.Warn("failed to display notification settings shortcut",
 			"telegram_chat_id", chatID, "error_kind", telegram.ClassifyError(err), "error", err)
-		return false
+		return telegram.IsFatalError(err)
 	}
 	return true
 }
@@ -166,7 +166,7 @@ func (b *NotificationBot) answerCallback(ctx context.Context, callbackID, messag
 	if err := b.api.AnswerCallbackQuery(ctx, callbackID, message); err != nil {
 		b.logger.Warn("failed to acknowledge notification settings callback",
 			"error_kind", telegram.ClassifyError(err), "error", err)
-		return false
+		return telegram.IsFatalError(err)
 	}
 	return true
 }

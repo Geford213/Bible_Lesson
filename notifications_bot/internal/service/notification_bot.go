@@ -205,7 +205,7 @@ func (b *NotificationBot) send(ctx context.Context, chatID int64, text string) b
 	if err := b.api.SendMessage(ctx, chatID, text); err != nil {
 		b.logger.Warn("could not send notification bot reply",
 			"telegram_chat_id", chatID, "error_kind", telegram.ClassifyError(err), "error", err)
-		return false
+		return telegram.IsFatalError(err)
 	}
 	return true
 }
