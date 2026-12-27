@@ -29,7 +29,11 @@ func main(){
 
  studentsRepo:=repo.NewStudentRepositoryWithPools(pools.Runtime,pools.System)
  staffRepo,err:=repo.NewStaffManagementRepositoryWithReferralHMACKey(pools.System,cfg.ReferralHMACKey)
- if err!=nil{logger.Error("staff repository configuration failed","error",err);os.Exit(1)}
+ if err!=nil{logger.Error("staff repository configuration failed","error",err);pools.Close();os.Exit(1)}
+ referralBackfillCtx,referralBackfillCancel:=context.WithTimeout(context.Background(),15*time.Second)
+ err=staffRepo.BackfillLegacyReferralCodes(referralBackfillCtx)
+ referralBackfillCancel()
+ if err!=nil{logger.Error("legacy staff referral code backfill failed","error",err);pools.Close();os.Exit(1)}
  conversationRepo:=repo.NewConversationRepositoryWithPools(pools.Runtime,pools.System)
  telegramRepo:=repo.NewStaffTelegramRepository(pools.System)
  eventRepo:=repo.NewStaffEventNotificationRepository(pools.System)
