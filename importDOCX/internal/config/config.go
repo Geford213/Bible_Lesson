@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -16,6 +17,7 @@ type Config struct {
 	RedisAddr            string
 	RedisPassword        string
 	RedisDB              int
+	TrustedProxyCIDRs    []*net.IPNet
 }
 
 func Load() (Config, error) {
@@ -42,6 +44,16 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("REDIS_DB must be a non-negative integer")
 		}
 		cfg.RedisDB = value
+	}
+	proxyList := strings.TrimSpace(os.Getenv("TRUSTED_UPSTREAM_PROXY_CIDR"))
+	if proxyList != "" {
+		for _, raw := range strings.Split(proxyList, ",") {
+			_, network, err := net.ParseCIDR(strings.TrimSpace(raw))
+			if err != nil {
+				return Config{}, fmt.Errorf("TRUSTED_UPSTREAM_PROXY_CIDR contains invalid CIDR %q: %w", raw, err)
+			}
+			cfg.TrustedProxyCIDRs = append(cfg.TrustedProxyCIDRs, network)
+		}
 	}
 	return cfg, nil
 }
