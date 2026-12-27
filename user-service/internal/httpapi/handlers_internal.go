@@ -328,3 +328,28 @@ func (s *Server) internalCuratorAccessValidate(w http.ResponseWriter, r *http.Re
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+
+func (s *Server) internalDashboardIdentityStatistics(w http.ResponseWriter, r *http.Request) {
+	staffID, err := idParam(r, "staffID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_staff_id")
+		return
+	}
+	timezone := strings.TrimSpace(r.URL.Query().Get("timezone"))
+	periodDays := 30
+	if raw := strings.TrimSpace(r.URL.Query().Get("curator_period_days")); raw != "" {
+		value, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || (value != 7 && value != 30 && value != 90) {
+			writeError(w, http.StatusBadRequest, "invalid_curator_period_days")
+			return
+		}
+		periodDays = value
+	}
+	snapshot, err := s.deps.Management.DashboardIdentityStatistics(r.Context(), staffID, timezone, periodDays)
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
