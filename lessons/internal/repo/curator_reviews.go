@@ -123,7 +123,7 @@ func (r *CuratorLearningRepository) ReviewAttempt(
 		return domain.AnswerAttemptReview{}, mapDatabaseError("сохранить решение куратора", err)
 	}
 	if params.Decision == "approved" {
-		if err := completeCuratorLessonAndCourseTx(ctx, tx, params.CuratorStaffID, studentID, courseEnrollmentID, enrollmentID, lessonVersionID); err != nil {
+		if err := completeCourseAfterCuratorReviewTx(ctx, tx, studentID, courseEnrollmentID); err != nil {
 			return domain.AnswerAttemptReview{}, err
 		}
 	}
@@ -134,86 +134,57 @@ func (r *CuratorLearningRepository) ReviewAttempt(
 	return review, nil
 }
 
-func completeCuratorLessonAndCourseTx(
-	ctx context.Context,
-	tx pgx.Tx,
-	curatorStaffID, studentID, courseEnrollmentID, enrollmentID, lessonVersionID int64,
-) error {
-	var totalQuestions, unapprovedQuestions int
-	if err := tx.QueryRow(ctx, `
-		SELECT count(*)::INTEGER,
-		       count(*) FILTER (
-		           WHERE sa.id IS NULL
-		              OR latest.id IS NULL
-		              OR review.decision IS DISTINCT FROM 'approved'
-		       )::INTEGER
-		FROM lesson_questions q
-		LEFT JOIN student_answers sa
-		  ON sa.enrollment_id = $1
-		 AND sa.lesson_version_id = $2
-		 AND sa.question_id = q.id
-		LEFT JOIN LATERAL (
-			SELECT aa.id
-			FROM answer_attempts aa
-			WHERE aa.enrollment_id = $1 AND aa.question_id = q.id
-			ORDER BY aa.created_at DESC, aa.id DESC
-			LIMIT 1
-		) latest ON TRUE
-		LEFT JOIN answer_attempt_reviews review
-		  ON review.answer_attempt_id = latest.id
-		WHERE q.lesson_version_id = $2
-	`, enrollmentID, lessonVersionID).Scan(&totalQuestions, &unapprovedQuestions); err != nil {
-		return mapDatabaseError("проверить все ответы перед автоматическим завершением урока", err)
-	}
-	if totalQuestions == 0 || unapprovedQuestions > 0 {
-		return nil
-	}
-
-	tag, err := tx.Exec(ctx, `
-		UPDATE lesson_enrollments
-		SET status = 'completed',
-		    completed_at = now(),
-		    started_at = COALESCE(started_at, now()),
-		    last_activity_at = now(),
-		    updated_at = now()
-		WHERE id = $1 AND student_id = $2
-		  AND course_enrollment_id = $3
-		  AND status = 'in_progress'
-	`, enrollmentID, studentID, courseEnrollmentID)
-	if err != nil {
-		return mapDatabaseError("автоматически завершить проверенный урок", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrInvalidState
-	}
-
-
-	courseTag, err := tx.Exec(ctx, `
+func completeCourseAfterCuratorReviewTx(ctx context.Context, tx pgx.Tx, studentID, courseEnrollmentID int64) error {
+	_, err := tx.Exec(ctx, `
 		UPDATE course_enrollments ce
 		SET status = 'completed', completed_at = now(), updated_at = now()
 		WHERE ce.id = $1
 		  AND ce.student_id = $2
-		  AND ce.status = 'in_progress'
+		  AND ce.status IN ('in_progress', 'awaiting_curator')
 		  AND EXISTS (
-		      SELECT 1 FROM course_enrollment_lessons cel
+		      SELECT 1
+		      FROM course_enrollment_lessons cel
 		      WHERE cel.course_enrollment_id = ce.id
 		  )
 		  AND NOT EXISTS (
 		      SELECT 1
 		      FROM course_enrollment_lessons cel
-		      LEFT JOIN lesson_enrollments lesson
-		        ON lesson.course_enrollment_id = cel.course_enrollment_id
-		       AND lesson.lesson_id = cel.lesson_id
-		       AND lesson.lesson_version_id = cel.lesson_version_id
+		      LEFT JOIN lesson_enrollments le
+		        ON le.course_enrollment_id = cel.course_enrollment_id
+		       AND le.lesson_id = cel.lesson_id
+		       AND le.lesson_version_id = cel.lesson_version_id
 		      WHERE cel.course_enrollment_id = ce.id
-		        AND (lesson.id IS NULL OR lesson.status <> 'completed')
+		        AND (le.id IS NULL OR le.status <> 'completed')
+		  )
+		  AND NOT EXISTS (
+		      SELECT 1
+		      FROM course_enrollment_lessons cel
+		      JOIN lesson_enrollments le
+		        ON le.course_enrollment_id = cel.course_enrollment_id
+		       AND le.lesson_id = cel.lesson_id
+		       AND le.lesson_version_id = cel.lesson_version_id
+		      JOIN lesson_questions q
+		        ON q.lesson_version_id = cel.lesson_version_id
+		      LEFT JOIN LATERAL (
+		          SELECT aa.id, aa.processing_status
+		          FROM answer_attempts aa
+		          WHERE aa.enrollment_id = le.id
+		            AND aa.question_id = q.id
+		          ORDER BY aa.created_at DESC, aa.id DESC
+		          LIMIT 1
+		      ) latest ON TRUE
+		      LEFT JOIN answer_attempt_reviews review
+		        ON review.answer_attempt_id = latest.id
+		      WHERE cel.course_enrollment_id = ce.id
+		        AND (
+		            latest.id IS NULL
+		            OR latest.processing_status <> 'pending'
+		            OR review.decision IS DISTINCT FROM 'approved'
+		        )
 		  )
 	`, courseEnrollmentID, studentID)
 	if err != nil {
-		return mapDatabaseError("автоматически завершить курс после последнего урока", err)
-	}
-	if courseTag.RowsAffected() > 0 {
-	
+		return mapDatabaseError("автоматически завершить курс после последней проверки куратора", err)
 	}
 	return nil
 }
