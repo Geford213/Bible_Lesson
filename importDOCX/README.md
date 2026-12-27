@@ -11,11 +11,11 @@ Both endpoints accept multipart/form-data with exactly one document part and a .
 
 ## Security
 
-The original DOCX parser is ported without third-party DOCX parsing shortcuts. It keeps bounded in-memory ZIP processing, OOXML/XML validation, relationship restrictions, path traversal checks, extracted-text limits, lesson validation, and Bible-reference parsing. Uploaded archives are not extracted to disk.
+The original DOCX parser is ported without third-party DOCX parsing shortcuts. It keeps bounded in-memory ZIP processing, OOXML/XML validation, complete rejection of external OOXML relationships (including hyperlinks), path traversal checks, extracted-text limits, lesson validation, and Bible-reference parsing. Uploaded archives are not extracted to disk.
 
 Requests require a staff session validated through Auth Service, an MFA-authenticated administrator role, an unexpired session, no forced password change, same-origin POST, CSRF double-submit cookie/header, and the Redis content-write rate limiter. Responses are marked no-store. Only Gateway should expose public routes; this service does not register internal paths.
 
-Auth contract gaps: the current Auth Service session/validate response does not return the session CSRF digest, so this service enforces same-origin plus exact constant-time staff_csrf cookie / X-CSRF-Token equality but cannot independently bind the token to the validated session's digest. Auth Service must extend its internal identity contract before the original session-bound CSRF check can be restored exactly. In addition, the Auth Service command at the target base commit constructs its handler with a nil persistence adapter; its validation handler therefore returns unavailable and its readiness remains not-ready until Auth persistence is wired by the Auth migration.
+Auth contract gaps: the current Auth Service session/validate response does not return the session CSRF digest, so this service enforces same-origin plus exact constant-time staff_csrf cookie / X-CSRF-Token equality but cannot independently bind the token to the validated session's digest. Auth Service must extend its internal identity contract before the original session-bound CSRF check can be restored exactly. Its current validator also returns 401 for sessions without MFA, while the monolith's staff middleware returned 403 `mfa_session_required`; exact status parity requires Auth to expose that distinction. In addition, the Auth Service command at the target base commit constructs its handler with a nil persistence adapter; its validation handler therefore returns unavailable and its readiness remains not-ready until Auth persistence is wired by the Auth migration.
 
 ## Internal HTTP dependencies
 
