@@ -41,6 +41,12 @@ type ConversationDeliveries interface {
  MarkDeliveryFailed(context.Context,int64,string,...int)error
  MarkDeliveryCancelled(context.Context,int64,...int)error
 }
+type TelegramUpdateReceipts interface {
+ ClaimUpdate(context.Context,string,int64)(string,bool,bool,error)
+ MarkUpdateProcessed(context.Context,string,int64,string)error
+ ReleaseUpdateClaim(context.Context,string,int64,string)error
+}
+
 type Dependencies struct {
  Auth *authclient.Client
  Lessons *lessonsclient.Client
@@ -51,6 +57,7 @@ type Dependencies struct {
  StaffTelegram *service.StaffTelegramService
  NotificationEvents NotificationEvents
  ConversationDeliveries ConversationDeliveries
+ TelegramUpdateReceipts TelegramUpdateReceipts
  InternalServiceToken string
  Audit StaffAuditRecorder
  CookieSecure bool
@@ -149,6 +156,9 @@ func(s *Server)routes(){
  internal.HandleFunc("GET /internal/v1/users/staff/{staffID}/notifications/unread-reminder-interval",s.internalStaffUnreadReminderInterval)
  internal.HandleFunc("PUT /internal/v1/users/staff/{staffID}/notifications/unread-reminder-interval",s.internalStaffUnreadReminderInterval)
  internal.HandleFunc("POST /internal/v1/users/staff/{staffID}/notifications/restore",s.internalStaffNotificationsRestore)
+ internal.HandleFunc("POST /internal/v1/users/telegram/update-receipts/claim",s.internalTelegramUpdateClaim)
+ internal.HandleFunc("POST /internal/v1/users/telegram/update-receipts/complete",s.internalTelegramUpdateComplete)
+ internal.HandleFunc("POST /internal/v1/users/telegram/update-receipts/release",s.internalTelegramUpdateRelease)
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/claim",s.internalEventOutboxClaim)
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/authorize",s.internalEventAuthorize)
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/complete",s.internalEventComplete)
