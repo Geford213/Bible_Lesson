@@ -58,3 +58,24 @@ func(c *Client) RevokeMiniAppSessions(ctx context.Context,telegramID int64)error
 	if telegramID<=0{return fmt.Errorf("invalid Telegram ID")}
 	return c.post(ctx,"/internal/v1/auth/miniapp/sessions/revoke-user",map[string]int64{"telegram_id":telegramID},nil)
 }
+
+
+// CheckReady verifies Auth Service readiness without performing a user/session operation.
+func (c *Client) CheckReady(ctx context.Context) error {
+	if c == nil || c.baseURL == "" {
+		return ErrUnavailable
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/health/ready", nil)
+	if err != nil {
+		return fmt.Errorf("%w: create readiness request: %v", ErrUnavailable, err)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("%w: auth readiness returned HTTP %d", ErrUnavailable, resp.StatusCode)
+	}
+	return nil
+}
