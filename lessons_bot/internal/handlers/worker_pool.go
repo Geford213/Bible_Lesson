@@ -162,7 +162,14 @@ func (p *UpdateWorkerPool) Shutdown(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		p.cancelWorkers()
-		<-p.done
+		// Give cooperative handlers a short chance to observe cancellation, but
+		// never hold process shutdown indefinitely if a dependency ignores it.
+		grace := time.NewTimer(time.Second)
+		defer grace.Stop()
+		select {
+		case <-p.done:
+		case <-grace.C:
+		}
 		return ctx.Err()
 	}
 }
