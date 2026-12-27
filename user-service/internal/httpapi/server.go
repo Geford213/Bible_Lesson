@@ -35,6 +35,7 @@ type NotificationEvents interface {
 type ConversationDeliveries interface {
  ClaimDueDelivery(context.Context,time.Duration,...string)(models.ConversationDelivery,error)
  AuthorizeDelivery(context.Context,int64,int)(models.DeliveryAuthorization,error)
+ AuthorizeStudentDelivery(context.Context,int64,int)(models.DeliveryAuthorization,error)
  MarkDeliverySent(context.Context,int64,...int)error
  DeferDelivery(context.Context,int64,time.Time,...int)error
  ScheduleDeliveryRetry(context.Context,int64,string,time.Duration,...int)error
@@ -166,6 +167,12 @@ func(s *Server)routes(){
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/authorize",s.internalEventAuthorize)
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/complete",s.internalEventComplete)
  internal.HandleFunc("POST /internal/v1/users/staff/event-notifications/{eventID}/fail",s.internalEventFail)
+ internal.HandleFunc("POST /internal/v1/users/conversation-deliveries/student/claim",s.internalStudentDeliveryClaim)
+ internal.HandleFunc("POST /internal/v1/users/conversation-deliveries/student/{deliveryID}/authorize",s.internalStudentDeliveryAuthorize)
+ internal.HandleFunc("POST /internal/v1/users/conversation-deliveries/student/{deliveryID}/sent",s.internalStudentDeliverySent)
+ internal.HandleFunc("POST /internal/v1/users/conversation-deliveries/student/{deliveryID}/retry",s.internalStudentDeliveryRetry)
+ internal.HandleFunc("POST /internal/v1/users/conversation-deliveries/student/{deliveryID}/failed",s.internalStudentDeliveryFailed)
+ internal.HandleFunc("POST /internal/v1/users/conversation-deliveries/student/{deliveryID}/defer",s.internalStudentDeliveryDefer)
  internal.HandleFunc("POST /internal/v1/users/conversations/delivery-outbox/claim",s.internalConversationDeliveryClaim)
  internal.HandleFunc("POST /internal/v1/users/conversations/delivery-outbox/{deliveryID}/authorize",s.internalConversationDeliveryAuthorize)
  internal.HandleFunc("POST /internal/v1/users/conversations/delivery-outbox/{deliveryID}/complete",s.internalConversationDeliveryComplete)
