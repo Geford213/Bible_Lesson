@@ -33,7 +33,7 @@ All internal calls use JSON where a request body is defined and the X-Internal-S
   Request: {"claim_token":"opaque"}
   Response: 204.
 
-Update receipts are keyed by bot ID plus Telegram update ID. Claim acquisition must be atomic, leases must expire, and complete/release compare the exact lease token. Completing an already completed receipt is idempotent. A stale token must not mutate a newer claim.
+Update receipts are keyed by bot ID plus Telegram update ID. Claim acquisition must be atomic, leases must expire, and complete/release compare the exact lease token. Repeating complete after the same claim token has already completed must return success without re-running the business handler. Repeating release for the same token must be a no-op; a stale token must not mutate a newer claim.
 
 ## User Service: staff event notification outbox
 
@@ -52,7 +52,7 @@ Update receipts are keyed by bot ID plus Telegram update ID. Claim acquisition m
   Request: {"lease_token":"opaque","error_code":"...","permanent":false,"retry_after_seconds":30}
   Response: 204.
 
-The User Service owns the staff-event outbox persistence. Claim must atomically acquire one delivery with a lease; authorization, complete and fail must require the exact unexpired lease token and processing state. A stale owner receives 409 and cannot change delivery state.
+The User Service owns the staff-event outbox persistence. Claim must atomically acquire one delivery with a lease; authorization, complete and fail must require the exact unexpired lease token and processing state. Repeating complete/fail with the same lease token and identical terminal outcome must be idempotent and return success; the same token with a conflicting outcome must return 409. A stale or superseded owner receives 409 and cannot change delivery state.
 
 ## Conversation persistence owner: staff-facing conversation delivery outbox
 
@@ -73,7 +73,7 @@ Conversation delivery is not automatically attributed to User Service. The servi
   Request: {"lease_token":"opaque","error_code":"...","permanent":false,"retry_after_seconds":30}
   Response: 204.
 
-Conversation owner retains conversation outbox persistence. All state changes are lease-token compare-and-set operations. Authorization must be repeated after claim and immediately before the Telegram API call. Notifications Bot does not query foreign tables.
+Conversation owner retains conversation outbox persistence. All state changes are lease-token compare-and-set operations. Repeating complete/fail with the same lease token and identical outcome must be idempotent; conflicting transitions or stale tokens must return 409. Authorization must be repeated after claim and immediately before the Telegram API call. Notifications Bot does not query foreign tables.
 
 ## Delivery semantics and operational notes
 
