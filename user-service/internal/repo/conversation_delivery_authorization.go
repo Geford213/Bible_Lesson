@@ -8,10 +8,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (r *ConversationDeliveryRepository) CheckCuratorDelivery(ctx context.Context, deliveryID, staffID, telegramID int64) (domain.DeliveryAuthorization, error) {
+func (r *ConversationDeliveryRepository) CheckCuratorDelivery(ctx context.Context, deliveryID, staffID, telegramID int64, expectedAttempt ...int) (domain.DeliveryAuthorization, error) {
 	if deliveryID <= 0 || staffID <= 0 || telegramID <= 0 {
 		return domain.DeliveryAuthorization{}, ErrInvalidInput
 	}
+	attempt := 0
+	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	var result domain.DeliveryAuthorization
 	err := r.pool.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -30,6 +32,7 @@ func (r *ConversationDeliveryRepository) CheckCuratorDelivery(ctx context.Contex
 			WHERE delivery.id = $1
 			  AND delivery.channel IN ('curator_telegram', 'curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'curator_unread_reminder')
 			  AND delivery.delivery_status = 'processing'
+			  AND ($4 = 0 OR delivery.attempt_count = $4)
 			  AND delivery.recipient_staff_id = $2
 			  AND conversation.assigned_curator_staff_id = $2
 			  AND (
@@ -72,7 +75,7 @@ func (r *ConversationDeliveryRepository) CheckCuratorDelivery(ctx context.Contex
 		  ON preferences.staff_id = current_assignment.curator_staff_id
 		WHERE delivery.id = $1
 		LIMIT 1
-	`, deliveryID, staffID, telegramID).Scan(
+	`, deliveryID, staffID, telegramID, attempt).Scan(
 		&result.Current, &result.NotificationsEnabled, &result.RemindersEnabled,
 		&result.QuietHoursEnabled, &result.UnreadReminderIntervalMinutes, &result.UnreadMessage,
 		&result.Timezone, &result.QuietStart, &result.QuietEnd,
@@ -91,10 +94,12 @@ func (r *ConversationDeliveryRepository) IsCurrentCuratorDelivery(ctx context.Co
 	return state.Current, err
 }
 
-func (r *ConversationDeliveryRepository) IsCurrentAdminEscalation(ctx context.Context, deliveryID, staffID, telegramID int64) (bool, error) {
+func (r *ConversationDeliveryRepository) IsCurrentAdminEscalation(ctx context.Context, deliveryID, staffID, telegramID int64, expectedAttempt ...int) (bool, error) {
 	if deliveryID <= 0 || staffID <= 0 || telegramID <= 0 {
 		return false, ErrInvalidInput
 	}
+	attempt := 0
+	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	var current bool
 	err := r.pool.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -113,11 +118,56 @@ func (r *ConversationDeliveryRepository) IsCurrentAdminEscalation(ctx context.Co
 			JOIN staff_roles role ON role.id = assignment.role_id AND role.role_code = 'administrator'
 			WHERE delivery.id = $1 AND delivery.channel = 'admin_escalation'
 			  AND delivery.delivery_status = 'processing'
+			  AND ($4 = 0 OR delivery.attempt_count = $4)
 			  AND delivery.recipient_staff_id = $2
 		)
-	`, deliveryID, staffID, telegramID).Scan(&current)
+	`, deliveryID, staffID, telegramID, attempt).Scan(&current)
 	if err != nil {
 		return false, mapDatabaseError("повторно проверить адресата административной эскалации", err)
 	}
 	return current, nil
+}
+
+
+// AuthorizeDelivery revalidates the recipient against the current assignment/role and
+// the exact outbox attempt. attempt_count is a monotonic fencing token.
+func (r *ConversationDeliveryRepository) AuthorizeDelivery(ctx context.Context, deliveryID int64, attempt int) (domain.DeliveryAuthorization, error) {
+	if deliveryID <= 0 || attempt <= 0 {
+		return domain.DeliveryAuthorization{}, ErrInvalidInput
+	}
+	var channel string
+	var staffID, telegramID int64
+	err := r.pool.QueryRow(ctx, `
+		SELECT delivery.channel, COALESCE(delivery.recipient_staff_id, 0), COALESCE(staff.telegram_id, 0)
+		FROM conversation_message_deliveries delivery
+		LEFT JOIN staff_accounts staff ON staff.id = delivery.recipient_staff_id
+		WHERE delivery.id = $1 AND delivery.delivery_status = 'processing'
+		  AND delivery.attempt_count = $2
+	`, deliveryID, attempt).Scan(&channel, &staffID, &telegramID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.DeliveryAuthorization{Current: false}, nil
+	}
+	if err != nil {
+		return domain.DeliveryAuthorization{}, mapDatabaseError("load current conversation delivery lease", err)
+	}
+
+	var result domain.DeliveryAuthorization
+	switch channel {
+	case "curator_telegram", "curator_transfer", "curator_reminder_4h", "curator_reminder_24h", "curator_unread_reminder":
+		if staffID <= 0 || telegramID <= 0 {
+			return domain.DeliveryAuthorization{Current: false}, nil
+		}
+		result, err = r.CheckCuratorDelivery(ctx, deliveryID, staffID, telegramID, attempt)
+	case "admin_escalation":
+		result.Current, err = r.IsCurrentAdminEscalation(ctx, deliveryID, staffID, telegramID, attempt)
+	default:
+		return domain.DeliveryAuthorization{}, ErrInvalidState
+	}
+	if err != nil {
+		return domain.DeliveryAuthorization{}, err
+	}
+	if result.Current {
+		result.RecipientChatID = telegramID
+	}
+	return result, nil
 }
