@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -41,7 +42,7 @@ type Proxy struct {
 	routes []route
 }
 
-func NewProxy(upstreams Upstreams, internalToken string) (*Proxy, error) {
+func NewProxy(upstreams Upstreams, internalToken string, trustedProxyCIDRs ...*net.IPNet) (*Proxy, error) {
 	internalToken = strings.TrimSpace(internalToken)
 	if internalToken == "" {
 		return nil, errors.New("internal service token is required")
@@ -101,7 +102,7 @@ func NewProxy(upstreams Upstreams, internalToken string) (*Proxy, error) {
 			if err != nil {
 				return nil, fmt.Errorf("invalid upstream for %s: %w", definition.service, err)
 			}
-			target = newReverseProxy(upstream, internalToken)
+			target = newReverseProxy(upstream, internalToken, trustedProxyCIDRs...)
 			targets[definition.service] = target
 		}
 		p.routes = append(p.routes, route{
@@ -121,18 +122,33 @@ func NewProxy(upstreams Upstreams, internalToken string) (*Proxy, error) {
 	return p, nil
 }
 
-func newReverseProxy(target *url.URL, internalToken string) *httputil.ReverseProxy {
+func newReverseProxy(target *url.URL, internalToken string, trustedProxyCIDRs ...*net.IPNet) *httputil.ReverseProxy {
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	originalDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
 		publicHost := req.Host
+		remoteIP := remoteIP(req.RemoteAddr)
+		trusted := isTrustedProxy(remoteIP, trustedProxyCIDRs)
+		forwardedProto := "http"
+		if req.TLS != nil {
+			forwardedProto = "https"
+		}
+		forwardedFor := remoteIP.String()
+		if trusted {
+			if proto := strings.ToLower(strings.TrimSpace(req.Header.Get("X-Forwarded-Proto"))); proto == "http" || proto == "https" {
+				forwardedProto = proto
+			}
+			// Nginx overwrites this header with the validated immediate client
+			// address. Accept only one IP literal; never pass a client-supplied
+			// comma-separated forwarding chain through the trust boundary.
+			if clientIP := net.ParseIP(strings.TrimSpace(req.Header.Get("X-Forwarded-For"))); clientIP != nil {
+				forwardedFor = clientIP.String()
+			}
+		}
 		originalDirector(req)
 		req.Header.Set("X-Forwarded-Host", publicHost)
-		if req.TLS != nil {
-			req.Header.Set("X-Forwarded-Proto", "https")
-		} else {
-			req.Header.Set("X-Forwarded-Proto", "http")
-		}
+		req.Header.Set("X-Forwarded-Proto", forwardedProto)
+		req.Header.Set("X-Forwarded-For", forwardedFor)
 		// Replace, never append to or trust, a client-supplied internal token.
 		req.Header.Set(servicehttp.InternalServiceTokenHeader, internalToken)
 	}
@@ -144,6 +160,26 @@ func newReverseProxy(target *url.URL, internalToken string) *httputil.ReversePro
 		writeError(w, http.StatusServiceUnavailable, "service_unavailable")
 	}
 	return proxy
+}
+
+func remoteIP(remoteAddr string) net.IP {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(remoteAddr))
+	if err == nil {
+		return net.ParseIP(host)
+	}
+	return net.ParseIP(strings.TrimSpace(remoteAddr))
+}
+
+func isTrustedProxy(ip net.IP, trusted []*net.IPNet) bool {
+	if ip == nil {
+		return false
+	}
+	for _, network := range trusted {
+		if network != nil && network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
