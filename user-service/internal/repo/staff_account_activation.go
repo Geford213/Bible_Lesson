@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/Quantum103/Tele_arch/user-service/internal/models"
+	models "github.com/Quantum103/Tele_arch/user-service/internal/models"
 	"github.com/jackc/pgx/v5"
 )
 
