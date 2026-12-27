@@ -131,3 +131,57 @@ func (s *StudentService) HasActiveCurator(ctx context.Context, studentID int64) 
 	}
 	return reader.HasActiveCurator(ctx, studentID)
 }
+
+
+type studentActiveCuratorIDReader interface {
+	GetActiveCuratorStaffID(context.Context, int64) (*int64, error)
+}
+
+func (s *StudentService) LearningContext(ctx context.Context, studentID int64) (models.StudentLearningContext, error) {
+	if s == nil || s.students == nil || studentID <= 0 {
+		return models.StudentLearningContext{}, domain.ErrInvalidInput
+	}
+	student, err := s.students.GetByID(ctx, studentID)
+	if err != nil {
+		return models.StudentLearningContext{}, err
+	}
+	policy, err := s.CourseModePolicy(ctx, studentID)
+	if err != nil {
+		return models.StudentLearningContext{}, err
+	}
+	reader, ok := s.students.(studentActiveCuratorIDReader)
+	if !ok {
+		return models.StudentLearningContext{}, domain.ErrInvalidState
+	}
+	curatorID, err := reader.GetActiveCuratorStaffID(ctx, studentID)
+	if err != nil {
+		return models.StudentLearningContext{}, err
+	}
+	return models.StudentLearningContext{
+		StudentID: student.ID,
+		AccountStatus: student.AccountStatus,
+		CourseModePolicy: policy,
+		ActiveCuratorStaffID: curatorID,
+	}, nil
+}
+
+func (s *StudentService) EnsureCuratorAssignment(ctx context.Context, studentID int64) (int64, error) {
+	if s == nil || s.students == nil || studentID <= 0 {
+		return 0, domain.ErrInvalidInput
+	}
+	if err := s.EnsureCuratorAssigned(ctx, studentID); err != nil {
+		return 0, err
+	}
+	reader, ok := s.students.(studentActiveCuratorIDReader)
+	if !ok {
+		return 0, domain.ErrInvalidState
+	}
+	curatorID, err := reader.GetActiveCuratorStaffID(ctx, studentID)
+	if err != nil {
+		return 0, err
+	}
+	if curatorID == nil || *curatorID <= 0 {
+		return 0, domain.ErrNoCurator
+	}
+	return *curatorID, nil
+}
