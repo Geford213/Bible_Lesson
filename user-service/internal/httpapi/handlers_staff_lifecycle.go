@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	authclient "github.com/Quantum103/Tele_arch/user-service/internal/clients/auth"
 	"github.com/Quantum103/Tele_arch/user-service/internal/middleware"
 	"github.com/Quantum103/Tele_arch/user-service/internal/models"
 )
@@ -30,11 +31,11 @@ type staffResetMFARequest struct {
 	Reason string `json:"reason"`
 }
 
-func staffAdminIdentity(w http.ResponseWriter, r *http.Request) (middleware.StaffIdentity, bool) {
+func staffAdminIdentity(w http.ResponseWriter, r *http.Request) (authclient.StaffIdentity, bool) {
 	identity, ok := middleware.StaffIdentity(r)
 	if !ok || identity.StaffID <= 0 {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
-		return middleware.StaffIdentity{}, false
+		return authclient.StaffIdentity{}, false
 	}
 	if !middleware.HasRole(identity, "administrator") {
 		writeError(w, http.StatusForbidden, "insufficient_permissions")
