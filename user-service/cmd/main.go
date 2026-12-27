@@ -1,33 +1,69 @@
 package main
 
 import (
-	"context"
-	"log/slog"
-	"net/http"
-	"os"
-	"os/signal"
-	"syscall"
+ "context"
+ "errors"
+ "log/slog"
+ "net/http"
+ "os"
+ "os/signal"
+ "syscall"
+ "time"
 
-	"github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
+ auth "github.com/Quantum103/Tele_arch/user-service/internal/clients/auth"
+ lessonsclient "github.com/Quantum103/Tele_arch/user-service/internal/clients/lessons"
+ "github.com/Quantum103/Tele_arch/user-service/internal/config"
+ "github.com/Quantum103/Tele_arch/user-service/internal/database"
+ "github.com/Quantum103/Tele_arch/user-service/internal/httpapi"
+ repo "github.com/Quantum103/Tele_arch/user-service/internal/repo"
+ "github.com/Quantum103/Tele_arch/user-service/internal/service"
 )
 
-func main() {
-	const serviceName = "user-service"
-	address := os.Getenv("USER_SERVICE_HTTP_ADDR")
-	if address == "" {
-		address = ":8082"
-	}
+func main(){
+ logger:=slog.New(slog.NewJSONHandler(os.Stdout,nil))
+ cfg,err:=config.Load();if err!=nil{logger.Error("configuration error","error",err);os.Exit(1)}
+ startupCtx,cancel:=context.WithTimeout(context.Background(),15*time.Second)
+ pools,err:=database.Open(startupCtx,cfg.Database);cancel()
+ if err!=nil{logger.Error("database startup failed","error",err);os.Exit(1)}
+ defer pools.Close()
 
-	mux := http.NewServeMux()
-	mux.Handle("/health/live", servicehttp.LiveHandler(serviceName))
-	mux.Handle("/health/ready", servicehttp.ReadyHandler(serviceName))
+ studentsRepo:=repo.NewStudentRepositoryWithPools(pools.Runtime,pools.System)
+ staffRepo,err:=repo.NewStaffManagementRepositoryWithReferralHMACKey(pools.System,cfg.ReferralHMACKey)
+ if err!=nil{logger.Error("staff repository configuration failed","error",err);pools.Close();os.Exit(1)}
+ referralBackfillCtx,referralBackfillCancel:=context.WithTimeout(context.Background(),15*time.Second)
+ err=staffRepo.BackfillLegacyReferralCodes(referralBackfillCtx)
+ referralBackfillCancel()
+ if err!=nil{logger.Error("legacy staff referral code backfill failed","error",err);pools.Close();os.Exit(1)}
+ conversationRepo:=repo.NewConversationRepositoryWithPools(pools.Runtime,pools.System)
+ telegramRepo:=repo.NewStaffTelegramRepository(pools.System)
+ eventRepo:=repo.NewStaffEventNotificationRepository(pools.System)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+ conversationService:=service.NewConversationService(conversationRepo)
+ studentService:=service.NewStudentService(studentsRepo)
+ staffManagementService:=service.NewStaffManagementService(staffRepo)
+ referralService:=service.NewStaffReferralService(staffRepo,conversationService)
+ staffTelegramService:=service.NewStaffTelegramService(telegramRepo)
+ authClient:=auth.New(cfg.AuthServiceURL,cfg.InternalServiceToken)
+ lessonsClient:=lessonsclient.New(cfg.LessonsServiceURL,cfg.InternalServiceToken)
 
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := servicehttp.Run(ctx, address, mux); err != nil {
-		logger.Error("service stopped", "service", serviceName, "error", err)
-		os.Exit(1)
-	}
+ handler:=httpapi.New(httpapi.Dependencies{
+  Auth:authClient,Lessons:lessonsClient,Students:studentService,Management:staffManagementService,
+  Conversations:conversationService,Referrals:referralService,StaffTelegram:staffTelegramService,
+  NotificationEvents:eventRepo,Audit:staffRepo,InternalServiceToken:cfg.InternalServiceToken,CookieSecure:cfg.CookieSecure,BotUsername:cfg.TelegramBotUsername,TrustedProxyCIDRs:cfg.TrustedProxyCIDRs,
+ })
+ server:=&http.Server{
+  Addr:cfg.HTTPAddr,Handler:handler,ReadTimeout:cfg.ReadTimeout,ReadHeaderTimeout:cfg.ReadHeaderTimeout,
+  WriteTimeout:cfg.WriteTimeout,IdleTimeout:cfg.IdleTimeout,
+ }
+ ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
+ errCh:=make(chan error,1)
+ go func(){logger.Info("User Service listening","address",cfg.HTTPAddr);errCh<-server.ListenAndServe()}()
+ select{
+ case <-ctx.Done():
+  shutdownCtx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
+  if err:=server.Shutdown(shutdownCtx);err!=nil{logger.Error("graceful shutdown failed","error",err);_ = server.Close()}
+  if err:=<-errCh;err!=nil&&!errors.Is(err,http.ErrServerClosed){logger.Error("HTTP server stopped","error",err);os.Exit(1)}
+ case err:=<-errCh:
+  if err!=nil&&!errors.Is(err,http.ErrServerClosed){logger.Error("HTTP server failed","error",err);os.Exit(1)}
+ }
 }
