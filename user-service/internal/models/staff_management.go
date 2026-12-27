@@ -10,8 +10,6 @@ type StaffAccountSummary struct {
 	AccountStatus             string     `json:"account_status"`
 	MustChangePassword        bool       `json:"must_change_password"`
 	MFAEnabled                bool       `json:"mfa_enabled"`
-	MFALastResetAt            *time.Time `json:"mfa_last_reset_at,omitempty"`
-	MFALastResetByDisplayName *string    `json:"mfa_last_reset_by,omitempty"`
 	Roles                     []string   `json:"roles"`
 	CreatedAt                 time.Time  `json:"created_at"`
 }
