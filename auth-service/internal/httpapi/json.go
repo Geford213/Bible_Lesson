@@ -76,6 +76,8 @@ func writeServiceError(w http.ResponseWriter, err error, logger interface{ Error
 		writeJSON(w, http.StatusNotFound, apiErrorResponse{Error: "not_found"})
 	case errors.Is(err, domain.ErrConflict):
 		writeJSON(w, http.StatusConflict, apiErrorResponse{Error: "conflict"})
+	case errors.Is(err, domain.ErrInvalidState):
+		writeJSON(w, http.StatusConflict, apiErrorResponse{Error: "invalid_state"})
 	case errors.Is(err, domain.ErrRateLimited):
 		writeJSON(w, http.StatusTooManyRequests, apiErrorResponse{Error: "rate_limited"})
 	default:
