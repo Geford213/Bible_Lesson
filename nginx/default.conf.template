@@ -112,6 +112,7 @@ server {
         limit_req zone=api_per_ip burst=40 nodelay;
         limit_conn api_connections_per_ip 50;
         client_max_body_size 8454144;
+        client_body_timeout 120s;
 
         proxy_pass http://gateway:8080;
         proxy_http_version 1.1;
