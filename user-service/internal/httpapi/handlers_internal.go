@@ -42,3 +42,135 @@ func(s *Server)internalStudentCabinet(w http.ResponseWriter,r *http.Request){
  if cabinet.Courses==nil{cabinet.Courses=[]models.StudentCabinetCourse{}}
  writeJSON(w,http.StatusOK,cabinet)
 }
+
+
+func (s *Server) internalStudentEnsureCurator(w http.ResponseWriter, r *http.Request) {
+	studentID, err := idParam(r, "studentID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_student_id")
+		return
+	}
+	if err := s.deps.Students.EnsureCuratorAssigned(r.Context(), studentID); err != nil && !errors.Is(err, models.ErrNoCurator) {
+		mapError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) internalStudentProfile(w http.ResponseWriter, r *http.Request) {
+	studentID, err := idParam(r, "studentID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_student_id")
+		return
+	}
+	student, err := s.deps.Students.GetByID(r.Context(), studentID)
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	var unread int64
+	if s.deps.Conversations != nil {
+		unread, err = s.deps.Conversations.UnreadCountForStudent(r.Context(), studentID)
+		if err != nil {
+			mapError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		RegisteredAt time.Time `json:"registered_at"`
+		UnreadConversationMessages int64 `json:"unread_conversation_messages"`
+	}{RegisteredAt: student.RegisteredAt, UnreadConversationMessages: unread})
+}
+
+func (s *Server) internalStudentInteractionMode(w http.ResponseWriter, r *http.Request) {
+	studentID, err := idParam(r, "studentID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_student_id")
+		return
+	}
+	if r.Method == http.MethodGet {
+		mode := strings.TrimSpace(r.URL.Query().Get("mode"))
+		if mode != "" && mode != "chat" {
+			writeError(w, http.StatusBadRequest, "invalid_mode")
+			return
+		}
+		enabled, err := s.deps.Conversations.IsStudentChatMode(r.Context(), studentID)
+		if err != nil {
+			mapError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"enabled": enabled})
+		return
+	}
+	var input struct {
+		ChatMode *bool `json:"chat_mode"`
+		LessonMode *bool `json:"lesson_mode"`
+	}
+	if err := decodeJSON(w, r, &input, 4<<10); err != nil || (input.ChatMode == nil && input.LessonMode == nil) {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if input.ChatMode != nil && input.LessonMode != nil && *input.ChatMode && *input.LessonMode {
+		writeError(w, http.StatusConflict, "interaction_modes_conflict")
+		return
+	}
+	if input.ChatMode != nil && input.LessonMode != nil && !*input.ChatMode && !*input.LessonMode {
+		err = s.deps.Conversations.LeaveStudentInteraction(r.Context(), studentID)
+	} else if input.ChatMode != nil {
+		err = s.deps.Conversations.SetStudentChatMode(r.Context(), studentID, *input.ChatMode)
+	} else {
+		err = s.deps.Conversations.SetStudentLessonMode(r.Context(), studentID, *input.LessonMode)
+	}
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) internalStudentCourseModePolicy(w http.ResponseWriter, r *http.Request) {
+	studentID, err := idParam(r, "studentID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_student_id")
+		return
+	}
+	policy, err := s.deps.Students.CourseModePolicy(r.Context(), studentID)
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"policy": policy})
+}
+
+func (s *Server) internalStudentCuratorAssignment(w http.ResponseWriter, r *http.Request) {
+	studentID, err := idParam(r, "studentID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_student_id")
+		return
+	}
+	hasCurator, err := s.deps.Students.HasActiveCurator(r.Context(), studentID)
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"has_active_curator": hasCurator})
+}
+
+func (s *Server) internalStudentConversationRead(w http.ResponseWriter, r *http.Request) {
+	studentID, err := idParam(r, "studentID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_student_id")
+		return
+	}
+	conversationID, err := idParam(r, "conversationID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_conversation_id")
+		return
+	}
+	count, err := s.deps.Conversations.MarkReadForStudent(r.Context(), studentID, conversationID)
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"marked_read_count": count})
+}
