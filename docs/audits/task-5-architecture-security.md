@@ -4,7 +4,7 @@ Date: 2026-12-27
 Repository: `Quantum103/Tele_arch`  
 Working branch: `audit/task-5-architecture-security`  
 Integration base: `bdf0386c8ac990e7639c64bfa4261d14494c8aa2`  
-Final commit: `[pending final commit]`
+Implementation commits through route ACL/database role checks: `4da1b222b81c6ffa5c0e5e695454bff131b99f26` (this report and final ACL regressions are committed afterward; see final branch HEAD for the audit snapshot).
 
 ## Executive result
 

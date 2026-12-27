@@ -14,6 +14,7 @@ func lessonsInternalRoutes() []servicehttp.InternalServiceRoute {
 	}
 	// Lessons Bot owns Telegram-mediated student learning actions and catalog reads.
 	add("lessons_bot", http.MethodGet, "/internal/v1/lessons-bot/**")
+	add("lessons_bot", http.MethodPost, "/internal/v1/lessons-bot/**")
 	add("lessons_bot", http.MethodGet, "/internal/v1/catalog/**")
 	add("lessons_bot", http.MethodGet, "/internal/v1/students/**")
 	add("lessons_bot", http.MethodPost, "/internal/v1/students/**")

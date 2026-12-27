@@ -20,8 +20,8 @@ func Open(ctx context.Context,cfg config.DatabaseConfig)(*Pools,error){
 	sysMin:=cfg.MinConns/3;runMin:=cfg.MinConns-sysMin;if runMin>runMax{sysMin+=runMin-runMax;runMin=runMax}
 	runCfg:=cfg;runCfg.MaxConns=runMax;runCfg.MinConns=runMin
 	sysCfg:=cfg;sysCfg.User=cfg.SystemUser;sysCfg.Password=cfg.SystemPassword;sysCfg.MaxConns=sysMax;sysCfg.MinConns=sysMin
-	runtime,err:=openPool(ctx,runCfg);if err!=nil{return nil,fmt.Errorf("open bible_runtime pool: %w",err)}
-	system,err:=openPool(ctx,sysCfg);if err!=nil{runtime.Close();return nil,fmt.Errorf("open bible_system pool: %w",err)}
+	runtime,err:=openPool(ctx,runCfg);if err!=nil{return nil,fmt.Errorf("open user_runtime pool: %w",err)}
+	system,err:=openPool(ctx,sysCfg);if err!=nil{runtime.Close();return nil,fmt.Errorf("open user_system pool: %w",err)}
 	return &Pools{Runtime:runtime,System:system},nil
 }
 func openPool(ctx context.Context,cfg config.DatabaseConfig)(*pgxpool.Pool,error){
