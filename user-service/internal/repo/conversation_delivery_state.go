@@ -5,13 +5,15 @@ import (
 	"time"
 )
 
-func (r *ConversationDeliveryRepository) DeferDelivery(ctx context.Context, deliveryID int64, nextAttemptAt time.Time) error {
+func (r *ConversationDeliveryRepository) DeferDelivery(ctx context.Context, deliveryID int64, nextAttemptAt time.Time, expectedAttempt ...int) error {
 	if deliveryID <= 0 || nextAttemptAt.IsZero() {
 		return ErrInvalidInput
 	}
+	attempt := 0
+	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	tag, err := r.pool.Exec(ctx, `
 		UPDATE conversation_message_deliveries delivery
-		SET delivery_status = 'pending', attempt_count = GREATEST(0, attempt_count - 1),
+		SET delivery_status = 'pending',
 		    next_attempt_at = CASE
 		        WHEN delivery.channel = 'telegram' AND NOT EXISTS (
 		            SELECT 1
@@ -24,8 +26,8 @@ func (r *ConversationDeliveryRepository) DeferDelivery(ctx context.Context, deli
 		        ELSE $2
 		    END,
 		    locked_at = NULL, updated_at = now()
-		WHERE delivery.id = $1 AND delivery.delivery_status = 'processing'
-	`, deliveryID, nextAttemptAt)
+		WHERE delivery.id = $1 AND delivery.delivery_status = 'processing' AND ($3 = 0 OR delivery.attempt_count = $3)
+	`, deliveryID, nextAttemptAt, attempt)
 	if err != nil {
 		return mapDatabaseError("перенести Telegram-доставку на разрешённое время", err)
 	}
@@ -35,10 +37,12 @@ func (r *ConversationDeliveryRepository) DeferDelivery(ctx context.Context, deli
 	return nil
 }
 
-func (r *ConversationDeliveryRepository) MarkDeliveryCancelled(ctx context.Context, deliveryID int64) error {
+func (r *ConversationDeliveryRepository) MarkDeliveryCancelled(ctx context.Context, deliveryID int64, expectedAttempt ...int) error {
 	if deliveryID <= 0 {
 		return ErrInvalidInput
 	}
+	attempt := 0
+	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	_, err := r.pool.Exec(ctx, `
 		UPDATE conversation_message_deliveries
 		SET delivery_status = 'cancelled', locked_at = NULL,
@@ -63,8 +67,8 @@ func (r *ConversationDeliveryRepository) MarkDeliveryCancelled(ctx context.Conte
 		        ELSE NULL
 		    END,
 		    updated_at = now()
-		WHERE id = $1 AND delivery_status IN ('pending', 'processing', 'retry')
-	`, deliveryID)
+		WHERE id = $1 AND delivery_status = 'processing' AND ($2 = 0 OR attempt_count = $2)
+	`, deliveryID, attempt)
 	if err != nil {
 		return mapDatabaseError("отменить неактуальную Telegram-доставку", err)
 	}
