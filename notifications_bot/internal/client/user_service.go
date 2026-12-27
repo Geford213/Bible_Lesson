@@ -172,7 +172,7 @@ func (c *UserServiceClient) GetUnreadMessageReminderInterval(ctx context.Context
 	var result struct {
 		IntervalMinutes int `json:"interval_minutes"`
 	}
-	path := "/internal/v1/staff/notifications/" + strconv.FormatInt(staffID, 10) + "/unread-reminder-interval"
+	path := "/internal/v1/users/staff/" + strconv.FormatInt(staffID, 10) + "/notifications/unread-reminder-interval"
 	_, err := c.doJSON(ctx, http.MethodGet, path, nil, &result)
 	return result.IntervalMinutes, err
 }
