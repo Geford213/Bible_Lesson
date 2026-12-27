@@ -43,9 +43,9 @@ func main(){
 
  conversationService:=service.NewConversationService(conversationRepo)
  studentService:=service.NewStudentService(studentsRepo)
- staffManagementService:=service.NewStaffManagementService(staffRepo)
  authClient:=auth.New(cfg.AuthServiceURL,cfg.InternalServiceToken)
  lessonsClient:=lessonsclient.New(cfg.LessonsServiceURL,cfg.InternalServiceToken)
+ staffManagementService:=service.NewStaffManagementServiceWithAuth(staffRepo,authClient)
  referralService:=service.NewStaffReferralService(staffRepo,conversationService)
  referralService.SetLessonReferralCatalog(lessonsClient)
  staffTelegramService:=service.NewStaffTelegramService(telegramRepo)
