@@ -12,7 +12,7 @@ const (
 	defaultUpdateWorkerCount    = 4
 	defaultUpdateQueueCapacity  = 16
 	updateProcessingTimeout     = 60 * time.Second
-	updateWorkerShutdownTimeout = 30 * time.Second
+	updateWorkerShutdownTimeout = 20 * time.Second
 )
 
 var ErrUpdateWorkerPoolClosed = errors.New("telegram update worker pool is closed")

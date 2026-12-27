@@ -72,10 +72,28 @@ func main(){
  go func(){logger.Info("User Service listening","address",cfg.HTTPAddr);errCh<-server.ListenAndServe()}()
  select{
  case <-ctx.Done():
-  shutdownCtx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
-  if err:=server.Shutdown(shutdownCtx);err!=nil{logger.Error("graceful shutdown failed","error",err);_ = server.Close()}
-  if err:=<-errCh;err!=nil&&!errors.Is(err,http.ErrServerClosed){logger.Error("HTTP server stopped","error",err);os.Exit(1)}
+  shutdownCtx,cancel:=context.WithTimeout(context.Background(),15*time.Second)
+  shutdownErr:=server.Shutdown(shutdownCtx)
+  cancel()
+  if shutdownErr!=nil{
+   logger.Error("graceful shutdown failed; forcing HTTP server close","error",shutdownErr)
+   _ = server.Close()
+  }
+  serveErr:=<-errCh
+  if serveErr!=nil&&!errors.Is(serveErr,http.ErrServerClosed){
+   logger.Error("HTTP server stopped","error",serveErr)
+   pools.Close()
+   os.Exit(1)
+  }
+  if shutdownErr!=nil{
+   pools.Close()
+   os.Exit(1)
+  }
  case err:=<-errCh:
-  if err!=nil&&!errors.Is(err,http.ErrServerClosed){logger.Error("HTTP server failed","error",err);os.Exit(1)}
+  if err!=nil&&!errors.Is(err,http.ErrServerClosed){
+   logger.Error("HTTP server failed","error",err)
+   pools.Close()
+   os.Exit(1)
+  }
  }
 }

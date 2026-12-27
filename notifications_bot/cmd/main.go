@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -18,22 +19,28 @@ import (
 	"github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
 )
 
+const componentShutdownTimeout = 25 * time.Second
+
 func main() {
+	if err := run(); err != nil {
+		slog.Error("notifications bot runtime failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	cfg, err := config.Load()
 	if err != nil {
-		slog.Error("invalid notifications bot configuration", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("load notifications bot configuration: %w", err)
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	userService, err := client.NewUserServiceClient(cfg.UserServiceBaseURL, cfg.InternalServiceToken, cfg.WorkerID, 15*time.Second)
 	if err != nil {
-		logger.Error("could not initialize User Service client", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("initialize User Service client: %w", err)
 	}
 	conversationService, err := client.NewConversationServiceClient(cfg.ConversationServiceURL, cfg.InternalServiceToken, cfg.WorkerID, 15*time.Second)
 	if err != nil {
-		logger.Error("could not initialize conversation owner client", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("initialize conversation owner client: %w", err)
 	}
 	telegramAPI := telegram.NewHTTPClient(cfg.TelegramBotToken)
 	sendGate := service.NewSendGate(cfg.MaxInflight)
@@ -48,22 +55,22 @@ func main() {
 		checkCtx, checkCancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer checkCancel()
 		if _, err := telegramAPI.GetMe(checkCtx); err != nil {
-			return err
+			return fmt.Errorf("Telegram API is not ready: %w", err)
 		}
 		if err := userService.CheckReady(checkCtx); err != nil {
-			return err
+			return fmt.Errorf("User Service is not ready: %w", err)
 		}
 		return conversationService.CheckReady(checkCtx)
 	}))
 
-	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	ctx, cancel := context.WithCancel(signalCtx)
 	defer cancel()
 
 	errs := make(chan error, 4)
 	var wg sync.WaitGroup
-	run := func(name string, fn func(context.Context) error) {
+	runComponent := func(name string, fn func(context.Context) error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -81,20 +88,32 @@ func main() {
 			cancel()
 		}()
 	}
-	run("notification Telegram bot", bot.Run)
-	run("staff event notification worker", staffWorker.Run)
-	run("conversation notification worker", conversationWorker.Run)
-	run("health server", func(ctx context.Context) error {
+	runComponent("notification Telegram bot", bot.Run)
+	runComponent("staff event notification worker", staffWorker.Run)
+	runComponent("conversation notification worker", conversationWorker.Run)
+	runComponent("health server", func(ctx context.Context) error {
 		return servicehttp.Run(ctx, cfg.HTTPAddr, mux)
 	})
 
+	var fatalErr error
 	select {
 	case <-signalCtx.Done():
-	case err := <-errs:
-		logger.Error("notifications bot component failed", "error", err)
-		stop()
+	case fatalErr = <-errs:
+		logger.Error("notifications bot component failed", "error", fatalErr)
 	}
 	cancel()
-	wg.Wait()
-	logger.Info("notifications bot stopped")
+
+	allDone := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(allDone)
+	}()
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), componentShutdownTimeout)
+	defer waitCancel()
+	select {
+	case <-allDone:
+		return fatalErr
+	case <-waitCtx.Done():
+		return errors.Join(fatalErr, fmt.Errorf("notifications bot shutdown exceeded %s", componentShutdownTimeout))
+	}
 }

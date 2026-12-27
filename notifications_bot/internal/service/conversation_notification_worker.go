@@ -81,13 +81,19 @@ func (w *ConversationNotificationWorker) deliver(ctx context.Context, delivery m
 		return
 	}
 	fail := func(code string, delay time.Duration, permanent bool) {
-		if err := w.queue.FailConversationDelivery(ctx, delivery.ID, delivery.LeaseToken, code, delay, permanent); err != nil {
+		persistCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := w.queue.FailConversationDelivery(persistCtx, delivery.ID, delivery.LeaseToken, code, delay, permanent); err != nil {
 			w.logger.Error("failed to persist conversation notification failure",
 				"delivery_id", delivery.ID, "error_code", code, "error", err)
 		}
 	}
 	complete := func(outcome string, next time.Time) {
-		if err := w.queue.CompleteConversationDelivery(ctx, delivery.ID, delivery.LeaseToken, outcome, next); err != nil {
+		// Preserve the durable send result when cancellation races with the
+		// completion request; otherwise the lease expires and the message repeats.
+		persistCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := w.queue.CompleteConversationDelivery(persistCtx, delivery.ID, delivery.LeaseToken, outcome, next); err != nil {
 			w.logger.Error("failed to complete conversation notification under its lease",
 				"delivery_id", delivery.ID, "outcome", outcome, "error", err)
 		}

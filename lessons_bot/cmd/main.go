@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -16,18 +17,30 @@ import (
 	"github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
 )
 
+const componentShutdownTimeout = 25 * time.Second
+
 func main() {
+	if err := run(); err != nil {
+		slog.Error("lessons bot runtime failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	cfg, err := config.Load()
 	if err != nil {
-		logger.Error("invalid lessons bot configuration", "error", err)
-		os.Exit(2)
+		return fmt.Errorf("load lessons bot configuration: %w", err)
 	}
 
 	userHTTP, err := service.NewHTTPClient(cfg.UserServiceURL, cfg.InternalServiceToken, cfg.HTTPTimeout)
-	if err != nil { logger.Error("configure User Service client", "error", err); os.Exit(2) }
+	if err != nil {
+		return fmt.Errorf("configure User Service client: %w", err)
+	}
 	lessonsHTTP, err := service.NewHTTPClient(cfg.LessonsServiceURL, cfg.InternalServiceToken, cfg.HTTPTimeout)
-	if err != nil { logger.Error("configure Lessons Service client", "error", err); os.Exit(2) }
+	if err != nil {
+		return fmt.Errorf("configure Lessons Service client: %w", err)
+	}
 
 	users := service.NewUserClient(userHTTP)
 	lessons := service.NewLessonsClient(lessonsHTTP, users)
@@ -36,12 +49,10 @@ func main() {
 		telegramAPI, users, lessons, lessons, logger, lessons, users, users,
 	)
 	if err := bot.SetWebAppURL(cfg.TelegramWebAppURL); err != nil {
-		logger.Error("invalid Telegram Web App URL", "error", err)
-		os.Exit(2)
+		return fmt.Errorf("configure Telegram Web App URL: %w", err)
 	}
 	if err := bot.ConfigureUpdateWorkerPool(cfg.UpdateWorkers, cfg.UpdateQueueCapacity); err != nil {
-		logger.Error("invalid Telegram update worker settings", "error", err)
-		os.Exit(2)
+		return fmt.Errorf("configure Telegram update workers: %w", err)
 	}
 	bot.SetUpdateDeduplicator(users)
 
@@ -55,8 +66,16 @@ func main() {
 	mux.Handle("/health/ready", servicehttp.ReadinessHandler("lessons_bot", func(r *http.Request) error {
 		probeCtx, probeCancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer probeCancel()
-		if err := userHTTP.CheckReady(probeCtx); err != nil { return err }
-		return lessonsHTTP.CheckReady(probeCtx)
+		if err := userHTTP.CheckReady(probeCtx); err != nil {
+			return fmt.Errorf("User Service is not ready: %w", err)
+		}
+		if err := lessonsHTTP.CheckReady(probeCtx); err != nil {
+			return fmt.Errorf("Lessons Service is not ready: %w", err)
+		}
+		if _, err := telegramAPI.GetMe(probeCtx); err != nil {
+			return fmt.Errorf("Telegram API is not ready: %w", err)
+		}
+		return nil
 	}))
 
 	botDone := make(chan error, 1)
@@ -69,35 +88,57 @@ func main() {
 
 	var shutdownReason string
 	var finished <-chan error
+	var fatalErr error
 	select {
 	case <-signalCtx.Done():
 		shutdownReason = "signal"
 	case err := <-botDone:
 		finished = botDone
-		if err != nil { logger.Error("student Telegram bot stopped", "error", err) } else { logger.Error("student Telegram bot stopped unexpectedly") }
+		fatalErr = componentExitError("student Telegram bot", err)
 		shutdownReason = "bot_exit"
 	case err := <-deliveryDone:
 		finished = deliveryDone
-		if err != nil { logger.Error("student Telegram delivery worker stopped", "error", err) } else { logger.Error("student Telegram delivery worker stopped unexpectedly") }
+		fatalErr = componentExitError("student Telegram delivery worker", err)
 		shutdownReason = "delivery_worker_exit"
 	case err := <-httpDone:
 		finished = httpDone
-		if err != nil { logger.Error("lessons bot HTTP server stopped", "error", err) } else { logger.Error("lessons bot HTTP server stopped unexpectedly") }
+		fatalErr = componentExitError("lessons bot HTTP server", err)
 		shutdownReason = "http_exit"
 	}
+
 	logger.Info("shutting down lessons bot", "reason", shutdownReason)
 	cancel()
-
-	waitCtx, waitCancel := context.WithTimeout(context.Background(), 35*time.Second)
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), componentShutdownTimeout)
 	defer waitCancel()
-	for _, done := range []<-chan error{botDone, deliveryDone, httpDone} {
-		if done == finished { continue }
+	for _, component := range []struct {
+		name string
+		done <-chan error
+	}{
+		{name: "student Telegram bot", done: botDone},
+		{name: "student Telegram delivery worker", done: deliveryDone},
+		{name: "lessons bot HTTP server", done: httpDone},
+	} {
+		if component.done == finished {
+			continue
+		}
 		select {
-		case err := <-done:
-			if err != nil && !errors.Is(err, context.Canceled) { logger.Warn("component stopped with an error", "error", err) }
+		case err := <-component.done:
+			if err != nil && !errors.Is(err, context.Canceled) && fatalErr == nil {
+				fatalErr = fmt.Errorf("%s stopped during shutdown: %w", component.name, err)
+			}
 		case <-waitCtx.Done():
-			logger.Warn("shutdown deadline reached")
-			return
+			return errors.Join(fatalErr, fmt.Errorf("lessons bot shutdown exceeded %s", componentShutdownTimeout))
 		}
 	}
+	return fatalErr
+}
+
+func componentExitError(name string, err error) error {
+	if err == nil {
+		return fmt.Errorf("%s stopped unexpectedly", name)
+	}
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return fmt.Errorf("%s stopped: %w", name, err)
 }
