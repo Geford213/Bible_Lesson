@@ -112,9 +112,9 @@ func TestRouteInventoryHasAnOwner(t *testing.T) {
 		{"/api/v1/miniapp/lesson-enrollments/3/questions/navigate", "lessons"},
 		{"/api/v1/miniapp/lesson-enrollments/3/complete", "lessons"},
 
-		{"/api/v1/staff/admin/import/docx/preview", "importDOCX"},
-		{"/api/v1/staff/admin/courses/4/import/docx", "importDOCX"},
-		{"/api/v1/staff/admin/courses/4/import/docx/jobs/2", "importDOCX"},
+		{"/api/v1/staff/admin/import/docx/preview", "importdocx"},
+		{"/api/v1/staff/admin/courses/4/import/docx", "importdocx"},
+		{"/api/v1/staff/admin/courses/4/import/docx/jobs/2", "importdocx"},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -139,8 +139,8 @@ func TestRouteMatchingUsesLongestMatchAndPathBoundaries(t *testing.T) {
 		path    string
 		service string
 	}{
-		{"/api/v1/staff/admin/courses/42/import/docx", "importDOCX"},
-		{"/api/v1/staff/admin/courses/42/import/docx/preview", "importDOCX"},
+		{"/api/v1/staff/admin/courses/42/import/docx", "importdocx"},
+		{"/api/v1/staff/admin/courses/42/import/docx/preview", "importdocx"},
 		{"/api/v1/staff/admin/courses/42/lessons", "lessons"},
 		{"/api/v1/staff/admin/staff/42/roles", "user-service"},
 		{"/api/v1/staff/telegram/status", "user-service"},
