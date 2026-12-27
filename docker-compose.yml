@@ -198,6 +198,7 @@ services:
       IMPORTDOCX_HTTP_ADDR: ":8084"
       INTERNAL_SERVICE_TOKEN: "${INTERNAL_SERVICE_TOKEN:-}"
       AUTH_SERVICE_URL: "http://auth-service:8081"
+      LESSONS_SERVICE_URL: "http://lessons:8083"
       REDIS_ADDR: "redis:6379"
       REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
       REDIS_DB: "${REDIS_DB:-0}"
