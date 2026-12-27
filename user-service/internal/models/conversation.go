@@ -71,6 +71,7 @@ type ConversationDelivery struct {
 	StudentInLessonMode      bool          `json:"student_in_lesson_mode"`
 	BodyText                 string        `json:"body_text"`
 	AttemptCount             int           `json:"attempt_count"`
+	CreatedAt                time.Time     `json:"created_at"`
 	PreparationErrorCode     string        `json:"preparation_error_code"`
 	CuratorDisplayName       string        `json:"curator_display_name"`
 	WaitedFor                time.Duration `json:"waited_for"`
