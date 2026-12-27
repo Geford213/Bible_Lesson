@@ -5,7 +5,6 @@ import (
 	"strconv"
 
 	"github.com/Quantum103/Tele_arch/lessons/internal/domain"
-	"github.com/Quantum103/Tele_arch/lessons/internal/service"
 )
 
 // internalCompatibilityRoutes exposes the service-to-service DTO contract used by
