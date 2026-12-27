@@ -34,5 +34,6 @@ At the target base commit, Lessons Service does not yet expose this Authoring AP
 - LESSONS_SERVICE_URL (default http://lessons:8083)
 - REDIS_ADDR (default redis:6379)
 - REDIS_PASSWORD, REDIS_DB
+- TRUSTED_UPSTREAM_PROXY_CIDR (optional comma-separated CIDR allowlist for the Gateway/Nginx peer; set this in production so untrusted callers cannot spoof X-Forwarded-Proto)
 
 Readiness checks Redis, Auth Service and Lessons Service readiness. The service remains not-ready while any required dependency is unavailable.
