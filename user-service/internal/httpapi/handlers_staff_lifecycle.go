@@ -6,7 +6,7 @@ import (
 
 	authclient "github.com/Quantum103/Tele_arch/user-service/internal/clients/auth"
 	"github.com/Quantum103/Tele_arch/user-service/internal/middleware"
-	"github.com/Quantum103/Tele_arch/user-service/internal/models"
+	models "github.com/Quantum103/Tele_arch/user-service/internal/models"
 )
 
 type staffCreateAccountRequest struct {
