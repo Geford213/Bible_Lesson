@@ -233,3 +233,10 @@ func (c *UserServiceClient) ReleaseUpdateClaim(ctx context.Context, updateID int
 		}{ClaimToken: token}, nil)
 	return err
 }
+
+
+// CheckReady verifies that the User Service has wired its required dependencies.
+func (c *UserServiceClient) CheckReady(ctx context.Context) error {
+	_, err := c.doJSON(ctx, http.MethodGet, "/health/ready", nil, nil)
+	return err
+}

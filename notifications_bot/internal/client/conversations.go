@@ -97,3 +97,10 @@ func (c *ConversationServiceClient) FailConversationDelivery(ctx context.Context
 		outboxFailure{LeaseToken: leaseToken, ErrorCode: code, Permanent: permanent, RetryAfterSeconds: int64(delay.Seconds())}, nil)
 	return err
 }
+
+
+// CheckReady verifies that the conversation persistence owner has wired its required dependencies.
+func (c *ConversationServiceClient) CheckReady(ctx context.Context) error {
+	_, err := c.doJSON(ctx, http.MethodGet, "/health/ready", nil, nil)
+	return err
+}

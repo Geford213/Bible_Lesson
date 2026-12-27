@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -45,11 +44,16 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("/health/live", servicehttp.LiveHandler("notifications_bot"))
-	mux.Handle("/health/ready", servicehttp.ReadinessHandler("notifications_bot", func(_ *http.Request) error {
-		if telegramAPI == nil || userService == nil || conversationService == nil {
-			return errors.New("required clients are not configured")
+	mux.Handle("/health/ready", servicehttp.ReadinessHandler("notifications_bot", func(r *http.Request) error {
+		checkCtx, checkCancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer checkCancel()
+		if _, err := telegramAPI.GetMe(checkCtx); err != nil {
+			return err
 		}
-		return nil
+		if err := userService.CheckReady(checkCtx); err != nil {
+			return err
+		}
+		return conversationService.CheckReady(checkCtx)
 	}))
 
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -135,19 +135,26 @@ func (w *ConversationNotificationWorker) deliver(ctx context.Context, delivery m
 	if w.now != nil {
 		now = w.now
 	}
-	if !delivery.NotificationsEnabled {
-		complete("deferred", now().Add(15*time.Minute))
-		return
-	}
-	if delivery.QuietHoursEnabled {
-		nextAllowed, err := nextAllowedNotificationTime(now(), delivery.Timezone, delivery.QuietStart, delivery.QuietEnd)
-		if err != nil {
-			fail("invalid_notification_timezone", 0, true)
+	curatorNotification := delivery.Channel == "curator_telegram" ||
+		delivery.Channel == "curator_transfer" ||
+		delivery.Channel == "curator_reminder_4h" ||
+		delivery.Channel == "curator_reminder_24h" ||
+		delivery.Channel == "curator_unread_reminder"
+	if curatorNotification {
+		if !delivery.NotificationsEnabled {
+			complete("deferred", now().Add(15*time.Minute))
 			return
 		}
-		if nextAllowed.After(now()) {
-			complete("deferred", nextAllowed)
-			return
+		if delivery.QuietHoursEnabled {
+			nextAllowed, err := nextAllowedNotificationTime(now(), delivery.Timezone, delivery.QuietStart, delivery.QuietEnd)
+			if err != nil {
+				fail("invalid_notification_timezone", 0, true)
+				return
+			}
+			if nextAllowed.After(now()) {
+				complete("deferred", nextAllowed)
+				return
+			}
 		}
 	}
 	message, markup := w.buildMessage(delivery)
