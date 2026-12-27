@@ -12,7 +12,7 @@ import (
 
 func TestStaffAuthCookiesPreserveBrowserContract(t *testing.T) {
 	handler := &Handler{cookieSecure: true}
-	expiresAt := time.Now().Add(time.Hour)
+	expiresAt := time.Now().Add(time.Hour).Truncate(time.Second)
 	recorder := httptest.NewRecorder()
 
 	handler.setStaffAuthCookies(recorder, "opaque-session", "readable-csrf", expiresAt)

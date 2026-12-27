@@ -90,6 +90,8 @@ The preview route now also has `client_body_timeout 120s`, so both DOCX entry po
 - Ported monolith staff-auth service tests into Auth Service: login/invalid credentials, session/logout, password change and session invalidation.
 - Ported MFA service tests: TOTP vectors/windows, challenge/recovery-code handling and session metadata.
 - Ported staff-referral tests into User Service.
+- Added User Service management tests for curator assignment/removal, student labels, role assignment/revocation, staff provisioning/activation saga, account status, password reset and administrative MFA reset.
+- Added Auth HTTP security tests for staff/Mini App cookie attributes and expiry, logout cookie clearing, CSRF header/cookie/session-digest matching, duplicate CSRF credentials and same-origin/forwarded-scheme checks.
 - Added Gateway multipart transparency test asserting boundary-bearing Content-Type, filename/body bytes, method, query, cookies, CSRF/custom headers, Content-Length and response status/body/headers.
 - Added DOCX multipart handler tests for missing boundary, wrong form field and non-multipart content.
 
