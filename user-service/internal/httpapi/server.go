@@ -215,7 +215,7 @@ func idParam(r *http.Request,name string)(int64,error){v,e:=strconv.ParseInt(r.P
 func queryID(r *http.Request,name string)(int64,error){raw:=r.URL.Query().Get(name);if raw==""{return 0,nil};v,e:=strconv.ParseInt(raw,10,64);if e!=nil||v<0{return 0,fmt.Errorf("invalid query id")};return v,nil}
 func mapError(w http.ResponseWriter,err error){
  switch {case errors.Is(err,authclient.ErrUnauthorized):writeError(w,http.StatusUnauthorized,"unauthorized")
- case errors.Is(err,authclient.ErrUnavailable):writeError(w,http.StatusServiceUnavailable,"service_dependency_unavailable")
+ case errors.Is(err,authclient.ErrUnavailable),errors.Is(err,models.ErrServiceUnavailable):writeError(w,http.StatusServiceUnavailable,"service_dependency_unavailable")
  case errors.Is(err,models.ErrNotFound):writeError(w,http.StatusNotFound,"not_found")
  case errors.Is(err,models.ErrInvalidInput):writeError(w,http.StatusBadRequest,"invalid_request")
  case errors.Is(err,models.ErrRateLimited):writeError(w,http.StatusTooManyRequests,"rate_limited")
