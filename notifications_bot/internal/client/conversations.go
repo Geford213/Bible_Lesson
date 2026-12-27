@@ -47,7 +47,7 @@ func (c *ConversationServiceClient) ClaimDueConversationDelivery(ctx context.Con
 		Delivery   models.ConversationDelivery `json:"delivery"`
 		LeaseToken string                      `json:"lease_token"`
 	}
-	status, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/conversations/delivery-outbox/claim", struct {
+	status, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/users/conversations/delivery-outbox/claim", struct {
 		WorkerID     string   `json:"worker_id"`
 		LeaseSeconds int64    `json:"lease_seconds"`
 		Channels     []string `json:"channels"`
@@ -70,7 +70,7 @@ func (c *ConversationServiceClient) AuthorizeConversationDelivery(ctx context.Co
 		return models.DeliveryAuthorization{}, models.ErrInvalidInput
 	}
 	var result models.DeliveryAuthorization
-	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/conversations/delivery-outbox/"+strconv.FormatInt(id, 10)+"/authorize",
+	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/users/conversations/delivery-outbox/"+strconv.FormatInt(id, 10)+"/authorize",
 		struct {
 			LeaseToken string `json:"lease_token"`
 		}{LeaseToken: leaseToken}, &result)
@@ -84,7 +84,7 @@ func (c *ConversationServiceClient) CompleteConversationDelivery(ctx context.Con
 	if outcome != "sent" && outcome != "cancelled" && outcome != "deferred" {
 		return models.ErrInvalidInput
 	}
-	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/conversations/delivery-outbox/"+strconv.FormatInt(id, 10)+"/complete",
+	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/users/conversations/delivery-outbox/"+strconv.FormatInt(id, 10)+"/complete",
 		newOutboxCompletion(leaseToken, outcome, next), nil)
 	return err
 }
@@ -93,7 +93,7 @@ func (c *ConversationServiceClient) FailConversationDelivery(ctx context.Context
 	if id <= 0 || leaseToken == "" || code == "" {
 		return models.ErrInvalidInput
 	}
-	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/conversations/delivery-outbox/"+strconv.FormatInt(id, 10)+"/fail",
+	_, err := c.doJSON(ctx, http.MethodPost, "/internal/v1/users/conversations/delivery-outbox/"+strconv.FormatInt(id, 10)+"/fail",
 		outboxFailure{LeaseToken: leaseToken, ErrorCode: code, Permanent: permanent, RetryAfterSeconds: int64(delay.Seconds())}, nil)
 	return err
 }
