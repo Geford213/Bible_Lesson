@@ -104,15 +104,25 @@ func (c *LessonsClient) ImportDraftLesson(ctx context.Context, courseID int64, p
 	}
 
 	var created struct {
-		ID       int64  `json:"id"`
-		CourseID int64  `json:"course_id"`
-		Title    string `json:"title"`
+		ID              int64             `json:"id"`
+		CourseID        int64             `json:"course_id"`
+		CourseTitle     string            `json:"course_title"`
+		Position        *int              `json:"position"`
+		LessonVersionID int64             `json:"lesson_version_id"`
+		VersionNumber   *int              `json:"version_number"`
+		Title           string            `json:"title"`
+		QuestionCount   *int              `json:"question_count"`
+		Questions       []json.RawMessage `json:"questions"`
 	}
 	if err := json.Unmarshal(body, &created); err != nil {
 		return nil, fmt.Errorf("Lessons Service returned malformed created lesson: %w", err)
 	}
-	if created.ID <= 0 || created.CourseID != courseID || created.Title != params.Title {
-		return nil, errors.New("Lessons Service returned an inconsistent created lesson")
+	if created.ID <= 0 || created.CourseID != courseID || created.CourseTitle == "" ||
+		created.Position == nil || created.LessonVersionID <= 0 ||
+		created.VersionNumber == nil || created.Title != params.Title ||
+		created.QuestionCount == nil || *created.QuestionCount != len(params.Questions) ||
+		created.Questions == nil || len(created.Questions) != 0 {
+		return nil, errors.New("Lessons Service returned an incomplete or inconsistent created lesson")
 	}
 	return json.RawMessage(body), nil
 }
