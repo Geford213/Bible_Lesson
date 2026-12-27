@@ -229,3 +229,102 @@ func (s *Server) internalLessonReferralRedeem(w http.ResponseWriter, r *http.Req
 	}
 	writeJSON(w, http.StatusOK, result)
 }
+
+
+func (s *Server) internalStudentLearningContext(w http.ResponseWriter, r *http.Request) {
+	studentID, err := idParam(r, "studentID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_student_id")
+		return
+	}
+	result, err := s.deps.Students.LearningContext(r.Context(), studentID)
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) internalStudentEnsureCuratorAssignment(w http.ResponseWriter, r *http.Request) {
+	studentID, err := idParam(r, "studentID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_student_id")
+		return
+	}
+	var input struct{}
+	if err := decodeJSON(w, r, &input, 2<<10); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	curatorID, err := s.deps.Students.EnsureCuratorAssignment(r.Context(), studentID)
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int64{"curator_staff_id": curatorID})
+}
+
+func (s *Server) internalCuratorStudents(w http.ResponseWriter, r *http.Request) {
+	staffID, err := idParam(r, "staffID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_staff_id")
+		return
+	}
+	items, err := s.deps.Management.ListStudents(r.Context(), staffID)
+	if err != nil {
+		mapError(w, err)
+		return
+	}
+	type assignedStudent struct {
+		ID int64 `json:"id"`
+		DisplayName string `json:"display_name"`
+	}
+	result := struct {
+		Students []assignedStudent `json:"students"`
+	}{Students: make([]assignedStudent, 0, len(items))}
+	for _, item := range items {
+		result.Students = append(result.Students, assignedStudent{ID:item.ID,DisplayName:item.DisplayName})
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) internalCuratorAccessValidate(w http.ResponseWriter, r *http.Request) {
+	staffID, err := idParam(r, "staffID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_staff_id")
+		return
+	}
+	studentID, err := idParam(r, "studentID")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_student_id")
+		return
+	}
+	var input struct {
+		CourseEnrollmentID int64 `json:"course_enrollment_id,omitempty"`
+		AttemptID int64 `json:"attempt_id,omitempty"`
+	}
+	if err := decodeJSON(w, r, &input, 4<<10); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	switch r.URL.Path {
+	case "/internal/v1/users/curators/"+strconv.FormatInt(staffID,10)+"/students/"+strconv.FormatInt(studentID,10)+"/learning-access/validate":
+		if input.CourseEnrollmentID <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid_course_enrollment_id")
+			return
+		}
+	case "/internal/v1/users/curators/"+strconv.FormatInt(staffID,10)+"/students/"+strconv.FormatInt(studentID,10)+"/review-access/validate":
+		if input.AttemptID <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid_attempt_id")
+			return
+		}
+	default:
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	if err := s.deps.Management.CanAccessStudent(r.Context(), staffID, studentID); err != nil {
+		mapError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
