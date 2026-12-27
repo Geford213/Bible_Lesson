@@ -25,3 +25,122 @@ func requireActiveRole(ctx context.Context,q interface{QueryRow(context.Context,
 func(r *StaffManagementRepository)GetReferralCode(ctx context.Context,staffID int64)(models.StaffReferralCode,error){if r==nil||r.pool==nil||staffID<=0{return models.StaffReferralCode{},ErrInvalidInput};if e:=requireActiveRole(ctx,r.pool,staffID,"curator","administrator");e!=nil{return models.StaffReferralCode{},e};var v models.StaffReferralCode;e:=r.pool.QueryRow(ctx,`SELECT staff_id,code,curator_only_code,created_at FROM staff_referral_codes WHERE staff_id=$1`,staffID).Scan(&v.StaffID,&v.Code,&v.CuratorOnlyCode,&v.CreatedAt);if errors.Is(e,pgx.ErrNoRows){return models.StaffReferralCode{},ErrNotFound};if e!=nil{return models.StaffReferralCode{},mapDatabaseError("read staff referral code",e)};return v,nil}
 func(r *StaffManagementRepository)GetOrCreateReferralCode(ctx context.Context,staffID int64,code,curatorCode string)(models.StaffReferralCode,error){if r==nil||r.pool==nil||staffID<=0||!validStaffReferralCode(code)||!validStaffReferralCode(curatorCode)||!strings.HasPrefix(code,"c_")||!strings.HasPrefix(curatorCode,"k_"){return models.StaffReferralCode{},ErrInvalidInput};tx,e:=r.pool.BeginTx(ctx,pgx.TxOptions{});if e!=nil{return models.StaffReferralCode{},mapDatabaseError("begin referral create",e)};defer func(){_=tx.Rollback(ctx)}();var active bool;if e=tx.QueryRow(ctx,"SELECT account_status='active' FROM staff_accounts WHERE id=$1 FOR UPDATE",staffID).Scan(&active);e!=nil{if errors.Is(e,pgx.ErrNoRows){return models.StaffReferralCode{},ErrNotFound};return models.StaffReferralCode{},mapDatabaseError("lock staff referral owner",e)};if !active{return models.StaffReferralCode{},ErrInvalidState};if e:=requireActiveRole(ctx,tx,staffID,"curator","administrator");e!=nil{return models.StaffReferralCode{},e};var v models.StaffReferralCode;e=tx.QueryRow(ctx,`SELECT staff_id,code,curator_only_code,created_at FROM staff_referral_codes WHERE staff_id=$1 FOR UPDATE`,staffID).Scan(&v.StaffID,&v.Code,&v.CuratorOnlyCode,&v.CreatedAt);if e==nil{if e=tx.Commit(ctx);e!=nil{return models.StaffReferralCode{},mapDatabaseError("commit referral lookup",e)};return v,nil};if !errors.Is(e,pgx.ErrNoRows){return models.StaffReferralCode{},mapDatabaseError("read existing referral",e)};e=tx.QueryRow(ctx,`INSERT INTO staff_referral_codes(staff_id,code,curator_only_code) VALUES($1,$2,$3) RETURNING staff_id,code,curator_only_code,created_at`,staffID,code,curatorCode).Scan(&v.StaffID,&v.Code,&v.CuratorOnlyCode,&v.CreatedAt);if e!=nil{return models.StaffReferralCode{},mapDatabaseError("create referral code",e)};if e=tx.Commit(ctx);e!=nil{return models.StaffReferralCode{},mapDatabaseError("commit referral code",e)};return v,nil}
 func(r *StaffManagementRepository)AssignStudentByReferral(ctx context.Context,studentID int64,code string)(models.ReferralAssignmentResult,error){if r==nil||r.pool==nil||studentID<=0||!validStaffReferralCode(code){return models.ReferralAssignmentResult{},ErrInvalidInput};tx,e:=r.pool.BeginTx(ctx,pgx.TxOptions{});if e!=nil{return models.ReferralAssignmentResult{},mapDatabaseError("begin referral redemption",e)};defer func(){_=tx.Rollback(ctx)}();var state string;e=tx.QueryRow(ctx,`SELECT account_status FROM students WHERE id=$1 FOR UPDATE`,studentID).Scan(&state);if errors.Is(e,pgx.ErrNoRows){return models.ReferralAssignmentResult{},ErrNotFound};if e!=nil{return models.ReferralAssignmentResult{},mapDatabaseError("lock referred student",e)};if state!="active"{return models.ReferralAssignmentResult{},ErrInvalidState};var digest []byte;if validLegacyStaffReferralCode(code){if len(r.referralHMACKey)!=32{return models.ReferralAssignmentResult{},ErrInvalidState};digest=staffReferralLegacyCodeHMAC(r.referralHMACKey,code)};var curator int64;var policy string;e=tx.QueryRow(ctx,`SELECT f.staff_id,CASE WHEN f.curator_only_code=$1 THEN 'curator_only' ELSE 'choice' END FROM staff_referral_codes f WHERE (f.code=$1 OR f.curator_only_code=$1 OR f.legacy_code_hmac=$2) AND EXISTS(SELECT 1 FROM staff_accounts sa JOIN staff_role_assignments a ON a.staff_id=sa.id AND a.revoked_at IS NULL JOIN staff_roles ro ON ro.id=a.role_id WHERE sa.id=f.staff_id AND sa.account_status='active' AND ro.role_code IN ('curator','administrator')) FOR UPDATE OF f`,code,digest).Scan(&curator,&policy);if errors.Is(e,pgx.ErrNoRows){return models.ReferralAssignmentResult{},ErrNotFound};if e!=nil{return models.ReferralAssignmentResult{},mapDatabaseError("resolve referral code",e)};var previous int64;var previousStatus string;e=tx.QueryRow(ctx,`SELECT curator_staff_id,status FROM student_curator_assignments WHERE student_id=$1 ORDER BY assigned_at DESC,id DESC LIMIT 1 FOR UPDATE`,studentID).Scan(&previous,&previousStatus);if e==nil{if previousStatus=="active"&&previous==curator{if _,e=tx.Exec(ctx,`UPDATE students SET course_mode_policy=$2 WHERE id=$1`,studentID,policy);e!=nil{return models.ReferralAssignmentResult{},mapDatabaseError("set referral course mode",e)};if e=tx.Commit(ctx);e!=nil{return models.ReferralAssignmentResult{},mapDatabaseError("commit existing referral assignment",e)};return models.ReferralAssignmentResult{CuratorStaffID:curator,AlreadyAssigned:true,CourseModePolicy:policy},nil};return models.ReferralAssignmentResult{},ErrConflict};if !errors.Is(e,pgx.ErrNoRows){return models.ReferralAssignmentResult{},mapDatabaseError("read prior curator assignment",e)};if e:=assignStudentCuratorTx(ctx,tx,studentID,curator,nil,pgtype.Int8{},"student.curator.referral_assign");e!=nil{return models.ReferralAssignmentResult{},e};if _,e=tx.Exec(ctx,`UPDATE students SET course_mode_policy=$2 WHERE id=$1`,studentID,policy);e!=nil{return models.ReferralAssignmentResult{},mapDatabaseError("set referral course mode",e)};if e=tx.Commit(ctx);e!=nil{return models.ReferralAssignmentResult{},mapDatabaseError("commit referral assignment",e)};return models.ReferralAssignmentResult{CuratorStaffID:curator,Assigned:true,CourseModePolicy:policy},nil}
+
+
+func validStaffLessonReferralCode(code string) bool {
+	if len(code) != 64 || !strings.HasPrefix(code, "l_") {
+		return false
+	}
+	raw, err := hex.DecodeString(code[2:])
+	return err == nil && len(raw) == 31 && hex.EncodeToString(raw) == code[2:]
+}
+
+// CreateLessonReferralCode stores only an HMAC digest for a staff-owned invitation.
+func (r *StaffManagementRepository) CreateLessonReferralCode(ctx context.Context, staffID, courseID, lessonID int64, code string) (models.StaffLessonReferralLink, error) {
+	if r == nil || r.pool == nil || staffID <= 0 || courseID <= 0 || lessonID <= 0 || !validStaffLessonReferralCode(code) {
+		return models.StaffLessonReferralLink{}, ErrInvalidInput
+	}
+	if len(r.referralHMACKey) != 32 {
+		return models.StaffLessonReferralLink{}, ErrInvalidState
+	}
+	digest := staffReferralLegacyCodeHMAC(r.referralHMACKey, code)
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return models.StaffLessonReferralLink{}, mapDatabaseError("begin lesson referral creation", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var staffAllowed bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM staff_accounts staff
+			WHERE staff.id = $1 AND staff.account_status = 'active'
+			  AND EXISTS (
+				  SELECT 1 FROM staff_role_assignments assignment
+				  JOIN staff_roles role ON role.id = assignment.role_id
+				  WHERE assignment.staff_id = staff.id
+				    AND assignment.revoked_at IS NULL
+				    AND role.role_code IN ('curator', 'administrator')
+			  )
+		)
+	`, staffID).Scan(&staffAllowed); err != nil {
+		return models.StaffLessonReferralLink{}, mapDatabaseError("verify lesson referral owner", err)
+	}
+	if !staffAllowed {
+		return models.StaffLessonReferralLink{}, ErrInvalidState
+	}
+	link := models.StaffLessonReferralLink{Code:code,CourseID:courseID,LessonID:lessonID}
+	err = tx.QueryRow(ctx, `
+		SELECT course.title, published.title
+		FROM courses course
+		JOIN course_lessons curriculum ON curriculum.course_id = course.id AND curriculum.lesson_id = $2
+		JOIN LATERAL (
+			SELECT version.id, version.title FROM lesson_versions version
+			WHERE version.lesson_id = curriculum.lesson_id AND version.status = 'published'
+			ORDER BY version.version_number DESC, version.id DESC LIMIT 1
+		) published ON TRUE
+		WHERE course.id = $1 AND course.status = 'published'
+		  AND EXISTS (SELECT 1 FROM lesson_questions question WHERE question.lesson_version_id = published.id)
+	`,courseID,lessonID).Scan(&link.CourseTitle,&link.LessonTitle)
+	if errors.Is(err,pgx.ErrNoRows) { return models.StaffLessonReferralLink{},ErrNotFound }
+	if err != nil { return models.StaffLessonReferralLink{},mapDatabaseError("verify published lesson referral target",err) }
+	err=tx.QueryRow(ctx,`
+		INSERT INTO staff_lesson_referral_codes(staff_id,course_id,lesson_id,code_hmac)
+		VALUES($1,$2,$3,$4) RETURNING created_at
+	`,staffID,courseID,lessonID,digest).Scan(&link.CreatedAt)
+	if err!=nil { return models.StaffLessonReferralLink{},mapDatabaseError("store lesson referral HMAC",err) }
+	if err:=tx.Commit(ctx);err!=nil{return models.StaffLessonReferralLink{},mapDatabaseError("commit lesson referral",err)}
+	return link,nil
+}
+
+// AssignStudentByLessonReferral resolves a token only while its owner and lesson remain eligible.
+func (r *StaffManagementRepository) AssignStudentByLessonReferral(ctx context.Context, studentID int64, code string) (models.LessonReferralAssignmentResult, error) {
+	if r==nil||r.pool==nil||studentID<=0||!validStaffLessonReferralCode(code){return models.LessonReferralAssignmentResult{},ErrInvalidInput}
+	if len(r.referralHMACKey)!=32{return models.LessonReferralAssignmentResult{},ErrInvalidState}
+	digest:=staffReferralLegacyCodeHMAC(r.referralHMACKey,code)
+	tx,err:=r.pool.BeginTx(ctx,pgx.TxOptions{})
+	if err!=nil{return models.LessonReferralAssignmentResult{},mapDatabaseError("begin lesson referral redemption",err)}
+	defer func(){_=tx.Rollback(ctx)}()
+	var studentStatus string
+	err=tx.QueryRow(ctx,`SELECT account_status FROM students WHERE id=$1 FOR UPDATE`,studentID).Scan(&studentStatus)
+	if errors.Is(err,pgx.ErrNoRows){return models.LessonReferralAssignmentResult{},ErrNotFound}
+	if err!=nil{return models.LessonReferralAssignmentResult{},mapDatabaseError("lock lesson referral student",err)}
+	if studentStatus!="active"{return models.LessonReferralAssignmentResult{},ErrInvalidState}
+	result:=models.LessonReferralAssignmentResult{}
+	err=tx.QueryRow(ctx,`
+		SELECT staff.id,course.id,curriculum.lesson_id,course.title,published.title
+		FROM staff_lesson_referral_codes referral
+		JOIN staff_accounts staff ON staff.id=referral.staff_id
+		JOIN courses course ON course.id=referral.course_id AND course.status='published'
+		JOIN course_lessons curriculum ON curriculum.course_id=course.id AND curriculum.lesson_id=referral.lesson_id
+		JOIN LATERAL (
+			SELECT version.id,version.title FROM lesson_versions version
+			WHERE version.lesson_id=curriculum.lesson_id AND version.status='published'
+			ORDER BY version.version_number DESC,version.id DESC LIMIT 1
+		) published ON TRUE
+		WHERE referral.code_hmac=$1 AND staff.account_status='active'
+		  AND EXISTS (
+			  SELECT 1 FROM staff_role_assignments assignment
+			  JOIN staff_roles role ON role.id=assignment.role_id
+			  WHERE assignment.staff_id=staff.id AND assignment.revoked_at IS NULL
+			    AND role.role_code IN ('curator','administrator')
+		  )
+		  AND EXISTS (SELECT 1 FROM lesson_questions question WHERE question.lesson_version_id=published.id)
+		FOR UPDATE OF staff
+	`,digest).Scan(&result.CuratorStaffID,&result.CourseID,&result.LessonID,&result.CourseTitle,&result.LessonTitle)
+	if errors.Is(err,pgx.ErrNoRows){return models.LessonReferralAssignmentResult{},ErrNotFound}
+	if err!=nil{return models.LessonReferralAssignmentResult{},mapDatabaseError("resolve lesson referral code",err)}
+	var previousCuratorID int64
+	var previousStatus string
+	err=tx.QueryRow(ctx,`SELECT curator_staff_id,status FROM student_curator_assignments WHERE student_id=$1 ORDER BY assigned_at DESC,id DESC LIMIT 1 FOR UPDATE`,studentID).Scan(&previousCuratorID,&previousStatus)
+	if err==nil {
+		if previousStatus!="active"||previousCuratorID!=result.CuratorStaffID{return models.LessonReferralAssignmentResult{},ErrConflict}
+		result.AlreadyAssigned=true
+	} else if !errors.Is(err,pgx.ErrNoRows) {
+		return models.LessonReferralAssignmentResult{},mapDatabaseError("read prior lesson referral assignment",err)
+	} else {
+		if err:=assignStudentCuratorTx(ctx,tx,studentID,result.CuratorStaffID,nil,pgtype.Int8{},"student.curator.lesson_referral_assign");err!=nil{return models.LessonReferralAssignmentResult{},err}
+		result.Assigned=true
+	}
+	if err:=tx.Commit(ctx);err!=nil{return models.LessonReferralAssignmentResult{},mapDatabaseError("commit lesson referral assignment",err)}
+	return result,nil
+}
