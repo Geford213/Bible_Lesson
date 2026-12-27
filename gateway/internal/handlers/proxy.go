@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
 )
@@ -40,6 +42,7 @@ type routeDefinition struct {
 // the service that implements each endpoint.
 type Proxy struct {
 	routes []route
+	healthURLs []string
 }
 
 func NewProxy(upstreams Upstreams, internalToken string, trustedProxyCIDRs ...*net.IPNet) (*Proxy, error) {
@@ -94,7 +97,15 @@ func NewProxy(upstreams Upstreams, internalToken string, trustedProxyCIDRs ...*n
 		"lessons":      upstreams.Lessons,
 		"importDOCX":   upstreams.ImportDOCX,
 	}
-	p := &Proxy{routes: make([]route, 0, len(definitions))}
+	p := &Proxy{routes: make([]route, 0, len(definitions)), healthURLs: make([]string, 0, len(rawURLs))}
+	for _, serviceName := range []string{"auth-service", "user-service", "lessons", "importDOCX"} {
+		upstream, err := parseUpstream(rawURLs[serviceName])
+		if err != nil {
+			return nil, fmt.Errorf("invalid health upstream for %s: %w", serviceName, err)
+		}
+		p.healthURLs = append(p.healthURLs, strings.TrimRight(upstream.String(), "/")+"/health/ready")
+	}
+
 	for _, definition := range definitions {
 		target := targets[definition.service]
 		if target == nil {
@@ -192,7 +203,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health/live" {
 			servicehttp.LiveHandler("gateway").ServeHTTP(w, r)
 		} else {
-			servicehttp.ReadinessHandler("gateway", func(*http.Request) error { return nil }).ServeHTTP(w, r)
+			servicehttp.ReadinessHandler("gateway", func(request *http.Request) error { return p.CheckReady(request.Context()) }).ServeHTTP(w, r)
 		}
 		return
 	}
@@ -277,4 +288,33 @@ func writeError(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
+}
+
+
+// CheckReady verifies every public API owner, not merely the Gateway listener.
+// A bounded per-upstream timeout prevents a single failed service from hanging
+// the readiness probe; Docker Compose can then hold edge traffic until all
+// mandatory backend services are accepting requests.
+func (p *Proxy) CheckReady(parent context.Context) error {
+	if p == nil || len(p.healthURLs) == 0 {
+		return errors.New("gateway has no configured upstream health checks")
+	}
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	defer cancel()
+	client := &http.Client{Timeout: 750 * time.Millisecond}
+	for _, healthURL := range p.healthURLs {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+		if err != nil {
+			return fmt.Errorf("create upstream readiness request: %w", err)
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			return fmt.Errorf("upstream %s is not ready: %w", healthURL, err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			return fmt.Errorf("upstream %s readiness returned HTTP %d", healthURL, response.StatusCode)
+		}
+	}
+	return nil
 }
