@@ -20,7 +20,6 @@ concurrency:
 jobs:
   build:
     name: Typecheck and build frontend
-    if: ${{ hashFiles('web/package.json') != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -29,7 +28,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Detect frontend migration
+        id: frontend
+        shell: bash
+        run: |
+          if [[ -f web/package.json && -f web/package-lock.json ]]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "Frontend source and lockfile are present."
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping frontend build: web/package.json and web/package-lock.json are not present yet."
+          fi
+
       - name: Set up Node.js 24
+        if: steps.frontend.outputs.present == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.3"
@@ -37,13 +49,16 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Install locked dependencies
+        if: steps.frontend.outputs.present == 'true'
         working-directory: web
         run: npm ci --no-audit --no-fund
 
       - name: Typecheck
+        if: steps.frontend.outputs.present == 'true'
         working-directory: web
         run: npm run typecheck
 
       - name: Production build
+        if: steps.frontend.outputs.present == 'true'
         working-directory: web
         run: npm run build
