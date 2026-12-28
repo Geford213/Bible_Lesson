@@ -50,7 +50,7 @@ func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
 	studentA, studentB, actorID := seedUserRLSFixtures(t, ctx, admin)
 	assertStudentContextIsolation(t, ctx, runtime, key, keyID, studentA, studentB)
 	assertUnsignedAndForgedContextDenied(t, ctx, runtime, studentA)
-	assertActorContextAccess(t, ctx, runtime, key, keyID, actorID)
+	assertActorContextAccess(t, ctx, runtime, key, keyID, actorID, studentA, studentB)
 	assertConversationForeignKeyConsistency(t, ctx, admin, studentA, studentB)
 	assertTelegramReceiptIdempotency(t, ctx, admin)
 }
@@ -187,18 +187,22 @@ func assertUserRuntimePrivileges(t *testing.T, ctx context.Context, runtime *pgx
 			canReadKeys, canReadCentralAudit, canReadAuth)
 	}
 
-	var verifierExecute bool
+	var verifierExecute, actorScopeExecute, studentScopeExecute bool
 	if err := runtime.QueryRow(ctx, `
-		SELECT pg_catalog.has_function_privilege(
-			current_user,
-			'platform.verify_rls_context(text,text,text,text,text,text)',
-			'EXECUTE'
-		)
-	`).Scan(&verifierExecute); err != nil {
-		t.Fatalf("inspect Platform verifier grant: %v", err)
+		SELECT
+			pg_catalog.has_function_privilege(
+				current_user,
+				'platform.verify_rls_context(text,text,text,text,text,text)',
+				'EXECUTE'
+			),
+			pg_catalog.has_function_privilege(current_user, '"user".is_active_staff_actor(text)', 'EXECUTE'),
+			pg_catalog.has_function_privilege(current_user, '"user".can_access_student(bigint)', 'EXECUTE')
+	`).Scan(&verifierExecute, &actorScopeExecute, &studentScopeExecute); err != nil {
+		t.Fatalf("inspect RLS verifier/scope grants: %v", err)
 	}
-	if !verifierExecute {
-		t.Error("user_runtime cannot execute the Platform RLS context verifier")
+	if !verifierExecute || !actorScopeExecute || !studentScopeExecute {
+		t.Errorf("user_runtime helper function grants incomplete: verifier=%t actor_scope=%t student_scope=%t",
+			verifierExecute, actorScopeExecute, studentScopeExecute)
 	}
 }
 
@@ -232,6 +236,13 @@ func seedUserRLSFixtures(t *testing.T, ctx context.Context, admin *pgx.Conn) (st
 		    login_email = EXCLUDED.login_email
 	`, actorID); err != nil {
 		t.Fatalf("seed User Auth projection fixture: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO "user".student_curator_assignments (student_id, curator_staff_id, status)
+		VALUES ($1, $2, 'active')
+		ON CONFLICT DO NOTHING
+	`, studentA, actorID); err != nil {
+		t.Fatalf("seed User curator assignment fixture: %v", err)
 	}
 	return studentA, studentB, actorID
 }
@@ -356,7 +367,7 @@ func assertUnsignedAndForgedContextDenied(t *testing.T, ctx context.Context, run
 	}
 }
 
-func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Conn, key []byte, keyID string, actorID int64) {
+func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Conn, key []byte, keyID string, actorID, assignedStudentID, foreignStudentID int64) {
 	t.Helper()
 	tx, err := runtime.Begin(ctx)
 	if err != nil {
@@ -375,6 +386,30 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 	if count != 1 {
 		_ = tx.Rollback(ctx)
 		t.Fatalf("Auth actor context exposed %d own staff profiles, want 1", count)
+	}
+
+	var assignedVisible, foreignVisible int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".students WHERE id = $1`, assignedStudentID).Scan(&assignedVisible); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("read assigned student under curator actor context: %v", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".students WHERE id = $1`, foreignStudentID).Scan(&foreignVisible); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("read unassigned student under curator actor context: %v", err)
+	}
+	if assignedVisible != 1 || foreignVisible != 0 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("curator RLS isolation failed: assigned=%d foreign=%d, want assigned=1 foreign=0",
+			assignedVisible, foreignVisible)
+	}
+	var assignmentsVisible int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".student_curator_assignments`).Scan(&assignmentsVisible); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("read curator assignment projection under actor context: %v", err)
+	}
+	if assignmentsVisible != 1 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("curator actor saw %d assignment rows, want only own active assignment", assignmentsVisible)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit Auth actor context transaction: %v", err)
