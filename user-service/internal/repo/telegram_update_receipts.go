@@ -61,15 +61,15 @@ func (r *TelegramUpdateReceiptRepository) ClaimUpdate(ctx context.Context, botKe
 	}
 	var stored string
 	err = r.pool.QueryRow(ctx, `
-		INSERT INTO public.telegram_update_receipts (bot_key, update_id, processing_token, lease_until)
+		INSERT INTO "user".telegram_update_receipts (bot_key, update_id, processing_token, lease_until)
 		VALUES ($1, $2, $3::uuid, now() + interval '5 minutes')
 		ON CONFLICT (bot_key, update_id) DO UPDATE
 		SET processing_token = EXCLUDED.processing_token,
 		    lease_until = EXCLUDED.lease_until
-		WHERE public.telegram_update_receipts.processed_at IS NULL
+		WHERE "user".telegram_update_receipts.processed_at IS NULL
 		  AND (
-		      public.telegram_update_receipts.processing_token IS NULL
-		      OR public.telegram_update_receipts.lease_until <= now()
+		      "user".telegram_update_receipts.processing_token IS NULL
+		      OR "user".telegram_update_receipts.lease_until <= now()
 		  )
 		RETURNING processing_token::text
 	`, botKey, updateID, token).Scan(&stored)
@@ -81,7 +81,7 @@ func (r *TelegramUpdateReceiptRepository) ClaimUpdate(ctx context.Context, botKe
 	}
 	err = r.pool.QueryRow(ctx, `
 		SELECT processed_at IS NOT NULL
-		FROM public.telegram_update_receipts
+		FROM "user".telegram_update_receipts
 		WHERE bot_key = $1 AND update_id = $2
 	`, botKey, updateID).Scan(&processed)
 	if err != nil {
@@ -95,7 +95,7 @@ func (r *TelegramUpdateReceiptRepository) MarkUpdateProcessed(ctx context.Contex
 		return models.ErrInvalidInput
 	}
 	tag, err := r.pool.Exec(ctx, `
-		UPDATE public.telegram_update_receipts
+		UPDATE "user".telegram_update_receipts
 		SET processed_at = now(), processing_token = NULL, lease_until = NULL
 		WHERE bot_key = $1 AND update_id = $2
 		  AND processing_token = $3::uuid AND processed_at IS NULL
@@ -114,7 +114,7 @@ func (r *TelegramUpdateReceiptRepository) ReleaseUpdateClaim(ctx context.Context
 		return models.ErrInvalidInput
 	}
 	tag, err := r.pool.Exec(ctx, `
-		UPDATE public.telegram_update_receipts
+		UPDATE "user".telegram_update_receipts
 		SET processing_token = NULL, lease_until = NULL
 		WHERE bot_key = $1 AND update_id = $2
 		  AND processing_token = $3::uuid AND processed_at IS NULL
@@ -134,7 +134,7 @@ func (r *TelegramUpdateReceiptRepository) pruneExpired(ctx context.Context) erro
 	if time.Since(r.lastCleanup) < time.Hour {
 		return nil
 	}
-	if _, err := r.pool.Exec(ctx, "SELECT public.prune_telegram_update_receipts()"); err != nil {
+	if _, err := r.pool.Exec(ctx, "SELECT "user".prune_telegram_update_receipts()"); err != nil {
 		return mapDatabaseError("prune expired Telegram update receipts", err)
 	}
 	r.lastCleanup = time.Now()
