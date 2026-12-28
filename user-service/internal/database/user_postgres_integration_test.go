@@ -236,11 +236,11 @@ func seedUserRLSFixtures(t *testing.T, ctx context.Context, admin *pgx.Conn) (st
 	return studentA, studentB, actorID
 }
 
-func signUserTestContext(t *testing.T, ctx context.Context, conn *pgx.Conn, key []byte, keyID string, contextType rlscontext.ContextType, subjectID, actorID string, revision int64) string {
+func signUserTestContext(t *testing.T, ctx context.Context, tx pgx.Tx, key []byte, keyID string, contextType rlscontext.ContextType, subjectID, actorID string, revision int64) string {
 	t.Helper()
 	var transactionID int64
 	var backendPID int32
-	if err := conn.QueryRow(ctx, "SELECT pg_catalog.txid_current(), pg_catalog.pg_backend_pid()").Scan(&transactionID, &backendPID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT pg_catalog.txid_current(), pg_catalog.pg_backend_pid()").Scan(&transactionID, &backendPID); err != nil {
 		t.Fatalf("read test transaction identity: %v", err)
 	}
 	nonce, err := rlscontext.NewNonce()
@@ -284,7 +284,7 @@ func assertStudentContextIsolation(t *testing.T, ctx context.Context, runtime *p
 	if err != nil {
 		t.Fatalf("begin Student RLS test transaction: %v", err)
 	}
-	token := signUserTestContext(t, ctx, runtime, key, keyID, rlscontext.StudentContext, fmt.Sprint(studentA), "", 0)
+	token := signUserTestContext(t, ctx, tx, key, keyID, rlscontext.StudentContext, fmt.Sprint(studentA), "", 0)
 	if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
 		_ = tx.Rollback(ctx)
 		t.Fatalf("set signed Student context: %v", err)
@@ -362,7 +362,7 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 	if err != nil {
 		t.Fatalf("begin actor context transaction: %v", err)
 	}
-	token := signUserTestContext(t, ctx, runtime, key, keyID, rlscontext.ActorContext, "", fmt.Sprint(actorID), 1)
+	token := signUserTestContext(t, ctx, tx, key, keyID, rlscontext.ActorContext, "", fmt.Sprint(actorID), 1)
 	if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
 		_ = tx.Rollback(ctx)
 		t.Fatalf("set signed Auth actor context: %v", err)
