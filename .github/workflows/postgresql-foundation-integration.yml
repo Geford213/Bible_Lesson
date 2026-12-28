@@ -1,0 +1,69 @@
+name: PostgreSQL foundation integration
+
+on:
+  push:
+    branches:
+      - "infrastructure/**"
+      - "implementation/**"
+  pull_request:
+    branches:
+      - integration/postgresql-foundation
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postgresql-foundation-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  migration-engine:
+    name: Migration engine + real PostgreSQL 18
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18.7-bookworm
+        env:
+          POSTGRES_DB: tele_arch
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: tele_arch_ci_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tele_arch"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go 1.27
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: db/migrate/go.mod
+          cache: false
+
+      - name: Download migration module dependencies
+        working-directory: db/migrate
+        run: go mod download
+
+      - name: Verify migration module dependencies
+        working-directory: db/migrate
+        run: go mod tidy -diff
+
+      - name: Run real PostgreSQL migration and security integration tests
+        working-directory: db/migrate
+        env:
+          TELE_ARCH_MIGRATION_TEST_DATABASE_URL: postgres://postgres:tele_arch_ci_only_password@127.0.0.1:5432/tele_arch?sslmode=disable
+        run: go test -count=1 -v ./...
+
+      - name: Vet and build migration CLI
+        working-directory: db/migrate
+        run: |
+          go vet ./...
+          go build ./cmd/migrate
