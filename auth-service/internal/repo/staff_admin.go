@@ -46,6 +46,9 @@ func (r *StaffAuthRepository) ResetStaffPassword(ctx context.Context, actorID, t
 		return mapDatabaseError("begin staff password reset", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockStaffAuthorizationMutationTx(ctx, tx); err != nil {
+		return err
+	}
 
 	var adminRoleID int64
 	if err := tx.QueryRow(ctx, "SELECT id FROM auth.staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
@@ -254,6 +257,9 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil { return mapDatabaseError("begin administrative MFA reset", err) }
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockStaffAuthorizationMutationTx(ctx, tx); err != nil {
+		return err
+	}
 	var adminRoleID int64
 	if err := tx.QueryRow(ctx, "SELECT id FROM auth.staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) { return domain.ErrInvalidState }
