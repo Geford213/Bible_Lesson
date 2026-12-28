@@ -198,6 +198,30 @@ func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 			AND NOT has_table_privilege('auth_runtime', 'auth.audit_outbox', 'UPDATE')
 			AND NOT has_table_privilege('auth_runtime', 'auth.audit_outbox', 'DELETE')
 			AND NOT has_table_privilege('auth_runtime', 'platform.security_context_keys', 'SELECT')
+			AND NOT has_table_privilege('auth_runtime', 'platform.audit_events', 'SELECT')
+			AND NOT has_table_privilege('auth_runtime', 'platform.audit_events', 'INSERT')
+			AND NOT has_table_privilege('auth_runtime', 'platform.audit_events', 'UPDATE')
+			AND NOT has_table_privilege('auth_runtime', 'platform.audit_events', 'DELETE')
+			AND NOT EXISTS (
+				SELECT 1
+				FROM pg_catalog.pg_class AS legacy_relation
+				JOIN pg_catalog.pg_namespace AS legacy_schema
+				  ON legacy_schema.oid = legacy_relation.relnamespace
+				WHERE legacy_schema.nspname = 'public'
+				  AND legacy_relation.relname = ANY(ARRAY[
+					'staff_accounts', 'staff_roles', 'staff_role_assignments',
+					'staff_sessions', 'staff_mfa_challenges',
+					'staff_mfa_recovery_codes', 'staff_mfa_device_rotations',
+					'audit_events'
+				  ]::text[])
+				  AND legacy_relation.relkind IN ('r', 'p', 'v', 'm')
+				  AND (
+					has_table_privilege('auth_runtime', legacy_relation.oid, 'SELECT')
+					OR has_table_privilege('auth_runtime', legacy_relation.oid, 'INSERT')
+					OR has_table_privilege('auth_runtime', legacy_relation.oid, 'UPDATE')
+					OR has_table_privilege('auth_runtime', legacy_relation.oid, 'DELETE')
+				  )
+			)
 			AND NOT has_table_privilege('auth_runtime', 'public.tele_arch_schema_migrations', 'SELECT')
 			AND NOT has_table_privilege('auth_runtime', 'public.tele_arch_schema_migrations', 'INSERT')
 			AND NOT has_table_privilege('auth_runtime', 'public.tele_arch_schema_migrations', 'UPDATE')
