@@ -1,10 +1,12 @@
 package repository
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
 	"github.com/Quantum103/Tele_arch/user-service/internal/models"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -16,6 +18,16 @@ var (
 	ErrNoPreviousQuestion = domain.ErrNoPreviousQuestion
 	ErrNoNextQuestion     = domain.ErrNoNextQuestion
 )
+
+// DatabaseExecutor is the narrow pgx-compatible interface shared by repositories.
+// The signed scoped executor implements it and wraps every statement in a
+// transaction-local Platform-verified RLS context.
+type DatabaseExecutor interface {
+	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
 
 func mapDatabaseError(operation string, err error) error {
 	var pgErr *pgconn.PgError
