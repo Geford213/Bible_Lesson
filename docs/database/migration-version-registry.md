@@ -1,0 +1,30 @@
+# Global PostgreSQL Migration Version Registry
+
+This registry coordinates the single global six-digit migration sequence used by
+`db/migrate`, `db/migrations/`, and `public.tele_arch_schema_migrations`.
+
+A reservation does not mean that a migration has been applied. The Migration
+Engine history table is authoritative for applied versions.
+
+| Version | Owner | Filename | Purpose | Dependency | Status |
+|---:|---|---|---|---|---|
+| 000001 | Platform | `000001_platform_security_foundation.up.sql` | Create service schemas and owner roles, protected HMAC key storage/verifier, registered system-operation table, Platform audit ledger and controlled function grants | C0 PostgreSQL bootstrap and Migration Engine | Reserved for C2; not verified as applied |
+
+## Allocation rules
+
+1. Reserve every version here before committing a migration.
+2. Versions are globally unique across Platform, Auth, User, and Lessons.
+3. Do not infer permanent service-specific version ranges from filename prefixes.
+4. Filenames use the owner prefix and exact six-digit reserved version.
+5. The migration file is immutable after its version is recorded in PostgreSQL.
+6. If a reservation is abandoned before application, update the registry in a reviewed commit; never reassign an already-applied version.
+7. Check this registry and `db/migrations/` before adding any migration.
+
+## C2 reservation
+
+- Branch: `infrastructure/postgresql-security-foundation`
+- Base: `integration/postgresql-foundation`
+- Base SHA: `f58ecf7cdd3f846212ef0b827b6fb56e6a8ee4f7`
+- Reserved version: `000001`
+- Migration: `db/migrations/000001_platform_security_foundation.up.sql`
+- Status: reserved; application must be confirmed by disposable PostgreSQL integration tests and deployment migration status.
