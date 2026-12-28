@@ -51,6 +51,15 @@ func ActorAuthorizationRevision(ctx context.Context, staffID int64) int64 {
 	return identity.revision
 }
 
+// ActorRLSIdentity returns only the middleware-installed Auth actor identity.
+func ActorRLSIdentity(ctx context.Context) (staffID, revision int64, ok bool) {
+	identity, ok := ctx.Value(actorRLSContextKey{}).(actorRLSIdentity)
+	if !ok || identity.staffID <= 0 || identity.revision <= 0 {
+		return 0, 0, false
+	}
+	return identity.staffID, identity.revision, true
+}
+
 // withSystemAccess marks a repository method whose API/service layer has
 // already performed the relevant business authorization. It NEVER selects a
 // BYPASSRLS pool; the operation still uses user_runtime and a signed context.
