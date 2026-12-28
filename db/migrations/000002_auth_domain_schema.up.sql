@@ -725,8 +725,6 @@ REVOKE ALL ON ALL TABLES IN SCHEMA auth FROM PUBLIC, auth_runtime;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA auth FROM PUBLIC, auth_runtime;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA auth FROM PUBLIC, auth_runtime;
 
-GRANT USAGE ON SCHEMA auth TO auth_runtime;
-
 GRANT SELECT, INSERT, UPDATE ON auth.staff_auth_accounts TO auth_runtime;
 GRANT SELECT ON auth.staff_roles, auth.staff_permissions, auth.staff_role_permissions
     TO auth_runtime;
