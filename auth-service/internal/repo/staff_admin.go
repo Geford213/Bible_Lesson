@@ -23,9 +23,9 @@ func (r *StaffAuthRepository) ProvisionStaffAccount(ctx context.Context, display
 			login_email, password_hash, auth_status, must_change_password,
 			auth_version, updated_at
 		)
-		VALUES ($2, $3, 'inactive', TRUE, 1, now())
+		VALUES ($1, $2, 'inactive', TRUE, 1, now())
 		RETURNING id
-	`, displayName, email, passwordHash).Scan(&staffID)
+	`, email, passwordHash).Scan(&staffID)
 	if err != nil {
 		return 0, mapDatabaseError("provision inactive staff credentials", err)
 	}
@@ -247,7 +247,7 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 		SELECT EXISTS (
 			SELECT 1 FROM auth.security_events
 			WHERE actor_staff_id = $1 AND action = 'staff.mfa.reset'
-			  AND created_at > now() - INTERVAL '60 seconds'
+			  AND occurred_at > now() - INTERVAL '60 seconds'
 		)
 	`, actorID).Scan(&recentlyReset); err != nil {
 		return mapDatabaseError("check administrative MFA reset cooldown", err)
@@ -257,7 +257,7 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 	var targetEmail, targetStatus string
 	var targetMFAEnabled bool
 	err = tx.QueryRow(ctx, `
-		SELECT email, auth_status, mfa_enabled FROM auth.staff_auth_accounts WHERE id = $1 FOR UPDATE
+		SELECT login_email, auth_status, mfa_enabled FROM auth.staff_auth_accounts WHERE id = $1 FOR UPDATE
 	`, targetID).Scan(&targetEmail, &targetStatus, &targetMFAEnabled)
 	if errors.Is(err, pgx.ErrNoRows) { return domain.ErrNotFound }
 	if err != nil { return mapDatabaseError("lock target staff account for MFA reset", err) }
