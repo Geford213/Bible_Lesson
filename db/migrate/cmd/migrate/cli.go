@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -104,6 +103,10 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer, deps c
 	if options.help {
 		fmt.Fprintln(stdout, usage())
 		return exitOK
+	}
+	if ctx == nil {
+		fmt.Fprintln(stderr, "migration command requires a context")
+		return exitFailure
 	}
 	if deps.lookupEnv == nil || deps.readFile == nil || deps.connect == nil || deps.newRunner == nil {
 		fmt.Fprintln(stderr, "migration CLI dependencies are not configured")
@@ -247,6 +250,3 @@ func cleanupContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 5*time.Second)
 }
 
-// Keep the signal constants referenced here so this package documents the
-// supported shutdown signals alongside the entrypoint.
-var _ = syscall.SIGTERM
