@@ -11,7 +11,6 @@ import (
 
 	models "github.com/Quantum103/Tele_arch/user-service/internal/models"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var ErrTelegramUpdateClaimLost = errors.New("telegram update processing claim was lost")
