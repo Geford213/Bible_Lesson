@@ -15,8 +15,26 @@ var ErrUnauthorized = errors.New("auth service rejected session")
 var ErrForbidden = errors.New("auth service denied the operation")
 var ErrNotFound = errors.New("auth service resource not found")
 var ErrInvalidInput = errors.New("auth service rejected the request")
+var ErrConflict = errors.New("auth service conflict")
 var ErrUnavailable = errors.New("auth service unavailable")
 var ErrAuthorizationRevisionConflict = errors.New("auth staff authorization revision conflict")
+
+func mapAuthHTTPError(status int) error {
+	switch status {
+	case http.StatusUnauthorized:
+		return ErrUnauthorized
+	case http.StatusForbidden:
+		return ErrForbidden
+	case http.StatusNotFound:
+		return ErrNotFound
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return ErrInvalidInput
+	case http.StatusConflict, http.StatusPreconditionFailed:
+		return ErrConflict
+	default:
+		return fmt.Errorf("%w: auth endpoint returned HTTP %d", ErrUnavailable, status)
+	}
+}
 
 type Client struct { baseURL,token string; http *http.Client }
 func New(baseURL,token string)*Client{

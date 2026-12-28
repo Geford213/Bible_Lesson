@@ -188,3 +188,27 @@ func TestStaffRoleCommandPreservesAuthHTTPStatusClasses(t *testing.T) {
 		})
 	}
 }
+
+func TestGenericAuthHTTPErrorMappingPreservesStatusClasses(t *testing.T) {
+	cases := []struct {
+		status int
+		want   error
+	}{
+		{http.StatusUnauthorized, ErrUnauthorized},
+		{http.StatusForbidden, ErrForbidden},
+		{http.StatusNotFound, ErrNotFound},
+		{http.StatusBadRequest, ErrInvalidInput},
+		{http.StatusUnprocessableEntity, ErrInvalidInput},
+		{http.StatusConflict, ErrConflict},
+		{http.StatusPreconditionFailed, ErrConflict},
+		{http.StatusInternalServerError, ErrUnavailable},
+		{http.StatusServiceUnavailable, ErrUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			if got := mapAuthHTTPError(tc.status); !errors.Is(got, tc.want) {
+				t.Fatalf("status %d mapped to %v, want %v", tc.status, got, tc.want)
+			}
+		})
+	}
+}

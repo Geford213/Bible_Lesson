@@ -296,9 +296,9 @@ func mapError(w http.ResponseWriter, err error) {
 	case errors.Is(err, authclient.ErrInvalidInput), errors.Is(err, models.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid_request")
 	case errors.Is(err, authclient.ErrAuthorizationRevisionConflict),
-		errors.Is(err, models.ErrNoCurator), errors.Is(err, models.ErrConflict),
-		errors.Is(err, models.ErrActiveCourse), errors.Is(err, models.ErrLegacyProgress),
-		errors.Is(err, models.ErrInvalidState):
+		errors.Is(err, authclient.ErrConflict), errors.Is(err, models.ErrNoCurator),
+		errors.Is(err, models.ErrConflict), errors.Is(err, models.ErrActiveCourse),
+		errors.Is(err, models.ErrLegacyProgress), errors.Is(err, models.ErrInvalidState):
 		writeError(w, http.StatusConflict, "invalid_state")
 	case errors.Is(err, authclient.ErrUnavailable), errors.Is(err, models.ErrServiceUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "service_dependency_unavailable")
