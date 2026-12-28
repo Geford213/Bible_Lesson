@@ -698,5 +698,7 @@ CREATE POLICY user_staff_event_deliveries_signed_scope
         OR "user".verified_context('system_operation') IS NOT NULL
     );
 
+REVOKE ALL ON FUNCTION "user".is_active_staff_actor(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION "user".can_access_student(bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION "user".is_active_staff_actor(text) TO user_runtime;
 GRANT EXECUTE ON FUNCTION "user".can_access_student(bigint) TO user_runtime;
