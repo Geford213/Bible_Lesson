@@ -35,7 +35,10 @@ next start creates a new database with new credentials.
 
 The one-shot `db-secret-init` service generates independent 32-byte
 cryptographically random passwords (64 lowercase hexadecimal characters) for
-the six application/migration roles and the internal bootstrap superuser.
+the application, Platform technical and migration LOGIN roles and the internal
+bootstrap superuser. It also generates a 32-byte Platform context HMAC key and
+a separate 8-byte key ID. These values are persisted in the Platform secret
+volume and are not printed by the initializer.
 Credentials and derived connection URLs are stored in persistent named
 volumes, not in `.env`, Docker build arguments, image layers, or application
 logs. Existing valid credential files are reused on restart and are not
@@ -50,6 +53,7 @@ rotated automatically. Files are owned by root, group-readable only by GID
 | `db_lessons_secrets` | Lessons runtime/system URLs and passwords |
 | `db_migrator_secrets` | Dedicated migration password and `TELE_ARCH_MIGRATOR_DATABASE_URL` |
 | `db_postgres_secrets` | Internal `tele_arch_bootstrap` superuser password |
+| `db_platform_secrets` | Platform provisioner/ingestor credentials, signed-context HMAC key and key ID |
 
 The internal `tele_arch_bootstrap` role is created by the official PostgreSQL
 image as its initialization superuser. Its credential is only for PostgreSQL
@@ -68,9 +72,11 @@ The bootstrap creates these LOGIN roles:
 | `lessons_runtime` | NO | NO | Lessons Service ordinary database access |
 | `lessons_system` | NO | YES | Lessons Service system/RLS-bypass operations |
 | `tele_arch_migrator` | NO | NO | Dedicated schema migration process |
+| `platform_key_provisioner` | NO | NO | Narrowly scoped SECURITY DEFINER key provision/revoke functions only |
+| `platform_audit_ingestor` | NO | NO | Idempotent Platform audit append function only |
 
-No runtime role is a superuser or has `BYPASSRLS`. Only the two explicitly
-named system roles have `BYPASSRLS`. The migration role remains
+No runtime or Platform technical LOGIN role is a superuser or has `BYPASSRLS`.
+Only the two explicitly named transitional system roles have `BYPASSRLS`. The migration role remains
 `NOSUPERUSER NOBYPASSRLS`; it is not a runtime role and its credential volume
 is not mounted into application containers.
 
@@ -96,9 +102,13 @@ The Compose service environment and Go configuration use matching paths:
 | Lessons runtime | `LESSONS_DATABASE_URL_FILE` | `/run/tele-arch-db-secrets/lessons/LESSONS_DATABASE_URL` |
 | Lessons system | `LESSONS_SYSTEM_DATABASE_URL_FILE` | `/run/tele-arch-db-secrets/lessons/LESSONS_SYSTEM_DATABASE_URL` |
 | Migration CLI | `TELE_ARCH_MIGRATOR_DATABASE_URL_FILE` | `/run/tele-arch-db-secrets/migrator/TELE_ARCH_MIGRATOR_DATABASE_URL` |
+| Platform provisioner | `PLATFORM_KEY_PROVISIONER_DATABASE_URL_FILE` | `/run/tele-arch-db-secrets/platform/PLATFORM_KEY_PROVISIONER_DATABASE_URL` |
+| User signed-context key | `PLATFORM_CONTEXT_HMAC_KEY_FILE` / `PLATFORM_CONTEXT_KEY_ID_FILE` | `/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_HMAC_KEY` and `PLATFORM_CONTEXT_KEY_ID` |
 
 The URLs consistently use database `tele_arch`, host `postgres`, port
-`5432`, and their corresponding role. The User Service uses the same host,
+`5432`, and their corresponding role. The Platform secret volume also contains
+the audit-ingestor URL and the HMAC signing material; only the one-shot
+provisioner and services that sign RLS contexts receive that volume. The User Service uses the same host,
 port, and database with the distinct `user_runtime` and `user_system`
 password files. The migration CLI reads only
 `TELE_ARCH_MIGRATOR_DATABASE_URL` or
@@ -134,10 +144,22 @@ docker run --rm \
   tele-arch-db-migrate version
 ```
 
-Use `up` only after reviewed, real versioned migrations have been added to
-`db/migrations/`. Running `up` against the currently empty directory creates
-only the migration history table; it does not create any application schema
-or domain table. The image/CLI is not wired into Compose, and no application
+The first reviewed migration, `000001_platform_security_foundation`, creates
+the owner schemas and shared signed-context/audit primitives. After applying
+it, provision the persistent HMAC key once:
+
+```sh
+docker compose --profile security-provisioning build platform-key-provisioner
+docker compose --profile security-provisioning run --rm platform-key-provisioner
+```
+
+The provisioner connects only as `platform_key_provisioner` and does not expose
+the key in logs. The User service receives the same key through the read-only
+Platform secret volume for signed context construction.
+
+Running `up` against a directory with no pending domain migrations creates
+only the migration history table (if it does not exist); it does not create
+service domain tables. The image/CLI is not wired into Compose, and no application
 service currently depends on migration completion. Once domain migrations
 exist, a later deployment task can add a one-shot migration job and make only
 the dependent applications wait for that job to complete successfully.

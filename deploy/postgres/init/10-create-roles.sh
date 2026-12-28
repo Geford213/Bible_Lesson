@@ -2,12 +2,12 @@
 set -eu
 SECRET_ROOT=/run/tele-arch-db-secrets
 read_secret() {
- f=$1
- [ -r "$f" ] || { printf '%s\n' 'PostgreSQL role bootstrap: required credential is unreadable' >&2; exit 1; }
- v=$(cat "$f") || { printf '%s\n' 'PostgreSQL role bootstrap: cannot read credential' >&2; exit 1; }
- case "$v" in ''|*[!0-9a-f]*) printf '%s\n' 'PostgreSQL role bootstrap: invalid credential format' >&2; exit 1;; esac
- [ "${#v}" -eq 64 ] || { printf '%s\n' 'PostgreSQL role bootstrap: invalid credential length' >&2; exit 1; }
- printf '%s' "$v"
+    file=$1
+    [ -r "$file" ] || { printf '%s\n' 'PostgreSQL role bootstrap: required credential is unreadable' >&2; exit 1; }
+    value=$(cat "$file") || { printf '%s\n' 'PostgreSQL role bootstrap: cannot read credential' >&2; exit 1; }
+    case "$value" in ''|*[!0-9a-f]*) printf '%s\n' 'PostgreSQL role bootstrap: invalid credential format' >&2; exit 1;; esac
+    [ "${#value}" -eq 64 ] || { printf '%s\n' 'PostgreSQL role bootstrap: invalid credential length' >&2; exit 1; }
+    printf '%s' "$value"
 }
 AUTH_PW=$(read_secret "$SECRET_ROOT/auth/auth_runtime_password")
 USER_PW=$(read_secret "$SECRET_ROOT/user/DATABASE_PASSWORD")
@@ -15,19 +15,57 @@ USER_SYS_PW=$(read_secret "$SECRET_ROOT/user/DATABASE_SYSTEM_PASSWORD")
 LESSONS_PW=$(read_secret "$SECRET_ROOT/lessons/lessons_runtime_password")
 LESSONS_SYS_PW=$(read_secret "$SECRET_ROOT/lessons/lessons_system_password")
 MIGRATOR_PW=$(read_secret "$SECRET_ROOT/migrator/tele_arch_migrator_password")
+PLATFORM_KEY_PW=$(read_secret "$SECRET_ROOT/platform/platform_key_provisioner_password")
+PLATFORM_AUDIT_PW=$(read_secret "$SECRET_ROOT/platform/platform_audit_ingestor_password")
 psql --no-psqlrc --set ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<SQL
-CREATE ROLE auth_runtime WITH LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '$AUTH_PW';
-CREATE ROLE user_runtime WITH LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '$USER_PW';
-CREATE ROLE user_system WITH LOGIN NOSUPERUSER BYPASSRLS PASSWORD '$USER_SYS_PW';
-CREATE ROLE lessons_runtime WITH LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '$LESSONS_PW';
-CREATE ROLE lessons_system WITH LOGIN NOSUPERUSER BYPASSRLS PASSWORD '$LESSONS_SYS_PW';
-CREATE ROLE tele_arch_migrator WITH LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '$MIGRATOR_PW';
-
--- Keep application identities free of DDL privileges. The dedicated
--- migration identity owns its history table and schemas created by migrations.
+DO \$bootstrap\$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'auth_runtime') THEN
+        EXECUTE format('CREATE ROLE auth_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$AUTH_PW');
+    ELSE
+        EXECUTE format('ALTER ROLE auth_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$AUTH_PW');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'user_runtime') THEN
+        EXECUTE format('CREATE ROLE user_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$USER_PW');
+    ELSE
+        EXECUTE format('ALTER ROLE user_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$USER_PW');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'user_system') THEN
+        EXECUTE format('CREATE ROLE user_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD %L', '$USER_SYS_PW');
+    ELSE
+        EXECUTE format('ALTER ROLE user_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD %L', '$USER_SYS_PW');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'lessons_runtime') THEN
+        EXECUTE format('CREATE ROLE lessons_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$LESSONS_PW');
+    ELSE
+        EXECUTE format('ALTER ROLE lessons_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$LESSONS_PW');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'lessons_system') THEN
+        EXECUTE format('CREATE ROLE lessons_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD %L', '$LESSONS_SYS_PW');
+    ELSE
+        EXECUTE format('ALTER ROLE lessons_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD %L', '$LESSONS_SYS_PW');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'tele_arch_migrator') THEN
+        EXECUTE format('CREATE ROLE tele_arch_migrator LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$MIGRATOR_PW');
+    ELSE
+        EXECUTE format('ALTER ROLE tele_arch_migrator LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$MIGRATOR_PW');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'platform_key_provisioner') THEN
+        EXECUTE format('CREATE ROLE platform_key_provisioner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$PLATFORM_KEY_PW');
+    ELSE
+        EXECUTE format('ALTER ROLE platform_key_provisioner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$PLATFORM_KEY_PW');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'platform_audit_ingestor') THEN
+        EXECUTE format('CREATE ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$PLATFORM_AUDIT_PW');
+    ELSE
+        EXECUTE format('ALTER ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$PLATFORM_AUDIT_PW');
+    END IF;
+END
+\$bootstrap\$;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT CONNECT, CREATE ON DATABASE tele_arch TO tele_arch_migrator;
 GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
+GRANT CONNECT ON DATABASE tele_arch TO auth_runtime, user_runtime, user_system, lessons_runtime, lessons_system, platform_key_provisioner, platform_audit_ingestor;
 SQL
-unset AUTH_PW USER_PW USER_SYS_PW LESSONS_PW LESSONS_SYS_PW MIGRATOR_PW
-printf '%s\n' 'PostgreSQL application roles created.'
+unset AUTH_PW USER_PW USER_SYS_PW LESSONS_PW LESSONS_SYS_PW MIGRATOR_PW PLATFORM_KEY_PW PLATFORM_AUDIT_PW
+printf '%s\n' 'PostgreSQL application and Platform technical roles are provisioned.'

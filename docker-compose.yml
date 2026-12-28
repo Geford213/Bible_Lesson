@@ -39,6 +39,7 @@ services:
       - db_lessons_secrets:/secrets/lessons
       - db_migrator_secrets:/secrets/migrator
       - db_postgres_secrets:/secrets/postgres
+      - db_platform_secrets:/secrets/platform
     mem_limit: 64m
     pids_limit: 32
     logging:
@@ -61,9 +62,11 @@ services:
       - postgres_data:/var/lib/postgresql
       - db_auth_secrets:/run/tele-arch-db-secrets/auth:ro
       - db_user_secrets:/run/tele-arch-db-secrets/user:ro
+      - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
       - db_lessons_secrets:/run/tele-arch-db-secrets/lessons:ro
       - db_migrator_secrets:/run/tele-arch-db-secrets/migrator:ro
       - db_postgres_secrets:/run/tele-arch-db-secrets/postgres:ro
+      - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
       - ./deploy/postgres/init/10-create-roles.sh:/docker-entrypoint-initdb.d/10-create-roles.sh:ro
     networks: [database_net]
     depends_on:
@@ -79,6 +82,33 @@ services:
     logging:
       driver: json-file
       options: {max-size: "10m", max-file: "5"}
+
+  platform-key-provisioner:
+    image: tele-arch/platform-key-provisioner:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: deploy/docker/platform-key-provisioner.Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    profiles: ["security-provisioning"]
+    restart: "no"
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      PLATFORM_KEY_PROVISIONER_DATABASE_URL_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_KEY_PROVISIONER_DATABASE_URL"
+      PLATFORM_CONTEXT_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_HMAC_KEY"
+      PLATFORM_CONTEXT_KEY_ID_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_KEY_ID"
+    volumes:
+      - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
+    networks: [database_net]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options: {max-size: "2m", max-file: "2"}
 
   nginx:
     image: tele-arch/frontend:${IMAGE_TAG:-dev}
@@ -214,6 +244,8 @@ services:
       DATABASE_SYSTEM_USER: "user_system"
       DATABASE_PASSWORD_FILE: "/run/tele-arch-db-secrets/user/DATABASE_PASSWORD"
       DATABASE_SYSTEM_PASSWORD_FILE: "/run/tele-arch-db-secrets/user/DATABASE_SYSTEM_PASSWORD"
+      PLATFORM_CONTEXT_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_HMAC_KEY"
+      PLATFORM_CONTEXT_KEY_ID_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_KEY_ID"
       DATABASE_SSLMODE: "${DATABASE_SSLMODE:-disable}"
       DATABASE_MAX_CONNS: "${DATABASE_MAX_CONNS:-10}"
       DATABASE_MIN_CONNS: "${DATABASE_MIN_CONNS:-1}"
@@ -407,6 +439,7 @@ volumes:
   db_lessons_secrets:
   db_migrator_secrets:
   db_postgres_secrets:
+  db_platform_secrets:
 
 networks:
   edge_net:
