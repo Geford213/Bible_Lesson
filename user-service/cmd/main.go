@@ -102,9 +102,6 @@ func main() {
 			if err := authClient.CheckReady(ctx); err != nil {
 				return fmt.Errorf("Auth service: %w", err)
 			}
-			if err := lessonsClient.CheckReady(ctx); err != nil {
-				return fmt.Errorf("Lessons service: %w", err)
-			}
 			return nil
 		},
 		Audit: staffRepo,
