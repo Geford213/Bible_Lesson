@@ -1,0 +1,444 @@
+package database
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Quantum103/Tele_arch/shared/pkg/rlscontext"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
+	adminURL := strings.TrimSpace(os.Getenv("USER_POSTGRES_TEST_ADMIN_DATABASE_URL"))
+	runtimeURL := strings.TrimSpace(os.Getenv("USER_POSTGRES_TEST_RUNTIME_DATABASE_URL"))
+	keyPath := strings.TrimSpace(os.Getenv("USER_POSTGRES_TEST_CONTEXT_KEY_FILE"))
+	keyID := strings.TrimSpace(os.Getenv("USER_POSTGRES_TEST_CONTEXT_KEY_ID"))
+	if adminURL == "" || runtimeURL == "" || keyPath == "" || keyID == "" {
+		t.Skip("set USER_POSTGRES_TEST_ADMIN_DATABASE_URL, USER_POSTGRES_TEST_RUNTIME_DATABASE_URL, USER_POSTGRES_TEST_CONTEXT_KEY_FILE and USER_POSTGRES_TEST_CONTEXT_KEY_ID to run User PostgreSQL integration tests")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	admin, err := pgx.Connect(ctx, adminURL)
+	if err != nil {
+		t.Fatalf("connect to isolated PostgreSQL admin database: %v", err)
+	}
+	defer admin.Close(context.Background())
+
+	runtime, err := pgx.Connect(ctx, runtimeURL)
+	if err != nil {
+		t.Fatalf("connect as user_runtime: %v", err)
+	}
+	defer runtime.Close(context.Background())
+
+	key, err := rlscontext.LoadKeyFile(keyPath)
+	if err != nil {
+		t.Fatalf("load test-only Platform RLS key: %v", err)
+	}
+	if len(keyID) != 16 {
+		t.Fatalf("test Platform key ID must contain 16 lowercase hex characters")
+	}
+
+	assertUserSchemaCatalog(t, ctx, admin)
+	assertUserRuntimePrivileges(t, ctx, runtime)
+	studentA, studentB, actorID := seedUserRLSFixtures(t, ctx, admin)
+	assertStudentContextIsolation(t, ctx, runtime, key, keyID, studentA, studentB)
+	assertUnsignedAndForgedContextDenied(t, ctx, runtime, studentA)
+	assertActorContextAccess(t, ctx, runtime, key, keyID, actorID)
+	assertConversationForeignKeyConsistency(t, ctx, admin, studentA, studentB)
+	assertTelegramReceiptIdempotency(t, ctx, admin)
+}
+
+func assertUserSchemaCatalog(t *testing.T, ctx context.Context, admin *pgx.Conn) {
+	t.Helper()
+	required := []string{
+		"students", "staff_profiles", "staff_authorization_projection",
+		"student_curator_assignments", "staff_referral_codes",
+		"staff_lesson_referral_codes", "staff_telegram_link_tokens",
+		"staff_notification_preferences", "staff_event_notification_deliveries",
+		"staff_audit_events", "audit_outbox", "conversations",
+		"conversation_participants", "conversation_messages",
+		"conversation_message_reads", "conversation_message_deliveries",
+		"conversation_response_waits", "student_chat_modes",
+		"telegram_update_receipts",
+	}
+	for _, name := range required {
+		var exists bool
+		if err := admin.QueryRow(ctx, `
+			SELECT pg_catalog.to_regclass(pg_catalog.format('%I.%I', 'user', $1)) IS NOT NULL
+		`, name).Scan(&exists); err != nil {
+			t.Fatalf("resolve User relation %s: %v", name, err)
+		}
+		if !exists {
+			t.Errorf("User-owned relation user.%s is missing", name)
+		}
+	}
+
+	var owner string
+	if err := admin.QueryRow(ctx, `
+		SELECT pg_catalog.pg_get_userbyid(nspowner)
+		FROM pg_catalog.pg_namespace
+		WHERE nspname = 'user'
+	`).Scan(&owner); err != nil {
+		t.Fatalf("read User schema owner: %v", err)
+	}
+	if owner != "user_owner" {
+		t.Fatalf("User schema owner = %q, want user_owner", owner)
+	}
+
+	var wrongOwners int
+	if err := admin.QueryRow(ctx, `
+		SELECT count(*)
+		FROM pg_catalog.pg_class relation
+		JOIN pg_catalog.pg_namespace namespace ON namespace.oid = relation.relnamespace
+		WHERE namespace.nspname = 'user'
+		  AND relation.relkind IN ('r', 'v', 'S')
+		  AND pg_catalog.pg_get_userbyid(relation.relowner) <> 'user_owner'
+	`).Scan(&wrongOwners); err != nil {
+		t.Fatalf("inspect User object owners: %v", err)
+	}
+	if wrongOwners != 0 {
+		t.Errorf("%d User relations/sequences are not owned by user_owner", wrongOwners)
+	}
+
+	var disabledRLS, unforcedRLS int
+	if err := admin.QueryRow(ctx, `
+		SELECT
+			count(*) FILTER (WHERE NOT relation.relrowsecurity),
+			count(*) FILTER (WHERE expected.force_rls AND NOT relation.relforcerowsecurity)
+		FROM (VALUES
+			('students', true),
+			('staff_profiles', true),
+			('staff_authorization_projection', true),
+			('student_curator_assignments', true),
+			('staff_referral_codes', true),
+			('staff_lesson_referral_codes', true),
+			('staff_telegram_link_tokens', true),
+			('staff_notification_preferences', true),
+			('staff_event_notification_deliveries', true),
+			('staff_audit_events', true),
+			('audit_outbox', true),
+			('conversations', true),
+			('conversation_participants', true),
+			('conversation_messages', true),
+			('conversation_message_reads', true),
+			('conversation_message_deliveries', true),
+			('conversation_response_waits', true),
+			('student_chat_modes', true),
+			('telegram_update_receipts', false)
+		) AS expected(name, force_rls)
+		JOIN pg_catalog.pg_class relation
+		  ON relation.relnamespace = pg_catalog.to_regnamespace('"user"')
+		 AND relation.relname = expected.name
+		 AND relation.relkind = 'r'
+	`).Scan(&disabledRLS, &unforcedRLS); err != nil {
+		t.Fatalf("inspect User RLS flags: %v", err)
+	}
+	if disabledRLS != 0 || unforcedRLS != 0 {
+		t.Errorf("User RLS flags: disabled=%d, force-missing=%d", disabledRLS, unforcedRLS)
+	}
+}
+
+func assertUserRuntimePrivileges(t *testing.T, ctx context.Context, runtime *pgx.Conn) {
+	t.Helper()
+	var role, sessionRole, schemaOwner string
+	var bypassRLS, superuser, schemaCreate, authUsage, lessonsUsage bool
+	if err := runtime.QueryRow(ctx, `
+		SELECT current_user,
+		       session_user,
+		       role.rolbypassrls,
+		       role.rolsuper,
+		       pg_catalog.pg_get_userbyid(namespace.nspowner),
+		       pg_catalog.has_schema_privilege(current_user, 'user', 'CREATE'),
+		       pg_catalog.has_schema_privilege(current_user, 'auth', 'USAGE'),
+		       pg_catalog.has_schema_privilege(current_user, 'lessons', 'USAGE')
+		FROM pg_catalog.pg_roles role
+		CROSS JOIN pg_catalog.pg_namespace namespace
+		WHERE role.rolname = current_user
+		  AND namespace.nspname = 'user'
+	`).Scan(&role, &sessionRole, &bypassRLS, &superuser, &schemaOwner,
+		&schemaCreate, &authUsage, &lessonsUsage); err != nil {
+		t.Fatalf("inspect user_runtime role identity: %v", err)
+	}
+	if role != "user_runtime" || sessionRole != "user_runtime" ||
+		bypassRLS || superuser || schemaOwner != "user_owner" ||
+		schemaCreate || authUsage || lessonsUsage {
+		t.Fatalf("unsafe User runtime privileges: role=%s session=%s bypass=%t superuser=%t owner=%s create=%t auth=%t lessons=%t",
+			role, sessionRole, bypassRLS, superuser, schemaOwner, schemaCreate, authUsage, lessonsUsage)
+	}
+
+	var canReadKeys, canReadCentralAudit, canReadAuth bool
+	if err := runtime.QueryRow(ctx, `
+		SELECT
+			pg_catalog.has_table_privilege(current_user, 'platform.security_context_keys', 'SELECT'),
+			pg_catalog.has_table_privilege(current_user, 'platform.audit_events', 'SELECT'),
+			pg_catalog.has_schema_privilege(current_user, 'auth', 'USAGE')
+	`).Scan(&canReadKeys, &canReadCentralAudit, &canReadAuth); err != nil {
+		t.Fatalf("inspect cross-service privileges: %v", err)
+	}
+	if canReadKeys || canReadCentralAudit || canReadAuth {
+		t.Errorf("User runtime has forbidden cross-service access: keys=%t central_audit=%t auth=%t",
+			canReadKeys, canReadCentralAudit, canReadAuth)
+	}
+
+	var verifierExecute bool
+	if err := runtime.QueryRow(ctx, `
+		SELECT pg_catalog.has_function_privilege(
+			current_user,
+			'platform.verify_rls_context(text,text,text,text,text,text)',
+			'EXECUTE'
+		)
+	`).Scan(&verifierExecute); err != nil {
+		t.Fatalf("inspect Platform verifier grant: %v", err)
+	}
+	if !verifierExecute {
+		t.Error("user_runtime cannot execute the Platform RLS context verifier")
+	}
+}
+
+func seedUserRLSFixtures(t *testing.T, ctx context.Context, admin *pgx.Conn) (studentA, studentB, actorID int64) {
+	t.Helper()
+	studentA, studentB, actorID = 880001, 880002, 990001
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO "user".students (id, telegram_id, display_name)
+		VALUES ($1, 770001, 'PostgreSQL RLS Student A'),
+		       ($2, 770002, 'PostgreSQL RLS Student B')
+		ON CONFLICT (id) DO NOTHING
+	`, studentA, studentB); err != nil {
+		t.Fatalf("seed User student fixtures: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO "user".staff_profiles (staff_id, display_name, business_status, provisioning_state)
+		VALUES ($1, 'PostgreSQL RLS Curator', 'active', 'active')
+		ON CONFLICT (staff_id) DO NOTHING
+	`, actorID); err != nil {
+		t.Fatalf("seed User staff profile fixture: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO "user".staff_authorization_projection (
+			staff_id, auth_status, role_codes, authorization_revision, login_email
+		)
+		VALUES ($1, 'active', ARRAY['curator']::text[], 1, 'rls-test@example.invalid')
+		ON CONFLICT (staff_id) DO UPDATE
+		SET auth_status = EXCLUDED.auth_status,
+		    role_codes = EXCLUDED.role_codes,
+		    authorization_revision = EXCLUDED.authorization_revision,
+		    login_email = EXCLUDED.login_email
+	`, actorID); err != nil {
+		t.Fatalf("seed User Auth projection fixture: %v", err)
+	}
+	return studentA, studentB, actorID
+}
+
+func signUserTestContext(t *testing.T, ctx context.Context, conn *pgx.Conn, key []byte, keyID string, contextType rlscontext.ContextType, subjectID, actorID string, revision int64) string {
+	t.Helper()
+	var transactionID int64
+	var backendPID int32
+	if err := conn.QueryRow(ctx, "SELECT pg_catalog.txid_current(), pg_catalog.pg_backend_pid()").Scan(&transactionID, &backendPID); err != nil {
+		t.Fatalf("read test transaction identity: %v", err)
+	}
+	nonce, err := rlscontext.NewNonce()
+	if err != nil {
+		t.Fatalf("create test RLS nonce: %v", err)
+	}
+	now := time.Now().UTC()
+	token, err := rlscontext.Sign(rlscontext.Claims{
+		KeyID: keyID,
+		Issuer: map[rlscontext.ContextType]string{
+			rlscontext.StudentContext: "user",
+			rlscontext.ActorContext: "auth",
+			rlscontext.ServiceContext: "user",
+		}[contextType],
+		Caller: "user-service",
+		Audience: "user",
+		Schema: "user",
+		Resource: "user_data",
+		Action: "access",
+		Type: contextType,
+		SubjectID: subjectID,
+		ActorStaffID: actorID,
+		AuthorizationRevision: revision,
+		RequestID: "user-postgres-integration",
+		CorrelationID: "user-postgres-integration",
+		TransactionID: transactionID,
+		BackendPID: backendPID,
+		Nonce: nonce,
+		IssuedAt: now,
+		ExpiresAt: now.Add(90 * time.Second),
+	}, key)
+	if err != nil {
+		t.Fatalf("sign test RLS context: %v", err)
+	}
+	return token
+}
+
+func assertStudentContextIsolation(t *testing.T, ctx context.Context, runtime *pgx.Conn, key []byte, keyID string, studentA, studentB int64) {
+	t.Helper()
+	tx, err := runtime.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin Student RLS test transaction: %v", err)
+	}
+	token := signUserTestContext(t, ctx, runtime, key, keyID, rlscontext.StudentContext, fmt.Sprint(studentA), "", 0)
+	if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("set signed Student context: %v", err)
+	}
+	rows, err := tx.Query(ctx, `SELECT id FROM "user".students ORDER BY id`)
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("select students under signed Student context: %v", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			_ = tx.Rollback(ctx)
+			t.Fatalf("scan Student RLS result: %v", err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("iterate Student RLS result: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != studentA {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("Student RLS returned %v, want only [%d] (must exclude %d)", ids, studentA, studentB)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit Student RLS test transaction: %v", err)
+	}
+	var leaked string
+	if err := runtime.QueryRow(ctx, "SELECT COALESCE(pg_catalog.current_setting('app.rls_context', true), '')").Scan(&leaked); err != nil {
+		t.Fatalf("read transaction-local RLS context after commit: %v", err)
+	}
+	if leaked != "" {
+		t.Fatalf("transaction-local RLS context leaked after COMMIT: %q", leaked)
+	}
+}
+
+func assertUnsignedAndForgedContextDenied(t *testing.T, ctx context.Context, runtime *pgx.Conn, studentID int64) {
+	t.Helper()
+	for _, test := range []struct {
+		name, setting, value string
+	}{
+		{name: "unsigned legacy student GUC", setting: "app.rls_student_id", value: fmt.Sprint(studentID)},
+		{name: "forged signed context", setting: "app.rls_context", value: "unsigned-or-forged-token"},
+	} {
+		tx, err := runtime.Begin(ctx)
+		if err != nil {
+			t.Fatalf("%s: begin transaction: %v", test.name, err)
+		}
+		if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config($1, $2, true)", test.setting, test.value); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("%s: set untrusted context: %v", test.name, err)
+		}
+		var visible int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".students WHERE id = $1`, studentID).Scan(&visible); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("%s: query under invalid context: %v", test.name, err)
+		}
+		if visible != 0 {
+			_ = tx.Rollback(ctx)
+			t.Errorf("%s unexpectedly exposed %d student rows", test.name, visible)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("%s: commit: %v", test.name, err)
+		}
+	}
+}
+
+func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Conn, key []byte, keyID string, actorID int64) {
+	t.Helper()
+	tx, err := runtime.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin actor context transaction: %v", err)
+	}
+	token := signUserTestContext(t, ctx, runtime, key, keyID, rlscontext.ActorContext, "", fmt.Sprint(actorID), 1)
+	if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("set signed Auth actor context: %v", err)
+	}
+	var count int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_profiles WHERE staff_id = $1`, actorID).Scan(&count); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("read staff profile under Auth actor context: %v", err)
+	}
+	if count != 1 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("Auth actor context exposed %d own staff profiles, want 1", count)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit Auth actor context transaction: %v", err)
+	}
+}
+
+func assertConversationForeignKeyConsistency(t *testing.T, ctx context.Context, admin *pgx.Conn, studentA, studentB int64) {
+	t.Helper()
+	var conversationA, conversationB, participantA, participantB, messageA int64
+	if err := admin.QueryRow(ctx, `
+		INSERT INTO "user".conversations(student_id) VALUES ($1) RETURNING id
+	`, studentA).Scan(&conversationA); err != nil {
+		t.Fatalf("create conversation A: %v", err)
+	}
+	if err := admin.QueryRow(ctx, `
+		INSERT INTO "user".conversations(student_id) VALUES ($1) RETURNING id
+	`, studentB).Scan(&conversationB); err != nil {
+		t.Fatalf("create conversation B: %v", err)
+	}
+	if err := admin.QueryRow(ctx, `
+		INSERT INTO "user".conversation_participants(conversation_id, student_id)
+		VALUES ($1, $2) RETURNING id
+	`, conversationA, studentA).Scan(&participantA); err != nil {
+		t.Fatalf("create participant A: %v", err)
+	}
+	if err := admin.QueryRow(ctx, `
+		INSERT INTO "user".conversation_participants(conversation_id, student_id)
+		VALUES ($1, $2) RETURNING id
+	`, conversationB, studentB).Scan(&participantB); err != nil {
+		t.Fatalf("create participant B: %v", err)
+	}
+	if err := admin.QueryRow(ctx, `
+		INSERT INTO "user".conversation_messages(conversation_id, sender_participant_id, body_text)
+		VALUES ($1, $2, 'User PostgreSQL integration message')
+		RETURNING id
+	`, conversationA, participantA).Scan(&messageA); err != nil {
+		t.Fatalf("create conversation message: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO "user".conversation_message_reads(message_id, participant_id, conversation_id)
+		VALUES ($1, $2, $3)
+	`, messageA, participantB, conversationA); err == nil {
+		t.Error("conversation_message_reads accepted a participant from a different conversation")
+	}
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO "user".conversation_messages(conversation_id, sender_participant_id, body_text)
+		VALUES ($1, $2, 'invalid cross-conversation sender')
+	`, conversationA, participantB); err == nil {
+		t.Error("conversation_messages accepted a sender from a different conversation")
+	}
+}
+
+func assertTelegramReceiptIdempotency(t *testing.T, ctx context.Context, admin *pgx.Conn) {
+	t.Helper()
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO "user".telegram_update_receipts(bot_key, update_id)
+		VALUES ('learning', 990000001)
+	`); err != nil {
+		t.Fatalf("insert Telegram update receipt: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO "user".telegram_update_receipts(bot_key, update_id)
+		VALUES ('learning', 990000001)
+	`); err == nil {
+		t.Error("telegram_update_receipts accepted a duplicate (bot_key, update_id)")
+	}
+}
