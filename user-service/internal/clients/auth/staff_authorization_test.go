@@ -126,3 +126,65 @@ func TestAuthRoleCommandsReturnTypedAuthorizationRevisionConflict(t *testing.T) 
 		}
 	}
 }
+
+func TestStaffAuthorizationSnapshotPreservesAuthHTTPStatusClasses(t *testing.T) {
+	cases := []struct {
+		status int
+		want   error
+	}{
+		{http.StatusUnauthorized, ErrUnauthorized},
+		{http.StatusForbidden, ErrForbidden},
+		{http.StatusNotFound, ErrNotFound},
+		{http.StatusBadRequest, ErrInvalidInput},
+		{http.StatusInternalServerError, ErrUnavailable},
+		{http.StatusServiceUnavailable, ErrUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("method = %s, want GET", r.Method)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+			client := New(server.URL, "user-service-test-token")
+			_, err := client.GetStaffAuthorizationSnapshot(context.Background(), 77)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("status %d error = %v, want %v", tc.status, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestStaffRoleCommandPreservesAuthHTTPStatusClasses(t *testing.T) {
+	cases := []struct {
+		status int
+		want   error
+	}{
+		{http.StatusUnauthorized, ErrUnauthorized},
+		{http.StatusForbidden, ErrForbidden},
+		{http.StatusNotFound, ErrNotFound},
+		{http.StatusBadRequest, ErrInvalidInput},
+		{http.StatusConflict, ErrAuthorizationRevisionConflict},
+		{http.StatusPreconditionFailed, ErrAuthorizationRevisionConflict},
+		{http.StatusInternalServerError, ErrUnavailable},
+		{http.StatusServiceUnavailable, ErrUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					t.Errorf("method = %s, want POST", r.Method)
+				}
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+			client := New(server.URL, "user-service-test-token")
+			_, err := client.GrantStaffRole(context.Background(), 7, 3, 9, "curator")
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("status %d error = %v, want %v", tc.status, err, tc.want)
+			}
+		})
+	}
+}
