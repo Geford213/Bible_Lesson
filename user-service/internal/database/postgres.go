@@ -11,42 +11,107 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type Pools struct { Runtime *pgxpool.Pool; System *pgxpool.Pool }
-func (p *Pools) Close(){ if p==nil{return}; if p.Runtime!=nil{p.Runtime.Close()};if p.System!=nil{p.System.Close()} }
-
-func Open(ctx context.Context,cfg config.DatabaseConfig)(*Pools,error){
-	if cfg.MaxConns<2{return nil,fmt.Errorf("DATABASE_MAX_CONNS must be at least 2")}
-	sysMax:=cfg.MaxConns/3;if sysMax<1{sysMax=1};runMax:=cfg.MaxConns-sysMax
-	sysMin:=cfg.MinConns/3;runMin:=cfg.MinConns-sysMin;if runMin>runMax{sysMin+=runMin-runMax;runMin=runMax}
-	runCfg:=cfg;runCfg.MaxConns=runMax;runCfg.MinConns=runMin
-	sysCfg:=cfg;sysCfg.User=cfg.SystemUser;sysCfg.Password=cfg.SystemPassword;sysCfg.MaxConns=sysMax;sysCfg.MinConns=sysMin
-	runtime,err:=openPool(ctx,runCfg);if err!=nil{return nil,fmt.Errorf("open user_runtime pool: %w",err)}
-	system,err:=openPool(ctx,sysCfg);if err!=nil{runtime.Close();return nil,fmt.Errorf("open user_system pool: %w",err)}
-	return &Pools{Runtime:runtime,System:system},nil
-}
-func openPool(ctx context.Context,cfg config.DatabaseConfig)(*pgxpool.Pool,error){
-	u:=url.URL{Scheme:"postgres",User:url.UserPassword(cfg.User,cfg.Password),Host:net.JoinHostPort(cfg.Host,strconv.Itoa(int(cfg.Port))),Path:"/"+cfg.Name}
-	q:=url.Values{};q.Set("sslmode",cfg.SSLMode);u.RawQuery=q.Encode()
-	pc,err:=pgxpool.ParseConfig(u.String());if err!=nil{return nil,err};pc.MaxConns=cfg.MaxConns;pc.MinConns=cfg.MinConns;pc.ConnConfig.ConnectTimeout=cfg.ConnectTimeout
-	p,err:=pgxpool.NewWithConfig(ctx,pc);if err!=nil{return nil,err};if err=p.Ping(ctx);err!=nil{p.Close();return nil,err}
- expectedBypass:=cfg.User=="user_system"
- if err=verifyRoleIdentity(ctx,p,cfg.User,expectedBypass);err!=nil{p.Close();return nil,err}
- return p,nil
+type Pools struct {
+	Runtime *pgxpool.Pool
+	// System is intentionally nil after C3-B. User must not open the legacy
+	// user_system LOGIN/BYPASSRLS connection pool.
+	System *pgxpool.Pool
 }
 
-func verifyRoleIdentity(ctx context.Context,pool *pgxpool.Pool,expectedRole string,expectBypass bool)error{
- var current string
- var bypass,super bool
- if err:=pool.QueryRow(ctx,`
-  SELECT current_user, r.rolbypassrls, r.rolsuper
-  FROM pg_roles r WHERE r.rolname=current_user
- `).Scan(&current,&bypass,&super);err!=nil{return fmt.Errorf("inspect PostgreSQL role: %w",err)}
- return validateRoleIdentity(current,bypass,super,expectedRole,expectBypass)
+func (p *Pools) Close() {
+	if p == nil {
+		return
+	}
+	if p.Runtime != nil {
+		p.Runtime.Close()
+	}
 }
 
-func validateRoleIdentity(current string,bypass,super bool,expectedRole string,expectBypass bool)error{
- if current!=expectedRole||bypass!=expectBypass||super{
-  return fmt.Errorf("PostgreSQL role mismatch: expected %s with BYPASSRLS=%t and NOSUPERUSER (got %s, BYPASSRLS=%t, SUPERUSER=%t)",expectedRole,expectBypass,current,bypass,super)
- }
- return nil
+func Open(ctx context.Context, cfg config.DatabaseConfig) (*Pools, error) {
+	if cfg.MaxConns < 1 {
+		return nil, fmt.Errorf("DATABASE_MAX_CONNS must be positive")
+	}
+	runtime, err := openPool(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("open user_runtime pool: %w", err)
+	}
+	return &Pools{Runtime: runtime}, nil
+}
+
+func openPool(ctx context.Context, cfg config.DatabaseConfig) (*pgxpool.Pool, error) {
+	if cfg.User != "user_runtime" {
+		return nil, fmt.Errorf("User Service database connections must use user_runtime")
+	}
+	u := url.URL{
+		Scheme: "postgres",
+		User: url.UserPassword(cfg.User, cfg.Password),
+		Host: net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))),
+		Path: "/" + cfg.Name,
+	}
+	q := url.Values{}
+	q.Set("sslmode", cfg.SSLMode)
+	q.Set("search_path", "pg_catalog,\"user\"")
+	u.RawQuery = q.Encode()
+
+	pc, err := pgxpool.ParseConfig(u.String())
+	if err != nil {
+		return nil, err
+	}
+	pc.MaxConns = cfg.MaxConns
+	pc.MinConns = cfg.MinConns
+	pc.ConnConfig.ConnectTimeout = cfg.ConnectTimeout
+	pool, err := pgxpool.NewWithConfig(ctx, pc)
+	if err != nil {
+		return nil, err
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	if err := verifyRuntimeDatabase(ctx, pool, cfg); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return pool, nil
+}
+
+func verifyRuntimeDatabase(ctx context.Context, pool *pgxpool.Pool, cfg config.DatabaseConfig) error {
+	var currentUser, sessionUser, databaseName string
+	var bypass, super bool
+	var schemaOwner string
+	if err := pool.QueryRow(ctx, `
+		SELECT current_user,
+		       session_user,
+		       current_database(),
+		       role.rolbypassrls,
+		       role.rolsuper,
+		       pg_catalog.pg_get_userbyid(schema.nspowner)
+		FROM pg_catalog.pg_roles role
+		CROSS JOIN pg_catalog.pg_namespace schema
+		WHERE role.rolname = current_user
+		  AND schema.nspname = 'user'
+	`).Scan(&currentUser, &sessionUser, &databaseName, &bypass, &super, &schemaOwner); err != nil {
+		return fmt.Errorf("inspect User PostgreSQL runtime identity and schema: %w", err)
+	}
+	if currentUser != "user_runtime" || sessionUser != "user_runtime" || databaseName != cfg.Name ||
+		bypass || super || schemaOwner != "user_owner" {
+		return fmt.Errorf("unsafe User PostgreSQL identity: current_user=%s session_user=%s database=%s BYPASSRLS=%t SUPERUSER=%t user_schema_owner=%s",
+			currentUser, sessionUser, databaseName, bypass, super, schemaOwner)
+	}
+
+	var hasCreate, hasUserUsage, hasAuthUsage, hasLessonsUsage bool
+	if err := pool.QueryRow(ctx, `
+		SELECT
+			pg_catalog.has_schema_privilege(current_user, 'user', 'CREATE'),
+			pg_catalog.has_schema_privilege(current_user, 'user', 'USAGE'),
+			pg_catalog.has_schema_privilege(current_user, 'auth', 'USAGE'),
+			pg_catalog.has_schema_privilege(current_user, 'lessons', 'USAGE')
+	`).Scan(&hasCreate, &hasUserUsage, &hasAuthUsage, &hasLessonsUsage); err != nil {
+		return fmt.Errorf("inspect User schema privileges: %w", err)
+	}
+	if hasCreate || !hasUserUsage || hasAuthUsage || hasLessonsUsage {
+		return fmt.Errorf("User schema privilege invariant failed: user_create=%t user_usage=%t auth_usage=%t lessons_usage=%t",
+			hasCreate, hasUserUsage, hasAuthUsage, hasLessonsUsage)
+	}
+	return nil
 }
