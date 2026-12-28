@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"unicode"
 
 	"github.com/Quantum103/Tele_arch/auth-service/internal/domain"
 	"github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
@@ -226,8 +225,9 @@ func validAuthorizationTraceID(value string) bool {
 		return false
 	}
 	for _, char := range value {
-		if !(unicode.IsLetter(char) || unicode.IsDigit(char) ||
-			char == '.' || char == '_' || char == ':' || char == '-') {
+		if !((char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
+			(char >= '0' && char <= '9') || char == '.' || char == '_' ||
+			char == ':' || char == '-') {
 			return false
 		}
 	}
