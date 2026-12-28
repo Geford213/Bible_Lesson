@@ -131,13 +131,13 @@ func (r *ConversationRepository) curatorParticipantTx(ctx context.Context, tx pg
 	}
 
 	var studentID int64
-	if err := tx.QueryRow(ctx, "SELECT student_id FROM "user".conversations WHERE id = $1", conversationID).Scan(&studentID); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT student_id FROM "user".conversations WHERE id = $1`, conversationID).Scan(&studentID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, ErrNotFound
 		}
 		return 0, mapDatabaseError("найти диалог", err)
 	}
-	if err := tx.QueryRow(ctx, "SELECT id FROM "user".students WHERE id = $1 FOR UPDATE", studentID).Scan(&studentID); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT id FROM "user".students WHERE id = $1 FOR UPDATE`, studentID).Scan(&studentID); err != nil {
 		return 0, mapDatabaseError("заблокировать ученика перед доступом к диалогу", err)
 	}
 	var participantID int64
