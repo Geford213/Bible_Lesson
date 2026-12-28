@@ -21,34 +21,34 @@ func (r *ConversationRepository) ListForCurator(ctx context.Context, curatorStaf
 		       CASE WHEN last_sender.student_id IS NOT NULL THEN 'student' ELSE 'curator' END,
 		       last_message.message_type, last_message.body_text, last_message.created_at,
 		       last_message.delivery_status, last_message.last_error_code,
-		       (SELECT count(*) FROM conversation_messages unread_message
+		       (SELECT count(*) FROM "user".conversation_messages unread_message
 		        WHERE unread_message.conversation_id = c.id
 		          AND unread_message.sender_participant_id <> participant.id
 		          AND NOT EXISTS (
-		            SELECT 1 FROM conversation_message_reads read_mark
+		            SELECT 1 FROM "user".conversation_message_reads read_mark
 		            WHERE read_mark.message_id = unread_message.id AND read_mark.participant_id = participant.id
 		          ))
-		FROM conversations c
-		JOIN students student ON student.id = c.student_id
-		JOIN conversation_participants participant
+		FROM "user".conversations c
+		JOIN "user".students student ON student.id = c.student_id
+		JOIN "user".conversation_participants participant
 		  ON participant.conversation_id = c.id AND participant.staff_id = $1 AND participant.left_at IS NULL
 		LEFT JOIN LATERAL (
 			SELECT message.id, message.sender_participant_id, message.message_type,
 			       message.body_text, message.created_at, delivery.delivery_status,
 			       delivery.last_error_code
-			FROM conversation_messages message
-			LEFT JOIN conversation_message_deliveries delivery
+			FROM "user".conversation_messages message
+			LEFT JOIN "user".conversation_message_deliveries delivery
 			  ON delivery.message_id = message.id AND delivery.channel = 'telegram'
 			WHERE message.conversation_id = c.id
 			ORDER BY message.created_at DESC, message.id DESC LIMIT 1
 		) last_message ON TRUE
-		LEFT JOIN conversation_participants last_sender ON last_sender.id = last_message.sender_participant_id
+		LEFT JOIN "user".conversation_participants last_sender ON last_sender.id = last_message.sender_participant_id
 		WHERE c.status = 'active' AND c.assigned_curator_staff_id = $1
 		  AND EXISTS (
-		    SELECT 1 FROM student_curator_assignments assignment
-		    JOIN staff_accounts staff ON staff.id = assignment.curator_staff_id
-		    JOIN staff_role_assignments ra ON ra.staff_id = staff.id AND ra.revoked_at IS NULL
-		    JOIN staff_roles role ON role.id = ra.role_id AND role.role_code IN ('curator', 'administrator')
+		    SELECT 1 FROM "user".student_curator_assignments assignment
+		    JOIN "user".staff_accounts staff ON staff.id = assignment.curator_staff_id
+		    JOIN "user".staff_role_assignments ra ON ra.staff_id = staff.id AND ra.revoked_at IS NULL
+		    JOIN "user".staff_roles role ON role.id = ra.role_id AND role.role_code IN ('curator', 'administrator')
 		    WHERE assignment.student_id = c.student_id AND assignment.curator_staff_id = $1
 		      AND assignment.status = 'active' AND staff.account_status = 'active'
 		  )
@@ -103,19 +103,19 @@ func (r *ConversationRepository) curatorParticipantTx(ctx context.Context, tx pg
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM conversations c
-			JOIN student_curator_assignments assignment
+			FROM "user".conversations c
+			JOIN "user".student_curator_assignments assignment
 			  ON assignment.student_id = c.student_id
 			 AND assignment.curator_staff_id = $2
 			 AND assignment.status = 'active'
-			JOIN staff_accounts staff
+			JOIN "user".staff_accounts staff
 			  ON staff.id = assignment.curator_staff_id
 			 AND staff.account_status = 'active'
-			JOIN staff_role_assignments ra
+			JOIN "user".staff_role_assignments ra
 			  ON ra.staff_id = staff.id AND ra.revoked_at IS NULL
-			JOIN staff_roles role
+			JOIN "user".staff_roles role
 			  ON role.id = ra.role_id AND role.role_code IN ('curator', 'administrator')
-			JOIN conversation_participants participant
+			JOIN "user".conversation_participants participant
 			  ON participant.conversation_id = c.id
 			 AND participant.staff_id = $2
 			 AND participant.left_at IS NULL
@@ -131,25 +131,25 @@ func (r *ConversationRepository) curatorParticipantTx(ctx context.Context, tx pg
 	}
 
 	var studentID int64
-	if err := tx.QueryRow(ctx, "SELECT student_id FROM conversations WHERE id = $1", conversationID).Scan(&studentID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT student_id FROM "user".conversations WHERE id = $1", conversationID).Scan(&studentID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, ErrNotFound
 		}
 		return 0, mapDatabaseError("найти диалог", err)
 	}
-	if err := tx.QueryRow(ctx, "SELECT id FROM students WHERE id = $1 FOR UPDATE", studentID).Scan(&studentID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM "user".students WHERE id = $1 FOR UPDATE", studentID).Scan(&studentID); err != nil {
 		return 0, mapDatabaseError("заблокировать ученика перед доступом к диалогу", err)
 	}
 	var participantID int64
 	err := tx.QueryRow(ctx, `
 		SELECT participant.id
-		FROM conversations c
-		JOIN student_curator_assignments assignment
+		FROM "user".conversations c
+		JOIN "user".student_curator_assignments assignment
 		  ON assignment.student_id = c.student_id AND assignment.curator_staff_id = $2 AND assignment.status = 'active'
-		JOIN staff_accounts staff ON staff.id = assignment.curator_staff_id AND staff.account_status = 'active'
-		JOIN staff_role_assignments ra ON ra.staff_id = staff.id AND ra.revoked_at IS NULL
-		JOIN staff_roles role ON role.id = ra.role_id AND role.role_code IN ('curator', 'administrator')
-		JOIN conversation_participants participant
+		JOIN "user".staff_accounts staff ON staff.id = assignment.curator_staff_id AND staff.account_status = 'active'
+		JOIN "user".staff_role_assignments ra ON ra.staff_id = staff.id AND ra.revoked_at IS NULL
+		JOIN "user".staff_roles role ON role.id = ra.role_id AND role.role_code IN ('curator', 'administrator')
+		JOIN "user".conversation_participants participant
 		  ON participant.conversation_id = c.id AND participant.staff_id = $2 AND participant.left_at IS NULL
 		WHERE c.id = $1 AND c.student_id = $3
 		  AND c.status = 'active' AND c.assigned_curator_staff_id = $2
@@ -200,8 +200,8 @@ func (r *ConversationRepository) ListMessagesForStudent(ctx context.Context, stu
 	var participantID int64
 	err = tx.QueryRow(ctx, `
 		SELECT participant.id
-		FROM conversation_participants participant
-		JOIN conversations c ON c.id = participant.conversation_id
+		FROM "user".conversation_participants participant
+		JOIN "user".conversations c ON c.id = participant.conversation_id
 		WHERE c.id = $1 AND c.student_id = $2 AND participant.student_id = $2
 	`, conversationID, studentID).Scan(&participantID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -228,14 +228,14 @@ func listConversationMessagesTx(ctx context.Context, tx pgx.Tx, conversationID, 
 		       message.message_type, message.body_text, message.created_at,
 		       COALESCE(delivery.delivery_status, ''),
 		       NULLIF(delivery.last_error_code, '')
-		FROM conversation_messages message
-		JOIN conversation_participants sender ON sender.id = message.sender_participant_id
-		LEFT JOIN conversation_message_deliveries delivery
+		FROM "user".conversation_messages message
+		JOIN "user".conversation_participants sender ON sender.id = message.sender_participant_id
+		LEFT JOIN "user".conversation_message_deliveries delivery
 		  ON delivery.message_id = message.id AND delivery.channel = 'telegram'
 		WHERE message.conversation_id = $1
 		  AND ($3 = 0 OR (message.created_at, message.id) < (
 		    SELECT cursor_message.created_at, cursor_message.id
-		    FROM conversation_messages cursor_message
+		    FROM "user".conversation_messages cursor_message
 		    WHERE cursor_message.id = $3 AND cursor_message.conversation_id = $1
 		  ))
 		ORDER BY message.created_at DESC, message.id DESC
