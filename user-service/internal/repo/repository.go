@@ -15,6 +15,7 @@ var (
 	ErrConflict           = domain.ErrConflict
 	ErrInvalidInput       = domain.ErrInvalidInput
 	ErrInvalidState       = domain.ErrInvalidState
+	ErrUnauthorized       = domain.ErrUnauthorized
 	ErrNoPreviousQuestion = domain.ErrNoPreviousQuestion
 	ErrNoNextQuestion     = domain.ErrNoNextQuestion
 )
