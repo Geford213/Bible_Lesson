@@ -255,6 +255,7 @@ services:
       - "8082"
     volumes:
       - db_user_secrets:/run/tele-arch-db-secrets/user:ro
+      - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
     networks:
       services_net:
         ipv4_address: "${DOCKER_USER_SERVICES_IPV4:-172.30.251.4}"
