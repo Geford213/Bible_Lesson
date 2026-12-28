@@ -28,6 +28,7 @@ type StaffIdentity struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	MustChangePassword bool `json:"must_change_password"`
 	MFAAuthenticated bool `json:"mfa_authenticated"`
+	AuthorizationRevision int64 `json:"authorization_revision"`
 }
 type MiniAppIdentity struct {
 	TelegramID int64 `json:"telegram_id"`
@@ -49,7 +50,7 @@ func(c *Client) post(ctx context.Context,path string,input,output any)error{
 func(c *Client) ValidateStaff(ctx context.Context,token string)(StaffIdentity,error){
 	var out StaffIdentity
 	err:=c.post(ctx,"/internal/v1/auth/session/validate",map[string]string{"session_token":token},&out)
-	if err!=nil{return out,err};if out.StaffID<=0||out.Email==""||!out.MFAAuthenticated||out.ExpiresAt.IsZero()||!out.ExpiresAt.After(time.Now()){return out,ErrUnauthorized}
+	if err!=nil{return out,err};if out.StaffID<=0||out.Email==""||!out.MFAAuthenticated||out.AuthorizationRevision<=0||out.ExpiresAt.IsZero()||!out.ExpiresAt.After(time.Now()){return out,ErrUnauthorized}
 	return out,nil
 }
 func(c *Client) ValidateMiniApp(ctx context.Context,sessionToken,initData string)(MiniAppIdentity,error){
