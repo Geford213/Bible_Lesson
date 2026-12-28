@@ -45,26 +45,34 @@ WITH INHERIT FALSE, SET TRUE;
 -- PostgreSQL requires a new schema owner to have CREATE on the database.
 -- Grant it only for the ownership transfer, then revoke it immediately.
 GRANT CREATE ON DATABASE tele_arch TO auth_owner, user_owner, lessons_owner, platform_owner;
-CREATE SCHEMA auth;
-ALTER SCHEMA auth OWNER TO auth_owner;
-CREATE SCHEMA "user";
-ALTER SCHEMA "user" OWNER TO user_owner;
-CREATE SCHEMA lessons;
-ALTER SCHEMA lessons OWNER TO lessons_owner;
-CREATE SCHEMA platform;
-ALTER SCHEMA platform OWNER TO platform_owner;
-REVOKE CREATE ON DATABASE tele_arch FROM auth_owner, user_owner, lessons_owner, platform_owner;
 
--- Runtime identities have USAGE only on their own service schema. The
--- dedicated migration role retains schema DDL for reviewed owner-scoped DDL.
-GRANT USAGE, CREATE ON SCHEMA auth TO tele_arch_migrator, auth_owner;
-GRANT USAGE, CREATE ON SCHEMA "user" TO tele_arch_migrator, user_owner;
-GRANT USAGE, CREATE ON SCHEMA lessons TO tele_arch_migrator, lessons_owner;
-GRANT USAGE, CREATE ON SCHEMA platform TO tele_arch_migrator, platform_owner,
-    platform_context_verifier, platform_audit_writer;
+-- Create each schema while the migration identity owns it. Install runtime
+-- USAGE and migration DDL privileges before transferring schema ownership;
+-- after ALTER SCHEMA OWNER the migration role is not allowed to grant ACLs.
+CREATE SCHEMA auth;
+GRANT USAGE, CREATE ON SCHEMA auth TO tele_arch_migrator;
 GRANT USAGE ON SCHEMA auth TO auth_runtime;
+ALTER SCHEMA auth OWNER TO auth_owner;
+
+CREATE SCHEMA "user";
+GRANT USAGE, CREATE ON SCHEMA "user" TO tele_arch_migrator;
 GRANT USAGE ON SCHEMA "user" TO user_runtime, user_system;
+ALTER SCHEMA "user" OWNER TO user_owner;
+
+CREATE SCHEMA lessons;
+GRANT USAGE, CREATE ON SCHEMA lessons TO tele_arch_migrator;
 GRANT USAGE ON SCHEMA lessons TO lessons_runtime, lessons_system;
+ALTER SCHEMA lessons OWNER TO lessons_owner;
+
+CREATE SCHEMA platform;
+GRANT USAGE, CREATE ON SCHEMA platform TO tele_arch_migrator;
+GRANT USAGE ON SCHEMA platform TO
+    auth_runtime, user_runtime, user_system, lessons_runtime, lessons_system,
+    platform_context_verifier, platform_audit_writer,
+    platform_key_provisioner, platform_audit_ingestor;
+ALTER SCHEMA platform OWNER TO platform_owner;
+
+REVOKE CREATE ON DATABASE tele_arch FROM auth_owner, user_owner, lessons_owner, platform_owner;
 
 DO $extension$
 DECLARE
@@ -580,8 +588,6 @@ REVOKE ALL ON ALL TABLES IN SCHEMA platform FROM
 -- inspect the registry or read key material.
 GRANT INSERT ON platform.security_context_system_operations TO tele_arch_migrator;
 
-GRANT USAGE ON SCHEMA platform TO auth_runtime, user_runtime, user_system,
-    lessons_runtime, lessons_system, platform_key_provisioner, platform_audit_ingestor;
 GRANT EXECUTE ON FUNCTION platform.hmac(bytea, bytea, text)
     TO platform_context_verifier;
 GRANT EXECUTE ON FUNCTION platform.verify_rls_context(text, text, text, text, text, text)
