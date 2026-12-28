@@ -42,7 +42,7 @@ func requireActiveRoleTx(ctx context.Context, tx pgx.Tx, staffID int64, roleCode
 	}
 	actorID, revision, hasActor := ActorRLSIdentity(ctx)
 	if !hasActor {
-		return models.ErrUnauthorized
+		return ErrUnauthorized
 	}
 	var expectedRevision any
 	if staffID == actorID {
@@ -66,7 +66,7 @@ func requireActiveRoleTx(ctx context.Context, tx pgx.Tx, staffID int64, roleCode
 		return mapDatabaseError("recheck Auth staff authorization projection", err)
 	}
 	if !allowed {
-		return models.ErrUnauthorized
+		return ErrUnauthorized
 	}
 	return nil
 }
