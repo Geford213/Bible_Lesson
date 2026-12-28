@@ -25,9 +25,13 @@ func requireActiveRole(ctx context.Context, q interface{ QueryRow(context.Contex
 	if staffID <= 0 || len(roles) == 0 {
 		return ErrInvalidInput
 	}
-	actorID, revision, ok := ActorRLSIdentity(ctx)
-	if !ok || actorID != staffID {
-		return ErrUnauthorized
+	actorID, revision, hasActor := ActorRLSIdentity(ctx)
+	var expectedRevision any
+	if hasActor {
+		if actorID != staffID {
+			return ErrUnauthorized
+		}
+		expectedRevision = revision
 	}
 	var allowed bool
 	err := q.QueryRow(ctx, `
@@ -39,10 +43,10 @@ func requireActiveRole(ctx context.Context, q interface{ QueryRow(context.Contex
 			WHERE profile.staff_id = $1
 			  AND profile.business_status = 'active'
 			  AND authorization.auth_status = 'active'
-			  AND authorization.authorization_revision = $2
+			  AND ($2::bigint IS NULL OR authorization.authorization_revision = $2)
 			  AND authorization.role_codes && $3::text[]
 		)
-	`, staffID, revision, roles).Scan(&allowed)
+	`, staffID, expectedRevision, roles).Scan(&allowed)
 	if err != nil {
 		return mapDatabaseError("recheck Auth staff authorization projection", err)
 	}
