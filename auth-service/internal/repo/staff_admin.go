@@ -120,6 +120,9 @@ func (r *StaffAuthRepository) SetStaffAccountStatus(ctx context.Context, actorID
 		return mapDatabaseError("begin staff account status change", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockStaffAuthorizationMutationTx(ctx, tx); err != nil {
+		return err
+	}
 	var adminRoleID int64
 	if err := tx.QueryRow(ctx, "SELECT id FROM auth.staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) { return domain.ErrInvalidState }
