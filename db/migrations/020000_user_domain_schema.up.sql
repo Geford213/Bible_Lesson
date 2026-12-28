@@ -324,7 +324,8 @@ CREATE TABLE "user".conversation_message_deliveries (
     CONSTRAINT user_conversation_delivery_response_wait_generation_fk
         FOREIGN KEY (response_wait_id, response_wait_generation)
         REFERENCES "user".conversation_response_waits(id, generation)
-        ON DELETE SET NULL,
+        ON DELETE SET NULL
+        DEFERRABLE INITIALLY DEFERRED,
     CONSTRAINT user_conversation_delivery_error_length CHECK (last_error_code IS NULL OR pg_catalog.length(last_error_code) <= 128)
 );
 CREATE UNIQUE INDEX user_conversation_delivery_message_channel_uq
@@ -515,9 +516,8 @@ CREATE VIEW "user".staff_accounts WITH (security_invoker = true) AS
            profile.display_name,
            COALESCE(projection.login_email, '') AS email,
            CASE
-             WHEN profile.business_status <> 'active' THEN profile.business_status
-             WHEN projection.auth_status IS DISTINCT FROM 'active' THEN 'inactive'
-             ELSE 'active'
+             WHEN profile.business_status = 'active' AND projection.auth_status = 'active' THEN 'active'
+             ELSE 'inactive'
            END AS account_status,
            false AS must_change_password,
            profile.created_at,
