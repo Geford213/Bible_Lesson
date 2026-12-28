@@ -10,7 +10,30 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-var roleCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+var roleCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}package repo
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+
+	"github.com/Quantum103/Tele_arch/auth-service/internal/domain"
+	"github.com/jackc/pgx/v5"
+)
+
+)
+
+const staffAuthorizationMutationLockNamespace int32 = 1413827653
+const staffAuthorizationMutationLockID int32 = 1
+
+func lockStaffAuthorizationMutationTx(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_catalog.pg_advisory_xact_lock($1, $2)",
+		staffAuthorizationMutationLockNamespace, staffAuthorizationMutationLockID); err != nil {
+		return mapDatabaseError("serialize staff authorization mutation", err)
+	}
+	return nil
+}
 
 func (r *StaffAuthRepository) GetStaffAuthorizationSnapshot(
 	ctx context.Context,
@@ -137,6 +160,9 @@ func (r *StaffAuthRepository) changeStaffRole(
 		return 0, mapDatabaseError("begin staff role mutation", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockStaffAuthorizationMutationTx(ctx, tx); err != nil {
+		return 0, err
+	}
 
 	var roleID int64
 	if err := tx.QueryRow(ctx,
