@@ -26,17 +26,17 @@ func (r *StaffAuthRepository) GetStaffMFAStatus(ctx context.Context, staffID int
 		SELECT account.mfa_enabled,
 		       (account.mfa_enabled AND account.mfa_secret_ciphertext IS NOT NULL),
 		       account.mfa_enabled_at,
-		       (SELECT count(*)::integer FROM staff_mfa_recovery_codes codes WHERE codes.staff_id = account.id),
+		       (SELECT count(*)::integer FROM auth.staff_mfa_recovery_codes codes WHERE codes.staff_id = account.id),
 		       account.mfa_recovery_codes_rotated_at,
 		       (SELECT rotation.id
-		          FROM staff_mfa_device_rotations rotation
+		          FROM auth.staff_mfa_device_rotations rotation
 		         WHERE rotation.staff_id = account.id AND rotation.status = 'pending' AND rotation.expires_at > now()
 		         ORDER BY rotation.created_at DESC LIMIT 1),
 		       (SELECT min(rotation.expires_at)
-		          FROM staff_mfa_device_rotations rotation
+		          FROM auth.staff_mfa_device_rotations rotation
 		         WHERE rotation.staff_id = account.id AND rotation.status = 'pending' AND rotation.expires_at > now())
-		FROM staff_accounts account
-		WHERE account.id = $1 AND account.account_status = 'active'
+		FROM auth.staff_auth_accounts account
+		WHERE account.id = $1 AND account.auth_status = 'active'
 	`, staffID).Scan(
 		&status.Enabled, &status.DeviceConnected, &configuredAt,
 		&status.RecoveryCodesRemaining, &rotatedAt, &rotationID, &rotationExpiresAt,
@@ -91,9 +91,9 @@ func (r *StaffAuthRepository) RecordStaffMFAReauthentication(
 	var authVersion int64
 	err = tx.QueryRow(ctx, `
 		SELECT auth_version
-		FROM staff_accounts
+		FROM auth.staff_auth_accounts
 		WHERE id = $1
-		  AND account_status = 'active'
+		  AND auth_status = 'active'
 		  AND mfa_enabled = TRUE
 		  AND mfa_secret_ciphertext IS NOT NULL
 		FOR UPDATE
@@ -106,11 +106,11 @@ func (r *StaffAuthRepository) RecordStaffMFAReauthentication(
 	}
 
 	tag, err := tx.Exec(ctx, `
-		UPDATE staff_accounts
+		UPDATE auth.staff_auth_accounts
 		SET mfa_last_counter = $3, updated_at = now()
 		WHERE id = $1
 		  AND auth_version = $2
-		  AND account_status = 'active'
+		  AND auth_status = 'active'
 		  AND mfa_enabled = TRUE
 		  AND mfa_last_counter < $3
 	`, staffID, expectedAuthVersion, currentCounter)
@@ -122,7 +122,7 @@ func (r *StaffAuthRepository) RecordStaffMFAReauthentication(
 	}
 
 	tag, err = tx.Exec(ctx, `
-		UPDATE staff_sessions
+		UPDATE auth.staff_sessions
 		SET mfa_verified_at = now()
 		WHERE staff_id = $1
 		  AND token_hash = $2
@@ -141,7 +141,7 @@ func (r *StaffAuthRepository) RecordStaffMFAReauthentication(
 	var freshlyVerified bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
-			SELECT 1 FROM staff_sessions
+			SELECT 1 FROM auth.staff_sessions
 			WHERE staff_id = $1
 			  AND token_hash = $2
 			  AND revoked_at IS NULL
@@ -169,7 +169,7 @@ func requireMFAOwnerSessionTx(
 	var sessionID int64
 	err := tx.QueryRow(ctx, `
 		SELECT id
-		FROM staff_sessions
+		FROM auth.staff_sessions
 		WHERE staff_id = $1 AND token_hash = $2
 		  AND revoked_at IS NULL AND expires_at > now()
 		  AND mfa_verified_at IS NOT NULL

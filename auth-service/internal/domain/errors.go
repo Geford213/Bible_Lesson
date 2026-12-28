@@ -7,6 +7,7 @@ var (
 	ErrConflict           = errors.New("конфликт состояния или уникальности")
 	ErrInvalidInput       = errors.New("некорректные входные данные")
 	ErrInvalidState       = errors.New("операция недопустима в текущем состоянии")
+	ErrForbidden           = errors.New("недостаточно полномочий для операции")
 	ErrRateLimited        = errors.New("превышена частота выполнения операции")
 	ErrNoPreviousQuestion = errors.New("предыдущего вопроса нет")
 	ErrNoNextQuestion     = errors.New("следующего вопроса нет")

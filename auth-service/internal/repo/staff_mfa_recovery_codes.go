@@ -25,8 +25,8 @@ func (r *StaffAuthRepository) RotateStaffMFARecoveryCodes(
 	defer func() { _ = tx.Rollback(ctx) }()
 	var mfaEnabled bool
 	if err := tx.QueryRow(ctx, `
-		SELECT mfa_enabled FROM staff_accounts
-		WHERE id = $1 AND account_status = 'active'
+		SELECT mfa_enabled FROM auth.staff_auth_accounts
+		WHERE id = $1 AND auth_status = 'active'
 		FOR UPDATE
 	`, staffID).Scan(&mfaEnabled); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -41,11 +41,11 @@ func (r *StaffAuthRepository) RotateStaffMFARecoveryCodes(
 		return err
 	}
 	tag, err := tx.Exec(ctx, `
-		UPDATE staff_accounts
+		UPDATE auth.staff_auth_accounts
 		SET mfa_last_counter = $2,
 		    mfa_recovery_codes_rotated_at = now(),
 		    updated_at = now()
-		WHERE id = $1 AND account_status = 'active'
+		WHERE id = $1 AND auth_status = 'active'
 		  AND mfa_enabled = TRUE AND mfa_last_counter < $2
 	`, staffID, currentCounter)
 	if err != nil {
@@ -54,21 +54,21 @@ func (r *StaffAuthRepository) RotateStaffMFARecoveryCodes(
 	if tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM staff_mfa_recovery_codes WHERE staff_id = $1", staffID); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM auth.staff_mfa_recovery_codes WHERE staff_id = $1", staffID); err != nil {
 		return mapDatabaseError("аннулировать прежние резервные коды", err)
 	}
 	if err := insertStaffMFARecoveryHashesTx(ctx, tx, staffID, recoveryHashes); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE staff_sessions
+		UPDATE auth.staff_sessions
 		SET revoked_at = now()
 		WHERE staff_id = $1 AND token_hash <> $2 AND revoked_at IS NULL
 	`, staffID, sessionTokenHash[:]); err != nil {
 		return mapDatabaseError("отозвать остальные сессии после перевыпуска recovery-кодов", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
 		VALUES ($1, 'staff.mfa.recovery_codes.rotated', 'staff_account', $1,
 			jsonb_build_object('old_codes_deleted', TRUE, 'new_codes_issued', $2::integer,
 			                   'other_sessions_revoked', TRUE))
@@ -91,7 +91,7 @@ func insertStaffMFARecoveryHashesTx(
 ) error {
 	for _, digest := range hashes {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO staff_mfa_recovery_codes (staff_id, code_hash)
+			INSERT INTO auth.staff_mfa_recovery_codes (staff_id, code_hash)
 			VALUES ($1, $2)
 		`, staffID, digest[:]); err != nil {
 			return mapDatabaseError("сохранить новые хеши резервных кодов MFA", err)
