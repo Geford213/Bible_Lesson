@@ -49,6 +49,44 @@ type staffAuthorizationProjectionWriter interface {
 	SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
 }
 
+type staffBusinessProfileProjectionWriter interface {
+	EnsureStaffBusinessProfileProjection(context.Context, int64, string) error
+}
+
+// SyncStaffActorProjection persists only the trusted Auth-issued authorization
+// snapshot and User-owned display profile. It is called by the staff-session
+// middleware after Auth validates the session and the current revision.
+func (s *StaffManagementService) SyncStaffActorProjection(ctx context.Context, identity authclient.StaffIdentity) error {
+	if s == nil || s.store == nil || identity.StaffID <= 0 ||
+		identity.AuthorizationRevision <= 0 || identity.Email == "" ||
+		!identity.MFAAuthenticated || identity.ExpiresAt.IsZero() || !identity.ExpiresAt.After(time.Now()) {
+		return models.ErrUnauthorized
+	}
+	actorID, revision, ok := repository.ActorRLSIdentity(ctx)
+	if !ok || actorID != identity.StaffID || revision != identity.AuthorizationRevision {
+		return models.ErrUnauthorized
+	}
+	profileWriter, ok := s.store.(staffBusinessProfileProjectionWriter)
+	if !ok {
+		return models.ErrInvalidState
+	}
+	projection, ok := s.store.(staffAuthorizationProjectionWriter)
+	if !ok {
+		return models.ErrInvalidState
+	}
+	displayName := strings.TrimSpace(identity.DisplayName)
+	if displayName == "" {
+		displayName = fmt.Sprintf("Staff %d", identity.StaffID)
+	}
+	if err := profileWriter.EnsureStaffBusinessProfileProjection(ctx, identity.StaffID, displayName); err != nil {
+		return err
+	}
+	return projection.SyncStaffAuthorizationProjection(
+		ctx, identity.StaffID, "active", identity.Roles,
+		identity.AuthorizationRevision, identity.Email,
+	)
+}
+
 func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Context, staffID int64, roles ...string) (authclient.StaffAuthorizationSnapshot, error) {
 	if s == nil || s.auth == nil || s.store == nil || staffID <= 0 {
 		return authclient.StaffAuthorizationSnapshot{}, models.ErrServiceUnavailable
@@ -88,6 +126,14 @@ func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Co
 		if !allowed {
 			return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
 		}
+	}
+	profileWriter, ok := s.store.(staffBusinessProfileProjectionWriter)
+	if !ok {
+		return authclient.StaffAuthorizationSnapshot{}, models.ErrInvalidState
+	}
+	displayName := fmt.Sprintf("Staff %d", snapshot.StaffID)
+	if err := profileWriter.EnsureStaffBusinessProfileProjection(ctx, snapshot.StaffID, displayName); err != nil {
+		return authclient.StaffAuthorizationSnapshot{}, err
 	}
 	if err := projection.SyncStaffAuthorizationProjection(ctx, snapshot.StaffID, snapshot.AuthStatus,
 		snapshot.RoleCodes, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
