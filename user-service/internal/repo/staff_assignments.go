@@ -100,8 +100,9 @@ func assignStudentCuratorTx(ctx context.Context, tx pgx.Tx, studentID, curatorSt
 		FROM "user".conversations c WHERE c.id=w.conversation_id AND c.student_id=$1 AND c.status='active' AND w.responded_at IS NULL
 	`, studentID, curatorStaffID); err != nil { return mapDatabaseError("retarget response waits", err) }
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_events(actor_staff_id,action,entity_type,entity_id,details)
-		VALUES($1,$2,'student',$3,jsonb_build_object('curator_staff_id',$4::bigint,'previous_curator_staff_id',$5::bigint))
+		INSERT INTO "user".audit_outbox(actor_type,actor_id,action,entity_type,entity_id,details)
+		VALUES(CASE WHEN $1::bigint IS NULL THEN 'system' ELSE 'staff' END,$1::text,$2,'student',$3::text,
+		       jsonb_build_object('curator_staff_id',$4::bigint,'previous_curator_staff_id',$5::bigint))
 	`, auditActor, action, studentID, curatorStaffID, nullableInt64(previousCuratorID)); err != nil {
 		return mapDatabaseError("audit curator assignment", err)
 	}
@@ -144,7 +145,7 @@ func (r *StaffManagementRepository) EndStudentCuratorAssignment(ctx context.Cont
 	if _, err := tx.Exec(ctx, `UPDATE "user".conversation_participants p SET left_at=GREATEST(clock_timestamp(),p.joined_at) FROM "user".conversations c WHERE c.id=p.conversation_id AND c.student_id=$1 AND c.status='active' AND p.staff_id=$2 AND p.left_at IS NULL`, studentID, curatorID); err != nil {
 		return mapDatabaseError("end curator conversation membership", err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO audit_events(actor_staff_id,action,entity_type,entity_id,details) VALUES($1,'student.curator.end','student',$2,jsonb_build_object('previous_curator_staff_id',$3::bigint))`, actorID, studentID, curatorID); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO "user".audit_outbox(actor_type,actor_id,action,entity_type,entity_id,details) VALUES('staff',$1::text,'student.curator.end','student',$2::text,jsonb_build_object('previous_curator_staff_id',$3::bigint))`, actorID, studentID, curatorID); err != nil {
 		return mapDatabaseError("audit curator assignment end", err)
 	}
 	if err := tx.Commit(ctx); err != nil { return mapDatabaseError("commit curator assignment end", err) }
