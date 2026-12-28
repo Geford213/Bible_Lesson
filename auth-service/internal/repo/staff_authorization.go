@@ -10,19 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-var roleCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}package repo
-
-import (
-	"context"
-	"errors"
-	"regexp"
-	"strings"
-
-	"github.com/Quantum103/Tele_arch/auth-service/internal/domain"
-	"github.com/jackc/pgx/v5"
-)
-
-var roleCodePattern = regexp.MustCompile()
+var roleCodePattern = regexp.MustCompile("^[a-z][a-z0-9_]{0,62}$")
 
 const staffAuthorizationMutationLockNamespace int32 = 1413827653
 const staffAuthorizationMutationLockID int32 = 1
