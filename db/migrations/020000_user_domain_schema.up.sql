@@ -84,9 +84,6 @@ CREATE TABLE "user".staff_authorization_projection (
     CONSTRAINT user_staff_auth_revision CHECK (authorization_revision > 0),
     CONSTRAINT user_staff_auth_role_codes CHECK (
         role_codes <@ ARRAY['administrator', 'curator']::text[]
-        AND pg_catalog.cardinality(role_codes) = (
-            SELECT pg_catalog.count(DISTINCT value)::integer FROM pg_catalog.unnest(role_codes) AS value
-        )
     ),
     CONSTRAINT user_staff_auth_email CHECK (login_email IS NULL OR (pg_catalog.length(login_email) <= 254 AND login_email = pg_catalog.lower(login_email)))
 );
@@ -302,7 +299,7 @@ CREATE TABLE "user".conversation_message_deliveries (
     CONSTRAINT user_conversation_delivery_generation CHECK (response_wait_generation IS NULL OR response_wait_generation > 0),
     CONSTRAINT user_conversation_delivery_recipient CHECK (
         (channel = 'telegram' AND recipient_chat_id IS NOT NULL AND recipient_staff_id IS NULL)
-        OR (channel <> 'telegram' AND recipient_staff_id IS NOT NULL)
+        OR (channel <> 'telegram' AND recipient_chat_id IS NULL)
     ),
     CONSTRAINT user_conversation_delivery_error_length CHECK (last_error_code IS NULL OR pg_catalog.length(last_error_code) <= 128)
 );
@@ -382,7 +379,7 @@ CREATE TABLE "user".staff_audit_events (
     source_ip inet,
     user_agent text,
     CONSTRAINT user_staff_audit_action CHECK (pg_catalog.length(action) BETWEEN 1 AND 128),
-    CONSTRAINT user_staff_audit_outcome CHECK (outcome IN ('success', 'failure', 'denied')),
+    CONSTRAINT user_staff_audit_outcome CHECK (outcome IN ('success', 'failure', 'denied', 'error')),
     CONSTRAINT user_staff_audit_method CHECK (http_method IN ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD')),
     CONSTRAINT user_staff_audit_path CHECK (pg_catalog.length(request_path) BETWEEN 1 AND 2048),
     CONSTRAINT user_staff_audit_status CHECK (status_code BETWEEN 100 AND 599),
@@ -583,8 +580,18 @@ CREATE POLICY user_staff_authorization_projection_read ON "user".staff_authoriza
                )
         )
     );
-CREATE POLICY user_staff_authorization_projection_write ON "user".staff_authorization_projection
-    FOR INSERT, UPDATE TO user_runtime
+CREATE POLICY user_staff_authorization_projection_insert ON "user".staff_authorization_projection
+    FOR INSERT TO user_runtime
+    WITH CHECK (
+        "user".verified_context('service') IS NOT NULL
+        OR "user".verified_context('actor') IS NOT NULL
+    );
+CREATE POLICY user_staff_authorization_projection_update ON "user".staff_authorization_projection
+    FOR UPDATE TO user_runtime
+    USING (
+        "user".verified_context('service') IS NOT NULL
+        OR "user".verified_context('actor') IS NOT NULL
+    )
     WITH CHECK (
         "user".verified_context('service') IS NOT NULL
         OR "user".verified_context('actor') IS NOT NULL
