@@ -721,7 +721,6 @@ $legacy_auth_audit$;
 -- User/Lessons relations. No Auth-table RLS policy is installed: the Auth
 -- service principal must resolve credentials and current authorization across
 -- staff accounts, while access is isolated by its dedicated database role.
-REVOKE CREATE ON SCHEMA auth FROM PUBLIC, auth_runtime;
 REVOKE ALL ON ALL TABLES IN SCHEMA auth FROM PUBLIC, auth_runtime;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA auth FROM PUBLIC, auth_runtime;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA auth FROM PUBLIC, auth_runtime;
@@ -765,14 +764,5 @@ ALTER TABLE auth.staff_mfa_device_rotations OWNER TO auth_owner;
 ALTER TABLE auth.security_events OWNER TO auth_owner;
 ALTER TABLE auth.audit_outbox OWNER TO auth_owner;
 ALTER TABLE auth.schema_version OWNER TO auth_owner;
-
-ALTER SEQUENCE auth.staff_auth_accounts_id_seq OWNER TO auth_owner;
-ALTER SEQUENCE auth.staff_roles_id_seq OWNER TO auth_owner;
-ALTER SEQUENCE auth.staff_permissions_id_seq OWNER TO auth_owner;
-ALTER SEQUENCE auth.staff_role_assignments_id_seq OWNER TO auth_owner;
-ALTER SEQUENCE auth.staff_sessions_id_seq OWNER TO auth_owner;
-ALTER SEQUENCE auth.staff_mfa_challenges_id_seq OWNER TO auth_owner;
-ALTER SEQUENCE auth.staff_mfa_recovery_codes_id_seq OWNER TO auth_owner;
-ALTER SEQUENCE auth.staff_mfa_device_rotations_id_seq OWNER TO auth_owner;
 
 ALTER FUNCTION auth.enqueue_security_event() OWNER TO auth_owner;
