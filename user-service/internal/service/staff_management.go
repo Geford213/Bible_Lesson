@@ -192,16 +192,22 @@ func (s *StaffManagementService) AssignStaffRole(ctx context.Context, actorID, t
 		(role != "administrator" && role != "curator") {
 		return models.ErrInvalidInput
 	}
-	actorSnapshot, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator")
-	if err != nil {
+	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator"); err != nil {
 		return err
 	}
-	revision := actorSnapshot.AuthorizationRevision
 	authz, ok := s.auth.(interface {
+		GetStaffAuthorizationSnapshot(context.Context, int64) (authclient.StaffAuthorizationSnapshot, error)
 		GrantStaffRole(context.Context, int64, int64, int64, string) (authclient.StaffAuthorizationSnapshot, error)
 	})
 	if !ok {
 		return models.ErrInvalidState
+	}
+	targetSnapshot, err := authz.GetStaffAuthorizationSnapshot(ctx, targetID)
+	if err != nil {
+		return err
+	}
+	if targetSnapshot.StaffID != targetID || targetSnapshot.AuthorizationRevision <= 0 {
+		return models.ErrServiceUnavailable
 	}
 	projection, ok := s.store.(interface {
 		SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
@@ -209,7 +215,7 @@ func (s *StaffManagementService) AssignStaffRole(ctx context.Context, actorID, t
 	if !ok {
 		return models.ErrInvalidState
 	}
-	snapshot, err := authz.GrantStaffRole(ctx, actorID, revision, targetID, role)
+	snapshot, err := authz.GrantStaffRole(ctx, actorID, targetSnapshot.AuthorizationRevision, targetID, role)
 	if err != nil {
 		return err
 	}
@@ -222,16 +228,22 @@ func (s *StaffManagementService) RevokeStaffRole(ctx context.Context, actorID, t
 		(role != "administrator" && role != "curator") {
 		return models.ErrInvalidInput
 	}
-	actorSnapshot, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator")
-	if err != nil {
+	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator"); err != nil {
 		return err
 	}
-	revision := actorSnapshot.AuthorizationRevision
 	authz, ok := s.auth.(interface {
+		GetStaffAuthorizationSnapshot(context.Context, int64) (authclient.StaffAuthorizationSnapshot, error)
 		RevokeStaffRole(context.Context, int64, int64, int64, string) (authclient.StaffAuthorizationSnapshot, error)
 	})
 	if !ok {
 		return models.ErrInvalidState
+	}
+	targetSnapshot, err := authz.GetStaffAuthorizationSnapshot(ctx, targetID)
+	if err != nil {
+		return err
+	}
+	if targetSnapshot.StaffID != targetID || targetSnapshot.AuthorizationRevision <= 0 {
+		return models.ErrServiceUnavailable
 	}
 	projection, ok := s.store.(interface {
 		SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
@@ -239,7 +251,7 @@ func (s *StaffManagementService) RevokeStaffRole(ctx context.Context, actorID, t
 	if !ok {
 		return models.ErrInvalidState
 	}
-	snapshot, err := authz.RevokeStaffRole(ctx, actorID, revision, targetID, role)
+	snapshot, err := authz.RevokeStaffRole(ctx, actorID, targetSnapshot.AuthorizationRevision, targetID, role)
 	if err != nil {
 		return err
 	}
@@ -289,11 +301,9 @@ func (s *StaffManagementService) CreateStaffAccount(ctx context.Context, actorID
 		return models.CreatedStaffAccount{}, models.ErrInvalidInput
 	}
 
-	actorSnapshot, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator")
-	if err != nil {
+	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator"); err != nil {
 		return models.CreatedStaffAccount{}, err
 	}
-	actorRevision := actorSnapshot.AuthorizationRevision
 	provisioner, ok := s.store.(interface {
 		CreateStaffBusinessProfile(context.Context, int64, int64, string) (models.StaffAccountSummary, error)
 		SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
@@ -320,7 +330,15 @@ func (s *StaffManagementService) CreateStaffAccount(ctx context.Context, actorID
 	if err != nil {
 		return models.CreatedStaffAccount{}, err
 	}
-	snapshot, err := authz.GrantStaffRole(ctx, actorID, actorRevision, provision.StaffID, roleCode)
+	targetSnapshot, err := authz.GetStaffAuthorizationSnapshot(ctx, provision.StaffID)
+	if err != nil {
+		return models.CreatedStaffAccount{}, err
+	}
+	if targetSnapshot.StaffID != provision.StaffID || targetSnapshot.AuthorizationRevision <= 0 ||
+		targetSnapshot.AuthStatus != "inactive" {
+		return models.CreatedStaffAccount{}, models.ErrServiceUnavailable
+	}
+	snapshot, err := authz.GrantStaffRole(ctx, actorID, targetSnapshot.AuthorizationRevision, provision.StaffID, roleCode)
 	if err != nil {
 		return models.CreatedStaffAccount{}, err
 	}
