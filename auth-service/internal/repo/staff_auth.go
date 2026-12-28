@@ -114,7 +114,8 @@ func (r *StaffAuthRepository) GetCredentialsByID(ctx context.Context, staffID in
 	`, staffID).Scan(
 		&credentials.ID, &credentials.DisplayName, &credentials.Email,
 		&credentials.PasswordHash, &credentials.AccountStatus,
-		&credentials.MustChangePassword, &credentials.MFAEnabled, &credentials.AuthVersion, &credentials.Roles,
+		&credentials.MustChangePassword, &credentials.MFAEnabled, &credentials.AuthVersion,
+		&credentials.AuthorizationRevision, &credentials.Roles, &credentials.Permissions,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffCredentials{}, ErrNotFound
