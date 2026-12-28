@@ -146,6 +146,20 @@ func (r *StaffAuthRepository) SetStaffAccountStatus(ctx context.Context, actorID
 	if oldStatus == status {
 		return tx.Commit(ctx)
 	}
+	if status == "active" {
+		var hasActiveRole bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM auth.staff_role_assignments
+				 WHERE staff_id = $1 AND revoked_at IS NULL
+			)
+		`, targetID).Scan(&hasActiveRole); err != nil {
+			return mapDatabaseError("verify initial staff authorization before activation", err)
+		}
+		if !hasActiveRole {
+			return domain.ErrInvalidState
+		}
+	}
 	var targetIsAdmin bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -168,12 +182,17 @@ func (r *StaffAuthRepository) SetStaffAccountStatus(ctx context.Context, actorID
 		}
 		if activeAdmins <= 1 { return domain.ErrInvalidState }
 	}
-	if _, err := tx.Exec(ctx, `
+	var newAuthorizationRevision int64
+	if err := tx.QueryRow(ctx, `
 		UPDATE auth.staff_auth_accounts
-		SET auth_status = $2, auth_version = auth_version + 1,
-		    mfa_challenge_last_issued_at = NULL, updated_at = now()
-		WHERE id = $1
-	`, targetID, status); err != nil {
+		   SET auth_status = $2,
+		       auth_version = auth_version + 1,
+		       authorization_revision = authorization_revision + 1,
+		       mfa_challenge_last_issued_at = NULL,
+		       updated_at = clock_timestamp()
+		 WHERE staff_id = $1
+		 RETURNING authorization_revision
+	`, targetID, status).Scan(&newAuthorizationRevision); err != nil {
 		return mapDatabaseError("update staff account status", err)
 	}
 	var cancelledRotations int64
@@ -194,6 +213,16 @@ func (r *StaffAuthRepository) SetStaffAccountStatus(ctx context.Context, actorID
 		                           'pending_mfa_rotations_cancelled', $6::bigint))
 	`, actorID, targetID, oldStatus, status, sessionTag.RowsAffected(), cancelledRotations); err != nil {
 		return mapDatabaseError("audit staff account status change", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
+		VALUES ($1, 'staff.authorization.changed', 'staff_account', $2,
+		        jsonb_build_object(
+		            'account_status', $3::text,
+		            'authorization_revision', $4::bigint
+		        ))
+	`, actorID, targetID, status, newAuthorizationRevision); err != nil {
+		return mapDatabaseError("publish staff authorization status change", err)
 	}
 	if err := tx.Commit(ctx); err != nil { return mapDatabaseError("commit staff account status change", err) }
 	return nil
