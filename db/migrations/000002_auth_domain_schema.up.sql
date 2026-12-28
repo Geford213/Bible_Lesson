@@ -86,8 +86,6 @@ CREATE TABLE auth.staff_role_assignments (
     revoked_at timestamptz,
     CONSTRAINT staff_role_assignments_revocation_time
         CHECK (revoked_at IS NULL OR revoked_at >= granted_at),
-    CONSTRAINT staff_role_assignments_distinct_grantor
-        CHECK (granted_by_staff_id IS NULL OR granted_by_staff_id <> staff_id),
     CONSTRAINT staff_role_assignments_command_uq UNIQUE (command_id)
 );
 CREATE UNIQUE INDEX staff_role_assignments_active_uq
@@ -310,11 +308,22 @@ ON CONFLICT (role_code) DO NOTHING;
 DO $legacy_backfill$
 BEGIN
     IF pg_catalog.to_regclass('public.staff_accounts') IS NOT NULL THEN
-        IF NOT EXISTS (
-            SELECT 1
-              FROM information_schema.columns
-             WHERE table_schema = 'public' AND table_name = 'staff_accounts'
-               AND column_name = 'mfa_challenge_last_issued_at'
+        IF EXISTS (
+            SELECT required.column_name
+              FROM (VALUES
+                    ('id'), ('email'), ('password_hash'), ('account_status'),
+                    ('must_change_password'), ('auth_version'), ('mfa_enabled'),
+                    ('mfa_secret_ciphertext'), ('mfa_last_counter'), ('mfa_enabled_at'),
+                    ('mfa_recovery_codes_rotated_at'), ('mfa_challenge_last_issued_at'),
+                    ('created_at'), ('updated_at')
+                   ) AS required(column_name)
+             WHERE NOT EXISTS (
+                 SELECT 1
+                   FROM information_schema.columns actual
+                  WHERE actual.table_schema = 'public'
+                    AND actual.table_name = 'staff_accounts'
+                    AND actual.column_name = required.column_name
+             )
         ) THEN
             RAISE EXCEPTION
                 'legacy public.staff_accounts is missing audited Auth columns; stop for a reviewed backfill plan';
@@ -350,7 +359,7 @@ BEGIN
         EXECUTE $sql$
             INSERT INTO auth.staff_roles (id, role_code)
             SELECT id, role_code FROM public.staff_roles
-            ON CONFLICT (id) DO NOTHING
+            ON CONFLICT DO NOTHING
         $sql$;
         PERFORM pg_catalog.setval(
             pg_catalog.pg_get_serial_sequence('auth.staff_roles', 'id'),
@@ -360,6 +369,23 @@ BEGIN
     END IF;
 
     IF pg_catalog.to_regclass('public.staff_role_assignments') IS NOT NULL THEN
+        IF EXISTS (
+            SELECT required.column_name
+              FROM (VALUES
+                    ('staff_id'), ('role_id'), ('granted_by_staff_id'),
+                    ('created_at'), ('revoked_at')
+                   ) AS required(column_name)
+             WHERE NOT EXISTS (
+                 SELECT 1
+                   FROM information_schema.columns actual
+                  WHERE actual.table_schema = 'public'
+                    AND actual.table_name = 'staff_role_assignments'
+                    AND actual.column_name = required.column_name
+             )
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_role_assignments is missing audited Auth columns; stop for a reviewed backfill plan';
+        END IF;
         EXECUTE $sql$
             INSERT INTO auth.staff_role_assignments (
                 staff_id, role_id, granted_by_staff_id, granted_at, revoked_at
@@ -408,8 +434,7 @@ GRANT USAGE ON SEQUENCE
     auth.staff_sessions_id_seq,
     auth.staff_mfa_challenges_id_seq,
     auth.staff_mfa_recovery_codes_id_seq,
-    auth.staff_mfa_device_rotations_id_seq,
-    auth.security_events_event_id_seq
+    auth.staff_mfa_device_rotations_id_seq
 TO auth_runtime;
 
 -- Transfer all Auth-owned objects to the NOLOGIN owner after runtime grants
@@ -434,6 +459,5 @@ ALTER SEQUENCE auth.staff_sessions_id_seq OWNER TO auth_owner;
 ALTER SEQUENCE auth.staff_mfa_challenges_id_seq OWNER TO auth_owner;
 ALTER SEQUENCE auth.staff_mfa_recovery_codes_id_seq OWNER TO auth_owner;
 ALTER SEQUENCE auth.staff_mfa_device_rotations_id_seq OWNER TO auth_owner;
-ALTER SEQUENCE auth.security_events_event_id_seq OWNER TO auth_owner;
 
 ALTER FUNCTION auth.enqueue_security_event() OWNER TO auth_owner;
