@@ -67,6 +67,14 @@ func withSystemAccess(ctx context.Context) context.Context {
 	return context.WithValue(ctx, systemRLSContextKey{}, true)
 }
 
+// WithUserServiceRLSContext switches a narrowly scoped internal User repository
+// operation to the signed service context. It still uses user_runtime and never
+// bypasses RLS; callers must have already performed the relevant Auth/User checks.
+func WithUserServiceRLSContext(ctx context.Context) context.Context {
+	return withSystemAccess(ctx)
+}
+
+
 func withStudentRLS(ctx context.Context, studentID int64) context.Context {
 	if studentID <= 0 {
 		return ctx
