@@ -534,7 +534,7 @@ BEGIN
               FROM (VALUES
                     ('staff_id'), ('token_hash'), ('auth_version'),
                     ('challenge_type'), ('pending_secret_ciphertext'),
-                    ('expires_at'), ('attempts'), ('consumed_at')
+                    ('expires_at'), ('attempts'), ('consumed_at'), ('created_at')
                    ) AS required(column_name)
              WHERE NOT EXISTS (
                  SELECT 1
@@ -560,11 +560,12 @@ BEGIN
         EXECUTE $sql$
             INSERT INTO auth.staff_mfa_challenges (
                 staff_id, token_hash, auth_version, challenge_type,
-                pending_secret_ciphertext, expires_at, attempts, consumed_at
+                pending_secret_ciphertext, expires_at, attempts, consumed_at, created_at
             )
             SELECT legacy.staff_id, legacy.token_hash, legacy.auth_version,
                    legacy.challenge_type, legacy.pending_secret_ciphertext,
-                   legacy.expires_at, legacy.attempts, legacy.consumed_at
+                   legacy.expires_at, legacy.attempts, legacy.consumed_at,
+                   COALESCE(legacy.created_at, clock_timestamp())
               FROM public.staff_mfa_challenges AS legacy
         $sql$;
     END IF;
