@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	authclient "github.com/Quantum103/Tele_arch/user-service/internal/clients/auth"
@@ -22,10 +23,11 @@ type staffManagementStoreStub struct {
 	roleTargetID int64
 	roleCalls int
 	revokeRoleCalls int
-	activatedActorID int64
-	activatedStaffID int64
-	activatedRole string
-	activateErr error
+	projectionWrites int
+	profileWrites int
+	provisioningStates []string
+	businessProfile models.StaffAccountSummary
+	provisioningErr error
 }
 
 func (s *staffManagementStoreStub) AssignStudentCurator(_ context.Context, actorID, studentID, curatorID int64) error {
@@ -33,50 +35,76 @@ func (s *staffManagementStoreStub) AssignStudentCurator(_ context.Context, actor
 	s.assignCalls++
 	return nil
 }
+
 func (s *staffManagementStoreStub) EndStudentCuratorAssignment(_ context.Context, actorID, studentID int64) error {
 	s.actorID, s.studentID = actorID, studentID
 	s.endCalls++
 	return nil
 }
+
 func (s *staffManagementStoreStub) SetStudentLabel(_ context.Context, actorID, studentID int64, label string) error {
 	s.actorID, s.studentID, s.label = actorID, studentID, label
 	s.labelCalls++
 	return nil
 }
+
 func (s *staffManagementStoreStub) AssignStaffRole(_ context.Context, actorID, targetID int64, role string) error {
 	s.actorID, s.roleTargetID, s.role = actorID, targetID, role
 	s.roleCalls++
 	return nil
 }
+
 func (s *staffManagementStoreStub) RevokeStaffRole(_ context.Context, actorID, targetID int64, role string) error {
 	s.actorID, s.roleTargetID, s.role = actorID, targetID, role
 	s.revokeRoleCalls++
 	return nil
 }
-func (s *staffManagementStoreStub) ActivateProvisionedStaffAccount(_ context.Context, actorID, staffID int64, role string) (models.StaffAccountSummary, error) {
-	s.activatedActorID, s.activatedStaffID, s.activatedRole = actorID, staffID, role
-	if s.activateErr != nil {
-		return models.StaffAccountSummary{}, s.activateErr
+
+func (s *staffManagementStoreStub) EnsureStaffBusinessProfileProjection(_ context.Context, staffID int64, displayName string) error {
+	s.profileWrites++
+	if s.businessProfile.ID == 0 {
+		s.businessProfile = models.StaffAccountSummary{ID: staffID, DisplayName: displayName}
 	}
-	return models.StaffAccountSummary{
-		ID: staffID, DisplayName: "Curator", Email: "curator@example.com",
-		AccountStatus: "active", Roles: []string{role},
-	}, nil
+	return nil
+}
+
+func (s *staffManagementStoreStub) SyncStaffAuthorizationProjection(_ context.Context, _ int64, _ string, _ []string, _ int64, _ string) error {
+	s.projectionWrites++
+	return nil
+}
+
+func (s *staffManagementStoreStub) CreateStaffBusinessProfile(_ context.Context, actorID, staffID int64, displayName string) (models.StaffAccountSummary, error) {
+	s.businessProfile = models.StaffAccountSummary{
+		ID: staffID, DisplayName: displayName, AccountStatus: "inactive",
+	}
+	s.actorID = actorID
+	return s.businessProfile, nil
+}
+
+func (s *staffManagementStoreStub) SetStaffBusinessProvisioningState(_ context.Context, _ int64, _, state string) error {
+	s.provisioningStates = append(s.provisioningStates, state)
+	return s.provisioningErr
 }
 
 type staffAccountAuthStub struct {
 	StaffAccountAuth
+	snapshots map[int64]authclient.StaffAuthorizationSnapshot
 	provisionCalls int
 	displayName string
 	email string
 	provision authclient.StaffAccountProvision
 	provisionErr error
-	resetPasswordActor int64
-	resetPasswordTarget int64
-	resetPassword string
+	grantExpectedRevisions []int64
+	revokeExpectedRevisions []int64
+	grantTargets []int64
+	revokeTargets []int64
 	statusActor int64
 	statusTarget int64
 	status string
+	statusErr error
+	resetPasswordActor int64
+	resetPasswordTarget int64
+	resetPassword string
 	mfaActor int64
 	mfaTarget int64
 	mfaSession string
@@ -84,6 +112,54 @@ type staffAccountAuthStub struct {
 	mfaCode string
 	mfaEmail string
 	mfaReason string
+}
+
+func (s *staffAccountAuthStub) GetStaffAuthorizationSnapshot(_ context.Context, staffID int64) (authclient.StaffAuthorizationSnapshot, error) {
+	snapshot, ok := s.snapshots[staffID]
+	if !ok {
+		return authclient.StaffAuthorizationSnapshot{}, models.ErrNotFound
+	}
+	snapshot.RoleCodes = append([]string(nil), snapshot.RoleCodes...)
+	return snapshot, nil
+}
+
+func (s *staffAccountAuthStub) GrantStaffRole(_ context.Context, _ int64, expectedRevision, targetID int64, roleCode string) (authclient.StaffAuthorizationSnapshot, error) {
+	s.grantExpectedRevisions = append(s.grantExpectedRevisions, expectedRevision)
+	s.grantTargets = append(s.grantTargets, targetID)
+	snapshot, ok := s.snapshots[targetID]
+	if !ok {
+		return authclient.StaffAuthorizationSnapshot{}, models.ErrNotFound
+	}
+	for _, existing := range snapshot.RoleCodes {
+		if existing == roleCode {
+			return snapshot, nil
+		}
+	}
+	snapshot.RoleCodes = append(snapshot.RoleCodes, roleCode)
+	snapshot.AuthorizationRevision++
+	s.snapshots[targetID] = snapshot
+	return snapshot, nil
+}
+
+func (s *staffAccountAuthStub) RevokeStaffRole(_ context.Context, _ int64, expectedRevision, targetID int64, roleCode string) (authclient.StaffAuthorizationSnapshot, error) {
+	s.revokeExpectedRevisions = append(s.revokeExpectedRevisions, expectedRevision)
+	s.revokeTargets = append(s.revokeTargets, targetID)
+	snapshot, ok := s.snapshots[targetID]
+	if !ok {
+		return authclient.StaffAuthorizationSnapshot{}, models.ErrNotFound
+	}
+	roles := make([]string, 0, len(snapshot.RoleCodes))
+	for _, existing := range snapshot.RoleCodes {
+		if existing != roleCode {
+			roles = append(roles, existing)
+		}
+	}
+	if len(roles) != len(snapshot.RoleCodes) {
+		snapshot.RoleCodes = roles
+		snapshot.AuthorizationRevision++
+	}
+	s.snapshots[targetID] = snapshot
+	return snapshot, nil
 }
 
 func (s *staffAccountAuthStub) ProvisionStaffAccount(_ context.Context, displayName, email string) (authclient.StaffAccountProvision, error) {
@@ -94,23 +170,45 @@ func (s *staffAccountAuthStub) ProvisionStaffAccount(_ context.Context, displayN
 	}
 	return s.provision, nil
 }
+
+func (s *staffAccountAuthStub) SetStaffAccountStatus(_ context.Context, actorID, targetID int64, status string) error {
+	s.statusActor, s.statusTarget, s.status = actorID, targetID, status
+	if s.statusErr != nil {
+		return s.statusErr
+	}
+	snapshot := s.snapshots[targetID]
+	snapshot.AuthStatus = status
+	snapshot.AuthorizationRevision++
+	s.snapshots[targetID] = snapshot
+	return nil
+}
+
 func (s *staffAccountAuthStub) ResetStaffPassword(_ context.Context, actorID, targetID int64) (string, error) {
 	s.resetPasswordActor, s.resetPasswordTarget = actorID, targetID
 	return "temporary-password", nil
 }
-func (s *staffAccountAuthStub) SetStaffAccountStatus(_ context.Context, actorID, targetID int64, status string) error {
-	s.statusActor, s.statusTarget, s.status = actorID, targetID, status
-	return nil
-}
+
 func (s *staffAccountAuthStub) ResetStaffMFAByAdmin(_ context.Context, actorID, targetID int64, session, password, code, email, reason string) error {
 	s.mfaActor, s.mfaTarget = actorID, targetID
 	s.mfaSession, s.mfaPassword, s.mfaCode, s.mfaEmail, s.mfaReason = session, password, code, email, reason
 	return nil
 }
 
-func TestStaffManagementPreservesCuratorAndStudentOperations(t *testing.T) {
+func newStaffManagementAuthStub(snapshots ...authclient.StaffAuthorizationSnapshot) *staffAccountAuthStub {
+	byID := make(map[int64]authclient.StaffAuthorizationSnapshot, len(snapshots))
+	for _, snapshot := range snapshots {
+		byID[snapshot.StaffID] = snapshot
+	}
+	return &staffAccountAuthStub{snapshots: byID}
+}
+
+func TestStaffManagementRequiresCurrentAuthForCuratorAndStudentOperations(t *testing.T) {
 	store := &staffManagementStoreStub{}
-	management := NewStaffManagementService(store)
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 7, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 11},
+		authclient.StaffAuthorizationSnapshot{StaffID: 42, AuthStatus: "active", RoleCodes: []string{"curator"}, AuthorizationRevision: 3},
+	)
+	management := NewStaffManagementServiceWithAuth(store, auth)
 
 	if err := management.AssignCurator(context.Background(), 7, 21, 42); err != nil {
 		t.Fatalf("AssignCurator() error = %v", err)
@@ -134,31 +232,37 @@ func TestStaffManagementPreservesCuratorAndStudentOperations(t *testing.T) {
 	}
 }
 
-func TestStaffManagementPreservesRoleAssignmentOperations(t *testing.T) {
+func TestStaffManagementRoleMutationsUseTargetAuthorizationRevision(t *testing.T) {
 	store := &staffManagementStoreStub{}
-	management := NewStaffManagementService(store)
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 5, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 11},
+		authclient.StaffAuthorizationSnapshot{StaffID: 9, AuthStatus: "active", RoleCodes: []string{"curator"}, AuthorizationRevision: 2},
+	)
+	management := NewStaffManagementServiceWithAuth(store, auth)
 
-	if err := management.AssignStaffRole(context.Background(), 5, 9, "curator"); err != nil {
+	if err := management.AssignStaffRole(context.Background(), 5, 9, "administrator"); err != nil {
 		t.Fatalf("AssignStaffRole() error = %v", err)
 	}
-	if store.roleCalls != 1 || store.actorID != 5 || store.roleTargetID != 9 || store.role != "curator" {
-		t.Fatalf("role assignment was not forwarded: %+v", store)
+	if !reflect.DeepEqual(auth.grantExpectedRevisions, []int64{2}) || !reflect.DeepEqual(auth.grantTargets, []int64{9}) {
+		t.Fatalf("grant must use target revision 2, not actor revision 11: %+v", auth)
 	}
 
-	if err := management.RevokeStaffRole(context.Background(), 5, 9, "curator"); err != nil {
+	if err := management.RevokeStaffRole(context.Background(), 5, 9, "administrator"); err != nil {
 		t.Fatalf("RevokeStaffRole() error = %v", err)
 	}
-	if store.revokeRoleCalls != 1 || store.actorID != 5 || store.roleTargetID != 9 || store.role != "curator" {
-		t.Fatalf("role revocation was not forwarded: %+v", store)
+	if !reflect.DeepEqual(auth.revokeExpectedRevisions, []int64{3}) || !reflect.DeepEqual(auth.revokeTargets, []int64{9}) {
+		t.Fatalf("revoke must use the refreshed target revision 3: %+v", auth)
 	}
 }
 
-func TestCreateStaffAccountKeepsAuthProvisioningAndUserActivationSeparate(t *testing.T) {
+func TestCreateStaffAccountUsesProvisionedTargetRevisionAndActivatesAfterGrant(t *testing.T) {
 	store := &staffManagementStoreStub{}
-	auth := &staffAccountAuthStub{
-		provision: authclient.StaffAccountProvision{
-			StaffID: 31, TemporaryPassword: "one-time-password", AccountStatus: "inactive",
-		},
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 7, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 11},
+		authclient.StaffAuthorizationSnapshot{StaffID: 31, AuthStatus: "inactive", AuthorizationRevision: 1, LoginEmail: "curator@example.com"},
+	)
+	auth.provision = authclient.StaffAccountProvision{
+		StaffID: 31, TemporaryPassword: "one-time-password", AccountStatus: "inactive",
 	}
 	management := NewStaffManagementServiceWithAuth(store, auth)
 
@@ -169,8 +273,14 @@ func TestCreateStaffAccountKeepsAuthProvisioningAndUserActivationSeparate(t *tes
 	if auth.provisionCalls != 1 || auth.displayName != "Curator" || auth.email != "curator@example.com" {
 		t.Fatalf("Auth provisioning was not called with normalized fields: %+v", auth)
 	}
-	if store.activatedActorID != 7 || store.activatedStaffID != 31 || store.activatedRole != "curator" {
-		t.Fatalf("User activation did not follow Auth provisioning: %+v", store)
+	if !reflect.DeepEqual(auth.grantExpectedRevisions, []int64{1}) || !reflect.DeepEqual(auth.grantTargets, []int64{31}) {
+		t.Fatalf("initial role grant must use the provisioned account revision 1: %+v", auth)
+	}
+	if auth.statusActor != 7 || auth.statusTarget != 31 || auth.status != "active" {
+		t.Fatalf("Auth account activation did not follow successful role grant: %+v", auth)
+	}
+	if !reflect.DeepEqual(store.provisioningStates, []string{"role_assigned", "active"}) {
+		t.Fatalf("unexpected User provisioning transitions: %v", store.provisioningStates)
 	}
 	if created.Account.ID != 31 || created.Account.AccountStatus != "active" ||
 		created.TemporaryPassword != "one-time-password" {
@@ -178,14 +288,17 @@ func TestCreateStaffAccountKeepsAuthProvisioningAndUserActivationSeparate(t *tes
 	}
 }
 
-func TestCreateStaffAccountDoesNotReturnTemporaryPasswordWhenActivationFails(t *testing.T) {
-	activationErr := errors.New("role activation failed")
-	store := &staffManagementStoreStub{activateErr: activationErr}
-	auth := &staffAccountAuthStub{
-		provision: authclient.StaffAccountProvision{
-			StaffID: 31, TemporaryPassword: "one-time-password", AccountStatus: "inactive",
-		},
+func TestCreateStaffAccountDoesNotReturnTemporaryPasswordWhenAuthActivationFails(t *testing.T) {
+	activationErr := errors.New("Auth activation failed")
+	store := &staffManagementStoreStub{}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 7, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 11},
+		authclient.StaffAuthorizationSnapshot{StaffID: 31, AuthStatus: "inactive", AuthorizationRevision: 1},
+	)
+	auth.provision = authclient.StaffAccountProvision{
+		StaffID: 31, TemporaryPassword: "one-time-password", AccountStatus: "inactive",
 	}
+	auth.statusErr = activationErr
 	management := NewStaffManagementServiceWithAuth(store, auth)
 
 	created, err := management.CreateStaffAccount(context.Background(), 7, "Curator", "curator@example.com", "curator")
@@ -198,7 +311,7 @@ func TestCreateStaffAccountDoesNotReturnTemporaryPasswordWhenActivationFails(t *
 }
 
 func TestStaffAccountLifecycleDelegatesToAuthAndRejectsSelfMutation(t *testing.T) {
-	auth := &staffAccountAuthStub{}
+	auth := newStaffManagementAuthStub()
 	management := NewStaffManagementServiceWithAuth(&staffManagementStoreStub{}, auth)
 
 	if err := management.SetAccountStatus(context.Background(), 7, 9, "inactive"); err != nil {
