@@ -114,6 +114,13 @@ func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 			AND to_regclass('auth.security_events') IS NOT NULL
 			AND to_regclass('auth.audit_outbox') IS NOT NULL
 			AND to_regprocedure('auth.enqueue_security_event()') IS NOT NULL
+			AND EXISTS (
+				SELECT 1
+				FROM pg_catalog.pg_trigger AS trigger_row
+				WHERE trigger_row.tgrelid = 'auth.security_events'::regclass
+				  AND trigger_row.tgname = 'auth_security_event_outbox'
+				  AND NOT trigger_row.tgisinternal
+			)
 	`).Scan(&schemaReady); err != nil {
 		return fmt.Errorf("inspect Auth PostgreSQL objects: %w", err)
 	}
@@ -150,9 +157,19 @@ func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 			AND has_table_privilege('auth_runtime', 'auth.staff_auth_accounts', 'SELECT')
 			AND has_table_privilege('auth_runtime', 'auth.staff_auth_accounts', 'INSERT')
 			AND has_table_privilege('auth_runtime', 'auth.staff_auth_accounts', 'UPDATE')
+			AND NOT has_table_privilege('auth_runtime', 'auth.staff_auth_accounts', 'DELETE')
 			AND has_table_privilege('auth_runtime', 'auth.staff_roles', 'SELECT')
+			AND NOT has_table_privilege('auth_runtime', 'auth.staff_roles', 'INSERT')
+			AND NOT has_table_privilege('auth_runtime', 'auth.staff_roles', 'UPDATE')
+			AND NOT has_table_privilege('auth_runtime', 'auth.staff_roles', 'DELETE')
 			AND has_table_privilege('auth_runtime', 'auth.staff_permissions', 'SELECT')
+			AND NOT has_table_privilege('auth_runtime', 'auth.staff_permissions', 'INSERT')
+			AND NOT has_table_privilege('auth_runtime', 'auth.staff_permissions', 'UPDATE')
+			AND NOT has_table_privilege('auth_runtime', 'auth.staff_permissions', 'DELETE')
 			AND has_table_privilege('auth_runtime', 'auth.staff_role_permissions', 'SELECT')
+			AND NOT has_table_privilege('auth_runtime', 'auth.staff_role_permissions', 'INSERT')
+			AND NOT has_table_privilege('auth_runtime', 'auth.staff_role_permissions', 'UPDATE')
+			AND NOT has_table_privilege('auth_runtime', 'auth.staff_role_permissions', 'DELETE')
 			AND has_table_privilege('auth_runtime', 'auth.staff_role_assignments', 'SELECT')
 			AND has_table_privilege('auth_runtime', 'auth.staff_role_assignments', 'INSERT')
 			AND has_table_privilege('auth_runtime', 'auth.staff_role_assignments', 'UPDATE')
@@ -174,10 +191,17 @@ func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 			AND has_table_privilege('auth_runtime', 'auth.staff_mfa_device_rotations', 'UPDATE')
 			AND has_table_privilege('auth_runtime', 'auth.security_events', 'SELECT')
 			AND has_table_privilege('auth_runtime', 'auth.security_events', 'INSERT')
+			AND NOT has_table_privilege('auth_runtime', 'auth.security_events', 'UPDATE')
+			AND NOT has_table_privilege('auth_runtime', 'auth.security_events', 'DELETE')
 			AND NOT has_table_privilege('auth_runtime', 'auth.audit_outbox', 'SELECT')
 			AND NOT has_table_privilege('auth_runtime', 'auth.audit_outbox', 'INSERT')
+			AND NOT has_table_privilege('auth_runtime', 'auth.audit_outbox', 'UPDATE')
+			AND NOT has_table_privilege('auth_runtime', 'auth.audit_outbox', 'DELETE')
 			AND NOT has_table_privilege('auth_runtime', 'platform.security_context_keys', 'SELECT')
 			AND NOT has_table_privilege('auth_runtime', 'public.tele_arch_schema_migrations', 'SELECT')
+			AND NOT has_table_privilege('auth_runtime', 'public.tele_arch_schema_migrations', 'INSERT')
+			AND NOT has_table_privilege('auth_runtime', 'public.tele_arch_schema_migrations', 'UPDATE')
+			AND NOT has_table_privilege('auth_runtime', 'public.tele_arch_schema_migrations', 'DELETE')
 			AND has_sequence_privilege('auth_runtime', 'auth.staff_auth_accounts_id_seq', 'USAGE')
 			AND has_sequence_privilege('auth_runtime', 'auth.staff_roles_id_seq', 'USAGE')
 			AND has_sequence_privilege('auth_runtime', 'auth.staff_role_assignments_id_seq', 'USAGE')
