@@ -36,7 +36,7 @@ func (r *StaffManagementRepository) SetStudentLabel(ctx context.Context,actorID,
  if err:=tx.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM "user".staff_accounts staff JOIN "user".staff_role_assignments a ON a.staff_id=staff.id AND a.revoked_at IS NULL JOIN "user".staff_roles r ON r.id=a.role_id WHERE staff.id=$1 AND staff.account_status='active' AND (r.role_code='administrator' OR (r.role_code='curator' AND EXISTS(SELECT 1 FROM "user".student_curator_assignments s WHERE s.student_id=$2 AND s.curator_staff_id=$1 AND s.status='active'))))`,actorID,studentID).Scan(&allowed);err!=nil{return mapDatabaseError("recheck permission to update student label",err)}
  if !allowed{return ErrNotFound}
  if _,err:=tx.Exec(ctx,`UPDATE "user".students SET staff_label=NULLIF($2,''),updated_at=now() WHERE id=$1`,studentID,label);err!=nil{return mapDatabaseError("update student label",err)}
- if _,err:=tx.Exec(ctx,`INSERT INTO audit_events(actor_staff_id,action,entity_type,entity_id,details) VALUES($1,'student.staff_label.update','student',$2,jsonb_build_object('staff_label_set',$3::boolean))`,actorID,studentID,label!="");err!=nil{return mapDatabaseError("audit student label update",err)}
+ if _,err:=tx.Exec(ctx,`INSERT INTO "user".audit_outbox(actor_type,actor_id,action,entity_type,entity_id,details) VALUES('staff',$1::text,'student.staff_label.update','student',$2::text,jsonb_build_object('staff_label_set',$3::boolean))`,actorID,studentID,label!="");err!=nil{return mapDatabaseError("audit student label update",err)}
  if err:=tx.Commit(ctx);err!=nil{return mapDatabaseError("commit student label update",err)};return nil
 }
 
