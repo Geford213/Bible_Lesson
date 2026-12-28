@@ -130,14 +130,40 @@ The authorization adapter additionally exposes current roles, permissions and an
 
 The existing staff login/session endpoints remain. Internal session validation now includes current roles, permissions and authorization revision in addition to the prior identity/session fields.
 
-Auth also exposes User-Service-token-protected internal endpoints:
+Auth exposes User-Service-token-protected internal endpoints. The canonical staff authorization API is contract version 1:
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/internal/v1/auth/staff/roles` | Read current role/permission catalogue |
-| GET | `/internal/v1/auth/staff/accounts/{staffID}/authorization` | Read current status, roles, permissions and revision |
-| PUT | `/internal/v1/auth/staff/accounts/{staffID}/roles/{roleCode}` | Idempotently grant a role using command ID and expected revision |
-| DELETE | `/internal/v1/auth/staff/accounts/{staffID}/roles/{roleCode}` | Idempotently revoke a role using command ID and expected revision |
+| GET | `/internal/v1/auth/staff/accounts/{staffID}/authorization` | Read current Auth-owned account status, role codes, permissions, login email and revision |
+| POST | `/internal/v1/auth/staff/authorization/roles/grant` | Grant a role using the User Service command DTO |
+| POST | `/internal/v1/auth/staff/authorization/roles/revoke` | Revoke a role using the same DTO |
+
+The earlier `PUT/DELETE /internal/v1/auth/staff/accounts/{staffID}/roles/{roleCode}` routes remain temporarily available for existing internal callers. New User Service clients use only the POST contract.
+
+Every request is authenticated with `X-Internal-Service-Token` for the `user-service` caller and carries `X-Contract-Version: 1`. Snapshot reads also carry `X-Request-ID` and `X-Correlation-ID`. Grant/revoke requests repeat those trace values in the JSON body and carry the matching `Idempotency-Key` header. The request body is:
+
+```json
+{
+  "api_version": 1,
+  "actor_staff_id": 100,
+  "expected_authorization_revision": 4,
+  "target_staff_id": 200,
+  "role_code": "curator",
+  "idempotency_key": "<64 hexadecimal characters>",
+  "request_id": "<request identifier>",
+  "correlation_id": "<correlation identifier>"
+}
+```
+
+Snapshot and successful role-command responses use the User Service DTO: `api_version`, `staff_id`, `auth_status`, `role_codes`, `permissions`, `authorization_revision` and `login_email`. The snapshot is read from Auth-owned rows in one PostgreSQL statement, so account state, role assignments and revision share one MVCC statement snapshot. Unknown accounts return 404; malformed IDs, headers or commands return 400.
+
+The 64-character hexadecimal idempotency key is deterministically mapped to a namespaced UUID stored in the existing `auth.authorization_commands` primary key. Replays with the same actor, target, role, operation and expected revision do not execute the mutation again; they return the latest authoritative snapshot. Reusing the key for a different command returns 409. Request and correlation IDs are stored on `auth.security_events`; the existing trigger copies them to the audit outbox in the same transaction. The role assignment change, authorization revision increment, security event/outbox trigger and completed idempotency result share one PostgreSQL transaction. The existing transaction-scoped advisory lock and target row lock serialize mutations; stale revisions return 409 and do not overwrite newer state.
+
+Auth independently verifies that the asserted actor account is active and currently holds the `administrator` role; failure returns 403. The caller is the authenticated internal User Service. The existing contract does not forward the browser session token to Auth for a second actor-session-bound verification, so Auth relies on the private service-token boundary for actor-ID provenance. Self-role changes remain rejected by the existing domain rule; removal of the last active administrator remains prohibited. The current Auth domain has only `active` and `inactive` account states and permits role assignment to an inactive account; this API does not introduce a new target-status restriction.
+
+Expected errors are 400 (invalid input or unsupported contract version), 401 (missing/invalid internal service token), 403 (actor is not an active administrator), 404 (unknown staff account or role), 409 (stale revision, last-administrator invariant or idempotency-key conflict), and 503 (Auth API/repository unavailable). Auth Service logs only generic internal failure details and does not include credentials, service tokens or idempotency secrets in responses. User Service must fail closed for non-2xx responses and malformed snapshots.
+
+The additional legacy `GET /internal/v1/auth/staff/roles` catalogue endpoint remains token-protected.
 
 The provisioning API shape remains compatible, but Auth no longer persists `display_name`: that field is User-owned. Auth returns the existing JSON field with an empty value until callers combine the Auth identity response with User's staff-profile contract.
 
