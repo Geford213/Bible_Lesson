@@ -210,6 +210,13 @@ CREATE UNIQUE INDEX staff_mfa_device_rotations_one_pending_uq
 CREATE INDEX staff_mfa_device_rotations_staff_status_idx
     ON auth.staff_mfa_device_rotations (staff_id, status, created_at DESC);
 
+CREATE TABLE auth.schema_version (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    version integer NOT NULL CHECK (version = 2),
+    installed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+INSERT INTO auth.schema_version(singleton, version) VALUES (true, 2);
+
 -- Auth-local security events support security decisions such as the MFA reset
 -- cooldown. The trigger below atomically produces the central-audit outbox row.
 CREATE TABLE auth.security_events (
@@ -427,6 +434,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON auth.staff_mfa_challenges TO auth_runtim
 GRANT SELECT, INSERT, DELETE ON auth.staff_mfa_recovery_codes TO auth_runtime;
 GRANT SELECT, INSERT, UPDATE ON auth.staff_mfa_device_rotations TO auth_runtime;
 GRANT SELECT, INSERT ON auth.security_events TO auth_runtime;
+GRANT SELECT ON auth.schema_version TO auth_runtime;
 
 GRANT USAGE ON SEQUENCE
     auth.staff_auth_accounts_id_seq,
@@ -451,6 +459,7 @@ ALTER TABLE auth.staff_mfa_recovery_codes OWNER TO auth_owner;
 ALTER TABLE auth.staff_mfa_device_rotations OWNER TO auth_owner;
 ALTER TABLE auth.security_events OWNER TO auth_owner;
 ALTER TABLE auth.audit_outbox OWNER TO auth_owner;
+ALTER TABLE auth.schema_version OWNER TO auth_owner;
 
 ALTER SEQUENCE auth.staff_auth_accounts_id_seq OWNER TO auth_owner;
 ALTER SEQUENCE auth.staff_roles_id_seq OWNER TO auth_owner;
