@@ -150,7 +150,7 @@ func (r *StaffManagementRepository) GetDashboardIdentityStatistics(
 	stats.Distributions.LearningActivity = []models.DashboardDistributionItem{}
 	if isAdministrator {
 		var counts models.DashboardCuratorCounts
-		err := r.pool.QueryRow(ctx, `
+		err := r.pool.QueryRow(withSystemAccess(ctx), `
 			SELECT count(*) FILTER (WHERE staff.account_status = 'active'),
 			       count(*) FILTER (WHERE staff.account_status <> 'active'),
 			       count(*)

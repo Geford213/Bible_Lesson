@@ -14,18 +14,12 @@ type ConversationRepository struct {
 }
 
 func NewConversationRepository(pool *pgxpool.Pool) *ConversationRepository {
-	return NewConversationRepositoryWithPools(pool, nil)
+	return &ConversationRepository{pool: newScopedPool(pool)}
 }
 
 // NewConversationRepositoryWithExecutor uses the signed User runtime executor.
 func NewConversationRepositoryWithExecutor(pool DatabaseExecutor) *ConversationRepository {
 	return &ConversationRepository{pool: pool}
-}
-
-// NewConversationRepositoryWithPools uses runtime by default. Curator methods
-// opt into the trusted pool explicitly after receiving the staff actor identity.
-func NewConversationRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *ConversationRepository {
-	return &ConversationRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
 }
 
 // GetOrCreateForStudent сериализует создание через блокировку строки ученика.
@@ -60,7 +54,9 @@ func (r *ConversationRepository) GetForStudent(ctx context.Context, studentID in
 }
 
 func (r *ConversationRepository) GetOrCreateForStudent(ctx context.Context, studentID int64) (domain.Conversation, error) {
-	ctx = withStudentRLS(ctx, studentID)
+	// Authenticated student identity was checked by the handler; global curator
+	// selection runs on the same user_runtime pool with signed service context.
+	ctx = withSystemAccess(withStudentRLS(ctx, studentID))
 	if studentID <= 0 {
 		return domain.Conversation{}, ErrInvalidInput
 	}
@@ -176,8 +172,8 @@ var errNoAvailableCoordinator = errors.New("no active curator")
 
 // ensureCoordinatorAssignedTx reuses an active assignment or assigns the least-loaded
 // active curator. Telegram linkage is only used for notification delivery. The student row must already be locked.
-// Global load data is read only through the dedicated bible_system pool. The runtime
-// transaction retains the advisory lock until the assignment commits, so concurrent
+// Global load data is read through the same user_runtime transaction under a
+// signed service context. The advisory lock is held until commit, so concurrent
 // automatic allocations see the committed load from the previous allocation.
 func ensureCoordinatorAssignedTx(ctx context.Context, tx pgx.Tx, studentID int64, auditAction string) error {
 	if _,err:=currentCuratorTx(ctx,tx,studentID);err==nil{return nil}else if !errors.Is(err,ErrInvalidState){return err}

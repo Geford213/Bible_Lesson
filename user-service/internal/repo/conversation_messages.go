@@ -11,7 +11,7 @@ import (
 )
 
 func (r *ConversationRepository) CreateStudentMessage(ctx context.Context, params domain.CreateStudentConversationMessageParams) (domain.ConversationMessage, error) {
-	ctx = withStudentRLS(ctx, params.StudentID)
+	ctx = withSystemAccess(withStudentRLS(ctx, params.StudentID))
 	body := strings.TrimSpace(params.BodyText)
 	if params.StudentID <= 0 || params.TelegramChatID <= 0 || params.TelegramMessageID <= 0 || body == "" {
 		return domain.ConversationMessage{}, ErrInvalidInput
@@ -28,7 +28,7 @@ func (r *ConversationRepository) CreateStudentMessage(ctx context.Context, param
 	if telegramID != params.TelegramChatID {
 		return domain.ConversationMessage{}, ErrInvalidState
 	}
-	if err := assignSupportCoordinatorTx(ctx, tx, r.pool.systemPool, params.StudentID); err != nil {
+	if err := assignSupportCoordinatorTx(ctx, tx, params.StudentID); err != nil {
 		return domain.ConversationMessage{}, err
 	}
 	conversation, studentParticipantID, _, err := getOrCreateConversationTx(ctx, tx, params.StudentID)
@@ -96,7 +96,7 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 	ctx context.Context,
 	params domain.CreateStudentMiniAppConversationMessageParams,
 ) (domain.ConversationMessage, error) {
-	ctx = withStudentRLS(ctx, params.StudentID)
+	ctx = withSystemAccess(withStudentRLS(ctx, params.StudentID))
 	body := strings.TrimSpace(params.BodyText)
 	clientMessageID := strings.TrimSpace(params.ClientMessageID)
 	if params.StudentID <= 0 || params.ConversationID <= 0 ||
@@ -111,7 +111,7 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 	if _, err := lockActiveStudent(ctx, tx, params.StudentID); err != nil {
 		return domain.ConversationMessage{}, err
 	}
-	if err := assignSupportCoordinatorTx(ctx, tx, r.pool.systemPool, params.StudentID); err != nil {
+	if err := assignSupportCoordinatorTx(ctx, tx, params.StudentID); err != nil {
 		return domain.ConversationMessage{}, err
 	}
 	conversation, studentParticipantID, _, err := getOrCreateConversationTx(ctx, tx, params.StudentID)

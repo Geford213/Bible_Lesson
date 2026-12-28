@@ -34,7 +34,7 @@ type Config struct {
 type DatabaseConfig struct {
 	Host string
 	Port uint16
-	Name, User, SystemUser, Password, SystemPassword, SSLMode string
+	Name, User, Password, SSLMode string
 	ConnectTimeout time.Duration
 	MaxConns, MinConns int32
 	RLSContextKey []byte
@@ -88,18 +88,11 @@ func Load() (Config, error) {
 	c.Database.Host = strings.TrimSpace(os.Getenv("DATABASE_HOST"))
 	c.Database.Name = strings.TrimSpace(os.Getenv("DATABASE_NAME"))
 	c.Database.User = env("DATABASE_USER", "user_runtime")
-	// Transitional C0 settings are read only for backwards-compatible env files.
-	// User Service never opens a user_system connection after C3-B.
-	c.Database.SystemUser = strings.TrimSpace(os.Getenv("DATABASE_SYSTEM_USER"))
 	password, err := envValueOrFile("DATABASE_PASSWORD", "DATABASE_PASSWORD_FILE")
 	if err != nil {
 		return c, fmt.Errorf("load DATABASE_PASSWORD: %w", err)
 	}
 	c.Database.Password = password
-	c.Database.SystemPassword, err = envValueOrFile("DATABASE_SYSTEM_PASSWORD", "DATABASE_SYSTEM_PASSWORD_FILE")
-	if err != nil {
-		return c, fmt.Errorf("load DATABASE_SYSTEM_PASSWORD: %w", err)
-	}
 	c.Database.SSLMode = env("DATABASE_SSLMODE", "disable")
 	if c.Database.Host == "" || c.Database.Name == "" || c.Database.User == "" || c.Database.Password == "" {
 		return c, fmt.Errorf("DATABASE_HOST, DATABASE_NAME, DATABASE_USER and DATABASE_PASSWORD are required")

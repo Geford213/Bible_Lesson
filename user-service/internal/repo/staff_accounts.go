@@ -15,6 +15,7 @@ func NewStaffManagementRepositoryWithReferralHMACKey(pool DatabaseExecutor,key [
 func(r *StaffManagementRepository)ListStaffAccounts(ctx context.Context,actorID int64)([]models.StaffAccountSummary,error){
  if r==nil||r.pool==nil||actorID<=0{return nil,ErrInvalidInput}
  if err:=requireActiveRole(ctx,r.pool,actorID,"administrator");err!=nil{return nil,err}
+ ctx=withSystemAccess(ctx)
  rows,err:=r.pool.Query(ctx,`SELECT account.id,account.display_name,COALESCE(account.email,''),account.account_status,
  account.must_change_password,account.created_at,account.mfa_enabled,
  ARRAY(SELECT role.role_code FROM "user".staff_role_assignments assignment JOIN "user".staff_roles role ON role.id=assignment.role_id

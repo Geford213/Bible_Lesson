@@ -20,18 +20,12 @@ type StudentRepository struct {
 }
 
 func NewStudentRepository(pool *pgxpool.Pool) *StudentRepository {
-	return NewStudentRepositoryWithPools(pool, nil)
+	return &StudentRepository{pool: newScopedPool(pool)}
 }
 
 // NewStudentRepositoryWithExecutor uses the signed User runtime executor.
 func NewStudentRepositoryWithExecutor(pool DatabaseExecutor) *StudentRepository {
 	return &StudentRepository{pool: pool}
-}
-
-// NewStudentRepositoryWithPools uses the runtime role and binds each lookup to
-// the student or Telegram identity supplied by the authenticated caller.
-func NewStudentRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *StudentRepository {
-	return &StudentRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
 }
 
 func (r *StudentRepository) Create(ctx context.Context, params CreateStudentParams) (Student, error) {

@@ -13,9 +13,6 @@ import (
 
 type Pools struct {
 	Runtime *pgxpool.Pool
-	// System is intentionally nil after C3-B. User must not open the legacy
-	// user_system LOGIN/BYPASSRLS connection pool.
-	System *pgxpool.Pool
 }
 
 func (p *Pools) Close() {

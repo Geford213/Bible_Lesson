@@ -130,12 +130,6 @@ func newScopedPool(pool *pgxpool.Pool) *scopedPool {
 	return &scopedPool{pool: pool}
 }
 
-// Deprecated compatibility constructor. The second pool is intentionally
-// ignored: User repositories must not connect as user_system/BYPASSRLS.
-func newScopedPoolWithPools(runtimePool, _ *pgxpool.Pool) *scopedPool {
-	return newScopedPool(runtimePool)
-}
-
 func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, error) {
 	if p == nil || p.pool == nil {
 		return nil, errors.New("repository database pool is not configured")
