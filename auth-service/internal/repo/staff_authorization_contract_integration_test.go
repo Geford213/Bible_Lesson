@@ -188,7 +188,7 @@ func TestPostgreSQLAuthorizationAuditOutboxFailureRollsBackCommand(t *testing.T)
 		BEGIN
 			RAISE EXCEPTION 'injected test audit outbox failure';
 		END;
-		$body$
+		$body$;
 	`); err != nil {
 		t.Fatalf("install audit failure function: %v", err)
 	}
@@ -228,5 +228,17 @@ func TestPostgreSQLAuthorizationAuditOutboxFailureRollsBackCommand(t *testing.T)
 	}
 	if commandCount != 0 {
 		t.Fatalf("idempotency result survived failed audit transaction: count=%d", commandCount)
+	}
+	var auditCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM auth.security_events
+		 WHERE action = 'staff.authorization.changed'
+		   AND entity_type = 'staff_account'
+		   AND entity_id = $1
+	`, fmt.Sprint(targetID)).Scan(&auditCount); err != nil {
+		t.Fatalf("check security event rollback: %v", err)
+	}
+	if auditCount != 0 {
+		t.Fatalf("security audit event survived failed outbox transaction: count=%d", auditCount)
 	}
 }

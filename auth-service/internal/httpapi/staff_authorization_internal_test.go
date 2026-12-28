@@ -29,6 +29,7 @@ type staffAuthorizationContractTestAPI struct {
 }
 
 func (a *staffAuthorizationContractTestAPI) GetStaffAuthorizationSnapshot(_ context.Context, _ int64) (domain.StaffAuthorizationSnapshot, error) {
+	a.called = true
 	return a.snapshot, a.snapshotErr
 }
 
