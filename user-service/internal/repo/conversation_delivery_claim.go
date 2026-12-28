@@ -163,7 +163,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 	switch delivery.Channel {
 	case "curator_telegram", "curator_transfer", "curator_reminder_4h", "curator_reminder_24h", "curator_unread_reminder":
 		if delivery.Channel != "curator_telegram" && delivery.Channel != "curator_unread_reminder" && !waitValid {
-			if _, err := tx.Exec(ctx, "UPDATE "user".conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1", delivery.ID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE "user".conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1`, delivery.ID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("отменить устаревшее напоминание", err)
 			}
 			if err := tx.Commit(ctx); err != nil {
@@ -173,7 +173,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 		}
 		if currentCuratorID.Valid {
 			delivery.RecipientStaffID = currentCuratorID.Int64
-			if _, err := tx.Exec(ctx, "UPDATE "user".conversation_message_deliveries SET recipient_staff_id = $2, updated_at = now() WHERE id = $1", delivery.ID, delivery.RecipientStaffID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE "user".conversation_message_deliveries SET recipient_staff_id = $2, updated_at = now() WHERE id = $1`, delivery.ID, delivery.RecipientStaffID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("обновить текущего адресата уведомления", err)
 			}
 		} else {
@@ -192,7 +192,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 			delivery.PreparationErrorCode = "curator_telegram_not_linked"
 		}
 		if (delivery.Channel == "curator_reminder_4h" || delivery.Channel == "curator_reminder_24h") && !delivery.ReminderEnabled {
-			if _, err := tx.Exec(ctx, "UPDATE "user".conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1", delivery.ID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE "user".conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1`, delivery.ID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("отменить отключённое напоминание", err)
 			}
 			if err := tx.Commit(ctx); err != nil {
@@ -202,7 +202,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 		}
 	case "admin_escalation":
 		if !waitValid {
-			if _, err := tx.Exec(ctx, "UPDATE "user".conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1", delivery.ID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE "user".conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1`, delivery.ID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("отменить неактуальную эскалацию", err)
 			}
 			if err := tx.Commit(ctx); err != nil {
@@ -215,7 +215,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 			if adminTelegramID.Valid {
 				delivery.RecipientChatID = adminTelegramID.Int64
 			}
-			if _, err := tx.Exec(ctx, "UPDATE "user".conversation_message_deliveries SET recipient_staff_id = $2, updated_at = now() WHERE id = $1", delivery.ID, delivery.RecipientStaffID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE "user".conversation_message_deliveries SET recipient_staff_id = $2, updated_at = now() WHERE id = $1`, delivery.ID, delivery.RecipientStaffID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("обновить адресата эскалации", err)
 			}
 		} else {
