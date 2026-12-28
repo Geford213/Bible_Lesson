@@ -26,7 +26,7 @@ func (r *StaffManagementRepository) ActivateProvisionedStaffAccount(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var administratorRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = 'administrator' FOR UPDATE").Scan(&administratorRoleID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM "user".staff_roles WHERE role_code = 'administrator' FOR UPDATE").Scan(&administratorRoleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) { return models.StaffAccountSummary{}, ErrInvalidState }
 		return models.StaffAccountSummary{}, mapDatabaseError("lock administrator role for new staff activation", err)
 	}
@@ -37,7 +37,7 @@ func (r *StaffManagementRepository) ActivateProvisionedStaffAccount(
 	var status string
 	err = tx.QueryRow(ctx, `
 		SELECT id, display_name, email, account_status, must_change_password, created_at, mfa_enabled
-		FROM staff_accounts WHERE id = $1 FOR UPDATE
+		FROM "user".staff_accounts WHERE id = $1 FOR UPDATE
 	`, targetID).Scan(
 		&account.ID, &account.DisplayName, &account.Email, &status,
 		&account.MustChangePassword, &account.CreatedAt, &account.MFAEnabled,
@@ -52,18 +52,18 @@ func (r *StaffManagementRepository) ActivateProvisionedStaffAccount(
 		return models.StaffAccountSummary{}, ErrInvalidState
 	}
 	var roleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM staff_roles WHERE role_code = $1", roleCode).Scan(&roleID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT id FROM "user".staff_roles WHERE role_code = $1", roleCode).Scan(&roleID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) { return models.StaffAccountSummary{}, ErrInvalidInput }
 		return models.StaffAccountSummary{}, mapDatabaseError("resolve first staff role", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO staff_role_assignments(staff_id, role_id, granted_by_staff_id)
+		INSERT INTO "user".staff_role_assignments(staff_id, role_id, granted_by_staff_id)
 		VALUES($1, $2, $3)
 	`, targetID, roleID, actorID); err != nil {
 		return models.StaffAccountSummary{}, mapDatabaseError("assign first role to provisioned staff account", err)
 	}
 	tag, err := tx.Exec(ctx, `
-		UPDATE staff_accounts
+		UPDATE "user".staff_accounts
 		SET account_status = 'active', updated_at = now()
 		WHERE id = $1 AND account_status = 'inactive'
 	`, targetID)
