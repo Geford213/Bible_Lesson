@@ -150,7 +150,10 @@ func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, 
 	// A narrowly scoped internal repository operation uses user_runtime plus a
 	// signed service context. A staff actor retains the actor context instead of
 	// inheriting a caller-supplied student ID. Neither path bypasses PostgreSQL RLS.
-	if systemScoped || actorScoped {
+	if systemScoped {
+		studentScoped = false
+		actorScoped = false
+	} else if actorScoped {
 		studentScoped = false
 	}
 	if actorScoped && (actor.staffID <= 0 || actor.revision <= 0) {
