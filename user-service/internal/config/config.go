@@ -58,7 +58,17 @@ func Load()(Config,error){
  c.CookieSecure=env("COOKIE_SECURE","true")=="true"
  c.ReadTimeout=15*time.Second;c.ReadHeaderTimeout=5*time.Second;c.WriteTimeout=30*time.Second;c.IdleTimeout=60*time.Second
  if raw:=strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS"));raw!=""{for _,part:=range strings.Split(raw,","){_,n,e:=net.ParseCIDR(strings.TrimSpace(part));if e!=nil{return c,fmt.Errorf("invalid TRUSTED_PROXY_CIDRS: %w",e)};c.TrustedProxyCIDRs=append(c.TrustedProxyCIDRs,n)}}
- c.Database.Host=strings.TrimSpace(os.Getenv("DATABASE_HOST"));c.Database.Name=strings.TrimSpace(os.Getenv("DATABASE_NAME"));c.Database.User=env("DATABASE_USER","user_runtime");c.Database.SystemUser=env("DATABASE_SYSTEM_USER","user_system");c.Database.Password=os.Getenv("DATABASE_PASSWORD");c.Database.SystemPassword=os.Getenv("DATABASE_SYSTEM_PASSWORD");c.Database.SSLMode=env("DATABASE_SSLMODE","disable")
+ c.Database.Host=strings.TrimSpace(os.Getenv("DATABASE_HOST"))
+ c.Database.Name=strings.TrimSpace(os.Getenv("DATABASE_NAME"))
+ c.Database.User=env("DATABASE_USER","user_runtime")
+ c.Database.SystemUser=env("DATABASE_SYSTEM_USER","user_system")
+ password, fileErr := envValueOrFile("DATABASE_PASSWORD","DATABASE_PASSWORD_FILE")
+ if fileErr != nil { return c, fmt.Errorf("load DATABASE_PASSWORD: %w",fileErr) }
+ systemPassword, fileErr := envValueOrFile("DATABASE_SYSTEM_PASSWORD","DATABASE_SYSTEM_PASSWORD_FILE")
+ if fileErr != nil { return c, fmt.Errorf("load DATABASE_SYSTEM_PASSWORD: %w",fileErr) }
+ c.Database.Password=password
+ c.Database.SystemPassword=systemPassword
+ c.Database.SSLMode=env("DATABASE_SSLMODE","disable")
  if c.Database.Host==""||c.Database.Name==""||c.Database.User==""||c.Database.Password==""{return c,fmt.Errorf("DATABASE_HOST, DATABASE_NAME, DATABASE_USER and DATABASE_PASSWORD are required")}
  if c.Database.User!="user_runtime"{return c,fmt.Errorf("DATABASE_USER must be user_runtime")};if c.Database.SystemUser!="user_system"{return c,fmt.Errorf("DATABASE_SYSTEM_USER must be user_system")};if c.Database.User==c.Database.SystemUser{return c,fmt.Errorf("runtime and system PostgreSQL users must differ")}
  if c.Database.SystemPassword==""||c.Database.SystemPassword==c.Database.Password{return c,fmt.Errorf("DATABASE_SYSTEM_PASSWORD must be set and differ from DATABASE_PASSWORD")}
@@ -69,5 +79,14 @@ func Load()(Config,error){
  if v:=os.Getenv("DATABASE_MIN_CONNS");v!=""{n,e:=strconv.Atoi(v);if e!=nil||n<0||int32(n)>c.Database.MaxConns{return c,fmt.Errorf("invalid DATABASE_MIN_CONNS")};c.Database.MinConns=int32(n)}
  rawKey:=strings.TrimSpace(os.Getenv("STAFF_REFERRAL_HMAC_KEY"));if rawKey==""{return c,fmt.Errorf("STAFF_REFERRAL_HMAC_KEY is required for referral token storage")};decoded,e:=base64.StdEncoding.DecodeString(rawKey);if e!=nil{decoded,e=base64.RawStdEncoding.DecodeString(rawKey)};if e!=nil||len(decoded)!=32{return c,fmt.Errorf("STAFF_REFERRAL_HMAC_KEY must be base64-encoded 32 bytes")};c.ReferralHMACKey=decoded
  return c,nil
+}
+func envValueOrFile(envName,fileEnvName string)(string,error){
+ path:=strings.TrimSpace(os.Getenv(fileEnvName))
+ if path==""{return os.Getenv(envName),nil}
+ raw,err:=os.ReadFile(path)
+ if err!=nil{return "",fmt.Errorf("%s: cannot read secret file: %w",fileEnvName,err)}
+ value:=strings.TrimSpace(string(raw))
+ if value==""{return "",fmt.Errorf("%s points to an empty file",fileEnvName)}
+ return value,nil
 }
 func env(k,d string)string{if v:=strings.TrimSpace(os.Getenv(k));v!=""{return v};return d}

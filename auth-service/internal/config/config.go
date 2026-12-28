@@ -26,9 +26,11 @@ type Config struct {
 }
 
 func Load() (Config, error) {
+	databaseURL, err := envValueOrFile("AUTH_DATABASE_URL", "AUTH_DATABASE_URL_FILE")
+	if err != nil { return Config{}, fmt.Errorf("load Auth database credentials: %w", err) }
 	cfg := Config{
 		HTTPAddr:      env("AUTH_SERVICE_HTTP_ADDR", ":8081"),
-		DatabaseURL:   strings.TrimSpace(os.Getenv("AUTH_DATABASE_URL")),
+		DatabaseURL:   databaseURL,
 		CookieSecure:  true,
 		RedisAddr:     env("REDIS_ADDR", "redis:6379"),
 		RedisPassword: os.Getenv("REDIS_PASSWORD"),
@@ -79,6 +81,15 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
+func envValueOrFile(envName, fileEnvName string) (string, error) {
+	path := strings.TrimSpace(os.Getenv(fileEnvName))
+	if path == "" { return strings.TrimSpace(os.Getenv(envName)), nil }
+	content, err := os.ReadFile(path)
+	if err != nil { return "", fmt.Errorf("%s: cannot read secret file: %w", fileEnvName, err) }
+	value := strings.TrimSpace(string(content))
+	if value == "" { return "", fmt.Errorf("%s points to an empty file", fileEnvName) }
+	return value, nil
+}
 func env(name, fallback string) string {
 	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
 		return value
