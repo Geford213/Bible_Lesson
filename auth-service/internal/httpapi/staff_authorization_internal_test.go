@@ -15,6 +15,7 @@ import (
 type staffAuthorizationContractTestAPI struct {
 	AuthAPI
 	snapshot domain.StaffAuthorizationSnapshot
+	snapshotErr error
 	commandErr error
 	called bool
 	operation string
@@ -28,7 +29,7 @@ type staffAuthorizationContractTestAPI struct {
 }
 
 func (a *staffAuthorizationContractTestAPI) GetStaffAuthorizationSnapshot(_ context.Context, _ int64) (domain.StaffAuthorizationSnapshot, error) {
-	return a.snapshot, nil
+	return a.snapshot, a.snapshotErr
 }
 
 func (a *staffAuthorizationContractTestAPI) GrantStaffRoleWithMetadata(
@@ -247,6 +248,21 @@ func TestUserServiceRoleCommandMapsForbiddenActorTo403(t *testing.T) {
 	if recorder.Code != http.StatusForbidden || !api.called ||
 		!errors.Is(api.commandErr, domain.ErrForbidden) {
 		t.Fatalf("forbidden actor response: status=%d called=%t body=%s",
+			recorder.Code, api.called, recorder.Body.String())
+	}
+}
+
+
+func TestUserServiceAuthorizationSnapshotReturnsNotFoundForUnknownStaff(t *testing.T) {
+	api := &staffAuthorizationContractTestAPI{snapshotErr: domain.ErrNotFound}
+	request := httptest.NewRequest(http.MethodGet,
+		"/internal/v1/auth/staff/accounts/999999999/authorization", nil)
+	setStaffAuthorizationReadHeaders(request)
+	recorder := httptest.NewRecorder()
+
+	newStaffAuthorizationContractHandler(api).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNotFound || !api.called {
+		t.Fatalf("unknown staff snapshot: status=%d called=%t body=%s",
 			recorder.Code, api.called, recorder.Body.String())
 	}
 }

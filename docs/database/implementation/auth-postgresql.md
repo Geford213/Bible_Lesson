@@ -175,6 +175,8 @@ For the new internal grant/revoke operations, `actor_staff_id` is an assertion s
 
 Auth's repository integration tests use `AUTH_TEST_DATABASE_URL` and a real isolated PostgreSQL database whose C2 and Auth migrations have already been applied. Without this variable, the real database tests explicitly skip; a skip must not be reported as a successful integration test.
 
+The audit-outbox fault-injection test additionally accepts `AUTH_TEST_DATABASE_ADMIN_URL`, used only to install and remove a temporary trigger that rejects outbox inserts. The Auth repository operation under test still uses `AUTH_TEST_DATABASE_URL` and `auth_runtime`; without the admin URL or its required trigger privileges, that one test explicitly skips.
+
 The test suite covers schema readiness and identity, constraints/indexes, credential provisioning and duplicate email, authorization snapshots, role grant/revoke and idempotent/concurrent command replay, stale revision rejection, MFA enrollment, recovery-code login, session listing/revocation, device rotation start/cancel/complete, negative runtime privilege checks, and an optional legacy cutover fixture that verifies preserved account/session/challenge/recovery/rotation/cooldown data.
 
 Example after the shared migration runner has applied migrations to a disposable database:

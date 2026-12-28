@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Quantum103/Tele_arch/auth-service/internal/auth"
 	"github.com/Quantum103/Tele_arch/auth-service/internal/domain"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
@@ -111,5 +114,119 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 		"request-forbidden", "corr-forbidden", 3,
 	); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("non-admin actor error=%v, want ErrForbidden", err)
+	}
+}
+
+
+// This test uses an optional owner/admin DSN only to inject an audit-outbox
+// failure. The Auth repository itself still runs under auth_runtime and the
+// test verifies that role assignment, revision and idempotency all roll back.
+func TestPostgreSQLAuthorizationAuditOutboxFailureRollsBackCommand(t *testing.T) {
+	pool := openAuthPostgresIntegrationPool(t)
+	adminDSN := strings.TrimSpace(os.Getenv("AUTH_TEST_DATABASE_ADMIN_URL"))
+	if adminDSN == "" {
+		t.Skip("AUTH_TEST_DATABASE_ADMIN_URL is not set; audit outbox fault-injection test skipped")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	adminPool, err := pgxpool.New(ctx, adminDSN)
+	if err != nil {
+		t.Fatalf("create test admin PostgreSQL pool: %v", err)
+	}
+	t.Cleanup(adminPool.Close)
+
+	var canInstallTrigger bool
+	if err := adminPool.QueryRow(ctx, `
+		SELECT has_schema_privilege(current_user, 'auth', 'CREATE')
+		   AND has_table_privilege(current_user, 'auth.audit_outbox', 'TRIGGER')
+	`).Scan(&canInstallTrigger); err != nil {
+		t.Fatalf("check audit fault-injection privileges: %v", err)
+	}
+	if !canInstallTrigger {
+		t.Skip("AUTH_TEST_DATABASE_ADMIN_URL cannot install the temporary audit trigger")
+	}
+
+	repository := NewStaffAuthRepository(pool)
+	passwordHash, err := auth.HashPassword("AuthAuditRollback-Password-987!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminID, err := repository.ProvisionStaffAccount(ctx, "Audit Admin", integrationEmail(t), passwordHash)
+	if err != nil {
+		t.Fatalf("provision admin: %v", err)
+	}
+	targetEmail := integrationEmail(t)
+	targetID, err := repository.ProvisionStaffAccount(ctx, "Audit Target", targetEmail, passwordHash)
+	if err != nil {
+		t.Fatalf("provision target: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		"UPDATE auth.staff_auth_accounts SET auth_status = 'active' WHERE staff_id = $1", adminID); err != nil {
+		t.Fatalf("activate admin: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO auth.staff_role_assignments(staff_id, role_id)
+		SELECT $1, id FROM auth.staff_roles WHERE role_code = 'administrator'
+	`, adminID); err != nil {
+		t.Fatalf("assign administrator role: %v", err)
+	}
+
+	const functionName = "auth.test_reject_authorization_audit_outbox"
+	const triggerName = "auth_test_reject_authorization_audit_outbox"
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanupCancel()
+		_, _ = adminPool.Exec(cleanupCtx, "DROP TRIGGER IF EXISTS "+triggerName+" ON auth.audit_outbox")
+		_, _ = adminPool.Exec(cleanupCtx, "DROP FUNCTION IF EXISTS "+functionName+"()")
+	})
+	if _, err := adminPool.Exec(ctx, `
+		CREATE OR REPLACE FUNCTION auth.test_reject_authorization_audit_outbox()
+		RETURNS trigger
+		LANGUAGE plpgsql
+		AS $body$
+		BEGIN
+			RAISE EXCEPTION 'injected test audit outbox failure';
+		END;
+		$body$
+	`); err != nil {
+		t.Fatalf("install audit failure function: %v", err)
+	}
+	if _, err := adminPool.Exec(ctx, `
+		CREATE TRIGGER auth_test_reject_authorization_audit_outbox
+		BEFORE INSERT ON auth.audit_outbox
+		FOR EACH ROW EXECUTE FUNCTION auth.test_reject_authorization_audit_outbox()
+	`); err != nil {
+		t.Fatalf("install audit failure trigger: %v", err)
+	}
+
+	idempotencyKey := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	_, err = repository.GrantStaffRoleWithMetadata(
+		ctx, adminID, targetID, "curator", idempotencyKey,
+		"request-audit-failure", "correlation-audit-failure", 1,
+	)
+	if err == nil {
+		t.Fatal("grant succeeded despite injected audit outbox failure")
+	}
+
+	snapshot, err := repository.GetStaffAuthorizationSnapshot(ctx, targetID)
+	if err != nil {
+		t.Fatalf("read target after failed transaction: %v", err)
+	}
+	if snapshot.AuthorizationRevision != 1 || containsString(snapshot.Roles, "curator") {
+		t.Fatalf("authorization change was not rolled back: %#v", snapshot)
+	}
+	commandID, err := authorizationCommandIDForIdempotencyKey(idempotencyKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var commandCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM auth.authorization_commands WHERE command_id = $1::uuid
+	`, commandID).Scan(&commandCount); err != nil {
+		t.Fatalf("check idempotency rollback: %v", err)
+	}
+	if commandCount != 0 {
+		t.Fatalf("idempotency result survived failed audit transaction: count=%d", commandCount)
 	}
 }
