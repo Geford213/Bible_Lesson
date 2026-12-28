@@ -58,6 +58,8 @@ type StaffLoginResult struct {
 	DisplayName        string
 	Email              string
 	Roles              []string
+	Permissions        []string
+	AuthorizationRevision int64
 	MustChangePassword bool
 	SessionToken       string
 	CSRFToken          string

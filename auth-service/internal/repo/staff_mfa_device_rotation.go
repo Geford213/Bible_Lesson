@@ -31,8 +31,8 @@ func (r *StaffAuthRepository) StartStaffMFADeviceRotation(
 	var lastCounter int64
 	err = tx.QueryRow(ctx, `
 		SELECT mfa_enabled, mfa_last_counter
-		FROM staff_accounts
-		WHERE id = $1 AND account_status = 'active'
+		FROM auth.staff_auth_accounts
+		WHERE id = $1 AND auth_status = 'active'
 		FOR UPDATE
 	`, staffID).Scan(&mfaEnabled, &lastCounter)
 	if errors.Is(err, pgx.ErrNoRows) || !mfaEnabled {
@@ -50,7 +50,7 @@ func (r *StaffAuthRepository) StartStaffMFADeviceRotation(
 	var pending bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
-			SELECT 1 FROM staff_mfa_device_rotations
+			SELECT 1 FROM auth.staff_mfa_device_rotations
 			WHERE staff_id = $1 AND status = 'pending'
 		)
 	`, staffID).Scan(&pending); err != nil {
@@ -60,7 +60,7 @@ func (r *StaffAuthRepository) StartStaffMFADeviceRotation(
 		return 0, domain.ErrConflict
 	}
 	tag, err := tx.Exec(ctx, `
-		UPDATE staff_accounts
+		UPDATE auth.staff_auth_accounts
 		SET mfa_last_counter = $2
 		WHERE id = $1 AND mfa_enabled = TRUE AND mfa_last_counter < $2
 	`, staffID, currentCounter)
@@ -73,14 +73,14 @@ func (r *StaffAuthRepository) StartStaffMFADeviceRotation(
 
 	var rotationID int64
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO staff_mfa_device_rotations (staff_id, pending_secret_ciphertext, expires_at)
+		INSERT INTO auth.staff_mfa_device_rotations (staff_id, pending_secret_ciphertext, expires_at)
 		VALUES ($1, $2, $3)
 		RETURNING id
 	`, staffID, pendingCiphertext, expiresAt).Scan(&rotationID); err != nil {
 		return 0, mapDatabaseError("сохранить новый зашифрованный TOTP для замены", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
 		VALUES ($1, 'staff.mfa.device_rotation.started', 'staff_account', $1,
 			jsonb_build_object('rotation_id', $2::bigint, 'expires_at', $3::timestamptz))
 	`, staffID, rotationID, expiresAt); err != nil {
@@ -109,7 +109,7 @@ func (r *StaffAuthRepository) GetStaffMFADeviceRotation(
 	}
 	var rotation domain.StaffMFADeviceRotation
 	err = tx.QueryRow(ctx, `
-		UPDATE staff_mfa_device_rotations
+		UPDATE auth.staff_mfa_device_rotations
 		SET attempts = attempts + 1
 		WHERE id = $1 AND staff_id = $2 AND status = 'pending'
 		  AND expires_at > now() AND attempts < 5
@@ -149,8 +149,8 @@ func (r *StaffAuthRepository) CompleteStaffMFADeviceRotation(
 
 	var mfaEnabled bool
 	if err := tx.QueryRow(ctx, `
-		SELECT mfa_enabled FROM staff_accounts
-		WHERE id = $1 AND account_status = 'active'
+		SELECT mfa_enabled FROM auth.staff_auth_accounts
+		WHERE id = $1 AND auth_status = 'active'
 		FOR UPDATE
 	`, staffID).Scan(&mfaEnabled); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -171,7 +171,7 @@ func (r *StaffAuthRepository) CompleteStaffMFADeviceRotation(
 	var pendingCiphertext []byte
 	err = tx.QueryRow(ctx, `
 		SELECT pending_secret_ciphertext
-		FROM staff_mfa_device_rotations
+		FROM auth.staff_mfa_device_rotations
 		WHERE id = $1 AND staff_id = $2 AND status = 'pending'
 		  AND expires_at > now() AND attempts BETWEEN 1 AND 5
 		FOR UPDATE
@@ -183,7 +183,7 @@ func (r *StaffAuthRepository) CompleteStaffMFADeviceRotation(
 		return mapDatabaseError("проверить pending TOTP при завершении замены", err)
 	}
 	tag, err := tx.Exec(ctx, `
-		UPDATE staff_mfa_device_rotations
+		UPDATE auth.staff_mfa_device_rotations
 		SET status = 'completed', pending_secret_ciphertext = NULL, finished_at = now()
 		WHERE id = $1 AND staff_id = $2 AND status = 'pending'
 		  AND expires_at > now() AND attempts BETWEEN 1 AND 5
@@ -195,13 +195,13 @@ func (r *StaffAuthRepository) CompleteStaffMFADeviceRotation(
 		return ErrNotFound
 	}
 	tag, err = tx.Exec(ctx, `
-		UPDATE staff_accounts
+		UPDATE auth.staff_auth_accounts
 		SET mfa_secret_ciphertext = $2,
 		    mfa_last_counter = $3,
 		    mfa_enabled_at = now(),
 		    mfa_recovery_codes_rotated_at = now(),
 		    updated_at = now()
-		WHERE id = $1 AND account_status = 'active' AND mfa_enabled = TRUE
+		WHERE id = $1 AND auth_status = 'active' AND mfa_enabled = TRUE
 	`, staffID, pendingCiphertext, newCounter)
 	if err != nil {
 		return mapDatabaseError("активировать новый TOTP-секрет", err)
@@ -209,21 +209,21 @@ func (r *StaffAuthRepository) CompleteStaffMFADeviceRotation(
 	if tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM staff_mfa_recovery_codes WHERE staff_id = $1", staffID); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM auth.staff_mfa_recovery_codes WHERE staff_id = $1", staffID); err != nil {
 		return mapDatabaseError("аннулировать старые резервные коды при замене устройства", err)
 	}
 	if err := insertStaffMFARecoveryHashesTx(ctx, tx, staffID, recoveryHashes); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE staff_sessions
+		UPDATE auth.staff_sessions
 		SET revoked_at = now()
 		WHERE staff_id = $1 AND token_hash <> $2 AND revoked_at IS NULL
 	`, staffID, sessionTokenHash[:]); err != nil {
 		return mapDatabaseError("отозвать остальные сессии после замены MFA-устройства", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
 		VALUES ($1, 'staff.mfa.device_rotation.completed', 'staff_account', $1,
 			jsonb_build_object(
 				'rotation_id', $2::bigint,
@@ -256,7 +256,7 @@ func (r *StaffAuthRepository) CancelStaffMFADeviceRotation(
 	defer func() { _ = tx.Rollback(ctx) }()
 	var lockedStaffID int64
 	if err := tx.QueryRow(ctx,
-		"SELECT id FROM staff_accounts WHERE id = $1 AND account_status = 'active' FOR UPDATE",
+		"SELECT id FROM auth.staff_auth_accounts WHERE id = $1 AND auth_status = 'active' FOR UPDATE",
 		staffID,
 	).Scan(&lockedStaffID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -271,7 +271,7 @@ func (r *StaffAuthRepository) CancelStaffMFADeviceRotation(
 		return err
 	}
 	tag, err := tx.Exec(ctx, `
-		UPDATE staff_mfa_device_rotations
+		UPDATE auth.staff_mfa_device_rotations
 		SET status = 'cancelled', pending_secret_ciphertext = NULL, finished_at = now()
 		WHERE id = $1 AND staff_id = $2 AND status = 'pending' AND expires_at > now()
 	`, rotationID, staffID)
@@ -282,7 +282,7 @@ func (r *StaffAuthRepository) CancelStaffMFADeviceRotation(
 		return ErrNotFound
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
 		VALUES ($1, 'staff.mfa.device_rotation.cancelled', 'staff_account', $1,
 			jsonb_build_object('rotation_id', $2::bigint))
 	`, staffID, rotationID); err != nil {
@@ -296,7 +296,7 @@ func (r *StaffAuthRepository) CancelStaffMFADeviceRotation(
 
 func expireStaffMFADeviceRotationsTx(ctx context.Context, tx pgx.Tx, staffID int64) error {
 	rows, err := tx.Query(ctx, `
-		UPDATE staff_mfa_device_rotations
+		UPDATE auth.staff_mfa_device_rotations
 		SET status = 'expired', pending_secret_ciphertext = NULL, finished_at = now()
 		WHERE staff_id = $1 AND status = 'pending' AND expires_at <= now()
 		RETURNING id
@@ -319,7 +319,7 @@ func expireStaffMFADeviceRotationsTx(ctx context.Context, tx pgx.Tx, staffID int
 	}
 	for _, id := range ids {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+			INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
 			VALUES ($1, 'staff.mfa.device_rotation.expired', 'staff_account', $1,
 				jsonb_build_object('rotation_id', $2::bigint))
 		`, staffID, id); err != nil {
@@ -336,7 +336,7 @@ func cancelPendingStaffMFADeviceRotationsTx(ctx context.Context, tx pgx.Tx, staf
 		return 0, ErrInvalidInput
 	}
 	tag, err := tx.Exec(ctx, `
-		UPDATE staff_mfa_device_rotations
+		UPDATE auth.staff_mfa_device_rotations
 		SET status = 'cancelled', pending_secret_ciphertext = NULL, finished_at = now()
 		WHERE staff_id = $1 AND status = 'pending'
 	`, staffID)

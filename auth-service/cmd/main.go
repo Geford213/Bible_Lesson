@@ -49,6 +49,12 @@ func main() {
 		} else {
 			poolConfig.MaxConns = 10
 			poolConfig.MinConns = 1
+			if poolConfig.ConnConfig.RuntimeParams == nil {
+				poolConfig.ConnConfig.RuntimeParams = make(map[string]string)
+			}
+			// Keep name resolution inside the Auth owner schema; all application
+			// relations are still schema-qualified in repository SQL.
+			poolConfig.ConnConfig.RuntimeParams["search_path"] = "pg_catalog, auth"
 			poolConfig.ConnConfig.ConnectTimeout = 5 * time.Second
 			databasePool, err = pgxpool.NewWithConfig(context.Background(), poolConfig)
 			if err != nil {
