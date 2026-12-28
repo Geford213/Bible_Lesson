@@ -321,6 +321,63 @@ func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 	if _, err := repository.GetActiveSessionByTokenHash(ctx, secondSession.TokenHash); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("revoked session validation error = %v, want ErrNotFound", err)
 	}
+
+	// Serialize reciprocal administrator deactivation attempts. Exactly one
+	// operation may complete; the second actor must observe that it is no longer
+	// an active administrator rather than leaving the system without admins.
+	if err := repository.SetStaffAccountStatus(ctx, adminID, targetID, "active"); err != nil {
+		t.Fatalf("activate target after role grant: %v", err)
+	}
+	adminRevision, err := repository.GetStaffAuthorizationSnapshot(ctx, targetID)
+	if err != nil {
+		t.Fatalf("read activated target revision: %v", err)
+	}
+	if _, err := repository.GrantStaffRole(
+		ctx, adminID, targetID, "administrator", integrationUUID(t),
+		adminRevision.AuthorizationRevision,
+	); err != nil {
+		t.Fatalf("grant second administrator role: %v", err)
+	}
+
+	type statusMutationResult struct{ err error }
+	statusResults := make(chan statusMutationResult, 2)
+	var statusWG sync.WaitGroup
+	statusWG.Add(2)
+	go func() {
+		defer statusWG.Done()
+		statusResults <- statusMutationResult{err: repository.SetStaffAccountStatus(ctx, adminID, targetID, "inactive")}
+	}()
+	go func() {
+		defer statusWG.Done()
+		statusResults <- statusMutationResult{err: repository.SetStaffAccountStatus(ctx, targetID, adminID, "inactive")}
+	}()
+	statusWG.Wait()
+	close(statusResults)
+	successes, denied := 0, 0
+	for result := range statusResults {
+		switch {
+		case result.err == nil:
+			successes++
+		case errors.Is(result.err, domain.ErrInvalidState):
+			denied++
+		default:
+			t.Errorf("unexpected reciprocal administrator deactivation error: %v", result.err)
+		}
+	}
+	if successes != 1 || denied != 1 {
+		t.Fatalf("reciprocal administrator deactivation results: success=%d denied=%d, want 1 each", successes, denied)
+	}
+	var activeAdministrators int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		  FROM auth.staff_auth_accounts account
+		  JOIN auth.staff_role_assignments assignment
+		    ON assignment.staff_id = account.staff_id AND assignment.revoked_at IS NULL
+		  JOIN auth.staff_roles role ON role.id = assignment.role_id
+		 WHERE account.auth_status = 'active' AND role.role_code = 'administrator'
+	`).Scan(&activeAdministrators); err != nil || activeAdministrators != 1 {
+		t.Fatalf("active administrator count after reciprocal deactivation: %d err=%v, want 1", activeAdministrators, err)
+	}
 }
 
 func TestPostgreSQLAuthRuntimeSecurityBoundary(t *testing.T) {
