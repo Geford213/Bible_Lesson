@@ -13,10 +13,10 @@ import (
 
 // StaffEventNotificationRepository persists and claims notifications for student events.
 type StaffEventNotificationRepository struct {
-	pool *pgxpool.Pool
+	pool DatabaseExecutor
 }
 
-func NewStaffEventNotificationRepository(pool *pgxpool.Pool) *StaffEventNotificationRepository {
+func NewStaffEventNotificationRepository(pool DatabaseExecutor) *StaffEventNotificationRepository {
 	return &StaffEventNotificationRepository{pool: pool}
 }
 
