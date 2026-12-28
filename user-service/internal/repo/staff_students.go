@@ -29,7 +29,7 @@ func (r *StaffManagementRepository) SetStudentLabel(ctx context.Context,actorID,
  tx,err:=r.pool.BeginTx(ctx,pgx.TxOptions{});if err!=nil{return mapDatabaseError("begin student label update",err)};defer func(){_=tx.Rollback(ctx)}()
  var allowed bool;err=tx.QueryRow(ctx,`SELECT EXISTS(SELECT 1 FROM "user".staff_role_assignments a JOIN "user".staff_roles r ON r.id=a.role_id WHERE a.staff_id=$1 AND a.revoked_at IS NULL AND (r.role_code='administrator' OR (r.role_code='curator' AND EXISTS(SELECT 1 FROM "user".student_curator_assignments s WHERE s.student_id=$2 AND s.curator_staff_id=$1 AND s.status='active'))))`,actorID,studentID).Scan(&allowed)
  if err!=nil{return mapDatabaseError("check permission to update student label",err)};if !allowed{return ErrNotFound}
- var status string;if err:=tx.QueryRow(ctx,"SELECT account_status FROM "user".students WHERE id=$1 FOR UPDATE",studentID).Scan(&status);err!=nil{if errors.Is(err,pgx.ErrNoRows){return ErrNotFound};return mapDatabaseError("lock student for label update",err)}
+ var status string;if err:=tx.QueryRow(ctx,"SELECT account_status FROM \"user\".students WHERE id=$1 FOR UPDATE",studentID).Scan(&status);err!=nil{if errors.Is(err,pgx.ErrNoRows){return ErrNotFound};return mapDatabaseError("lock student for label update",err)}
  if status!="active"{return ErrInvalidState}
  // Recheck the actor role and curator assignment after locking the student row.
  allowed=false
