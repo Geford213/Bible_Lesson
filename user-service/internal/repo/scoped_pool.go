@@ -71,6 +71,15 @@ func withStudentRLS(ctx context.Context, studentID int64) context.Context {
 	if studentID <= 0 {
 		return ctx
 	}
+	// A request authenticated as staff must retain its Auth-issued actor
+	// context. Repository methods still validate the requested student against
+	// the current curator assignment before reading or mutating student data.
+	if actor, ok := ctx.Value(actorRLSContextKey{}).(actorRLSIdentity); ok && actor.staffID > 0 {
+		return ctx
+	}
+	if system, _ := ctx.Value(systemRLSContextKey{}).(bool); system {
+		return ctx
+	}
 	return context.WithValue(ctx, studentRLSContextKey{}, studentRLSIdentity{studentID: studentID})
 }
 
@@ -129,8 +138,12 @@ func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, 
 
 	identity, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity)
 	actor, actorScoped := ctx.Value(actorRLSContextKey{}).(actorRLSIdentity)
-	if studentScoped && identity.studentID > 0 && actorScoped {
-		return nil, errors.New("conflicting PostgreSQL student and staff actor contexts")
+	systemScoped, _ := ctx.Value(systemRLSContextKey{}).(bool)
+	// A narrowly scoped internal repository operation uses user_runtime plus a
+	// signed service context. A staff actor retains the actor context instead of
+	// inheriting a caller-supplied student ID. Neither path bypasses PostgreSQL RLS.
+	if systemScoped || actorScoped {
+		studentScoped = false
 	}
 	if actorScoped && (actor.staffID <= 0 || actor.revision <= 0) {
 		return nil, errors.New("invalid Auth actor authorization context")
