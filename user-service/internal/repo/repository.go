@@ -24,6 +24,7 @@ var (
 // The signed scoped executor implements it and wraps every statement in a
 // transaction-local Platform-verified RLS context.
 type DatabaseExecutor interface {
+	Begin(context.Context) (pgx.Tx, error)
 	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 	Query(context.Context, string, ...any) (pgx.Rows, error)
