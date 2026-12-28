@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type StaffTelegramRepository struct{ pool *pgxpool.Pool }
+type StaffTelegramRepository struct{ pool DatabaseExecutor }
 
-func NewStaffTelegramRepository(pool *pgxpool.Pool) *StaffTelegramRepository {
+func NewStaffTelegramRepository(pool DatabaseExecutor) *StaffTelegramRepository {
 	return &StaffTelegramRepository{pool: pool}
 }
 
