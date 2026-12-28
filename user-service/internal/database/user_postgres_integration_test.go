@@ -584,20 +584,61 @@ func assertConversationForeignKeyConsistency(t *testing.T, ctx context.Context, 
 	`, messageA, conversationB); err == nil {
 		t.Error("conversation delivery accepted a conversation_id different from its message")
 	}
-	if _, err := admin.Exec(ctx, `
-		INSERT INTO "user".conversation_message_deliveries (
-			message_id, channel, response_wait_id, response_wait_generation
-		)
-		SELECT $1, 'curator_reminder_4h', wait.id, wait.generation
-		FROM "user".conversation_response_waits wait
-		WHERE wait.id = $2
-	`, messageA, waitA); err != nil {
-		t.Fatalf("insert valid same-conversation delivery: %v", err)
+
+	var messageA2 int64
+	if err := admin.QueryRow(ctx, "INSERT INTO \"user\".conversation_messages(conversation_id, sender_participant_id, body_text) VALUES ($1, $2, 'User PostgreSQL integration follow-up message') RETURNING id", conversationA, participantA).Scan(&messageA2); err != nil {
+		t.Fatalf("create follow-up message in conversation A: %v", err)
 	}
+
+	generationTx, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin response wait generation refresh: %v", err)
+	}
+	var nextGeneration int
+	if err := generationTx.QueryRow(ctx, "UPDATE \"user\".conversation_response_waits SET student_message_id = $2, generation = generation + 1, responded_at = NULL, updated_at = clock_timestamp() WHERE id = $1 RETURNING generation", waitA, messageA2).Scan(&nextGeneration); err != nil {
+		_ = generationTx.Rollback(ctx)
+		t.Fatalf("advance response wait generation: %v", err)
+	}
+	if _, err := generationTx.Exec(ctx, "UPDATE \"user\".conversation_message_deliveries SET delivery_status = CASE WHEN channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation') AND delivery_status IN ('pending', 'processing', 'retry', 'failed') THEN 'cancelled' ELSE delivery_status END, locked_at = CASE WHEN channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation') AND delivery_status IN ('pending', 'processing', 'retry', 'failed') THEN NULL ELSE locked_at END, response_wait_id = NULL, response_wait_generation = NULL, updated_at = now() WHERE response_wait_id = $1 AND response_wait_generation <> $2", waitA, nextGeneration); err != nil {
+		_ = generationTx.Rollback(ctx)
+		t.Fatalf("detach stale generation deliveries: %v", err)
+	}
+	if _, err := generationTx.Exec(ctx, "INSERT INTO \"user\".conversation_message_deliveries (message_id, channel, response_wait_id, response_wait_generation) VALUES ($1, 'curator_reminder_24h', $2, $3)", messageA2, waitA, nextGeneration); err != nil {
+		_ = generationTx.Rollback(ctx)
+		t.Fatalf("insert new generation delivery: %v", err)
+	}
+	if err := generationTx.Commit(ctx); err != nil {
+		t.Fatalf("commit response wait generation refresh: %v", err)
+	}
+
+	var staleStatus string
+	var staleWaitIDNull, staleGenerationNull bool
+	if err := admin.QueryRow(ctx, "SELECT delivery_status, response_wait_id IS NULL, response_wait_generation IS NULL FROM \"user\".conversation_message_deliveries WHERE message_id = $1 AND channel = 'curator_reminder_4h'", messageA).Scan(&staleStatus, &staleWaitIDNull, &staleGenerationNull); err != nil {
+		t.Fatalf("read stale generation delivery: %v", err)
+	}
+	if staleStatus != "cancelled" || !staleWaitIDNull || !staleGenerationNull {
+		t.Errorf("stale delivery not retired: status=%q wait_null=%t generation_null=%t", staleStatus, staleWaitIDNull, staleGenerationNull)
+	}
+	var currentWaitID int64
+	var currentWaitGeneration int
+	if err := admin.QueryRow(ctx, "SELECT response_wait_id, response_wait_generation FROM \"user\".conversation_message_deliveries WHERE message_id = $1 AND channel = 'curator_reminder_24h'", messageA2).Scan(&currentWaitID, &currentWaitGeneration); err != nil {
+		t.Fatalf("read current generation delivery: %v", err)
+	}
+	if currentWaitID != waitA || currentWaitGeneration != nextGeneration {
+		t.Errorf("current delivery has wait/generation %d/%d, want %d/%d", currentWaitID, currentWaitGeneration, waitA, nextGeneration)
+	}
+
 	if _, err := admin.Exec(ctx, `
 		DELETE FROM "user".conversation_response_waits WHERE id = $1
 	`, waitA); err != nil {
 		t.Fatalf("delete response wait and clear delivery reference: %v", err)
+	}
+	var currentWaitCleared bool
+	if err := admin.QueryRow(ctx, "SELECT response_wait_id IS NULL AND response_wait_generation IS NULL FROM \"user\".conversation_message_deliveries WHERE message_id = $1 AND channel = 'curator_reminder_24h'", messageA2).Scan(&currentWaitCleared); err != nil {
+		t.Fatalf("read current delivery after response wait deletion: %v", err)
+	}
+	if !currentWaitCleared {
+		t.Error("deleting response wait did not clear the current delivery's composite reference")
 	}
 	var preservedConversation int64
 	var clearedWaitID, clearedWaitGeneration bool

@@ -256,10 +256,22 @@ func scheduleResponseWaitTasksTx(
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE "user".conversation_message_deliveries
-		SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now()
+		SET delivery_status = CASE
+		        WHEN channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation')
+		         AND delivery_status IN ('pending', 'processing', 'retry', 'failed')
+		        THEN 'cancelled'
+		        ELSE delivery_status
+		    END,
+		    locked_at = CASE
+		        WHEN channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation')
+		         AND delivery_status IN ('pending', 'processing', 'retry', 'failed')
+		        THEN NULL
+		        ELSE locked_at
+		    END,
+		    response_wait_id = NULL,
+		    response_wait_generation = NULL,
+		    updated_at = now()
 		WHERE response_wait_id = $1 AND response_wait_generation <> $2
-		  AND channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation')
-		  AND delivery_status IN ('pending', 'processing', 'retry', 'failed')
 		`, waitID, generation); err != nil {
 		return mapDatabaseError("отменить старое поколение напоминаний", err)
 	}
