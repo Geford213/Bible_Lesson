@@ -219,22 +219,24 @@ func seedUserRLSFixtures(t *testing.T, ctx context.Context, admin *pgx.Conn) (st
 	}
 	if _, err := admin.Exec(ctx, `
 		INSERT INTO "user".staff_profiles (staff_id, display_name, business_status, provisioning_state)
-		VALUES ($1, 'PostgreSQL RLS Curator', 'active', 'active')
+		VALUES ($1, 'PostgreSQL RLS Curator', 'active', 'active'),
+		       ($2, 'PostgreSQL RLS Administrator', 'active', 'active')
 		ON CONFLICT (staff_id) DO NOTHING
-	`, actorID); err != nil {
+	`, actorID, actorID+1); err != nil {
 		t.Fatalf("seed User staff profile fixture: %v", err)
 	}
 	if _, err := admin.Exec(ctx, `
 		INSERT INTO "user".staff_authorization_projection (
 			staff_id, auth_status, role_codes, authorization_revision, login_email
 		)
-		VALUES ($1, 'active', ARRAY['curator']::text[], 1, 'rls-test@example.invalid')
+		VALUES ($1, 'active', ARRAY['curator']::text[], 1, 'rls-test@example.invalid'),
+		       ($2, 'active', ARRAY['administrator']::text[], 1, 'admin-rls-test@example.invalid')
 		ON CONFLICT (staff_id) DO UPDATE
 		SET auth_status = EXCLUDED.auth_status,
 		    role_codes = EXCLUDED.role_codes,
 		    authorization_revision = EXCLUDED.authorization_revision,
 		    login_email = EXCLUDED.login_email
-	`, actorID); err != nil {
+	`, actorID, actorID+1); err != nil {
 		t.Fatalf("seed User Auth projection fixture: %v", err)
 	}
 	if _, err := admin.Exec(ctx, `
@@ -324,6 +326,15 @@ func assertStudentContextIsolation(t *testing.T, ctx context.Context, runtime *p
 		_ = tx.Rollback(ctx)
 		t.Fatalf("Student RLS returned %v, want only [%d] (must exclude %d)", ids, studentA, studentB)
 	}
+	var studentProjectionRows int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_authorization_projection WHERE staff_id IN ($1, $2)`, actorID, actorID+1).Scan(&studentProjectionRows); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("read staff projection under student context (must not recurse): %v", err)
+	}
+	if studentProjectionRows != 0 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("student context exposed %d Auth projection rows, want 0", studentProjectionRows)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit Student RLS test transaction: %v", err)
 	}
@@ -387,6 +398,15 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 		_ = tx.Rollback(ctx)
 		t.Fatalf("Auth actor context exposed %d own staff profiles, want 1", count)
 	}
+	var actorProjectionRows int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_authorization_projection WHERE staff_id IN ($1, $2)`, actorID, actorID+1).Scan(&actorProjectionRows); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("read Auth projection under actor context: %v", err)
+	}
+	if actorProjectionRows != 1 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("Auth actor context saw %d projection rows, want only its own row", actorProjectionRows)
+	}
 
 	var assignedVisible, foreignVisible int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".students WHERE id = $1`, assignedStudentID).Scan(&assignedVisible); err != nil {
@@ -422,11 +442,33 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit Auth actor context transaction: %v", err)
 	}
+
+	serviceTx, err := runtime.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin signed service context transaction: %v", err)
+	}
+	serviceToken := signUserTestContext(t, ctx, serviceTx, key, keyID, rlscontext.ServiceContext, "", "", 0)
+	if _, err := serviceTx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", serviceToken); err != nil {
+		_ = serviceTx.Rollback(ctx)
+		t.Fatalf("set signed service context: %v", err)
+	}
+	var serviceProjectionRows int
+	if err := serviceTx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_authorization_projection WHERE staff_id IN ($1, $2)`, actorID, actorID+1).Scan(&serviceProjectionRows); err != nil {
+		_ = serviceTx.Rollback(ctx)
+		t.Fatalf("read Auth projections under service context: %v", err)
+	}
+	if serviceProjectionRows != 2 {
+		_ = serviceTx.Rollback(ctx)
+		t.Fatalf("service context saw %d Auth projection rows, want 2", serviceProjectionRows)
+	}
+	if err := serviceTx.Commit(ctx); err != nil {
+		t.Fatalf("commit signed service context transaction: %v", err)
+	}
 }
 
 func assertConversationForeignKeyConsistency(t *testing.T, ctx context.Context, admin *pgx.Conn, studentA, studentB int64) {
 	t.Helper()
-	var conversationA, conversationB, participantA, participantB, messageA int64
+	var conversationA, conversationB, participantA, participantB, messageA, messageB int64
 	if err := admin.QueryRow(ctx, `
 		INSERT INTO "user".conversations(student_id) VALUES ($1) RETURNING id
 	`, studentA).Scan(&conversationA); err != nil {
@@ -456,6 +498,13 @@ func assertConversationForeignKeyConsistency(t *testing.T, ctx context.Context, 
 	`, conversationA, participantA).Scan(&messageA); err != nil {
 		t.Fatalf("create conversation message: %v", err)
 	}
+	if err := admin.QueryRow(ctx, `
+		INSERT INTO "user".conversation_messages(conversation_id, sender_participant_id, body_text)
+		VALUES ($1, $2, 'User PostgreSQL integration message B')
+		RETURNING id
+	`, conversationB, participantB).Scan(&messageB); err != nil {
+		t.Fatalf("create conversation message B: %v", err)
+	}
 	if _, err := admin.Exec(ctx, `
 		INSERT INTO "user".conversation_message_reads(message_id, participant_id, conversation_id)
 		VALUES ($1, $2, $3)
@@ -467,6 +516,78 @@ func assertConversationForeignKeyConsistency(t *testing.T, ctx context.Context, 
 		VALUES ($1, $2, 'invalid cross-conversation sender')
 	`, conversationA, participantB); err == nil {
 		t.Error("conversation_messages accepted a sender from a different conversation")
+	}
+
+	var waitA, waitB int64
+	if err := admin.QueryRow(ctx, `
+		INSERT INTO "user".conversation_response_waits (
+			conversation_id, student_message_id, first_reminder_at, second_reminder_at, escalation_at
+		)
+		VALUES ($1, $2, clock_timestamp() + interval '1 hour',
+		        clock_timestamp() + interval '2 hours',
+		        clock_timestamp() + interval '3 hours')
+		RETURNING id
+	`, conversationA, messageA).Scan(&waitA); err != nil {
+		t.Fatalf("create response wait A: %v", err)
+	}
+	if err := admin.QueryRow(ctx, `
+		INSERT INTO "user".conversation_response_waits (
+			conversation_id, student_message_id, first_reminder_at, second_reminder_at, escalation_at
+		)
+		VALUES ($1, $2, clock_timestamp() + interval '1 hour',
+		        clock_timestamp() + interval '2 hours',
+		        clock_timestamp() + interval '3 hours')
+		RETURNING id
+	`, conversationB, messageB).Scan(&waitB); err != nil {
+		t.Fatalf("create response wait B: %v", err)
+	}
+	var waitBGeneration int
+	if err := admin.QueryRow(ctx, `
+		SELECT generation FROM "user".conversation_response_waits WHERE id = $1
+	`, waitB).Scan(&waitBGeneration); err != nil {
+		t.Fatalf("read response wait B generation: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO "user".conversation_message_deliveries (
+			message_id, channel, response_wait_id, response_wait_generation
+		)
+		VALUES ($1, 'curator_reminder_4h', $2, $3)
+	`, messageA, waitB, waitBGeneration); err == nil {
+		t.Error("conversation delivery accepted a response wait from a different conversation")
+	}
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO "user".conversation_message_deliveries (message_id, conversation_id, channel)
+		VALUES ($1, $2, 'curator_reminder_4h')
+	`, messageA, conversationB); err == nil {
+		t.Error("conversation delivery accepted a conversation_id different from its message")
+	}
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO "user".conversation_message_deliveries (
+			message_id, channel, response_wait_id, response_wait_generation
+		)
+		SELECT $1, 'curator_reminder_4h', wait.id, wait.generation
+		FROM "user".conversation_response_waits wait
+		WHERE wait.id = $2
+	`, messageA, waitA); err != nil {
+		t.Fatalf("insert valid same-conversation delivery: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `
+		DELETE FROM "user".conversation_response_waits WHERE id = $1
+	`, waitA); err != nil {
+		t.Fatalf("delete response wait and clear delivery reference: %v", err)
+	}
+	var preservedConversation int64
+	var clearedWaitID, clearedWaitGeneration bool
+	if err := admin.QueryRow(ctx, `
+		SELECT conversation_id, response_wait_id IS NULL, response_wait_generation IS NULL
+		FROM "user".conversation_message_deliveries
+		WHERE message_id = $1 AND channel = 'curator_reminder_4h'
+	`, messageA).Scan(&preservedConversation, &clearedWaitID, &clearedWaitGeneration); err != nil {
+		t.Fatalf("read delivery after deleting response wait: %v", err)
+	}
+	if preservedConversation != conversationA || !clearedWaitID || !clearedWaitGeneration {
+		t.Errorf("response wait deletion left incompatible delivery state: conversation=%d wait_id_null=%t generation_null=%t",
+			preservedConversation, clearedWaitID, clearedWaitGeneration)
 	}
 }
 

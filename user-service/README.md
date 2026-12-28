@@ -2,7 +2,7 @@
 
 Module: `github.com/Quantum103/Tele_arch/user-service`
 
-User Service owns student and staff profiles, local staff roles, curator assignments, standard staff referrals, Telegram bindings, conversations/messages, staff notification preferences/history/events, and user-owned privacy records.
+User Service owns student identity, staff business profiles, curator assignments, referral metadata, Telegram bindings, conversations/messages, notification preferences/history/events, and User-owned privacy records. Auth owns staff credentials, authentication status, role catalogue and role assignments. User stores only a non-authoritative Auth authorization projection; `staff_accounts`, `staff_roles` and `staff_role_assignments` are read-only `security_invoker` compatibility views, not Auth-owned base tables.
 
 ## Ownership and security
 
@@ -18,13 +18,13 @@ User Service owns student and staff profiles, local staff roles, curator assignm
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/v1/staff/admin/staff` | Read staff profiles and locally-owned role assignments; Auth-only fields are omitted |
+| GET | `/api/v1/staff/admin/staff` | Read staff business profiles and Auth authorization projection through read-only compatibility views |
 | GET | `/api/v1/staff/admin/students` | Admin student list with Lessons progress enrichment |
 | GET | `/api/v1/staff/admin/audit-events` | Read staff audit metadata with cursor pagination |
 | PUT | `/api/v1/staff/admin/students/{studentID}/curator` | Atomically assign or transfer curator |
 | DELETE | `/api/v1/staff/admin/students/{studentID}/curator` | End current curator assignment |
-| POST | `/api/v1/staff/admin/staff/{staffID}/roles` | Grant `curator` or `administrator` role |
-| DELETE | `/api/v1/staff/admin/staff/{staffID}/roles/{roleCode}` | Revoke local role assignment |
+| POST | `/api/v1/staff/admin/staff/{staffID}/roles` | Request Auth-owned role grant using optimistic revision and idempotency |
+| DELETE | `/api/v1/staff/admin/staff/{staffID}/roles/{roleCode}` | Request Auth-owned role revocation using optimistic revision and idempotency |
 | GET | `/api/v1/staff/students` | Students visible to current curator/admin |
 | PUT | `/api/v1/staff/students/{studentID}/label` | Set staff-only student label |
 | POST | `/api/v1/staff/students/{studentID}/conversation` | Ensure a conversation for an authorized curator |
@@ -105,13 +105,22 @@ JSON endpoints return JSON reads/creates and HTTP 204 for state transitions. Dom
 
 ## Required upstream HTTP contracts
 
-### Auth Service (already implemented)
+### Auth Service contracts
 
+Implemented session operations:
 - `POST /internal/v1/auth/session/validate` with `{"session_token":"..."}`
 - `POST /internal/v1/auth/miniapp/session/validate` with `{"session_token":"...","init_data":"..."}`
 - `POST /internal/v1/auth/miniapp/sessions/revoke-user` with `{"telegram_id":123}`
 
-All require `X-Internal-Service-Token`. Auth staff-management endpoints for create/deactivate/password/MFA operations and session-bound CSRF verification are still required.
+The following authorization endpoints are the User Client's version-1 contract but are **not registered in the current Auth Service yet**. They are an explicit dependency for the next Auth implementation stage; User Service fails closed while they are unavailable and does not emulate Auth or write Auth-owned authorization tables.
+
+- `GET /internal/v1/auth/staff/accounts/{staffID}/authorization` returns the direct snapshot DTO `staff_id`, `auth_status`, `role_codes`, `authorization_revision`, `login_email`.
+- `POST /internal/v1/auth/staff/authorization/roles/grant`
+- `POST /internal/v1/auth/staff/authorization/roles/revoke`
+
+Role-command JSON uses `api_version=1`, `actor_staff_id`, `expected_authorization_revision`, `target_staff_id`, `role_code`, `idempotency_key`, `request_id` and `correlation_id`. Requests also carry `X-Contract-Version: 1`, `X-Internal-Service-Token`, `Idempotency-Key`, `X-Request-ID` and `X-Correlation-ID`. HTTP 409/412 map to the typed authorization-revision conflict; 401/403 deny; unavailable or invalid Auth responses fail closed.
+
+The Auth stage must implement these exact endpoints and DTO/header semantics. Do not copy authoritative roles into User tables or allow User to write the Auth projection. Auth staff account lifecycle and session-bound CSRF additions remain separate contract dependencies.
 
 ### Lessons Service (dependency; not yet implemented in the target service)
 
@@ -122,12 +131,33 @@ All require `X-Internal-Service-Token`. Auth staff-management endpoints for crea
 
 Until Lessons implements these endpoints, privacy export/delete, cabinet lookup and student-list learning progress enrichment return 503. User Service does not access Lessons database. Course/lesson title enrichment for staff notification templates also needs a Lessons-owned HTTP projection; User Service SQL no longer joins those tables.
 
-## Configuration and runtime
+## PostgreSQL ownership, roles and runtime
 
-Required: `INTERNAL_SERVICE_TOKEN`, `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER=bible_runtime`, `DATABASE_PASSWORD`, `DATABASE_SYSTEM_PASSWORD`, and `STAFF_REFERRAL_HMAC_KEY` (base64-encoded 32-byte key).
+User migrations create objects only in schema `user`. The `user_owner` role owns the schema, tables, views, sequences, functions and triggers. The application connects through exactly one pool as `user_runtime`: `NOSUPERUSER NOBYPASSRLS`, not an object owner, no schema CREATE privilege, and no USAGE on `auth` or `lessons`. The User container receives only `DATABASE_PASSWORD`; the separate `user_system` credential is held in its own Docker secret volume and is not mounted into User Service. User code never opens a privileged or second PostgreSQL pool.
 
-Optional: `USER_SERVICE_HTTP_ADDR` (default `:8082`), `AUTH_SERVICE_URL` (default `http://auth-service:8081`), `LESSONS_SERVICE_URL`, `TELEGRAM_BOT_USERNAME`, `DATABASE_PORT`, `DATABASE_SSLMODE`, pool sizes, `COOKIE_SECURE`, and trusted proxy CIDRs.
+The Auth compatibility views `user.staff_accounts`, `user.staff_roles` and `user.staff_role_assignments` are `security_invoker` and read-only. They are projections over `user.staff_profiles` and `user.staff_authorization_projection`; they are not authoritative Auth tables. Auth owns role assignments and effective authorization. User may update its projection only from a trusted Auth response/event under signed service context. Sensitive role changes always call Auth and use the expected authorization revision.
 
-The process opens independent runtime and trusted system PostgreSQL pools, exposes liveness/readiness endpoints and gracefully shuts down on SIGINT/SIGTERM. Rate limiting is process-local; multi-replica deployments should add a shared limiter.
+### Signed RLS Context and transactions
 
-No source `*_test.go`, SQL migrations/schema, database dumps or PostgreSQL deployment files were copied. The owning integration must provision User Service tables/roles separately. Go build and tests require Go 1.27.0, module access, provisioned database schema, and reachable Auth/Lessons services.
+Every protected database operation uses the single signed `DatabaseExecutor` over `user_runtime`. The executor begins a PostgreSQL transaction, reads `txid_current()` and `pg_backend_pid()`, signs the claims with the Platform HMAC key and installs `app.rls_context` transaction-locally. The Platform verifier rejects unsigned/forged tokens and checks caller, schema, resource, action, expiry, transaction and backend binding. Student identity, Auth actor ID/revision and service context are distinct claims. Service context is used only by internal User operations after upstream authentication/business authorization; it is not a second role and does not bypass RLS.
+
+A repository operation that needs multiple statements starts one transaction with `DatabaseExecutor.BeginTx` and passes that `pgx.Tx` to transaction-scoped helpers. Helpers do not start nested transactions. No query falls back to `public`, Auth or Lessons schemas. Repository SQL uses the User schema explicitly.
+
+### Migration order and verification state
+
+The global order for this slice is `000001` Platform security foundation, then User migrations `020000`, `020001`, `020002` and `020003`. Migration 020002 adds same-conversation foreign keys and the delivery guard trigger; 020003 scopes Auth projection reads to the current actor or signed service context and removes indirect assignment-policy recursion. The registry records reservations and does not imply application. No migration is reported as applied until the PostgreSQL 18 integration workflow confirms it.
+
+### Cross-service access
+
+- Auth-owned credentials, account state and authoritative roles are accessed only through Auth HTTP contracts. User has no SQL usage privilege on `auth`.
+- Lessons-owned courses, lessons, answers, reviews and progress are accessed only through Lessons HTTP contracts. User has no SQL usage privilege on `lessons`.
+- User owns students, business profiles, Telegram bindings, curator assignments, conversations, notification records and audit records.
+- There is no shared application credential, cross-schema write, or User-side substitute implementation of the Auth authorization endpoints.
+
+### Configuration and operational requirements
+
+Required database settings: `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER=user_runtime`, `DATABASE_PASSWORD`, `PLATFORM_CONTEXT_HMAC_KEY_FILE` and `PLATFORM_CONTEXT_KEY_ID_FILE`. `STAFF_REFERRAL_HMAC_KEY` must decode to 32 bytes. Internal peer credentials (`USER_TOKEN_LESSONS`, `USER_TOKEN_LESSONS_BOT`, `USER_TOKEN_NOTIFICATIONS_BOT`, `AUTH_SERVICE_TOKEN`, `LESSONS_SERVICE_TOKEN`) must be strong and unique.
+
+Optional settings include `USER_SERVICE_HTTP_ADDR` (default `:8082`), `AUTH_SERVICE_URL`, `LESSONS_SERVICE_URL`, `DATABASE_PORT`, `DATABASE_SSLMODE`, pool sizes, `COOKIE_SECURE` and trusted proxy CIDRs. There are deliberately no `DATABASE_SYSTEM_USER` or `DATABASE_SYSTEM_PASSWORD_FILE` settings.
+
+PostgreSQL 18 integration, Go tests, `go vet`, `go build` and Compose validation must be run in the repository CI/deployment environment with Go 1.27, module access, provisioned test roles/secrets and a disposable PostgreSQL 18 instance. A reserved migration is not considered applied based on static inspection alone.

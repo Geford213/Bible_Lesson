@@ -9,8 +9,10 @@ Engine history table is authoritative for applied versions.
 | Version | Owner | Filename | Purpose | Dependency | Status |
 |---:|---|---|---|---|---|
 | 000001 | Platform | `000001_platform_security_foundation.up.sql` | Create service schemas and owner roles, protected HMAC key storage/verifier, registered system-operation table, Platform audit ledger and controlled function grants | C0 PostgreSQL bootstrap and Migration Engine | Reserved for C2; not verified as applied |
-| 020001 | User | `020001_user_curator_rls.up.sql` | Enforce live Auth authorization revision and User curator assignment isolation in student, conversation, message, read and delivery RLS policies | User 020000 domain schema | Reserved by `implementation/postgresql-user`; pending review and PostgreSQL integration tests |
-| 020000 | User | `020000_user_domain_schema.up.sql` | Create User-owned students, curator assignments, staff profiles/read projection, referrals, conversations, deliveries, Telegram receipts, local staff audit and audit outbox with signed-context RLS | Platform 000001 and C2 security foundation | Reserved by `implementation/postgresql-user`; pending review and PostgreSQL integration tests |
+| 020000 | User | `020000_user_domain_schema.up.sql` | Create User-owned students, curator assignments, staff profiles/read projection, read-only Auth compatibility views, referrals, conversations, deliveries, Telegram receipts, local staff audit and audit outbox | Platform 000001 and C2 security foundation | Reserved by `implementation/postgresql-user`; pending PostgreSQL 18 integration verification |
+| 020001 | User | `020001_user_curator_rls.up.sql` | Enforce live Auth authorization revision and User curator assignment isolation in student, conversation, message, read and delivery RLS policies | User 020000 domain schema | Reserved by `implementation/postgresql-user`; pending PostgreSQL 18 integration verification |
+| 020002 | User | `020002_user_conversation_graph_integrity.up.sql` | Enforce same-conversation message/delivery and response-wait/delivery relationships using composite foreign keys and a SECURITY INVOKER guard trigger | User 020000 domain schema | Reserved by User C3-B finalization; not applied |
+| 020003 | User | `020003_user_staff_projection_rls_hardening.up.sql` | Scope Auth authorization projection reads to the current actor or signed service context and remove indirect assignment-policy recursion | User 020001 RLS policies | Reserved by User C3-B finalization; not applied |
 
 ## Allocation rules
 
