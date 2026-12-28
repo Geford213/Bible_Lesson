@@ -59,6 +59,7 @@ func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 	if err := repository.CheckReady(ctx); err != nil {
 		t.Fatalf("Auth database readiness: %v", err)
 	}
+	assertAuthSchemaConstraintsAndIndexes(t, ctx, pool)
 
 	var currentRole, sessionRole, databaseName string
 	var superuser, bypassRLS bool
@@ -285,6 +286,36 @@ func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 	if err := repository.CancelStaffMFADeviceRotation(ctx, adminID, rotationID, secondSession.TokenHash); err != nil {
 		t.Fatalf("cancel trusted-device rotation: %v", err)
 	}
+
+	// A subsequent replacement can be completed. The old recovery set is
+	// invalidated atomically and the new encrypted seed becomes active.
+	secondRotationID, err := repository.StartStaffMFADeviceRotation(
+		ctx, adminID, secondSession.TokenHash, 2, []byte(strings.Repeat("n", 64)), time.Now().Add(4*time.Minute),
+	)
+	if err != nil {
+		t.Fatalf("start second trusted-device rotation: %v", err)
+	}
+	if _, err := repository.GetStaffMFADeviceRotation(ctx, adminID, secondRotationID); err != nil {
+		t.Fatalf("increment second trusted-device rotation attempt: %v", err)
+	}
+	newRecoveryHashes := integrationRecoveryHashes(t)
+	if err := repository.CompleteStaffMFADeviceRotation(
+		ctx, adminID, secondRotationID, secondSession.TokenHash, 3, newRecoveryHashes,
+	); err != nil {
+		t.Fatalf("complete trusted-device rotation: %v", err)
+	}
+	newCiphertext, err := repository.GetMFASecretCiphertext(ctx, adminID)
+	if err != nil || string(newCiphertext) != strings.Repeat("n", 64) {
+		t.Fatalf("new MFA device secret not active: len=%d err=%v", len(newCiphertext), err)
+	}
+	var remainingRecoveryCodes int
+	if err := pool.QueryRow(ctx,
+		"SELECT count(*) FROM auth.staff_mfa_recovery_codes WHERE staff_id = $1",
+		adminID,
+	).Scan(&remainingRecoveryCodes); err != nil || remainingRecoveryCodes != len(newRecoveryHashes) {
+		t.Fatalf("replacement recovery-code set: count=%d err=%v", remainingRecoveryCodes, err)
+	}
+
 	if err := repository.RevokeSessionByTokenHash(ctx, secondSession.TokenHash); err != nil {
 		t.Fatalf("revoke MFA session: %v", err)
 	}
@@ -438,4 +469,75 @@ func containsString(values []string, target string) bool {
 		}
 	}
 	return false
+}
+
+
+func assertAuthSchemaConstraintsAndIndexes(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	requiredIndexes := []string{
+		"staff_auth_accounts_login_email_uq",
+		"staff_role_assignments_active_uq",
+		"staff_sessions_token_hash_uq",
+		"staff_mfa_challenges_token_hash_uq",
+		"staff_mfa_device_rotations_one_pending_uq",
+		"security_events_actor_action_time_idx",
+		"auth_audit_outbox_pending_idx",
+	}
+	for _, index := range requiredIndexes {
+		var exists bool
+		if err := pool.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				  FROM pg_catalog.pg_indexes
+				 WHERE schemaname = 'auth' AND indexname = $1
+			)
+		`, index).Scan(&exists); err != nil {
+			t.Fatalf("inspect Auth index %s: %v", index, err)
+		}
+		if !exists {
+			t.Errorf("required Auth index %s does not exist", index)
+		}
+	}
+
+	requiredConstraints := []string{
+		"staff_auth_accounts_password_hash_nonempty",
+		"staff_auth_accounts_mfa_state",
+		"staff_role_assignments_revocation_time",
+		"staff_sessions_token_hash_size",
+		"staff_mfa_challenges_attempts",
+		"staff_mfa_recovery_codes_hash_size",
+		"staff_mfa_device_rotations_ciphertext",
+	}
+	for _, constraint := range requiredConstraints {
+		var exists bool
+		if err := pool.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				  FROM pg_catalog.pg_constraint constraint_row
+				  JOIN pg_catalog.pg_namespace namespace
+				    ON namespace.oid = constraint_row.connamespace
+				 WHERE namespace.nspname = 'auth'
+				   AND constraint_row.conname = $1
+				   AND constraint_row.convalidated
+			)
+		`, constraint).Scan(&exists); err != nil {
+			t.Fatalf("inspect Auth constraint %s: %v", constraint, err)
+		}
+		if !exists {
+			t.Errorf("required validated Auth constraint %s does not exist", constraint)
+		}
+	}
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO auth.staff_sessions(staff_id, token_hash, csrf_token_hash, expires_at)
+		VALUES (1, decode('00','hex'), decode(repeat('00',32),'hex'), now() + interval '1 hour')
+	`); err == nil {
+		t.Error("staff_sessions accepted a token digest with invalid length")
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO auth.staff_mfa_recovery_codes(staff_id, code_hash)
+		VALUES (9223372036854770000, decode(repeat('00',32),'hex'))
+	`); err == nil {
+		t.Error("MFA recovery code accepted a reference to a missing Auth account")
+	}
 }
