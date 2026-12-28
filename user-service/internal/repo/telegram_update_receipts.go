@@ -134,7 +134,7 @@ func (r *TelegramUpdateReceiptRepository) pruneExpired(ctx context.Context) erro
 	if time.Since(r.lastCleanup) < time.Hour {
 		return nil
 	}
-	if _, err := r.pool.Exec(ctx, "SELECT "user".prune_telegram_update_receipts()"); err != nil {
+	if _, err := r.pool.Exec(ctx, `SELECT "user".prune_telegram_update_receipts()`); err != nil {
 		return mapDatabaseError("prune expired Telegram update receipts", err)
 	}
 	r.lastCleanup = time.Now()
