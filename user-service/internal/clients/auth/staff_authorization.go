@@ -35,6 +35,24 @@ type staffRoleCommand struct {
 	CorrelationID                string `json:"correlation_id"`
 }
 
+
+func mapStaffAuthorizationHTTPError(status int) error {
+	switch status {
+	case http.StatusUnauthorized:
+		return ErrUnauthorized
+	case http.StatusForbidden:
+		return ErrForbidden
+	case http.StatusNotFound:
+		return ErrNotFound
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return ErrInvalidInput
+	case http.StatusConflict, http.StatusPreconditionFailed:
+		return ErrAuthorizationRevisionConflict
+	default:
+		return fmt.Errorf("%w: Auth staff authorization endpoint returned HTTP %d", ErrUnavailable, status)
+	}
+}
+
 func (c *Client) GetStaffAuthorizationSnapshot(ctx context.Context, staffID int64) (StaffAuthorizationSnapshot, error) {
 	var snapshot StaffAuthorizationSnapshot
 	if c == nil || c.baseURL == "" || c.token == "" || staffID <= 0 {
@@ -60,11 +78,8 @@ func (c *Client) GetStaffAuthorizationSnapshot(ctx context.Context, staffID int6
 		return snapshot, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return snapshot, ErrUnauthorized
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return snapshot, fmt.Errorf("%w: Auth authorization snapshot returned HTTP %d", ErrUnavailable, resp.StatusCode)
+		return snapshot, mapStaffAuthorizationHTTPError(resp.StatusCode)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&snapshot); err != nil {
 		return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: invalid Auth authorization snapshot response", ErrUnavailable)
@@ -154,14 +169,8 @@ func (c *Client) changeStaffRole(
 		return snapshot, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return snapshot, ErrUnauthorized
-	}
-	if resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusPreconditionFailed {
-		return snapshot, fmt.Errorf("%w: Auth rejected stale authorization revision", ErrAuthorizationRevisionConflict)
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return snapshot, fmt.Errorf("%w: Auth role command returned HTTP %d", ErrUnavailable, resp.StatusCode)
+		return snapshot, mapStaffAuthorizationHTTPError(resp.StatusCode)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&snapshot); err != nil {
 		return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: invalid Auth role command response", ErrUnavailable)
