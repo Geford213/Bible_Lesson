@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -167,14 +166,21 @@ func (c *Client) changeStaffRole(
 	if err := json.NewDecoder(resp.Body).Decode(&snapshot); err != nil {
 		return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: invalid Auth role command response", ErrUnavailable)
 	}
-	if snapshot.StaffID != targetID || snapshot.AuthorizationRevision <= expectedRevision ||
+	if snapshot.StaffID != targetID || snapshot.AuthorizationRevision <= 0 ||
 		(snapshot.AuthStatus != "active" && snapshot.AuthStatus != "inactive" && snapshot.AuthStatus != "disabled") {
-		return StaffAuthorizationSnapshot{}, errors.New("Auth returned an invalid post-command authorization snapshot")
+		return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: invalid post-command authorization snapshot", ErrUnavailable)
 	}
+	hasRequestedRole := false
 	for _, role := range snapshot.RoleCodes {
 		if role != "administrator" && role != "curator" {
-			return StaffAuthorizationSnapshot{}, errors.New("Auth returned an unknown role code")
+			return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: unknown role code in Auth response", ErrUnavailable)
 		}
+		if role == roleCode {
+			hasRequestedRole = true
+		}
+	}
+	if (operation == "grant" && !hasRequestedRole) || (operation == "revoke" && hasRequestedRole) {
+		return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: Auth response does not reflect the requested role change", ErrUnavailable)
 	}
 	return snapshot, nil
 }

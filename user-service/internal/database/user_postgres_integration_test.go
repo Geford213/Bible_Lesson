@@ -220,9 +220,10 @@ func seedUserRLSFixtures(t *testing.T, ctx context.Context, admin *pgx.Conn) (st
 	if _, err := admin.Exec(ctx, `
 		INSERT INTO "user".staff_profiles (staff_id, display_name, business_status, provisioning_state)
 		VALUES ($1, 'PostgreSQL RLS Curator', 'active', 'active'),
-		       ($2, 'PostgreSQL RLS Administrator', 'active', 'active')
+		       ($2, 'PostgreSQL RLS Administrator', 'active', 'active'),
+		       ($3, 'PostgreSQL RLS Projection Insert Target', 'active', 'active')
 		ON CONFLICT (staff_id) DO NOTHING
-	`, actorID, actorID+1); err != nil {
+	`, actorID, actorID+1, actorID+2); err != nil {
 		t.Fatalf("seed User staff profile fixture: %v", err)
 	}
 	if _, err := admin.Exec(ctx, `
@@ -439,6 +440,15 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 		_ = tx.Rollback(ctx)
 		t.Fatal("Auth actor context can mutate its own authorization projection")
 	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO "user".staff_authorization_projection (
+			staff_id, auth_status, role_codes, authorization_revision, observed_at, updated_at
+		)
+		VALUES ($1, 'active', ARRAY['curator']::text[], 1, clock_timestamp(), clock_timestamp())
+	`, actorID+2); err == nil {
+		_ = tx.Rollback(ctx)
+		t.Fatal("Auth actor context can insert an Auth authorization projection")
+	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit Auth actor context transaction: %v", err)
 	}
@@ -460,6 +470,19 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 	if serviceProjectionRows != 2 {
 		_ = serviceTx.Rollback(ctx)
 		t.Fatalf("service context saw %d Auth projection rows, want 2", serviceProjectionRows)
+	}
+	tag, err := serviceTx.Exec(ctx, `
+		UPDATE "user".staff_authorization_projection
+		SET observed_at = clock_timestamp()
+		WHERE staff_id = $1
+	`, actorID+1)
+	if err != nil {
+		_ = serviceTx.Rollback(ctx)
+		t.Fatalf("signed service context could not update Auth projection: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		_ = serviceTx.Rollback(ctx)
+		t.Fatalf("signed service context updated %d projection rows, want 1", tag.RowsAffected())
 	}
 	if err := serviceTx.Commit(ctx); err != nil {
 		t.Fatalf("commit signed service context transaction: %v", err)

@@ -24,3 +24,29 @@ CREATE POLICY user_staff_authorization_projection_read
             )
         )
     );
+
+-- Only a trusted User service operation that has already accepted an Auth
+-- response may mutate the local authorization projection. A signed actor
+-- context is never sufficient to create or alter Auth-issued authorization.
+DROP POLICY IF EXISTS user_staff_authorization_projection_insert
+    ON "user".staff_authorization_projection;
+
+CREATE POLICY user_staff_authorization_projection_insert
+    ON "user".staff_authorization_projection
+    FOR INSERT TO user_runtime
+    WITH CHECK (
+        "user".verified_context('service') IS NOT NULL
+    );
+
+DROP POLICY IF EXISTS user_staff_authorization_projection_update
+    ON "user".staff_authorization_projection;
+
+CREATE POLICY user_staff_authorization_projection_update
+    ON "user".staff_authorization_projection
+    FOR UPDATE TO user_runtime
+    USING (
+        "user".verified_context('service') IS NOT NULL
+    )
+    WITH CHECK (
+        "user".verified_context('service') IS NOT NULL
+    );

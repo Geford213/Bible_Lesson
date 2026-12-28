@@ -68,7 +68,7 @@ func TestAuthRoleCommandsUseStableIdempotencyKeyAndRevision(t *testing.T) {
 		if calls == 1 { firstKey = r.Header.Get("Idempotency-Key") } else { secondKey = r.Header.Get("Idempotency-Key") }
 		_ = json.NewEncoder(w).Encode(StaffAuthorizationSnapshot{
 			StaffID: 9, AuthStatus: "active", RoleCodes: []string{"curator"},
-			AuthorizationRevision: 12, LoginEmail: "target@example.invalid",
+			AuthorizationRevision: 2, LoginEmail: "target@example.invalid",
 		})
 	}))
 	defer server.Close()
@@ -77,7 +77,7 @@ func TestAuthRoleCommandsUseStableIdempotencyKeyAndRevision(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		snapshot, err := client.GrantStaffRole(context.Background(), 7, 11, 9, "curator")
 		if err != nil { t.Fatal(err) }
-		if snapshot.AuthorizationRevision != 12 { t.Fatalf("revision = %d, want 12", snapshot.AuthorizationRevision) }
+		if snapshot.AuthorizationRevision != 2 { t.Fatalf("target revision = %d, want 2 (independent of actor revision 11)", snapshot.AuthorizationRevision) }
 	}
 	if calls != 2 || firstKey == "" || firstKey != secondKey {
 		t.Fatalf("role command retries did not reuse idempotency key: calls=%d first=%q second=%q", calls, firstKey, secondKey)
