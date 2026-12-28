@@ -534,7 +534,7 @@ BEGIN
               FROM (VALUES
                     ('staff_id'), ('token_hash'), ('auth_version'),
                     ('challenge_type'), ('pending_secret_ciphertext'),
-                    ('expires_at'), ('attempts'), ('consumed_at'), ('created_at')
+                    ('expires_at'), ('attempts'), ('consumed_at')
                    ) AS required(column_name)
              WHERE NOT EXISTS (
                  SELECT 1
@@ -565,7 +565,10 @@ BEGIN
             SELECT legacy.staff_id, legacy.token_hash, legacy.auth_version,
                    legacy.challenge_type, legacy.pending_secret_ciphertext,
                    legacy.expires_at, legacy.attempts, legacy.consumed_at,
-                   COALESCE(legacy.created_at, clock_timestamp())
+                   COALESCE(
+                       (pg_catalog.to_jsonb(legacy)->>'created_at')::timestamptz,
+                       LEAST(clock_timestamp(), legacy.expires_at - INTERVAL '1 microsecond')
+                   )
               FROM public.staff_mfa_challenges AS legacy
         $sql$;
     END IF;
@@ -615,7 +618,7 @@ BEGIN
             SELECT required.column_name
               FROM (VALUES
                     ('id'), ('staff_id'), ('pending_secret_ciphertext'), ('status'),
-                    ('expires_at'), ('attempts'), ('created_at'), ('finished_at')
+                    ('expires_at'), ('attempts'), ('finished_at')
                    ) AS required(column_name)
              WHERE NOT EXISTS (
                  SELECT 1
@@ -655,7 +658,10 @@ BEGIN
             )
             SELECT legacy.id, legacy.staff_id, legacy.pending_secret_ciphertext,
                    legacy.status, legacy.expires_at, legacy.attempts,
-                   COALESCE(legacy.created_at, clock_timestamp()),
+                   COALESCE(
+                       (pg_catalog.to_jsonb(legacy)->>'created_at')::timestamptz,
+                       LEAST(clock_timestamp(), legacy.expires_at - INTERVAL '1 microsecond')
+                   ),
                    legacy.finished_at
               FROM public.staff_mfa_device_rotations AS legacy
             ON CONFLICT (id) DO NOTHING
