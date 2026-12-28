@@ -77,6 +77,25 @@ type Server struct {
  webSocketsClosing bool
 }
 
+func (s *Server) staffSession(next http.Handler) http.Handler {
+	return middleware.StaffSession(s.deps.Auth, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		identity, ok := middleware.StaffIdentity(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		if s.deps.Management == nil {
+			writeError(w, http.StatusServiceUnavailable, "staff_authorization_unavailable")
+			return
+		}
+		if err := s.deps.Management.SyncStaffActorProjection(r.Context(), identity); err != nil {
+			mapError(w, err)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}), s.deps.TrustedProxyCIDRs...)
+}
+
 func New(d Dependencies) http.Handler {
  handler, _ := NewWithShutdown(d)
  return handler
@@ -142,7 +161,7 @@ func(s *Server)routes(){
  mini.HandleFunc("GET /api/v1/miniapp/conversation/messages",s.miniConversationMessages)
  mini.HandleFunc("POST /api/v1/miniapp/conversation/messages",s.miniConversationSend)
  mini.HandleFunc("POST /api/v1/miniapp/conversation/read",s.miniConversationRead)
- s.mux.Handle("/api/v1/miniapp/",middleware.MiniAppSession(s.deps.Auth,s.limit(40,time.Minute,mini),s.deps.TrustedProxyCIDRs...))
+ s.mux.Handle("/api/v1/miniapp/",middleware.MiniAppSession(s.deps.Auth,s.limit(40,time.Minute,mini))
 
  admin:=http.NewServeMux()
  admin.HandleFunc("GET /api/v1/staff/admin/students",s.staffAdminStudents)
@@ -158,14 +177,14 @@ func(s *Server)routes(){
  admin.HandleFunc("PATCH /api/v1/staff/admin/staff/{staffID}/status",s.staffSetAccountStatus)
  admin.HandleFunc("POST /api/v1/staff/admin/staff/{staffID}/reset-password",s.staffResetPassword)
  admin.HandleFunc("POST /api/v1/staff/admin/staff/{staffID}/reset-mfa",s.staffResetMFA)
- s.mux.Handle("/api/v1/staff/admin/",middleware.StaffSession(s.deps.Auth,s.limit(30,time.Minute,s.auditStaffRequests(requireRoles(admin,"administrator"))),s.deps.TrustedProxyCIDRs...))
+ s.mux.Handle("/api/v1/staff/admin/",s.staffSession(s.limit(30,time.Minute,s.auditStaffRequests(requireRoles(admin,"administrator"))))
 
  studentStaff:=http.NewServeMux()
  studentStaff.HandleFunc("GET /api/v1/staff/students",s.staffStudentsList)
  studentStaff.HandleFunc("POST /api/v1/staff/students/{studentID}/conversation",s.staffEnsureConversation)
  studentStaff.HandleFunc("PUT /api/v1/staff/students/{studentID}/label",s.staffSetStudentLabel)
- s.mux.Handle("/api/v1/staff/students",middleware.StaffSession(s.deps.Auth,s.limit(90,time.Minute,s.auditStaffRequests(requireRoles(studentStaff,"curator","administrator"))),s.deps.TrustedProxyCIDRs...))
- s.mux.Handle("/api/v1/staff/students/",middleware.StaffSession(s.deps.Auth,s.limit(90,time.Minute,s.auditStaffRequests(requireRoles(studentStaff,"curator","administrator"))),s.deps.TrustedProxyCIDRs...))
+ s.mux.Handle("/api/v1/staff/students",s.staffSession(s.limit(90,time.Minute,s.auditStaffRequests(requireRoles(studentStaff,"curator","administrator"))))
+ s.mux.Handle("/api/v1/staff/students/",s.staffSession(s.limit(90,time.Minute,s.auditStaffRequests(requireRoles(studentStaff,"curator","administrator"))))
 
  conversations:=http.NewServeMux()
  conversations.HandleFunc("GET /api/v1/staff/conversations",s.staffConversationsList)
@@ -174,15 +193,15 @@ func(s *Server)routes(){
  conversations.HandleFunc("GET /api/v1/staff/conversations/{conversationID}/messages",s.staffConversationMessages)
  conversations.HandleFunc("POST /api/v1/staff/conversations/{conversationID}/messages",s.staffConversationSend)
  conversations.HandleFunc("POST /api/v1/staff/conversations/{conversationID}/read",s.staffConversationRead)
- s.mux.Handle("/api/v1/staff/conversations",middleware.StaffSession(s.deps.Auth,s.limit(120,time.Minute,s.auditStaffRequests(requireRoles(conversations,"curator","administrator"))),s.deps.TrustedProxyCIDRs...))
- s.mux.Handle("/api/v1/staff/conversations/",middleware.StaffSession(s.deps.Auth,s.limit(120,time.Minute,s.auditStaffRequests(requireRoles(conversations,"curator","administrator"))),s.deps.TrustedProxyCIDRs...))
+ s.mux.Handle("/api/v1/staff/conversations",s.staffSession(s.limit(120,time.Minute,s.auditStaffRequests(requireRoles(conversations,"curator","administrator"))))
+ s.mux.Handle("/api/v1/staff/conversations/",s.staffSession(s.limit(120,time.Minute,s.auditStaffRequests(requireRoles(conversations,"curator","administrator"))))
 
  referral:=http.NewServeMux()
  referral.HandleFunc("GET /api/v1/staff/referral-link",s.staffReferralGet)
  referral.HandleFunc("POST /api/v1/staff/referral-link",s.staffReferralCreate)
  referral.HandleFunc("POST /api/v1/staff/referral-link/lesson",s.staffCreateLessonReferralLink)
- s.mux.Handle("/api/v1/staff/referral-link",middleware.StaffSession(s.deps.Auth,s.limit(30,time.Minute,s.auditStaffRequests(requireRoles(referral,"curator","administrator"))),s.deps.TrustedProxyCIDRs...))
- s.mux.Handle("/api/v1/staff/referral-link/",middleware.StaffSession(s.deps.Auth,s.limit(30,time.Minute,s.auditStaffRequests(requireRoles(referral,"curator","administrator"))),s.deps.TrustedProxyCIDRs...))
+ s.mux.Handle("/api/v1/staff/referral-link",s.staffSession(s.limit(30,time.Minute,s.auditStaffRequests(requireRoles(referral,"curator","administrator"))))
+ s.mux.Handle("/api/v1/staff/referral-link/",s.staffSession(s.limit(30,time.Minute,s.auditStaffRequests(requireRoles(referral,"curator","administrator"))))
 
  telegram:=http.NewServeMux()
  telegram.HandleFunc("GET /api/v1/staff/telegram/status",s.staffTelegramStatus)
@@ -190,7 +209,7 @@ func(s *Server)routes(){
  telegram.HandleFunc("GET /api/v1/staff/telegram/preferences",s.staffTelegramPreferences)
  telegram.HandleFunc("PUT /api/v1/staff/telegram/preferences",s.staffTelegramPreferences)
  telegram.HandleFunc("POST /api/v1/staff/telegram/link-token",s.staffTelegramLinkToken)
- s.mux.Handle("/api/v1/staff/telegram/",middleware.StaffSession(s.deps.Auth,s.limit(60,time.Minute,s.auditStaffRequests(requireRoles(telegram,"curator","administrator"))),s.deps.TrustedProxyCIDRs...))
+ s.mux.Handle("/api/v1/staff/telegram/",s.staffSession(s.limit(60,time.Minute,s.auditStaffRequests(requireRoles(telegram,"curator","administrator"))))
 
  internal:=http.NewServeMux()
  internal.HandleFunc("GET /internal/v1/users/students/telegram/{telegramID}",s.internalStudentByTelegram)
