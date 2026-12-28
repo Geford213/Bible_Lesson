@@ -101,7 +101,7 @@ Auth uses only `auth_runtime` for ordinary PostgreSQL operations. The applicatio
 
 Do not put credentials in source code or logs. Compose mounts the Auth URL as a read-only secret file at `/run/tele-arch-db-secrets/auth/AUTH_DATABASE_URL`.
 
-The application pool is pinned to `search_path = pg_catalog, auth`, but all Auth table references remain explicitly schema-qualified. Readiness verifies:
+The application pool is pinned to `search_path = pg_catalog, auth`, but all Auth table references remain explicitly schema-qualified. Readiness also rejects any lingering Auth runtime grants on the legacy `public.staff_*` relations or on Platform's central audit ledger; existing deployments must remove those grants through their reviewed legacy-owner migration, not give Auth runtime additional ownership powers. Readiness verifies:
 
 - successful PostgreSQL ping;
 - `current_user = session_user = auth_runtime`;
@@ -140,6 +140,8 @@ Auth also exposes User-Service-token-protected internal endpoints:
 | DELETE | `/internal/v1/auth/staff/accounts/{staffID}/roles/{roleCode}` | Idempotently revoke a role using command ID and expected revision |
 
 The provisioning API shape remains compatible, but Auth no longer persists `display_name`: that field is User-owned. Auth returns the existing JSON field with an empty value until callers combine the Auth identity response with User's staff-profile contract.
+
+For the new internal grant/revoke operations, `actor_staff_id` is an assertion supplied by the authenticated `user-service` caller after it validates the initiating staff session. Auth independently verifies that the referenced actor is currently active and has the `administrator` role, and serializes the mutation with other security-state changes. The current service contract does not forward the browser's session token to Auth for a second, actor-session-bound verification; this remains a trust assumption on the internal User Service boundary.
 
 **Cutover limitation:** this C3-A branch implements the Auth-side contracts and retains legacy public relations without destructive changes. It does not yet update User Service consumers to stop using direct SQL against `public.staff_accounts`, `public.staff_roles` and `public.staff_role_assignments`. User-side API adoption, staff-profile composition and legacy table retirement must be a separate follow-up before the cross-service ownership cutover is complete.
 
