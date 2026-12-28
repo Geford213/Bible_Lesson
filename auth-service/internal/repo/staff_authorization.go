@@ -22,7 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-)
+var roleCodePattern = regexp.MustCompile()
 
 const staffAuthorizationMutationLockNamespace int32 = 1413827653
 const staffAuthorizationMutationLockID int32 = 1
@@ -175,7 +175,6 @@ func (r *StaffAuthRepository) changeStaffRole(
 		return 0, mapDatabaseError("resolve staff role", err)
 	}
 
-	// Repeated commands return their original revision only for an identical payload.
 	insert, err := tx.Exec(ctx, `
 		INSERT INTO auth.authorization_commands (
 			command_id, actor_staff_id, target_staff_id, role_id, operation, expected_revision
