@@ -179,20 +179,19 @@ var errNoAvailableCoordinator = errors.New("no active curator")
 // Global load data is read only through the dedicated bible_system pool. The runtime
 // transaction retains the advisory lock until the assignment commits, so concurrent
 // automatic allocations see the committed load from the previous allocation.
-func ensureCoordinatorAssignedTx(ctx context.Context, tx pgx.Tx, systemPool *pgxpool.Pool, studentID int64, auditAction string) error {
+func ensureCoordinatorAssignedTx(ctx context.Context, tx pgx.Tx, studentID int64, auditAction string) error {
 	if _,err:=currentCuratorTx(ctx,tx,studentID);err==nil{return nil}else if !errors.Is(err,ErrInvalidState){return err}
-	if systemPool==nil{return errors.New("trusted bible_system PostgreSQL pool is not configured")}
 	const lockKey="student_curator_assignments:automatic_least_loaded"
 	if _,err:=tx.Exec(ctx,"SELECT pg_advisory_xact_lock(hashtextextended($1,0))",lockKey);err!=nil{return mapDatabaseError("serialize automatic curator allocations",err)}
 	var previous pgtype.Int8;err:=tx.QueryRow(ctx,`SELECT curator_staff_id FROM "user".student_curator_assignments WHERE student_id=$1 AND status='active' ORDER BY assigned_at DESC,id DESC LIMIT 1 FOR UPDATE`,studentID).Scan(&previous);if err!=nil&&!errors.Is(err,pgx.ErrNoRows){return mapDatabaseError("read prior curator assignment",err)}
 	excluded:=make([]int64,0,2)
-	for { var candidate int64;err:=systemPool.QueryRow(ctx,`SELECT eligible.staff_id FROM (SELECT DISTINCT a.staff_id FROM "user".staff_accounts sa JOIN "user".staff_role_assignments a ON a.staff_id=sa.id JOIN "user".staff_roles r ON r.id=a.role_id WHERE sa.account_status='active' AND a.revoked_at IS NULL AND r.role_code='curator') eligible WHERE NOT (eligible.staff_id=ANY($1::bigint[])) ORDER BY (SELECT count(*) FROM "user".student_curator_assignments x JOIN "user".students s ON s.id=x.student_id WHERE x.curator_staff_id=eligible.staff_id AND x.status='active' AND s.account_status='active'),eligible.staff_id LIMIT 1`,excluded).Scan(&candidate);if errors.Is(err,pgx.ErrNoRows){return errNoAvailableCoordinator};if err!=nil{return mapDatabaseError("rank active curator load",err)}
+	for { var candidate int64;err:=tx.QueryRow(ctx,`SELECT eligible.staff_id FROM (SELECT DISTINCT a.staff_id FROM "user".staff_accounts sa JOIN "user".staff_role_assignments a ON a.staff_id=sa.id JOIN "user".staff_roles r ON r.id=a.role_id WHERE sa.account_status='active' AND a.revoked_at IS NULL AND r.role_code='curator') eligible WHERE NOT (eligible.staff_id=ANY($1::bigint[])) ORDER BY (SELECT count(*) FROM "user".student_curator_assignments x JOIN "user".students s ON s.id=x.student_id WHERE x.curator_staff_id=eligible.staff_id AND x.status='active' AND s.account_status='active'),eligible.staff_id LIMIT 1`,excluded).Scan(&candidate);if errors.Is(err,pgx.ErrNoRows){return errNoAvailableCoordinator};if err!=nil{return mapDatabaseError("rank active curator load",err)}
 		var locked int64;err=tx.QueryRow(ctx,`SELECT a.staff_id FROM "user".staff_role_assignments a JOIN "user".staff_roles r ON r.id=a.role_id WHERE a.staff_id=$1 AND a.revoked_at IS NULL AND r.role_code='curator' FOR UPDATE OF a`,candidate).Scan(&locked);if errors.Is(err,pgx.ErrNoRows){excluded=append(excluded,candidate);continue};if err!=nil{return mapDatabaseError("recheck selected curator role",err)};return assignStudentCuratorTx(ctx,tx,studentID,locked,nil,previous,auditAction)
 	}
 }
 
-func assignSupportCoordinatorTx(ctx context.Context, tx pgx.Tx, systemPool *pgxpool.Pool, studentID int64) error {
-	err := ensureCoordinatorAssignedTx(ctx, tx, systemPool, studentID, "student.curator.support_assign")
+func assignSupportCoordinatorTx(ctx context.Context, tx pgx.Tx, studentID int64) error {
+	err := ensureCoordinatorAssignedTx(ctx, tx, studentID, "student.curator.support_assign")
 	if errors.Is(err, errNoAvailableCoordinator) {
 		return ErrInvalidState
 	}
@@ -201,8 +200,8 @@ func assignSupportCoordinatorTx(ctx context.Context, tx pgx.Tx, systemPool *pgxp
 
 // assignCourseCoordinatorTx is used only for curator-mode course runs. It does not
 // change the student's saved learning mode; it only ensures a current coordinator.
-func assignCourseCoordinatorTx(ctx context.Context, tx pgx.Tx, systemPool *pgxpool.Pool, studentID int64) error {
-	err := ensureCoordinatorAssignedTx(ctx, tx, systemPool, studentID, "student.curator.course_assign")
+func assignCourseCoordinatorTx(ctx context.Context, tx pgx.Tx, studentID int64) error {
+	err := ensureCoordinatorAssignedTx(ctx, tx, studentID, "student.curator.course_assign")
 	if errors.Is(err, errNoAvailableCoordinator) {
 		return domain.ErrNoCurator
 	}
