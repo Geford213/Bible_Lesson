@@ -1,0 +1,104 @@
+name: Auth PostgreSQL integration
+
+on:
+  push:
+    branches:
+      - implementation/postgresql-auth
+  pull_request:
+    branches:
+      - integration/postgresql-foundation
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  auth-postgresql:
+    name: Auth migration and repository integration (PostgreSQL 18.7)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_DB: tele_arch
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres-test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tele_arch"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGDATABASE: tele_arch
+      PGUSER: postgres
+      PGPASSWORD: postgres-test-password
+      AUTH_RUNTIME_PASSWORD: auth-runtime-ci-password
+      MIGRATOR_PASSWORD: migrator-ci-password
+      TELE_ARCH_MIGRATOR_DATABASE_URL: postgres://tele_arch_migrator:migrator-ci-password@127.0.0.1:5432/tele_arch?sslmode=disable
+      AUTH_TEST_DATABASE_URL: postgres://auth_runtime:auth-runtime-ci-password@127.0.0.1:5432/tele_arch?sslmode=disable
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: auth-service/go.mod
+          cache: false
+
+      - name: Verify Go toolchain
+        run: go version
+
+      - name: Bootstrap isolated database roles
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE auth_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'auth-runtime-ci-password';
+          CREATE ROLE user_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'user-runtime-ci-password';
+          CREATE ROLE user_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'user-system-ci-password';
+          CREATE ROLE lessons_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'lessons-runtime-ci-password';
+          CREATE ROLE lessons_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'lessons-system-ci-password';
+          CREATE ROLE tele_arch_migrator LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'migrator-ci-password';
+          CREATE ROLE platform_key_provisioner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'key-provisioner-ci-password';
+          CREATE ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'audit-ingestor-ci-password';
+
+          GRANT CONNECT ON DATABASE tele_arch TO
+            auth_runtime, user_runtime, user_system, lessons_runtime, lessons_system,
+            tele_arch_migrator, platform_key_provisioner, platform_audit_ingestor;
+          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+          GRANT CONNECT, CREATE ON DATABASE tele_arch TO tele_arch_migrator;
+          GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
+          SQL
+
+      - name: Install C2 security fixture in disposable database
+        # The merged C2 migration currently performs database-level GRANT/role
+        # ownership operations that the least-privilege migrator cannot perform
+        # from a clean bootstrap. Apply only this shared fixture as the isolated
+        # PostgreSQL bootstrap administrator. Auth migration 000002 is still
+        # applied and checksum-tracked by the real Migration Engine as migrator.
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 --file=db/migrations/000001_platform_security_foundation.up.sql
+
+      - name: Apply Auth migration twice through Migration Engine
+        working-directory: db/migrate
+        run: |
+          mkdir -p "$RUNNER_TEMP/auth-migrations"
+          cp ../migrations/000002_auth_domain_schema.up.sql "$RUNNER_TEMP/auth-migrations/"
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" up
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" up
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" status
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" version
+
+      - name: Auth unit and real PostgreSQL integration tests
+        working-directory: auth-service
+        run: GOWORK=off go test -count=1 ./...
+
+      - name: Auth static analysis
+        working-directory: auth-service
+        run: |
+          GOWORK=off go vet ./...
+          GOWORK=off go build ./...
