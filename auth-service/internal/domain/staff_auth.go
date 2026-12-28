@@ -89,6 +89,7 @@ type StaffAuthorizationSnapshot struct {
 	AuthorizationRevision  int64    `json:"authorization_revision"`
 	Roles                  []string `json:"roles"`
 	Permissions            []string `json:"permissions"`
+	LoginEmail             string   `json:"-"`
 }
 
 type StaffRoleDefinition struct {

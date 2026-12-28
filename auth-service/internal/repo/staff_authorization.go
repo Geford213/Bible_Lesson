@@ -2,7 +2,10 @@ package repo
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -33,9 +36,10 @@ func (r *StaffAuthRepository) GetStaffAuthorizationSnapshot(
 
 	var snapshot domain.StaffAuthorizationSnapshot
 	err := r.pool.QueryRow(ctx, `
-		SELECT account.id,
+		SELECT account.staff_id,
 		       account.auth_status,
 		       account.authorization_revision,
+		       account.login_email,
 		       ARRAY(
 		           SELECT DISTINCT role.role_code
 		             FROM auth.staff_role_assignments assignment
@@ -56,11 +60,12 @@ func (r *StaffAuthRepository) GetStaffAuthorizationSnapshot(
 		            ORDER BY permission.permission_code
 		       )
 		  FROM auth.staff_auth_accounts account
-		 WHERE account.id = $1
+		 WHERE account.staff_id = $1
 	`, staffID).Scan(
 		&snapshot.StaffID,
 		&snapshot.AccountStatus,
 		&snapshot.AuthorizationRevision,
+		&snapshot.LoginEmail,
 		&snapshot.Roles,
 		&snapshot.Permissions,
 	)
@@ -116,7 +121,7 @@ func (r *StaffAuthRepository) GrantStaffRole(
 	roleCode, commandID string,
 	expectedRevision int64,
 ) (int64, error) {
-	return r.changeStaffRole(ctx, actorID, targetID, roleCode, commandID, expectedRevision, "grant")
+	return r.changeStaffRole(ctx, actorID, targetID, roleCode, commandID, expectedRevision, "grant", "", "")
 }
 
 func (r *StaffAuthRepository) RevokeStaffRole(
@@ -125,7 +130,61 @@ func (r *StaffAuthRepository) RevokeStaffRole(
 	roleCode, commandID string,
 	expectedRevision int64,
 ) (int64, error) {
-	return r.changeStaffRole(ctx, actorID, targetID, roleCode, commandID, expectedRevision, "revoke")
+	return r.changeStaffRole(ctx, actorID, targetID, roleCode, commandID, expectedRevision, "revoke", "", "")
+}
+
+func (r *StaffAuthRepository) GrantStaffRoleWithMetadata(
+	ctx context.Context,
+	actorID, targetID int64,
+	roleCode, idempotencyKey, requestID, correlationID string,
+	expectedRevision int64,
+) (domain.StaffAuthorizationSnapshot, error) {
+	return r.changeStaffRoleWithIdempotency(ctx, actorID, targetID, roleCode,
+		idempotencyKey, requestID, correlationID, expectedRevision, "grant")
+}
+
+func (r *StaffAuthRepository) RevokeStaffRoleWithMetadata(
+	ctx context.Context,
+	actorID, targetID int64,
+	roleCode, idempotencyKey, requestID, correlationID string,
+	expectedRevision int64,
+) (domain.StaffAuthorizationSnapshot, error) {
+	return r.changeStaffRoleWithIdempotency(ctx, actorID, targetID, roleCode,
+		idempotencyKey, requestID, correlationID, expectedRevision, "revoke")
+}
+
+func (r *StaffAuthRepository) changeStaffRoleWithIdempotency(
+	ctx context.Context,
+	actorID, targetID int64,
+	roleCode, idempotencyKey, requestID, correlationID string,
+	expectedRevision int64,
+	operation string,
+) (domain.StaffAuthorizationSnapshot, error) {
+	commandID, err := authorizationCommandIDForIdempotencyKey(idempotencyKey)
+	if err != nil || strings.TrimSpace(requestID) == "" || strings.TrimSpace(correlationID) == "" ||
+		len(requestID) > 128 || len(correlationID) > 128 {
+		return domain.StaffAuthorizationSnapshot{}, ErrInvalidInput
+	}
+	if _, err := r.changeStaffRole(ctx, actorID, targetID, roleCode, commandID,
+		expectedRevision, operation, requestID, correlationID); err != nil {
+		return domain.StaffAuthorizationSnapshot{}, err
+	}
+	return r.GetStaffAuthorizationSnapshot(ctx, targetID)
+}
+
+func authorizationCommandIDForIdempotencyKey(key string) (string, error) {
+	if len(key) != 64 {
+		return "", ErrInvalidInput
+	}
+	if _, err := hex.DecodeString(key); err != nil {
+		return "", ErrInvalidInput
+	}
+	digest := sha256.Sum256([]byte("tele-arch/auth-staff-role/v1/" + strings.ToLower(key)))
+	uuid := digest[:16]
+	uuid[6] = (uuid[6] & 0x0f) | 0x50
+	uuid[8] = (uuid[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x",
+		uuid[0:4], uuid[4:6], uuid[6:8], uuid[8:10], uuid[10:16]), nil
 }
 
 func (r *StaffAuthRepository) changeStaffRole(
@@ -133,7 +192,7 @@ func (r *StaffAuthRepository) changeStaffRole(
 	actorID, targetID int64,
 	roleCode, commandID string,
 	expectedRevision int64,
-	operation string,
+	operation, requestID, correlationID string,
 ) (int64, error) {
 	roleCode = strings.TrimSpace(roleCode)
 	commandID = strings.TrimSpace(commandID)
@@ -216,7 +275,7 @@ func (r *StaffAuthRepository) changeStaffRole(
 		return 0, mapDatabaseError("authorize staff role mutation", err)
 	}
 	if !actorIsAdmin {
-		return 0, domain.ErrInvalidState
+		return 0, domain.ErrForbidden
 	}
 
 	var targetRevision int64
@@ -302,9 +361,17 @@ func (r *StaffAuthRepository) changeStaffRole(
 			return 0, mapDatabaseError("increment staff authorization revision", err)
 		}
 
+		var auditRequestID, auditCorrelationID any
+		if requestID != "" {
+			auditRequestID = requestID
+		}
+		if correlationID != "" {
+			auditCorrelationID = correlationID
+		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO auth.security_events (
-				actor_staff_id, action, entity_type, entity_id, details
+				actor_staff_id, action, entity_type, entity_id, details,
+				request_id, correlation_id
 			)
 			VALUES (
 				$1, 'staff.authorization.changed', 'staff_account', $2,
@@ -313,9 +380,11 @@ func (r *StaffAuthRepository) changeStaffRole(
 					'role_code', $4::text,
 					'authorization_revision', $5::bigint,
 					'command_id', $6::uuid
-				)
+				),
+				$7, $8
 			)
-		`, actorID, targetID, operation, roleCode, resultingRevision, commandID); err != nil {
+		`, actorID, targetID, operation, roleCode, resultingRevision, commandID,
+			auditRequestID, auditCorrelationID); err != nil {
 			return 0, mapDatabaseError("record staff authorization change", err)
 		}
 	}
