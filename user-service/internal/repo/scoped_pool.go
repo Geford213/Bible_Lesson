@@ -3,26 +3,47 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
+	"time"
 
+	"github.com/Quantum103/Tele_arch/shared/pkg/rlscontext"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// studentRLSIdentity is attached only by repository methods after they receive
-// an authenticated student identity from the application/service layer.
+// studentRLSIdentity is attached only after User has resolved the authenticated
+// student or Telegram identity to its canonical User student ID.
 type studentRLSIdentity struct {
-	studentID  int64
+	studentID int64
 	telegramID int64
 }
 
+type actorRLSIdentity struct {
+	staffID int64
+	revision int64
+}
+
 type studentRLSContextKey struct{}
-
 type systemRLSContextKey struct{}
+type actorRLSContextKey struct{}
 
-// withSystemAccess is reserved for repository operations that have their own
-// staff/service authorization checks. Missing a student scope never grants it.
+// WithActorRLS binds a staff operation to the Auth-validated staff identity and
+// current authorization revision. The revision is required by C2 actor tokens.
+func WithActorRLS(ctx context.Context, staffID, authorizationRevision int64) context.Context {
+	if staffID <= 0 || authorizationRevision <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, actorRLSContextKey{}, actorRLSIdentity{
+		staffID: staffID,
+		revision: authorizationRevision,
+	})
+}
+
+// withSystemAccess marks a repository method whose API/service layer has
+// already performed the relevant business authorization. It NEVER selects a
+// BYPASSRLS pool; the operation still uses user_runtime and a signed context.
 func withSystemAccess(ctx context.Context) context.Context {
 	return context.WithValue(ctx, systemRLSContextKey{}, true)
 }
@@ -34,6 +55,9 @@ func withStudentRLS(ctx context.Context, studentID int64) context.Context {
 	return context.WithValue(ctx, studentRLSContextKey{}, studentRLSIdentity{studentID: studentID})
 }
 
+// Telegram ID is not a trusted Student ID. This marker is retained only to
+// identify the registration path; it produces a service context until User
+// resolves the Telegram identity to a canonical student row.
 func withTelegramRLS(ctx context.Context, telegramID int64) context.Context {
 	if telegramID <= 0 {
 		return ctx
@@ -41,65 +65,112 @@ func withTelegramRLS(ctx context.Context, telegramID int64) context.Context {
 	return context.WithValue(ctx, studentRLSContextKey{}, studentRLSIdentity{telegramID: telegramID})
 }
 
-// scopedPool is deny-by-default: calls without a student or explicit trusted
-// context use bible_runtime. Only withSystemAccess selects the BYPASSRLS pool.
+// scopedPool owns one least-privilege user_runtime executor. Every operation
+// starts a transaction, binds its txid/backend PID into an HMAC token, and sets
+// app.rls_context transaction-locally. Without a configured signing key the
+// executor fails closed rather than falling back to unsigned GUC identity.
 type scopedPool struct {
-	studentPool *pgxpool.Pool
-	systemPool  *pgxpool.Pool
+	pool DatabaseExecutor
+	key []byte
+	keyID string
 }
 
-// newScopedPool keeps the existing one-pool constructor useful for focused tests.
+func NewSignedDatabaseExecutor(pool DatabaseExecutor, key []byte, keyID string) (DatabaseExecutor, error) {
+	if pool == nil {
+		return nil, errors.New("User runtime PostgreSQL executor is required")
+	}
+	if len(key) != rlscontext.KeySize {
+		return nil, fmt.Errorf("Platform RLS signing key must contain %d bytes", rlscontext.KeySize)
+	}
+	if keyID == "" {
+		return nil, errors.New("Platform RLS signing key ID is required")
+	}
+	return &scopedPool{pool: pool, key: append([]byte(nil), key...), keyID: keyID}, nil
+}
+
+// newScopedPool remains available to package tests. It has no signer and thus
+// denies all protected operations; it never sets legacy unsigned GUCs.
 func newScopedPool(pool *pgxpool.Pool) *scopedPool {
-	return newScopedPoolWithPools(pool, pool)
+	return &scopedPool{pool: pool}
 }
 
-func newScopedPoolWithPools(studentPool, systemPool *pgxpool.Pool) *scopedPool {
-	return &scopedPool{studentPool: studentPool, systemPool: systemPool}
+// Deprecated compatibility constructor. The second pool is intentionally
+// ignored: User repositories must not connect as user_system/BYPASSRLS.
+func newScopedPoolWithPools(runtimePool, _ *pgxpool.Pool) *scopedPool {
+	return newScopedPool(runtimePool)
 }
 
 func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, error) {
-	if p == nil {
+	if p == nil || p.pool == nil {
 		return nil, errors.New("repository database pool is not configured")
 	}
-	identity, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity)
-	systemScoped, _ := ctx.Value(systemRLSContextKey{}).(bool)
-	if studentScoped && systemScoped {
-		return nil, errors.New("conflicting PostgreSQL student and system access contexts")
+	if len(p.key) != rlscontext.KeySize || p.keyID == "" {
+		return nil, errors.New("signed PostgreSQL RLS context is not configured")
 	}
 
-	// Unmarked calls deliberately remain on bible_runtime. Only repository
-	// methods that explicitly opt into withSystemAccess can use bible_system.
-	selectedPool := p.studentPool
-	if systemScoped {
-		selectedPool = p.systemPool
+	identity, studentScoped := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity)
+	actor, actorScoped := ctx.Value(actorRLSContextKey{}).(actorRLSIdentity)
+	if studentScoped && identity.studentID > 0 && actorScoped {
+		return nil, errors.New("conflicting PostgreSQL student and staff actor contexts")
 	}
-	if selectedPool == nil {
-		return nil, errors.New("repository database pool is not configured")
+	if actorScoped && (actor.staffID <= 0 || actor.revision <= 0) {
+		return nil, errors.New("invalid Auth actor authorization context")
 	}
-	tx, err := selectedPool.BeginTx(ctx, options)
+
+	tx, err := p.pool.BeginTx(ctx, options)
 	if err != nil {
 		return nil, err
 	}
 
-	if studentScoped {
-		_, err = tx.Exec(ctx, `
-			SELECT
-				set_config('app.rls_student_id', $1, true),
-				set_config('app.rls_telegram_id', $2, true)
-		`, scopeID(identity.studentID), scopeID(identity.telegramID))
-		if err != nil {
-			_ = tx.Rollback(ctx)
-			return nil, err
-		}
+	var transactionID int64
+	var backendPID int32
+	if err := tx.QueryRow(ctx, "SELECT pg_catalog.txid_current(), pg_catalog.pg_backend_pid()").Scan(&transactionID, &backendPID); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, fmt.Errorf("read RLS transaction binding: %w", err)
+	}
+
+	nonce, err := rlscontext.NewNonce()
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, fmt.Errorf("create RLS context nonce: %w", err)
+	}
+	now := time.Now().UTC()
+	claims := rlscontext.Claims{
+		KeyID: p.keyID,
+		Issuer: "user",
+		Caller: "user-service",
+		Audience: "user",
+		Schema: "user",
+		Resource: "user_data",
+		Action: "access",
+		Type: rlscontext.ServiceContext,
+		TransactionID: transactionID,
+		BackendPID: backendPID,
+		Nonce: nonce,
+		IssuedAt: now,
+		ExpiresAt: now.Add(2 * time.Minute),
+	}
+	if studentScoped && identity.studentID > 0 {
+		claims.Type = rlscontext.StudentContext
+		claims.SubjectID = strconv.FormatInt(identity.studentID, 10)
+	}
+	if actorScoped {
+		claims.Issuer = "auth"
+		claims.Type = rlscontext.ActorContext
+		claims.ActorStaffID = strconv.FormatInt(actor.staffID, 10)
+		claims.AuthorizationRevision = actor.revision
+	}
+
+	token, err := rlscontext.Sign(claims, p.key)
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, fmt.Errorf("sign PostgreSQL RLS context: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, fmt.Errorf("install transaction-local PostgreSQL RLS context: %w", err)
 	}
 	return tx, nil
-}
-
-func scopeID(value int64) string {
-	if value <= 0 {
-		return ""
-	}
-	return strconv.FormatInt(value, 10)
 }
 
 func (p *scopedPool) Begin(ctx context.Context) (pgx.Tx, error) {
@@ -153,7 +224,7 @@ func (r errorRow) Scan(...any) error { return r.err }
 
 type scopedRow struct {
 	row pgx.Row
-	tx  pgx.Tx
+	tx pgx.Tx
 	ctx context.Context
 }
 
@@ -167,10 +238,10 @@ func (r scopedRow) Scan(destination ...any) error {
 
 type scopedRows struct {
 	pgx.Rows
-	tx        pgx.Tx
-	ctx       context.Context
-	finished  bool
-	scanErr   error
+	tx pgx.Tx
+	ctx context.Context
+	finished bool
+	scanErr error
 	finishErr error
 }
 
