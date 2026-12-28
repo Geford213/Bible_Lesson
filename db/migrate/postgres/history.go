@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -262,60 +261,4 @@ func (r *Runner) readHistory(ctx context.Context) ([]catalog.AppliedMigration, e
 		return nil, fmt.Errorf("iterate migration history: %w", err)
 	}
 	return applied, nil
-}
-
-// validateHistoryConsistency is intentionally private and isolated. Once B1
-// is integrated, B3 can replace this adapter with catalog.ValidateHistory.
-func validateHistoryConsistency(migrations []catalog.Migration, applied []catalog.AppliedMigration) error {
-	byVersion := make(map[int64]catalog.Migration, len(migrations))
-	for _, migration := range migrations {
-		if _, exists := byVersion[migration.Version]; exists {
-			return fmt.Errorf("%w: %w: version %d", ErrHistoryConsistency, catalog.ErrDuplicateVersion, migration.Version)
-		}
-		byVersion[migration.Version] = migration
-	}
-	seenApplied := make(map[int64]struct{}, len(applied))
-	for _, record := range applied {
-		if _, exists := seenApplied[record.Version]; exists {
-			return fmt.Errorf("%w: %w: version %d", ErrHistoryConsistency, catalog.ErrDuplicateAppliedVersion, record.Version)
-		}
-		seenApplied[record.Version] = struct{}{}
-		migration, exists := byVersion[record.Version]
-		if !exists {
-			return fmt.Errorf("%w: %w: applied version %d is absent from the supplied catalog", ErrHistoryConsistency, catalog.ErrMissingMigration, record.Version)
-		}
-		if migration.Name != record.Name {
-			return fmt.Errorf("%w: %w: applied version %d has a different name", ErrHistoryConsistency, catalog.ErrHistoryNameMismatch, record.Version)
-		}
-		if migration.Checksum != record.Checksum {
-			return fmt.Errorf("%w: %w: applied version %d has a different checksum", ErrHistoryConsistency, catalog.ErrChecksumMismatch, record.Version)
-		}
-	}
-	return nil
-}
-
-// calculateMigrationStatus is the private B1 compatibility adapter. It mirrors
-// catalog.CalculateStatus without taking ownership of catalog parsing or hashes.
-func calculateMigrationStatus(migrations []catalog.Migration, applied []catalog.AppliedMigration) ([]catalog.MigrationStatus, error) {
-	if err := validateHistoryConsistency(migrations, applied); err != nil {
-		return nil, err
-	}
-	appliedByVersion := make(map[int64]catalog.AppliedMigration, len(applied))
-	for _, record := range applied {
-		appliedByVersion[record.Version] = record
-	}
-	ordered := append([]catalog.Migration(nil), migrations...)
-	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Version < ordered[j].Version })
-	statuses := make([]catalog.MigrationStatus, 0, len(ordered))
-	for _, migration := range ordered {
-		status := catalog.MigrationStatus{Migration: migration}
-		if record, ok := appliedByVersion[migration.Version]; ok {
-			appliedAt := record.AppliedAt
-			status.Applied = true
-			status.AppliedAt = &appliedAt
-			status.ExecutionDuration = record.ExecutionDuration
-		}
-		statuses = append(statuses, status)
-	}
-	return statuses, nil
 }

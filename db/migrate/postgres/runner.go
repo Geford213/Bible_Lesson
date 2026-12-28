@@ -101,6 +101,10 @@ func (r *Runner) checkOpen() error {
 	return nil
 }
 
+// validateMigrations checks the public catalog model without reimplementing
+// filename parsing or checksum calculation. Transaction compatibility receives
+// an additional runner-side defense because callers may construct Migration
+// values directly instead of obtaining them from catalog.LoadDir.
 func validateMigrations(migrations []catalog.Migration) ([]catalog.Migration, error) {
 	ordered := append([]catalog.Migration(nil), migrations...)
 	seen := make(map[int64]struct{}, len(ordered))
@@ -118,8 +122,16 @@ func validateMigrations(migrations []catalog.Migration) ([]catalog.Migration, er
 		if strings.TrimSpace(migration.SQL) == "" {
 			return nil, fmt.Errorf("migration %d: %w", migration.Version, catalog.ErrEmptyMigration)
 		}
-		if !isSHA256Hex(migration.Checksum) {
-			return nil, fmt.Errorf("%w: migration %d has an invalid SHA-256 checksum", ErrHistoryConsistency, migration.Version)
+
+		filenameVersion, filenameName, err := catalog.ParseFilename(migration.Filename)
+		if err != nil {
+			return nil, fmt.Errorf("%w: migration %d filename: %w", ErrHistoryConsistency, migration.Version, err)
+		}
+		if filenameVersion != migration.Version || filenameName != migration.Name {
+			return nil, fmt.Errorf("%w: migration %d filename metadata does not match its version and name", ErrHistoryConsistency, migration.Version)
+		}
+		if migration.Checksum != catalog.Checksum(migration.SQL) {
+			return nil, fmt.Errorf("%w: migration %d checksum does not match its SQL content", ErrHistoryConsistency, migration.Version)
 		}
 		if err := validateTransactionalSQL(migration.SQL); err != nil {
 			return nil, fmt.Errorf("migration %d (%s): %w", migration.Version, migration.Filename, err)
@@ -127,18 +139,6 @@ func validateMigrations(migrations []catalog.Migration) ([]catalog.Migration, er
 	}
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Version < ordered[j].Version })
 	return ordered, nil
-}
-
-func isSHA256Hex(value string) bool {
-	if len(value) != 64 {
-		return false
-	}
-	for _, c := range value {
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-	}
-	return true
 }
 
 // Close is idempotent. It deliberately uses an independent bounded context so

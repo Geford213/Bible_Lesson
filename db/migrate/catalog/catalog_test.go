@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -313,5 +314,31 @@ func writeMigration(t *testing.T, dir, filename, sql string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, filename), []byte(sql), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+
+func TestLoadDirRejectsSessionAndSubscriptionOperations(t *testing.T) {
+	unsupported := []string{
+		"PREPARE TRANSACTION 'txid';",
+		"CREATE SUBSCRIPTION sample CONNECTION 'host=localhost' PUBLICATION sample;",
+		"DROP SUBSCRIPTION sample;",
+		"DROP OWNED BY tele_arch_migrator;",
+		"REASSIGN OWNED BY tele_arch_migrator TO another_role;",
+		"CHECKPOINT;",
+		"DISCARD ALL;",
+		"SET ROLE postgres;",
+		"RESET ROLE;",
+		"ALTER SUBSCRIPTION sample REFRESH PUBLICATION;",
+	}
+	for i, sql := range unsupported {
+		t.Run(fmt.Sprintf("statement_%02d", i+1), func(t *testing.T) {
+			dir := t.TempDir()
+			writeMigration(t, dir, "000001_rejected.up.sql", sql)
+			_, err := LoadDir(dir)
+			if !errors.Is(err, ErrNonTransactionalMigration) {
+				t.Fatalf("LoadDir error = %v, want ErrNonTransactionalMigration", err)
+			}
+		})
 	}
 }

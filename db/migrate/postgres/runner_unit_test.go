@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -32,41 +33,41 @@ func TestNormalizeConfigUsesFixedIdentityAndSafeDefaults(t *testing.T) {
 	}
 }
 
-func TestHistoryConsistencyDetectsMissingNameChecksumAndDuplicates(t *testing.T) {
+func TestCatalogHistoryValidationIsUsedAsSingleSourceOfTruth(t *testing.T) {
 	migration := unitMigration(1, "first", "SELECT 1;")
 	applied := catalog.AppliedMigration{Version: 1, Name: "first", Checksum: migration.Checksum}
 
-	if err := validateHistoryConsistency([]catalog.Migration{migration}, []catalog.AppliedMigration{applied}); err != nil {
+	if err := catalog.ValidateHistory([]catalog.Migration{migration}, []catalog.AppliedMigration{applied}); err != nil {
 		t.Fatalf("expected matching history, got %v", err)
 	}
-	if err := validateHistoryConsistency(nil, []catalog.AppliedMigration{applied}); !errors.Is(err, catalog.ErrMissingMigration) {
+	if err := catalog.ValidateHistory(nil, []catalog.AppliedMigration{applied}); !errors.Is(err, catalog.ErrMissingMigration) {
 		t.Fatalf("expected missing migration error, got %v", err)
 	}
 	changedName := applied
 	changedName.Name = "changed"
-	if err := validateHistoryConsistency([]catalog.Migration{migration}, []catalog.AppliedMigration{changedName}); !errors.Is(err, catalog.ErrHistoryNameMismatch) {
+	if err := catalog.ValidateHistory([]catalog.Migration{migration}, []catalog.AppliedMigration{changedName}); !errors.Is(err, catalog.ErrHistoryNameMismatch) {
 		t.Fatalf("expected name mismatch, got %v", err)
 	}
 	changedChecksum := applied
 	changedChecksum.Checksum = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	if err := validateHistoryConsistency([]catalog.Migration{migration}, []catalog.AppliedMigration{changedChecksum}); !errors.Is(err, catalog.ErrChecksumMismatch) {
+	if err := catalog.ValidateHistory([]catalog.Migration{migration}, []catalog.AppliedMigration{changedChecksum}); !errors.Is(err, catalog.ErrChecksumMismatch) {
 		t.Fatalf("expected checksum mismatch, got %v", err)
 	}
-	if err := validateHistoryConsistency([]catalog.Migration{migration}, []catalog.AppliedMigration{applied, applied}); !errors.Is(err, catalog.ErrDuplicateAppliedVersion) {
+	if err := catalog.ValidateHistory([]catalog.Migration{migration}, []catalog.AppliedMigration{applied, applied}); !errors.Is(err, catalog.ErrDuplicateAppliedVersion) {
 		t.Fatalf("expected duplicate applied version, got %v", err)
 	}
 }
 
-func TestCalculateMigrationStatusSortsAndMapsHistory(t *testing.T) {
+func TestCatalogCalculateStatusSortsAndMapsHistory(t *testing.T) {
 	first := unitMigration(1, "first", "SELECT 1;")
 	second := unitMigration(2, "second", "SELECT 2;")
 	appliedAt := testTime()
-	statuses, err := calculateMigrationStatus(
+	statuses, err := catalog.CalculateStatus(
 		[]catalog.Migration{second, first},
 		[]catalog.AppliedMigration{{Version: 1, Name: first.Name, Checksum: first.Checksum, AppliedAt: appliedAt, ExecutionDuration: 17}},
 	)
 	if err != nil {
-		t.Fatalf("calculateMigrationStatus returned error: %v", err)
+		t.Fatalf("CalculateStatus returned error: %v", err)
 	}
 	if len(statuses) != 2 || statuses[0].Version != 1 || statuses[1].Version != 2 {
 		t.Fatalf("statuses are not sorted: %#v", statuses)
@@ -76,6 +77,25 @@ func TestCalculateMigrationStatusSortsAndMapsHistory(t *testing.T) {
 	}
 	if statuses[1].Applied || statuses[1].AppliedAt != nil || statuses[1].ExecutionDuration != 0 {
 		t.Fatalf("pending status has applied metadata: %#v", statuses[1])
+	}
+}
+
+func TestValidateMigrationsUsesCatalogFilenameAndChecksum(t *testing.T) {
+	migration := unitMigration(1, "first", "SELECT 1;")
+	if _, err := validateMigrations([]catalog.Migration{migration}); err != nil {
+		t.Fatalf("valid catalog migration rejected: %v", err)
+	}
+
+	badChecksum := migration
+	badChecksum.Checksum = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if _, err := validateMigrations([]catalog.Migration{badChecksum}); !errors.Is(err, ErrHistoryConsistency) {
+		t.Fatalf("expected checksum consistency error, got %v", err)
+	}
+
+	badFilename := migration
+	badFilename.Filename = "000002_first.up.sql"
+	if _, err := validateMigrations([]catalog.Migration{badFilename}); !errors.Is(err, ErrHistoryConsistency) {
+		t.Fatalf("expected filename consistency error, got %v", err)
 	}
 }
 
@@ -126,7 +146,13 @@ func TestValidateTransactionalSQLIgnoresStringsCommentsAndDollarBodies(t *testin
 }
 
 func unitMigration(version int64, name, sql string) catalog.Migration {
-	return catalog.Migration{Version: version, Name: name, Filename: "test_" + name + ".up.sql", SQL: sql, Checksum: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+	return catalog.Migration{
+		Version:  version,
+		Name:     name,
+		Filename: fmt.Sprintf("%06d_%s.up.sql", version, name),
+		SQL:      sql,
+		Checksum: catalog.Checksum(sql),
+	}
 }
 
 func testTime() time.Time { return time.Unix(1, 0).UTC() }

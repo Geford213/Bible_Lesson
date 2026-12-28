@@ -37,21 +37,22 @@ func (r *Runner) Up(ctx context.Context, migrations []catalog.Migration) (err er
 		if err != nil {
 			return err
 		}
-		if err := validateHistoryConsistency(ordered, applied); err != nil {
+		if err := catalog.ValidateHistory(ordered, applied); err != nil {
+			return err
+		}
+		statuses, err := catalog.CalculateStatus(ordered, applied)
+		if err != nil {
 			return err
 		}
 
-		appliedVersions := make(map[int64]struct{}, len(applied))
-		for _, record := range applied {
-			appliedVersions[record.Version] = struct{}{}
-		}
-		for _, migration := range ordered {
-			if _, ok := appliedVersions[migration.Version]; ok {
+		for _, status := range statuses {
+			if status.Applied {
 				continue
 			}
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			migration := status.Migration
 			if err := r.applyMigration(ctx, migration); err != nil {
 				return fmt.Errorf("%w: version %d (%s): %w", ErrMigrationExecution, migration.Version, migration.Filename, err)
 			}
@@ -132,6 +133,8 @@ func rollbackTransaction(tx pgx.Tx) error {
 }
 
 // Status is read-only. In particular, it does not create the history table.
+// Catalog owns validation and status calculation for both existing and missing
+// history, keeping one authoritative implementation of these rules.
 func (r *Runner) Status(ctx context.Context, migrations []catalog.Migration) ([]catalog.MigrationStatus, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("%w: nil context", ErrInvalidConfig)
@@ -153,7 +156,7 @@ func (r *Runner) Status(ctx context.Context, migrations []catalog.Migration) ([]
 		return nil, err
 	}
 	if !info.exists {
-		return calculateMigrationStatus(ordered, nil)
+		return catalog.CalculateStatus(ordered, nil)
 	}
 	if err := r.validateHistoryTable(ctx, info); err != nil {
 		return nil, err
@@ -162,11 +165,7 @@ func (r *Runner) Status(ctx context.Context, migrations []catalog.Migration) ([]
 	if err != nil {
 		return nil, err
 	}
-	statuses, err := calculateMigrationStatus(ordered, applied)
-	if err != nil {
-		return nil, err
-	}
-	return statuses, nil
+	return catalog.CalculateStatus(ordered, applied)
 }
 
 // Version reports the highest applied migration version without creating or
