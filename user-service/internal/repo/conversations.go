@@ -10,11 +10,16 @@ import (
 )
 
 type ConversationRepository struct {
-	pool *scopedPool
+	pool DatabaseExecutor
 }
 
 func NewConversationRepository(pool *pgxpool.Pool) *ConversationRepository {
-	return NewConversationRepositoryWithPools(pool, pool)
+	return NewConversationRepositoryWithPools(pool, nil)
+}
+
+// NewConversationRepositoryWithExecutor uses the signed User runtime executor.
+func NewConversationRepositoryWithExecutor(pool DatabaseExecutor) *ConversationRepository {
+	return &ConversationRepository{pool: pool}
 }
 
 // NewConversationRepositoryWithPools uses runtime by default. Curator methods
