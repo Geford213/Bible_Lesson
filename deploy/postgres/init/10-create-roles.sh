@@ -11,7 +11,7 @@ read_secret() {
 }
 AUTH_PW=$(read_secret "$SECRET_ROOT/auth/auth_runtime_password")
 USER_PW=$(read_secret "$SECRET_ROOT/user/DATABASE_PASSWORD")
-USER_SYS_PW=$(read_secret "$SECRET_ROOT/user/DATABASE_SYSTEM_PASSWORD")
+USER_SYS_PW=$(read_secret "$SECRET_ROOT/user-system/DATABASE_SYSTEM_PASSWORD")
 LESSONS_PW=$(read_secret "$SECRET_ROOT/lessons/lessons_runtime_password")
 LESSONS_SYS_PW=$(read_secret "$SECRET_ROOT/lessons/lessons_system_password")
 MIGRATOR_PW=$(read_secret "$SECRET_ROOT/migrator/tele_arch_migrator_password")

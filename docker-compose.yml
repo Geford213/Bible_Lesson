@@ -36,6 +36,7 @@ services:
     volumes:
       - db_auth_secrets:/secrets/auth
       - db_user_secrets:/secrets/user
+      - db_user_system_secrets:/secrets/user-system
       - db_lessons_secrets:/secrets/lessons
       - db_migrator_secrets:/secrets/migrator
       - db_postgres_secrets:/secrets/postgres
@@ -62,11 +63,10 @@ services:
       - postgres_data:/var/lib/postgresql
       - db_auth_secrets:/run/tele-arch-db-secrets/auth:ro
       - db_user_secrets:/run/tele-arch-db-secrets/user:ro
-      - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
+      - db_user_system_secrets:/run/tele-arch-db-secrets/user-system:ro
       - db_lessons_secrets:/run/tele-arch-db-secrets/lessons:ro
       - db_migrator_secrets:/run/tele-arch-db-secrets/migrator:ro
       - db_postgres_secrets:/run/tele-arch-db-secrets/postgres:ro
-      - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
       - ./deploy/postgres/init/10-create-roles.sh:/docker-entrypoint-initdb.d/10-create-roles.sh:ro
     networks: [database_net]
     depends_on:
@@ -241,9 +241,7 @@ services:
       DATABASE_PORT: "5432"
       DATABASE_NAME: "tele_arch"
       DATABASE_USER: "user_runtime"
-      DATABASE_SYSTEM_USER: "user_system"
       DATABASE_PASSWORD_FILE: "/run/tele-arch-db-secrets/user/DATABASE_PASSWORD"
-      DATABASE_SYSTEM_PASSWORD_FILE: "/run/tele-arch-db-secrets/user/DATABASE_SYSTEM_PASSWORD"
       PLATFORM_CONTEXT_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_HMAC_KEY"
       PLATFORM_CONTEXT_KEY_ID_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_KEY_ID"
       DATABASE_SSLMODE: "${DATABASE_SSLMODE:-disable}"
@@ -437,6 +435,7 @@ volumes:
   postgres_data:
   db_auth_secrets:
   db_user_secrets:
+  db_user_system_secrets:
   db_lessons_secrets:
   db_migrator_secrets:
   db_postgres_secrets:

@@ -11,8 +11,9 @@ import (
 	"time"
 )
 
-var ErrUnauthorized=errors.New("auth service rejected session")
-var ErrUnavailable=errors.New("auth service unavailable")
+var ErrUnauthorized = errors.New("auth service rejected session")
+var ErrUnavailable = errors.New("auth service unavailable")
+var ErrAuthorizationRevisionConflict = errors.New("auth staff authorization revision conflict")
 
 type Client struct { baseURL,token string; http *http.Client }
 func New(baseURL,token string)*Client{

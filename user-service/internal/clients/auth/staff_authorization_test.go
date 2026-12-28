@@ -103,3 +103,26 @@ func TestValidateStaffFailsClosedWhenAuthSnapshotContractUnavailable(t *testing.
 		t.Fatalf("ValidateStaff error = %v, want Auth snapshot contract unavailable", err)
 	}
 }
+
+func TestAuthRoleCommandsReturnTypedAuthorizationRevisionConflict(t *testing.T) {
+	for _, status := range []int{http.StatusConflict, http.StatusPreconditionFailed} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				t.Errorf("method = %s, want POST", r.Method)
+			}
+			if r.Header.Get("X-Request-ID") == "" || r.Header.Get("X-Correlation-ID") == "" {
+				t.Errorf("request/correlation IDs are required")
+			}
+			w.WriteHeader(status)
+		}))
+		client := New(server.URL, "user-service-test-token")
+		_, err := client.GrantStaffRole(context.Background(), 7, 11, 9, "curator")
+		server.Close()
+		if !errors.Is(err, ErrAuthorizationRevisionConflict) {
+			t.Errorf("status %d error = %v, want ErrAuthorizationRevisionConflict", status, err)
+		}
+		if errors.Is(err, ErrUnauthorized) {
+			t.Errorf("status %d conflict was incorrectly reported as authentication failure", status)
+		}
+	}
+}

@@ -4,6 +4,7 @@ umask 077
 SECRETS_ROOT=${SECRETS_ROOT:-/secrets}
 AUTH_DIR="$SECRETS_ROOT/auth"
 USER_DIR="$SECRETS_ROOT/user"
+USER_SYSTEM_DIR="$SECRETS_ROOT/user-system"
 LESSONS_DIR="$SECRETS_ROOT/lessons"
 MIGRATOR_DIR="$SECRETS_ROOT/migrator"
 POSTGRES_DIR="$SECRETS_ROOT/postgres"
@@ -86,14 +87,24 @@ write_file() {
     chmod 0440 "$file"
 }
 
-for dir in "$AUTH_DIR" "$USER_DIR" "$LESSONS_DIR" "$MIGRATOR_DIR" "$POSTGRES_DIR" "$PLATFORM_DIR"; do
+for dir in "$AUTH_DIR" "$USER_DIR" "$USER_SYSTEM_DIR" "$LESSONS_DIR" "$MIGRATOR_DIR" "$POSTGRES_DIR" "$PLATFORM_DIR"; do
     prepare_dir "$dir"
 done
 
 used=''
 auth=$(ensure_password "$AUTH_DIR/auth_runtime_password" "$used"); used=$auth
 user=$(ensure_password "$USER_DIR/DATABASE_PASSWORD" "$used"); used="$used $user"
-user_system=$(ensure_password "$USER_DIR/DATABASE_SYSTEM_PASSWORD" "$used"); used="$used $user_system"
+# Migrate the current system-role password out of the volume mounted into User.
+if [ -e "$USER_DIR/DATABASE_SYSTEM_PASSWORD" ] || [ -L "$USER_DIR/DATABASE_SYSTEM_PASSWORD" ]; then
+    [ -f "$USER_DIR/DATABASE_SYSTEM_PASSWORD" ] && [ ! -L "$USER_DIR/DATABASE_SYSTEM_PASSWORD" ] || fail "invalid legacy User system credential file"
+    legacy_user_system=$(cat "$USER_DIR/DATABASE_SYSTEM_PASSWORD") || fail "cannot read legacy User system credential"
+    case "$legacy_user_system" in ''|*[!0-9a-f]*) fail "legacy User system credential is invalid";; esac
+    [ "${#legacy_user_system}" -eq 64 ] || fail "legacy User system credential length is invalid"
+    case " $used " in *" $legacy_user_system "*) fail "legacy User system credential is not unique";; esac
+    write_file "$USER_SYSTEM_DIR/DATABASE_SYSTEM_PASSWORD" "$legacy_user_system"
+    rm -f "$USER_DIR/DATABASE_SYSTEM_PASSWORD" || fail "cannot remove legacy User system credential from runtime volume"
+fi
+user_system=$(ensure_password "$USER_SYSTEM_DIR/DATABASE_SYSTEM_PASSWORD" "$used"); used="$used $user_system"
 lessons=$(ensure_password "$LESSONS_DIR/lessons_runtime_password" "$used"); used="$used $lessons"
 lessons_system=$(ensure_password "$LESSONS_DIR/lessons_system_password" "$used"); used="$used $lessons_system"
 migrator=$(ensure_password "$MIGRATOR_DIR/tele_arch_migrator_password" "$used"); used="$used $migrator"
@@ -111,9 +122,9 @@ write_file "$MIGRATOR_DIR/TELE_ARCH_MIGRATOR_DATABASE_URL" "postgres://tele_arch
 write_file "$PLATFORM_DIR/PLATFORM_KEY_PROVISIONER_DATABASE_URL" "postgres://platform_key_provisioner:$platform_key_password@postgres:5432/tele_arch?sslmode=disable"
 write_file "$PLATFORM_DIR/PLATFORM_AUDIT_INGESTOR_DATABASE_URL" "postgres://platform_audit_ingestor:$platform_audit_password@postgres:5432/tele_arch?sslmode=disable"
 
-for dir in "$AUTH_DIR" "$USER_DIR" "$LESSONS_DIR" "$MIGRATOR_DIR" "$POSTGRES_DIR" "$PLATFORM_DIR"; do
+for dir in "$AUTH_DIR" "$USER_DIR" "$USER_SYSTEM_DIR" "$LESSONS_DIR" "$MIGRATOR_DIR" "$POSTGRES_DIR" "$PLATFORM_DIR"; do
     chmod 0550 "$dir"
 done
 
 printf '%s\n' 'PostgreSQL credentials and Platform context secrets are present with restricted permissions.'
-unset auth user user_system lessons lessons_system migrator platform_key_password platform_audit_password bootstrap used context_key context_key_id
+unset auth user user_system legacy_user_system lessons lessons_system migrator platform_key_password platform_audit_password bootstrap used context_key context_key_id

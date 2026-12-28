@@ -3,6 +3,7 @@ package authclient
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -45,8 +46,15 @@ func (c *Client) GetStaffAuthorizationSnapshot(ctx context.Context, staffID int6
 	if err != nil {
 		return snapshot, fmt.Errorf("%w: create Auth authorization snapshot request: %v", ErrUnavailable, err)
 	}
+	requestIDBytes := make([]byte, 16)
+	if _, err := rand.Read(requestIDBytes); err != nil {
+		return snapshot, fmt.Errorf("%w: generate Auth snapshot request ID: %v", ErrUnavailable, err)
+	}
+	requestID := hex.EncodeToString(requestIDBytes)
 	req.Header.Set("X-Internal-Service-Token", c.token)
 	req.Header.Set("X-Contract-Version", staffAuthorizationContractVersion)
+	req.Header.Set("X-Request-ID", requestID)
+	req.Header.Set("X-Correlation-ID", requestID)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -139,6 +147,8 @@ func (c *Client) changeStaffRole(
 	req.Header.Set("X-Internal-Service-Token", c.token)
 	req.Header.Set("X-Contract-Version", staffAuthorizationContractVersion)
 	req.Header.Set("Idempotency-Key", idempotencyKey)
+	req.Header.Set("X-Request-ID", idempotencyKey)
+	req.Header.Set("X-Correlation-ID", idempotencyKey)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -149,7 +159,7 @@ func (c *Client) changeStaffRole(
 		return snapshot, ErrUnauthorized
 	}
 	if resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusPreconditionFailed {
-		return snapshot, fmt.Errorf("%w: Auth authorization revision conflict", ErrUnauthorized)
+		return snapshot, fmt.Errorf("%w: Auth rejected stale authorization revision", ErrAuthorizationRevisionConflict)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return snapshot, fmt.Errorf("%w: Auth role command returned HTTP %d", ErrUnavailable, resp.StatusCode)
