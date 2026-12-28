@@ -144,10 +144,11 @@ func (s *StaffManagementService) AssignStaffRole(ctx context.Context, actorID, t
 		(role != "administrator" && role != "curator") {
 		return models.ErrInvalidInput
 	}
-	revision := repository.ActorAuthorizationRevision(ctx, actorID)
-	if revision <= 0 {
-		return models.ErrUnauthorized
+	actorSnapshot, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator")
+	if err != nil {
+		return err
 	}
+	revision := actorSnapshot.AuthorizationRevision
 	authz, ok := s.auth.(interface {
 		GrantStaffRole(context.Context, int64, int64, int64, string) (authclient.StaffAuthorizationSnapshot, error)
 	})
@@ -173,10 +174,11 @@ func (s *StaffManagementService) RevokeStaffRole(ctx context.Context, actorID, t
 		(role != "administrator" && role != "curator") {
 		return models.ErrInvalidInput
 	}
-	revision := repository.ActorAuthorizationRevision(ctx, actorID)
-	if revision <= 0 {
-		return models.ErrUnauthorized
+	actorSnapshot, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator")
+	if err != nil {
+		return err
 	}
+	revision := actorSnapshot.AuthorizationRevision
 	authz, ok := s.auth.(interface {
 		RevokeStaffRole(context.Context, int64, int64, int64, string) (authclient.StaffAuthorizationSnapshot, error)
 	})
@@ -211,6 +213,9 @@ func (s *StaffManagementService) ListStaffAuditEvents(ctx context.Context, actor
 	if s == nil || s.store == nil || actorID <= 0 {
 		return models.StaffAuditEventsPage{}, models.ErrInvalidInput
 	}
+	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator"); err != nil {
+		return models.StaffAuditEventsPage{}, err
+	}
 	if limit == 0 {
 		limit = 50
 	}
@@ -236,10 +241,11 @@ func (s *StaffManagementService) CreateStaffAccount(ctx context.Context, actorID
 		return models.CreatedStaffAccount{}, models.ErrInvalidInput
 	}
 
-	actorRevision := repository.ActorAuthorizationRevision(ctx, actorID)
-	if actorRevision <= 0 {
-		return models.CreatedStaffAccount{}, models.ErrUnauthorized
+	actorSnapshot, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator")
+	if err != nil {
+		return models.CreatedStaffAccount{}, err
 	}
+	actorRevision := actorSnapshot.AuthorizationRevision
 	provisioner, ok := s.store.(interface {
 		CreateStaffBusinessProfile(context.Context, int64, int64, string) (models.StaffAccountSummary, error)
 		SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
