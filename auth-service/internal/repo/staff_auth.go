@@ -35,13 +35,21 @@ func (r *StaffAuthRepository) GetCredentialsByEmail(ctx context.Context, email s
 	rows, err := r.pool.Query(ctx, `
 		SELECT account.id, ''::text, account.login_email, account.password_hash,
 		       account.auth_status, account.must_change_password, account.mfa_enabled,
-		       account.auth_version,
+		       account.auth_version, account.authorization_revision,
 		       ARRAY(
 		           SELECT DISTINCT role.role_code
 		           FROM auth.staff_role_assignments assignment
 		           JOIN auth.staff_roles role ON role.id = assignment.role_id
 		           WHERE assignment.staff_id = account.id AND assignment.revoked_at IS NULL
 		           ORDER BY role.role_code
+		       ),
+		       ARRAY(
+		           SELECT DISTINCT permission.permission_code
+		           FROM auth.staff_role_assignments assignment
+		           JOIN auth.staff_role_permissions role_permission ON role_permission.role_id = assignment.role_id
+		           JOIN auth.staff_permissions permission ON permission.id = role_permission.permission_id
+		           WHERE assignment.staff_id = account.id AND assignment.revoked_at IS NULL
+		           ORDER BY permission.permission_code
 		       )
 		FROM auth.staff_auth_accounts account
 		WHERE lower(account.login_email) = lower($1)
@@ -63,7 +71,7 @@ func (r *StaffAuthRepository) GetCredentialsByEmail(ctx context.Context, email s
 	if err := rows.Scan(
 		&credentials.ID, &credentials.DisplayName, &credentials.Email,
 		&credentials.PasswordHash, &credentials.AccountStatus,
-		&credentials.MustChangePassword, &credentials.MFAEnabled, &credentials.AuthVersion, &credentials.Roles,
+		&credentials.MustChangePassword, &credentials.MFAEnabled, &credentials.AuthVersion, &credentials.AuthorizationRevision, &credentials.Roles, &credentials.Permissions,
 	); err != nil {
 		return domain.StaffCredentials{}, mapDatabaseError("прочитать учетные данные сотрудника", err)
 	}
@@ -85,13 +93,21 @@ func (r *StaffAuthRepository) GetCredentialsByID(ctx context.Context, staffID in
 	err := r.pool.QueryRow(ctx, `
 		SELECT account.id, ''::text, account.login_email, account.password_hash,
 		       account.auth_status, account.must_change_password, account.mfa_enabled,
-		       account.auth_version,
+		       account.auth_version, account.authorization_revision,
 		       ARRAY(
 		           SELECT DISTINCT role.role_code
 		           FROM auth.staff_role_assignments assignment
 		           JOIN auth.staff_roles role ON role.id = assignment.role_id
 		           WHERE assignment.staff_id = account.id AND assignment.revoked_at IS NULL
 		           ORDER BY role.role_code
+		       ),
+		       ARRAY(
+		           SELECT DISTINCT permission.permission_code
+		           FROM auth.staff_role_assignments assignment
+		           JOIN auth.staff_role_permissions role_permission ON role_permission.role_id = assignment.role_id
+		           JOIN auth.staff_permissions permission ON permission.id = role_permission.permission_id
+		           WHERE assignment.staff_id = account.id AND assignment.revoked_at IS NULL
+		           ORDER BY permission.permission_code
 		       )
 		FROM auth.staff_auth_accounts account
 		WHERE account.id = $1
@@ -189,6 +205,7 @@ func (r *StaffAuthRepository) GetActiveSessionByTokenHash(
 	err := r.pool.QueryRow(ctx, `
 		SELECT s.staff_id, ''::text, a.login_email, s.csrf_token_hash,
 			s.expires_at, s.last_seen_at, a.must_change_password,
+			a.authorization_revision,
 			(s.mfa_verified_at IS NOT NULL),
 			ARRAY(
 				SELECT DISTINCT role.role_code
@@ -197,7 +214,16 @@ func (r *StaffAuthRepository) GetActiveSessionByTokenHash(
 				WHERE assignment.staff_id = s.staff_id
 					AND assignment.revoked_at IS NULL
 				ORDER BY role.role_code
-			) AS active_roles
+			) AS active_roles,
+			ARRAY(
+				SELECT DISTINCT permission.permission_code
+				FROM auth.staff_role_assignments assignment
+				JOIN auth.staff_role_permissions role_permission ON role_permission.role_id = assignment.role_id
+				JOIN auth.staff_permissions permission ON permission.id = role_permission.permission_id
+				WHERE assignment.staff_id = s.staff_id
+					AND assignment.revoked_at IS NULL
+				ORDER BY permission.permission_code
+			) AS active_permissions
 		FROM auth.staff_sessions AS s
 		JOIN auth.staff_auth_accounts AS a ON a.id = s.staff_id
 		WHERE s.token_hash = $1
@@ -215,8 +241,10 @@ func (r *StaffAuthRepository) GetActiveSessionByTokenHash(
 		&identity.ExpiresAt,
 		&identity.LastSeenAt,
 		&identity.MustChangePassword,
+		&identity.AuthorizationRevision,
 		&identity.MFAAuthenticated,
 		&identity.Roles,
+		&identity.Permissions,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffSessionIdentity{}, ErrNotFound
