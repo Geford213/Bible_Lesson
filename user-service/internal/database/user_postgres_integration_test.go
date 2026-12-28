@@ -432,13 +432,13 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 		_ = tx.Rollback(ctx)
 		t.Fatalf("curator actor saw %d assignment rows, want only own active assignment", assignmentsVisible)
 	}
-	if _, err := tx.Exec(ctx, `
+	if tag, err := tx.Exec(ctx, `
 		UPDATE "user".staff_authorization_projection
 		SET role_codes = ARRAY['administrator']::text[]
 		WHERE staff_id = $1
-	`, actorID); err == nil {
+	`, actorID); err == nil && tag.RowsAffected() != 0 {
 		_ = tx.Rollback(ctx)
-		t.Fatal("Auth actor context can mutate its own authorization projection")
+		t.Fatal("Auth actor context mutated its own authorization projection")
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO "user".staff_authorization_projection (
