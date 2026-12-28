@@ -40,10 +40,10 @@ func (r *StaffManagementRepository) GetDashboardIdentityStatistics(
 	if err := r.pool.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM staff_accounts staff
-			JOIN staff_role_assignments assignment
+			FROM "user".staff_accounts staff
+			JOIN "user".staff_role_assignments assignment
 			  ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
-			JOIN staff_roles role ON role.id = assignment.role_id AND role.role_code = 'administrator'
+			JOIN "user".staff_roles role ON role.id = assignment.role_id AND role.role_code = 'administrator'
 			WHERE staff.id = $1 AND staff.account_status = 'active'
 		)
 	`, staffID).Scan(&isAdministrator); err != nil {
@@ -156,9 +156,9 @@ func (r *StaffManagementRepository) GetDashboardIdentityStatistics(
 			       count(*)
 			FROM (
 				SELECT DISTINCT account.id, account.account_status
-				FROM staff_accounts account
-				JOIN staff_role_assignments assignment ON assignment.staff_id = account.id AND assignment.revoked_at IS NULL
-				JOIN staff_roles role ON role.id = assignment.role_id AND role.role_code = 'curator'
+				FROM "user".staff_accounts account
+				JOIN "user".staff_role_assignments assignment ON assignment.staff_id = account.id AND assignment.revoked_at IS NULL
+				JOIN "user".staff_roles role ON role.id = assignment.role_id AND role.role_code = 'curator'
 			) staff
 		`).Scan(&counts.Active, &counts.Inactive, &counts.Total)
 		if err != nil {
