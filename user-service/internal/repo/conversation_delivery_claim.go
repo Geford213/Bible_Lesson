@@ -8,14 +8,13 @@ import (
 	"github.com/Quantum103/Tele_arch/user-service/internal/models"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type ConversationDeliveryRepository struct {
-	pool *pgxpool.Pool
+	pool DatabaseExecutor
 }
 
-func NewConversationDeliveryRepository(pool *pgxpool.Pool) *ConversationDeliveryRepository {
+func NewConversationDeliveryRepository(pool DatabaseExecutor) *ConversationDeliveryRepository {
 	return &ConversationDeliveryRepository{pool: pool}
 }
 
@@ -40,7 +39,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 	defer func() { _ = tx.Rollback(ctx) }()
 	var deliveryID int64
 	err = tx.QueryRow(ctx, `
-		SELECT id FROM conversation_message_deliveries
+		SELECT id FROM "user".conversation_message_deliveries
 		WHERE ((delivery_status IN ('pending', 'retry') AND next_attempt_at <= now())
 		   OR (delivery_status = 'processing' AND locked_at < now() - ($1::double precision * interval '1 second')))
 		  AND channel = ANY($2::text[])
@@ -54,7 +53,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 		return domain.ConversationDelivery{}, mapDatabaseError("выбрать задание Telegram outbox", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE conversation_message_deliveries
+		UPDATE "user".conversation_message_deliveries
 		SET delivery_status = 'processing', attempt_count = attempt_count + 1, locked_at = now(), updated_at = now()
 		WHERE id = $1
 	`, deliveryID); err != nil {
@@ -74,14 +73,14 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 		       COALESCE(delivery.recipient_chat_id, 0), COALESCE(delivery.recipient_staff_id, 0),
 		       delivery.attempt_count, COALESCE(message.body_text, ''), conversation.id, student.display_name, delivery.created_at,
 		       EXISTS (
-		           SELECT 1 FROM student_chat_modes screen_mode
+		           SELECT 1 FROM "user".student_chat_modes screen_mode
 		           WHERE screen_mode.student_id = conversation.student_id
 		             AND screen_mode.lesson_mode_enabled = TRUE
 		       ),
 		       COALESCE((
 		           SELECT sender_staff.display_name
-		           FROM conversation_participants sender_participant
-		           JOIN staff_accounts sender_staff ON sender_staff.id = sender_participant.staff_id
+		           FROM "user".conversation_participants sender_participant
+		           JOIN "user".staff_accounts sender_staff ON sender_staff.id = sender_participant.staff_id
 		           WHERE sender_participant.id = message.sender_participant_id
 		             AND sender_participant.conversation_id = conversation.id
 		       ), ''),
@@ -98,36 +97,36 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 		       to_char(COALESCE(preferences.quiet_start, TIME '22:00'), 'HH24:MI'),
 		       to_char(COALESCE(preferences.quiet_end, TIME '08:00'), 'HH24:MI'),
 		       COALESCE(last_curator.delivery_status, '')
-		FROM conversation_message_deliveries delivery
-		JOIN conversation_messages message ON message.id = delivery.message_id
-		JOIN conversations conversation ON conversation.id = message.conversation_id
-		JOIN students student ON student.id = conversation.student_id
-		LEFT JOIN conversation_response_waits wait ON wait.id = delivery.response_wait_id
+		FROM "user".conversation_message_deliveries delivery
+		JOIN "user".conversation_messages message ON message.id = delivery.message_id
+		JOIN "user".conversations conversation ON conversation.id = message.conversation_id
+		JOIN "user".students student ON student.id = conversation.student_id
+		LEFT JOIN "user".conversation_response_waits wait ON wait.id = delivery.response_wait_id
 		LEFT JOIN LATERAL (
-			SELECT assignment.curator_staff_id FROM student_curator_assignments assignment
+			SELECT assignment.curator_staff_id FROM "user".student_curator_assignments assignment
 			WHERE assignment.student_id = conversation.student_id AND assignment.status = 'active'
 			ORDER BY assignment.assigned_at DESC, assignment.id DESC LIMIT 1
 		) current_assignment ON TRUE
-		LEFT JOIN staff_accounts curator ON curator.id = current_assignment.curator_staff_id
+		LEFT JOIN "user".staff_accounts curator ON curator.id = current_assignment.curator_staff_id
 		LEFT JOIN LATERAL (
 			SELECT EXISTS (
-				SELECT 1 FROM staff_role_assignments assignment
-				JOIN staff_roles role ON role.id = assignment.role_id
+				SELECT 1 FROM "user".staff_role_assignments assignment
+				JOIN "user".staff_roles role ON role.id = assignment.role_id
 				WHERE assignment.staff_id = curator.id AND assignment.revoked_at IS NULL AND role.role_code IN ('curator', 'administrator')
 			) AS has_curator_role
 		) curator_role ON TRUE
-		LEFT JOIN staff_notification_preferences preferences ON preferences.staff_id = current_assignment.curator_staff_id
+		LEFT JOIN "user".staff_notification_preferences preferences ON preferences.staff_id = current_assignment.curator_staff_id
 		LEFT JOIN LATERAL (
 			SELECT staff.id AS staff_id, staff.telegram_id
-			FROM staff_accounts staff
-			JOIN staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
-			JOIN staff_roles role ON role.id = assignment.role_id AND role.role_code = 'administrator'
+			FROM "user".staff_accounts staff
+			JOIN "user".staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
+			JOIN "user".staff_roles role ON role.id = assignment.role_id AND role.role_code = 'administrator'
 			WHERE staff.account_status = 'active' AND staff.telegram_id IS NOT NULL
 			ORDER BY staff.created_at ASC, staff.id ASC LIMIT 1
 		) admin ON TRUE
 		LEFT JOIN LATERAL (
 			SELECT status.delivery_status
-			FROM conversation_message_deliveries status
+			FROM "user".conversation_message_deliveries status
 			WHERE status.message_id = wait.student_message_id
 			  AND status.channel IN ('curator_telegram', 'curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h')
 			ORDER BY status.updated_at DESC, status.id DESC LIMIT 1
@@ -164,7 +163,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 	switch delivery.Channel {
 	case "curator_telegram", "curator_transfer", "curator_reminder_4h", "curator_reminder_24h", "curator_unread_reminder":
 		if delivery.Channel != "curator_telegram" && delivery.Channel != "curator_unread_reminder" && !waitValid {
-			if _, err := tx.Exec(ctx, "UPDATE conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1", delivery.ID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE "user".conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1`, delivery.ID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("отменить устаревшее напоминание", err)
 			}
 			if err := tx.Commit(ctx); err != nil {
@@ -174,7 +173,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 		}
 		if currentCuratorID.Valid {
 			delivery.RecipientStaffID = currentCuratorID.Int64
-			if _, err := tx.Exec(ctx, "UPDATE conversation_message_deliveries SET recipient_staff_id = $2, updated_at = now() WHERE id = $1", delivery.ID, delivery.RecipientStaffID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE "user".conversation_message_deliveries SET recipient_staff_id = $2, updated_at = now() WHERE id = $1`, delivery.ID, delivery.RecipientStaffID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("обновить текущего адресата уведомления", err)
 			}
 		} else {
@@ -193,7 +192,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 			delivery.PreparationErrorCode = "curator_telegram_not_linked"
 		}
 		if (delivery.Channel == "curator_reminder_4h" || delivery.Channel == "curator_reminder_24h") && !delivery.ReminderEnabled {
-			if _, err := tx.Exec(ctx, "UPDATE conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1", delivery.ID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE "user".conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1`, delivery.ID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("отменить отключённое напоминание", err)
 			}
 			if err := tx.Commit(ctx); err != nil {
@@ -203,7 +202,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 		}
 	case "admin_escalation":
 		if !waitValid {
-			if _, err := tx.Exec(ctx, "UPDATE conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1", delivery.ID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE "user".conversation_message_deliveries SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now() WHERE id = $1`, delivery.ID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("отменить неактуальную эскалацию", err)
 			}
 			if err := tx.Commit(ctx); err != nil {
@@ -216,7 +215,7 @@ func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, l
 			if adminTelegramID.Valid {
 				delivery.RecipientChatID = adminTelegramID.Int64
 			}
-			if _, err := tx.Exec(ctx, "UPDATE conversation_message_deliveries SET recipient_staff_id = $2, updated_at = now() WHERE id = $1", delivery.ID, delivery.RecipientStaffID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE "user".conversation_message_deliveries SET recipient_staff_id = $2, updated_at = now() WHERE id = $1`, delivery.ID, delivery.RecipientStaffID); err != nil {
 				return domain.ConversationDelivery{}, mapDatabaseError("обновить адресата эскалации", err)
 			}
 		} else {

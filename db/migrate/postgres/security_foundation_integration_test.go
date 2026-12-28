@@ -32,8 +32,17 @@ func TestPostgreSQLSecurityFoundation(t *testing.T) {
  t.Cleanup(func(){cleanupSecurityRoles(t,env.admin)})
  migrations,err:=catalog.LoadDir("../../migrations")
  if err!=nil { t.Fatal(err) }
- if len(migrations)!=1||migrations[0].Version!=1||migrations[0].Name!="platform_security_foundation" { t.Fatalf("unexpected migration catalog: %#v",migrations) }
- if err:=env.newRunner(t).Up(ctx,migrations); err!=nil { t.Fatalf("apply security foundation migration: %v",err) }
+ var platformMigration *catalog.Migration
+ for i:=range migrations {
+  if migrations[i].Version==1 && migrations[i].Name=="platform_security_foundation" {
+   platformMigration=&migrations[i]
+   break
+  }
+ }
+ if platformMigration==nil { t.Fatalf("Platform security foundation migration 000001 is missing from catalog: %#v",migrations) }
+ // This C2 test intentionally applies only its own prerequisite migration.
+ // Later service migrations are validated by their service-owned integration tests.
+ if err:=env.newRunner(t).Up(ctx,[]catalog.Migration{*platformMigration}); err!=nil { t.Fatalf("apply security foundation migration: %v",err) }
 
  key:=make([]byte,32); for i:=range key { key[i]=byte(i+1) }
  provisioner:=connectSecurityRole(t,ctx,env.adminURL,"platform_key_provisioner",sfKeyPassword); defer provisioner.Close(context.Background())

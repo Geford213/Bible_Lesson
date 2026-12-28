@@ -8,15 +8,14 @@ import (
 
 	"github.com/Quantum103/Tele_arch/user-service/internal/models"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // StaffEventNotificationRepository persists and claims notifications for student events.
 type StaffEventNotificationRepository struct {
-	pool *pgxpool.Pool
+	pool DatabaseExecutor
 }
 
-func NewStaffEventNotificationRepository(pool *pgxpool.Pool) *StaffEventNotificationRepository {
+func NewStaffEventNotificationRepository(pool DatabaseExecutor) *StaffEventNotificationRepository {
 	return &StaffEventNotificationRepository{pool: pool}
 }
 
@@ -35,7 +34,7 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 	err := r.pool.QueryRow(ctx, `
 		WITH candidate AS (
 			SELECT id
-			FROM public.staff_event_notification_deliveries
+			FROM "user".staff_event_notification_deliveries
 			WHERE (delivery_status IN ('pending', 'retry') AND next_attempt_at <= now())
 			   OR (delivery_status = 'processing'
 			       AND locked_at <= now() - ($1::bigint * interval '1 microsecond'))
@@ -44,7 +43,7 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 			FOR UPDATE SKIP LOCKED
 		),
 		claimed AS (
-			UPDATE public.staff_event_notification_deliveries delivery
+			UPDATE "user".staff_event_notification_deliveries delivery
 			SET delivery_status = 'processing',
 			    attempt_count = delivery.attempt_count + 1,
 			    locked_at = now(),
@@ -75,29 +74,29 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 		       delivery.last_notified_at IS NOT NULL,
 		       CASE WHEN delivery.event_type = 'student_message_received' THEN EXISTS (
 		           SELECT 1
-		           FROM public.conversations unread_conversation
-		           JOIN public.conversation_participants unread_participant
+		           FROM "user".conversations unread_conversation
+		           JOIN "user".conversation_participants unread_participant
 		             ON unread_participant.conversation_id = unread_conversation.id
 		            AND unread_participant.staff_id = unread_conversation.assigned_curator_staff_id
 		            AND unread_participant.left_at IS NULL
 		           WHERE unread_conversation.id = delivery.conversation_id
 		             AND NOT EXISTS (
 		                 SELECT 1
-		                 FROM public.conversation_message_reads read_mark
+		                 FROM "user".conversation_message_reads read_mark
 		                 WHERE read_mark.message_id = delivery.message_id
 		                   AND read_mark.conversation_id = delivery.conversation_id
 		                   AND read_mark.participant_id = unread_participant.id
 		             )
 		       ) ELSE FALSE END,
 		       CASE WHEN staff.account_status <> 'active' THEN FALSE
-		         WHEN delivery.event_type = 'student_message_received' THEN (EXISTS (SELECT 1 FROM staff_role_assignments a JOIN staff_roles r ON r.id=a.role_id WHERE a.staff_id=staff.id AND a.revoked_at IS NULL AND r.role_code='administrator') AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id=delivery.conversation_id AND c.assigned_curator_staff_id=staff.id))
-		         ELSE (EXISTS (SELECT 1 FROM staff_role_assignments a JOIN staff_roles r ON r.id=a.role_id WHERE a.staff_id=staff.id AND a.revoked_at IS NULL AND r.role_code='administrator') OR EXISTS (SELECT 1 FROM student_curator_assignments a JOIN staff_role_assignments ra ON ra.staff_id=a.curator_staff_id AND ra.revoked_at IS NULL JOIN staff_roles r ON r.id=ra.role_id WHERE a.student_id=delivery.student_id AND a.curator_staff_id=staff.id AND a.status='active' AND r.role_code='curator'))
+		         WHEN delivery.event_type = 'student_message_received' THEN (EXISTS (SELECT 1 FROM "user".staff_role_assignments a JOIN "user".staff_roles r ON r.id=a.role_id WHERE a.staff_id=staff.id AND a.revoked_at IS NULL AND r.role_code='administrator') AND NOT EXISTS (SELECT 1 FROM "user".conversations c WHERE c.id=delivery.conversation_id AND c.assigned_curator_staff_id=staff.id))
+		         ELSE (EXISTS (SELECT 1 FROM "user".staff_role_assignments a JOIN "user".staff_roles r ON r.id=a.role_id WHERE a.staff_id=staff.id AND a.revoked_at IS NULL AND r.role_code='administrator') OR EXISTS (SELECT 1 FROM "user".student_curator_assignments a JOIN "user".staff_role_assignments ra ON ra.staff_id=a.curator_staff_id AND ra.revoked_at IS NULL JOIN "user".staff_roles r ON r.id=ra.role_id WHERE a.student_id=delivery.student_id AND a.curator_staff_id=staff.id AND a.status='active' AND r.role_code='curator'))
 		       END AS current_recipient
 		FROM claimed delivery
-		JOIN public.staff_accounts staff ON staff.id = delivery.recipient_staff_id
-		JOIN public.students student ON student.id = delivery.student_id
-		LEFT JOIN public.conversation_messages message ON message.id = delivery.message_id
-		LEFT JOIN public.staff_notification_preferences preferences ON preferences.staff_id = staff.id
+		JOIN "user".staff_accounts staff ON staff.id = delivery.recipient_staff_id
+		JOIN "user".students student ON student.id = delivery.student_id
+		LEFT JOIN "user".conversation_messages message ON message.id = delivery.message_id
+		LEFT JOIN "user".staff_notification_preferences preferences ON preferences.staff_id = staff.id
 	`, lease.Microseconds()).Scan(
 		&delivery.ID,
 		&delivery.AttemptCount,
@@ -144,7 +143,7 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx co
 	var eventType string
 	err = tx.QueryRow(ctx, `
 		SELECT event_type
-		FROM public.staff_event_notification_deliveries
+		FROM "user".staff_event_notification_deliveries
 		WHERE id = $1 AND delivery_status = 'processing' AND ($2 = 0 OR attempt_count = $2)
 		FOR UPDATE
 	`, id, attempt).Scan(&eventType)
@@ -161,26 +160,26 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx co
 			    SELECT COALESCE(preferences.unread_message_interval_minutes, 60) AS interval_minutes,
 			           EXISTS (
 			               SELECT 1
-			               FROM public.conversations conversation
-			               JOIN public.conversation_participants participant
+			               FROM "user".conversations conversation
+			               JOIN "user".conversation_participants participant
 			                 ON participant.conversation_id = conversation.id
 			                AND participant.staff_id = conversation.assigned_curator_staff_id
 			                AND participant.left_at IS NULL
 			               WHERE conversation.id = delivery.conversation_id
 			                 AND NOT EXISTS (
 			                     SELECT 1
-			                     FROM public.conversation_message_reads read_mark
+			                     FROM "user".conversation_message_reads read_mark
 			                     WHERE read_mark.message_id = delivery.message_id
 			                       AND read_mark.conversation_id = delivery.conversation_id
 			                       AND read_mark.participant_id = participant.id
 			                 )
 			           ) AS unread
-			    FROM public.staff_event_notification_deliveries delivery
-			    LEFT JOIN public.staff_notification_preferences preferences
+			    FROM "user".staff_event_notification_deliveries delivery
+			    LEFT JOIN "user".staff_notification_preferences preferences
 			      ON preferences.staff_id = delivery.recipient_staff_id
 			    WHERE delivery.id = $1
 			)
-			UPDATE public.staff_event_notification_deliveries delivery
+			UPDATE "user".staff_event_notification_deliveries delivery
 			SET delivery_status = CASE
 			        WHEN reminder_state.unread AND reminder_state.interval_minutes > 0 THEN 'pending'
 			        ELSE 'sent'
@@ -207,7 +206,7 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx co
 		`, id, attempt)
 	} else {
 		_, err = tx.Exec(ctx, `
-			UPDATE public.staff_event_notification_deliveries
+			UPDATE "user".staff_event_notification_deliveries
 			SET delivery_status = 'sent', sent_at = now(), locked_at = NULL,
 			    last_error_code = NULL, last_error_at = NULL, updated_at = now()
 			WHERE id = $1 AND delivery_status = 'processing' AND ($2 = 0 OR attempt_count = $2)
@@ -227,7 +226,7 @@ func (r *StaffEventNotificationRepository) DeferStaffEventNotification(ctx conte
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if attempt <= 0 { return ErrInvalidInput }
 	return r.update(ctx, id, `
-		UPDATE public.staff_event_notification_deliveries
+		UPDATE "user".staff_event_notification_deliveries
 		SET delivery_status = 'pending', next_attempt_at = $2, locked_at = NULL, updated_at = now()
 		WHERE id = $1 AND delivery_status = 'processing' AND attempt_count = $3
 	`, until, attempt)
@@ -239,7 +238,7 @@ func (r *StaffEventNotificationRepository) ScheduleStaffEventNotificationRetry(c
 	if attempt <= 0 { return ErrInvalidInput }
 	if delay <= 0 { delay = time.Second }
 	return r.update(ctx, id, `
-		UPDATE public.staff_event_notification_deliveries
+		UPDATE "user".staff_event_notification_deliveries
 		SET delivery_status = 'retry', next_attempt_at = now() + ($3::bigint * interval '1 microsecond'),
 		    locked_at = NULL, last_error_code = $2, last_error_at = now(), updated_at = now()
 		WHERE id = $1 AND delivery_status = 'processing' AND attempt_count = $4
@@ -251,7 +250,7 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationFailed(ctx 
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if attempt <= 0 { return ErrInvalidInput }
 	return r.update(ctx, id, `
-		UPDATE public.staff_event_notification_deliveries
+		UPDATE "user".staff_event_notification_deliveries
 		SET delivery_status = 'failed', locked_at = NULL,
 		    last_error_code = $2, last_error_at = now(), updated_at = now()
 		WHERE id = $1 AND delivery_status = 'processing' AND attempt_count = $3
@@ -263,14 +262,14 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationCancelled(c
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if attempt <= 0 { return ErrInvalidInput }
 	return r.update(ctx, id, `
-		UPDATE public.staff_event_notification_deliveries
+		UPDATE "user".staff_event_notification_deliveries
 		SET delivery_status = 'cancelled', locked_at = NULL,
 		    last_error_code = CASE
 		        WHEN event_type = 'student_message_received'
 		         AND last_notified_at IS NOT NULL
 		         AND COALESCE((
 		             SELECT preferences.unread_message_interval_minutes
-		             FROM public.staff_notification_preferences preferences
+		             FROM "user".staff_notification_preferences preferences
 		             WHERE preferences.staff_id = staff_event_notification_deliveries.recipient_staff_id
 		         ), 60) = 0 THEN 'unread_reminder_disabled'
 		        ELSE NULL
@@ -280,7 +279,7 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationCancelled(c
 		         AND last_notified_at IS NOT NULL
 		         AND COALESCE((
 		             SELECT preferences.unread_message_interval_minutes
-		             FROM public.staff_notification_preferences preferences
+		             FROM "user".staff_notification_preferences preferences
 		             WHERE preferences.staff_id = staff_event_notification_deliveries.recipient_staff_id
 		         ), 60) = 0 THEN now()
 		        ELSE NULL
@@ -317,14 +316,14 @@ func (r *StaffEventNotificationRepository) EnqueueStudentLessonCompleted(ctx con
 	_, err := r.pool.Exec(ctx, `
 		WITH recipients AS (
 			SELECT assignment.curator_staff_id AS staff_id
-			FROM public.student_curator_assignments assignment
-			JOIN public.staff_accounts staff
+			FROM "user".student_curator_assignments assignment
+			JOIN "user".staff_accounts staff
 			  ON staff.id = assignment.curator_staff_id
 			 AND staff.account_status = 'active'
-			JOIN public.staff_role_assignments role_assignment
+			JOIN "user".staff_role_assignments role_assignment
 			  ON role_assignment.staff_id = staff.id
 			 AND role_assignment.revoked_at IS NULL
-			JOIN public.staff_roles role
+			JOIN "user".staff_roles role
 			  ON role.id = role_assignment.role_id
 			 AND role.role_code = 'curator'
 			WHERE assignment.student_id = $1
@@ -333,16 +332,16 @@ func (r *StaffEventNotificationRepository) EnqueueStudentLessonCompleted(ctx con
 			UNION
 
 			SELECT staff.id AS staff_id
-			FROM public.staff_accounts staff
-			JOIN public.staff_role_assignments role_assignment
+			FROM "user".staff_accounts staff
+			JOIN "user".staff_role_assignments role_assignment
 			  ON role_assignment.staff_id = staff.id
 			 AND role_assignment.revoked_at IS NULL
-			JOIN public.staff_roles role
+			JOIN "user".staff_roles role
 			  ON role.id = role_assignment.role_id
 			 AND role.role_code = 'administrator'
 			WHERE staff.account_status = 'active'
 		)
-		INSERT INTO public.staff_event_notification_deliveries
+		INSERT INTO "user".staff_event_notification_deliveries
 			(event_type, student_id, lesson_enrollment_id, recipient_staff_id)
 		SELECT 'student_lesson_completed', $1, $2, recipients.staff_id
 		FROM recipients

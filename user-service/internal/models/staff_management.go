@@ -8,8 +8,8 @@ type StaffAccountSummary struct {
 	DisplayName               string     `json:"display_name"`
 	Email                     string     `json:"email"`
 	AccountStatus             string     `json:"account_status"`
-	MustChangePassword        bool       `json:"must_change_password"`
-	MFAEnabled                bool       `json:"mfa_enabled"`
+	MustChangePassword        bool       `json:"-"`
+	MFAEnabled                bool       `json:"-"`
 	Roles                     []string   `json:"roles"`
 	CreatedAt                 time.Time  `json:"created_at"`
 }
