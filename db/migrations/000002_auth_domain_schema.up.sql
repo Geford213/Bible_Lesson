@@ -464,6 +464,210 @@ BEGIN
 END
 $legacy_backfill$;
 
+-- Preserve active/revoked sessions and all MFA lifecycle state during the
+-- schema cutover. These relations are Auth-owned; retaining only credentials
+-- and roles would invalidate sessions, recovery codes and pending rotations.
+DO $legacy_auth_security_state$
+BEGIN
+    IF pg_catalog.to_regclass('public.staff_sessions') IS NOT NULL THEN
+        IF pg_catalog.to_regclass('public.staff_accounts') IS NULL THEN
+            RAISE EXCEPTION
+                'legacy public.staff_sessions exists without public.staff_accounts';
+        END IF;
+        IF EXISTS (
+            SELECT required.column_name
+              FROM (VALUES
+                    ('id'), ('staff_id'), ('token_hash'), ('csrf_token_hash'),
+                    ('expires_at'), ('created_at'), ('last_seen_at'), ('revoked_at'),
+                    ('mfa_verified_at'), ('user_agent'), ('ip_address')
+                   ) AS required(column_name)
+             WHERE NOT EXISTS (
+                 SELECT 1
+                   FROM information_schema.columns actual
+                  WHERE actual.table_schema = 'public'
+                    AND actual.table_name = 'staff_sessions'
+                    AND actual.column_name = required.column_name
+             )
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_sessions is missing columns required for safe Auth cutover';
+        END IF;
+        IF EXISTS (
+            SELECT 1
+              FROM public.staff_sessions legacy
+              LEFT JOIN auth.staff_auth_accounts account
+                ON account.staff_id = legacy.staff_id
+             WHERE account.staff_id IS NULL
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_sessions contains references to missing Auth accounts';
+        END IF;
+        EXECUTE $sql$
+            INSERT INTO auth.staff_sessions (
+                id, staff_id, token_hash, csrf_token_hash, expires_at,
+                created_at, last_seen_at, revoked_at, mfa_verified_at,
+                user_agent, ip_address
+            )
+            SELECT legacy.id, legacy.staff_id, legacy.token_hash,
+                   legacy.csrf_token_hash, legacy.expires_at,
+                   COALESCE(legacy.created_at, clock_timestamp()),
+                   COALESCE(legacy.last_seen_at, legacy.created_at, clock_timestamp()),
+                   legacy.revoked_at, legacy.mfa_verified_at,
+                   legacy.user_agent, legacy.ip_address
+              FROM public.staff_sessions AS legacy
+            ON CONFLICT (id) DO NOTHING
+        $sql$;
+        PERFORM pg_catalog.setval(
+            pg_catalog.pg_get_serial_sequence('auth.staff_sessions', 'id'),
+            GREATEST(COALESCE((SELECT pg_catalog.max(id) FROM auth.staff_sessions), 1), 1),
+            true
+        );
+    END IF;
+
+    IF pg_catalog.to_regclass('public.staff_mfa_challenges') IS NOT NULL THEN
+        IF pg_catalog.to_regclass('public.staff_accounts') IS NULL THEN
+            RAISE EXCEPTION
+                'legacy public.staff_mfa_challenges exists without public.staff_accounts';
+        END IF;
+        IF EXISTS (
+            SELECT required.column_name
+              FROM (VALUES
+                    ('staff_id'), ('token_hash'), ('auth_version'),
+                    ('challenge_type'), ('pending_secret_ciphertext'),
+                    ('expires_at'), ('attempts'), ('consumed_at')
+                   ) AS required(column_name)
+             WHERE NOT EXISTS (
+                 SELECT 1
+                   FROM information_schema.columns actual
+                  WHERE actual.table_schema = 'public'
+                    AND actual.table_name = 'staff_mfa_challenges'
+                    AND actual.column_name = required.column_name
+             )
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_mfa_challenges is missing columns required for safe Auth cutover';
+        END IF;
+        IF EXISTS (
+            SELECT 1
+              FROM public.staff_mfa_challenges legacy
+              LEFT JOIN auth.staff_auth_accounts account
+                ON account.staff_id = legacy.staff_id
+             WHERE account.staff_id IS NULL
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_mfa_challenges contains references to missing Auth accounts';
+        END IF;
+        EXECUTE $sql$
+            INSERT INTO auth.staff_mfa_challenges (
+                staff_id, token_hash, auth_version, challenge_type,
+                pending_secret_ciphertext, expires_at, attempts, consumed_at
+            )
+            SELECT legacy.staff_id, legacy.token_hash, legacy.auth_version,
+                   legacy.challenge_type, legacy.pending_secret_ciphertext,
+                   legacy.expires_at, legacy.attempts, legacy.consumed_at
+              FROM public.staff_mfa_challenges AS legacy
+        $sql$;
+    END IF;
+
+    IF pg_catalog.to_regclass('public.staff_mfa_recovery_codes') IS NOT NULL THEN
+        IF pg_catalog.to_regclass('public.staff_accounts') IS NULL THEN
+            RAISE EXCEPTION
+                'legacy public.staff_mfa_recovery_codes exists without public.staff_accounts';
+        END IF;
+        IF EXISTS (
+            SELECT required.column_name
+              FROM (VALUES ('staff_id'), ('code_hash')) AS required(column_name)
+             WHERE NOT EXISTS (
+                 SELECT 1
+                   FROM information_schema.columns actual
+                  WHERE actual.table_schema = 'public'
+                    AND actual.table_name = 'staff_mfa_recovery_codes'
+                    AND actual.column_name = required.column_name
+             )
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_mfa_recovery_codes is missing columns required for safe Auth cutover';
+        END IF;
+        IF EXISTS (
+            SELECT 1
+              FROM public.staff_mfa_recovery_codes legacy
+              LEFT JOIN auth.staff_auth_accounts account
+                ON account.staff_id = legacy.staff_id
+             WHERE account.staff_id IS NULL
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_mfa_recovery_codes contains references to missing Auth accounts';
+        END IF;
+        EXECUTE $sql$
+            INSERT INTO auth.staff_mfa_recovery_codes (staff_id, code_hash)
+            SELECT legacy.staff_id, legacy.code_hash
+              FROM public.staff_mfa_recovery_codes AS legacy
+        $sql$;
+    END IF;
+
+    IF pg_catalog.to_regclass('public.staff_mfa_device_rotations') IS NOT NULL THEN
+        IF pg_catalog.to_regclass('public.staff_accounts') IS NULL THEN
+            RAISE EXCEPTION
+                'legacy public.staff_mfa_device_rotations exists without public.staff_accounts';
+        END IF;
+        IF EXISTS (
+            SELECT required.column_name
+              FROM (VALUES
+                    ('id'), ('staff_id'), ('pending_secret_ciphertext'), ('status'),
+                    ('expires_at'), ('attempts'), ('created_at'), ('finished_at')
+                   ) AS required(column_name)
+             WHERE NOT EXISTS (
+                 SELECT 1
+                   FROM information_schema.columns actual
+                  WHERE actual.table_schema = 'public'
+                    AND actual.table_name = 'staff_mfa_device_rotations'
+                    AND actual.column_name = required.column_name
+             )
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_mfa_device_rotations is missing columns required for safe Auth cutover';
+        END IF;
+        IF EXISTS (
+            SELECT 1
+              FROM public.staff_mfa_device_rotations legacy
+              LEFT JOIN auth.staff_auth_accounts account
+                ON account.staff_id = legacy.staff_id
+             WHERE account.staff_id IS NULL
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_mfa_device_rotations contains references to missing Auth accounts';
+        END IF;
+        IF EXISTS (
+            SELECT 1
+              FROM public.staff_mfa_device_rotations
+             WHERE status = 'pending'
+             GROUP BY staff_id
+            HAVING count(*) > 1
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_mfa_device_rotations contains multiple pending rotations for one account';
+        END IF;
+        EXECUTE $sql$
+            INSERT INTO auth.staff_mfa_device_rotations (
+                id, staff_id, pending_secret_ciphertext, status,
+                expires_at, attempts, created_at, finished_at
+            )
+            SELECT legacy.id, legacy.staff_id, legacy.pending_secret_ciphertext,
+                   legacy.status, legacy.expires_at, legacy.attempts,
+                   COALESCE(legacy.created_at, clock_timestamp()),
+                   legacy.finished_at
+              FROM public.staff_mfa_device_rotations AS legacy
+            ON CONFLICT (id) DO NOTHING
+        $sql$;
+        PERFORM pg_catalog.setval(
+            pg_catalog.pg_get_serial_sequence('auth.staff_mfa_device_rotations', 'id'),
+            GREATEST(COALESCE((SELECT pg_catalog.max(id) FROM auth.staff_mfa_device_rotations), 1), 1),
+            true
+        );
+    END IF;
+END
+$legacy_auth_security_state$;
+
 -- Role seeds are applied only after preserving all legacy role identifiers.
 INSERT INTO auth.staff_roles (role_code)
 VALUES ('administrator'), ('curator')
@@ -494,7 +698,7 @@ BEGIN
                 actor_staff_id, action, entity_type, entity_id, details, occurred_at
             )
             SELECT account.staff_id, legacy.action, legacy.entity_type,
-                   legacy.entity_id, legacy.details,
+                   legacy.entity_id, COALESCE(legacy.details, '{}'::jsonb),
                    COALESCE(legacy.created_at, clock_timestamp())
               FROM public.audit_events AS legacy
               LEFT JOIN auth.staff_auth_accounts AS account
