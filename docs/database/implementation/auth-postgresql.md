@@ -82,7 +82,11 @@ The runner validates checksums and global version history, holds the session adv
 
 ### Legacy data handling
 
-For an existing deployment, the migration copies the audited Auth credential fields from `public.staff_accounts`, role definitions from `public.staff_roles`, and assignments from `public.staff_role_assignments` when those source relations exist. It preserves IDs, advances identity sequences, and seeds the current role codes only after the legacy role IDs are copied.
+For an existing deployment, the migration copies the audited Auth credential fields from `public.staff_accounts`, role definitions from `public.staff_roles`, and assignments from `public.staff_role_assignments` when those source relations exist. It also preserves sessions, active MFA challenges, recovery-code digests, pending device rotations and the Auth MFA-reset cooldown event. It preserves IDs where the target has corresponding identifiers and advances identity sequences.
+
+Because the dedicated migration role is not the owner of the legacy shared tables, an operator must grant it temporary `SELECT` on the legacy Auth source relations before applying migration `000002`: `staff_accounts`, `staff_roles`, `staff_role_assignments`, `staff_sessions`, `staff_mfa_challenges`, `staff_mfa_recovery_codes`, `staff_mfa_device_rotations`, and `audit_events`. This is a migration-only read grant; revoke it immediately after successful application. Do not grant these privileges to `auth_runtime`. The dedicated Auth CI workflow exercises the same temporary grant/revoke window on its disposable PostgreSQL fixture.
+
+The migration preserves IDs, advances identity sequences, and seeds the current role codes only after the legacy role IDs are copied.
 
 The migration fails closed when required legacy columns are missing, role codes collide case-insensitively, role/session/MFA records point to missing accounts/roles/grantors, multiple pending device rotations exist for one account, or duplicate active assignments would violate the new constraints. It does not drop, rename, alter or revoke privileges on the legacy tables. This is deliberate: User Service must complete its API cutover before a separate reviewed cleanup migration removes legacy relations.
 
