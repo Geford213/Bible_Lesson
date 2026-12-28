@@ -597,3 +597,85 @@ func assertAuthSchemaConstraintsAndIndexes(t *testing.T, ctx context.Context, po
 		t.Error("MFA recovery code accepted a reference to a missing Auth account")
 	}
 }
+
+func TestPostgreSQLAuthLegacySecurityStateBackfill(t *testing.T) {
+	pool := openAuthPostgresIntegrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	var fixtureExists bool
+	if err := pool.QueryRow(ctx,
+		"SELECT EXISTS (SELECT 1 FROM auth.staff_auth_accounts WHERE staff_id = 900001)",
+	).Scan(&fixtureExists); err != nil {
+		t.Fatal(err)
+	}
+	if !fixtureExists {
+		t.Skip("legacy cutover fixture is not installed; no legacy security state to assert")
+	}
+
+	repository := NewStaffAuthRepository(pool)
+	credentials, err := repository.GetCredentialsByID(ctx, 900001)
+	if err != nil {
+		t.Fatalf("read backfilled credentials: %v", err)
+	}
+	if credentials.Email != "legacy-auth@example.test" ||
+		credentials.AccountStatus != "active" ||
+		!credentials.MFAEnabled ||
+		credentials.DisplayName != "" {
+		t.Fatalf("legacy credential state was not preserved: %#v", credentials)
+	}
+
+	var sessionHash, challengeHash [32]byte
+	for i := range sessionHash {
+		sessionHash[i] = 1
+		challengeHash[i] = 3
+	}
+	identity, err := repository.GetActiveSessionByTokenHash(ctx, sessionHash)
+	if err != nil {
+		t.Fatalf("validate backfilled session: %v", err)
+	}
+	if identity.StaffID != 900001 || !identity.MFAAuthenticated ||
+		identity.Email != "legacy-auth@example.test" {
+		t.Fatalf("backfilled session identity mismatch: %#v", identity)
+	}
+	sessions, err := repository.ListActiveSessions(ctx, 900001, sessionHash, time.Hour)
+	if err != nil || len(sessions) != 1 || sessions[0].ID != 900011 {
+		t.Fatalf("backfilled session ID/state: sessions=%#v err=%v", sessions, err)
+	}
+
+	challengeStaffID, err := repository.GetMFAChallengeStaffID(ctx, challengeHash)
+	if err != nil || challengeStaffID != 900001 {
+		t.Fatalf("backfilled MFA challenge: staffID=%d err=%v", challengeStaffID, err)
+	}
+
+	var recoveryHash []byte
+	if err := pool.QueryRow(ctx,
+		"SELECT code_hash FROM auth.staff_mfa_recovery_codes WHERE staff_id = 900001",
+	).Scan(&recoveryHash); err != nil {
+		t.Fatalf("read backfilled recovery-code digest: %v", err)
+	}
+	if len(recoveryHash) != 32 || recoveryHash[0] != 4 {
+		t.Fatalf("recovery-code digest was not preserved: %x", recoveryHash)
+	}
+
+	rotation, err := repository.GetStaffMFADeviceRotation(ctx, 900001, 900021)
+	if err != nil {
+		t.Fatalf("read backfilled trusted-device rotation: %v", err)
+	}
+	if rotation.ID != 900021 || rotation.StaffID != 900001 ||
+		len(rotation.PendingSecretCiphertext) != 64 || rotation.Attempts != 1 {
+		t.Fatalf("backfilled trusted-device rotation mismatch: %#v", rotation)
+	}
+
+	var cooldownEvents int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		  FROM auth.security_events
+		 WHERE actor_staff_id = 900001 AND action = 'staff.mfa.reset'
+	`).Scan(&cooldownEvents); err != nil {
+		t.Fatalf("read backfilled MFA reset cooldown: %v", err)
+	}
+	if cooldownEvents != 1 {
+		t.Fatalf("backfilled MFA reset cooldown events = %d, want 1", cooldownEvents)
+	}
+}
