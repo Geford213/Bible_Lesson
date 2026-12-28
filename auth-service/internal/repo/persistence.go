@@ -106,6 +106,7 @@ func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 			AND to_regclass('auth.staff_permissions') IS NOT NULL
 			AND to_regclass('auth.staff_role_permissions') IS NOT NULL
 			AND to_regclass('auth.staff_role_assignments') IS NOT NULL
+			AND to_regclass('auth.authorization_commands') IS NOT NULL
 			AND to_regclass('auth.staff_sessions') IS NOT NULL
 			AND to_regclass('auth.staff_mfa_challenges') IS NOT NULL
 			AND to_regclass('auth.staff_mfa_recovery_codes') IS NOT NULL
@@ -155,6 +156,9 @@ func (r *StaffAuthRepository) CheckReady(ctx context.Context) error {
 			AND has_table_privilege('auth_runtime', 'auth.staff_role_assignments', 'SELECT')
 			AND has_table_privilege('auth_runtime', 'auth.staff_role_assignments', 'INSERT')
 			AND has_table_privilege('auth_runtime', 'auth.staff_role_assignments', 'UPDATE')
+			AND has_table_privilege('auth_runtime', 'auth.authorization_commands', 'SELECT')
+			AND has_table_privilege('auth_runtime', 'auth.authorization_commands', 'INSERT')
+			AND has_table_privilege('auth_runtime', 'auth.authorization_commands', 'UPDATE')
 			AND has_table_privilege('auth_runtime', 'auth.staff_sessions', 'SELECT')
 			AND has_table_privilege('auth_runtime', 'auth.staff_sessions', 'INSERT')
 			AND has_table_privilege('auth_runtime', 'auth.staff_sessions', 'UPDATE')
@@ -206,3 +210,13 @@ func mapDatabaseError(operation string, err error) error {
 }
 
 var _ pgxDatabase = (*pgxpool.Pool)(nil)
+
+func validateAuthRoleIdentity(currentRole string, bypassRLS, superuser bool) error {
+	if currentRole != "auth_runtime" || bypassRLS || superuser {
+		return fmt.Errorf(
+			"authentication database must connect as auth_runtime with NOSUPERUSER and NOBYPASSRLS (current role %q, bypassrls=%t, superuser=%t)",
+			currentRole, bypassRLS, superuser,
+		)
+	}
+	return nil
+}
