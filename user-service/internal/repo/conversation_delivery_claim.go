@@ -12,10 +12,10 @@ import (
 )
 
 type ConversationDeliveryRepository struct {
-	pool *pgxpool.Pool
+	pool DatabaseExecutor
 }
 
-func NewConversationDeliveryRepository(pool *pgxpool.Pool) *ConversationDeliveryRepository {
+func NewConversationDeliveryRepository(pool DatabaseExecutor) *ConversationDeliveryRepository {
 	return &ConversationDeliveryRepository{pool: pool}
 }
 
