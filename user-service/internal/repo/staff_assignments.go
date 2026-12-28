@@ -37,17 +37,37 @@ func (r *StaffManagementRepository) AssignStudentCurator(ctx context.Context, ac
 // protected mutation. Auth Service separately validates that the session and
 // account are active; staff role assignments are owned by this service.
 func requireActiveRoleTx(ctx context.Context, tx pgx.Tx, staffID int64, roleCode string) error {
+	if staffID <= 0 || (roleCode != "administrator" && roleCode != "curator") {
+		return ErrInvalidInput
+	}
+	actorID, revision, hasActor := ActorRLSIdentity(ctx)
+	if !hasActor {
+		return models.ErrUnauthorized
+	}
+	var expectedRevision any
+	if staffID == actorID {
+		expectedRevision = revision
+	}
 	var allowed bool
 	err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
-			SELECT 1 FROM "user".staff_accounts staff
-			JOIN "user".staff_role_assignments a ON a.staff_id=staff.id AND a.revoked_at IS NULL
-			JOIN "user".staff_roles r ON r.id=a.role_id
-			WHERE staff.id=$1 AND staff.account_status='active' AND r.role_code=$2
+			SELECT 1
+			FROM "user".staff_profiles profile
+			JOIN "user".staff_authorization_projection authorization
+			  ON authorization.staff_id = profile.staff_id
+			WHERE profile.staff_id = $1
+			  AND profile.business_status = 'active'
+			  AND authorization.auth_status = 'active'
+			  AND $2 = ANY (authorization.role_codes)
+			  AND ($3::bigint IS NULL OR authorization.authorization_revision = $3)
 		)
-	`, staffID, roleCode).Scan(&allowed)
-	if err != nil { return mapDatabaseError("recheck staff role", err) }
-	if !allowed { return ErrInvalidState }
+	`, staffID, roleCode, expectedRevision).Scan(&allowed)
+	if err != nil {
+		return mapDatabaseError("recheck Auth staff authorization projection", err)
+	}
+	if !allowed {
+		return models.ErrUnauthorized
+	}
 	return nil
 }
 
