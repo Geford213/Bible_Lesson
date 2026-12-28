@@ -325,11 +325,6 @@ CREATE TRIGGER auth_security_event_outbox
     AFTER INSERT ON auth.security_events
     FOR EACH ROW EXECUTE FUNCTION auth.enqueue_security_event();
 
--- Seed only the role codes already used by the current Auth/User contracts.
-INSERT INTO auth.staff_roles (role_code)
-VALUES ('administrator'), ('curator')
-ON CONFLICT (role_code) DO NOTHING;
-
 -- Copy legacy credential and authorization state only when the audited legacy
 -- relations exist. Legacy relations are deliberately retained for the User
 -- Service cutover; no legacy object is dropped or modified here.
@@ -384,10 +379,19 @@ BEGIN
     END IF;
 
     IF pg_catalog.to_regclass('public.staff_roles') IS NOT NULL THEN
+        IF EXISTS (
+            SELECT pg_catalog.lower(role_code)
+              FROM public.staff_roles
+             GROUP BY pg_catalog.lower(role_code)
+            HAVING count(*) > 1
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_roles contains duplicate case-insensitive role codes';
+        END IF;
         EXECUTE $sql$
             INSERT INTO auth.staff_roles (id, role_code)
             SELECT id, role_code FROM public.staff_roles
-            ON CONFLICT DO NOTHING
+            ON CONFLICT (id) DO NOTHING
         $sql$;
         PERFORM pg_catalog.setval(
             pg_catalog.pg_get_serial_sequence('auth.staff_roles', 'id'),
@@ -414,6 +418,37 @@ BEGIN
             RAISE EXCEPTION
                 'legacy public.staff_role_assignments is missing audited Auth columns; stop for a reviewed backfill plan';
         END IF;
+        IF pg_catalog.to_regclass('public.staff_accounts') IS NULL
+           OR pg_catalog.to_regclass('public.staff_roles') IS NULL THEN
+            RAISE EXCEPTION
+                'legacy staff role assignments exist without their account or role source tables';
+        END IF;
+        IF EXISTS (
+            SELECT 1
+              FROM public.staff_role_assignments assignment
+              LEFT JOIN auth.staff_auth_accounts account
+                ON account.staff_id = assignment.staff_id
+              LEFT JOIN auth.staff_roles role
+                ON role.id = assignment.role_id
+              LEFT JOIN auth.staff_auth_accounts grantor
+                ON grantor.staff_id = assignment.granted_by_staff_id
+             WHERE account.staff_id IS NULL
+                OR role.id IS NULL
+                OR (assignment.granted_by_staff_id IS NOT NULL AND grantor.staff_id IS NULL)
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_role_assignments contains references that cannot be migrated safely';
+        END IF;
+        IF EXISTS (
+            SELECT 1
+              FROM public.staff_role_assignments
+             WHERE revoked_at IS NULL
+             GROUP BY staff_id, role_id
+            HAVING count(*) > 1
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.staff_role_assignments contains duplicate active staff-role pairs';
+        END IF;
         EXECUTE $sql$
             INSERT INTO auth.staff_role_assignments (
                 staff_id, role_id, granted_by_staff_id, granted_at, revoked_at
@@ -423,15 +458,52 @@ BEGIN
                    COALESCE(assignment.created_at, clock_timestamp()),
                    assignment.revoked_at
               FROM public.staff_role_assignments AS assignment
-              JOIN auth.staff_auth_accounts AS account
-                ON account.staff_id = assignment.staff_id
-              JOIN auth.staff_roles AS role
-                ON role.id = assignment.role_id
             ON CONFLICT DO NOTHING
         $sql$;
     END IF;
 END
 $legacy_backfill$;
+
+-- Role seeds are applied only after preserving all legacy role identifiers.
+INSERT INTO auth.staff_roles (role_code)
+VALUES ('administrator'), ('curator')
+ON CONFLICT (role_code) DO NOTHING;
+
+-- Preserve the prior Auth MFA-reset cooldown when migrating from the shared
+-- legacy audit table. Other service audit rows remain Platform/legacy-owned.
+DO $legacy_auth_audit$
+BEGIN
+    IF pg_catalog.to_regclass('public.audit_events') IS NOT NULL THEN
+        IF EXISTS (
+            SELECT required.column_name
+              FROM (VALUES ('actor_staff_id'), ('action'), ('entity_type'),
+                           ('entity_id'), ('details'), ('created_at')) AS required(column_name)
+             WHERE NOT EXISTS (
+                 SELECT 1
+                   FROM information_schema.columns actual
+                  WHERE actual.table_schema = 'public'
+                    AND actual.table_name = 'audit_events'
+                    AND actual.column_name = required.column_name
+             )
+        ) THEN
+            RAISE EXCEPTION
+                'legacy public.audit_events is missing columns required for Auth MFA cooldown preservation';
+        END IF;
+        EXECUTE $sql$
+            INSERT INTO auth.security_events (
+                actor_staff_id, action, entity_type, entity_id, details, occurred_at
+            )
+            SELECT account.staff_id, legacy.action, legacy.entity_type,
+                   legacy.entity_id, legacy.details,
+                   COALESCE(legacy.created_at, clock_timestamp())
+              FROM public.audit_events AS legacy
+              LEFT JOIN auth.staff_auth_accounts AS account
+                ON account.staff_id = legacy.actor_staff_id
+             WHERE legacy.action = 'staff.mfa.reset'
+        $sql$;
+    END IF;
+END
+$legacy_auth_audit$;
 
 -- Runtime receives only the operations used by Auth repositories. It does not
 -- own objects, create schema objects, inspect Platform key data, or access
