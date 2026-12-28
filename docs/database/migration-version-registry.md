@@ -9,6 +9,7 @@ Engine history table is authoritative for applied versions.
 | Version | Owner | Filename | Purpose | Dependency | Status |
 |---:|---|---|---|---|---|
 | 000001 | Platform | `000001_platform_security_foundation.up.sql` | Create service schemas and owner roles, protected HMAC key storage/verifier, registered system-operation table, Platform audit ledger and controlled function grants | C0 PostgreSQL bootstrap and Migration Engine | Reserved for C2; not verified as applied |
+| 020000 | User | `020000_user_domain_schema.up.sql` | Create User-owned students, curator assignments, staff profiles/read projection, referrals, conversations, deliveries, Telegram receipts, local staff audit and audit outbox with signed-context RLS | Platform 000001 and C2 security foundation | Reserved by `implementation/postgresql-user`; pending review and PostgreSQL integration tests |
 
 ## Allocation rules
 
@@ -28,3 +29,11 @@ Engine history table is authoritative for applied versions.
 - Reserved version: `000001`
 - Migration: `db/migrations/000001_platform_security_foundation.up.sql`
 - Status: reserved; application must be confirmed by disposable PostgreSQL integration tests and deployment migration status.
+
+## User C3-B reservation
+
+- Branch: `implementation/postgresql-user`
+- Base: `integration/postgresql-foundation` after C2 repair PR #25
+- Reserved version: `020000`
+- Migration: `db/migrations/020000_user_domain_schema.up.sql`
+- Status: reserved; not applied.
