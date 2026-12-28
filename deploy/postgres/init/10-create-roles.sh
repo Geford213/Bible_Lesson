@@ -22,6 +22,12 @@ CREATE ROLE user_system WITH LOGIN NOSUPERUSER BYPASSRLS PASSWORD '$USER_SYS_PW'
 CREATE ROLE lessons_runtime WITH LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '$LESSONS_PW';
 CREATE ROLE lessons_system WITH LOGIN NOSUPERUSER BYPASSRLS PASSWORD '$LESSONS_SYS_PW';
 CREATE ROLE tele_arch_migrator WITH LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '$MIGRATOR_PW';
+
+-- Keep application identities free of DDL privileges. The dedicated
+-- migration identity owns its history table and schemas created by migrations.
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT CONNECT, CREATE ON DATABASE tele_arch TO tele_arch_migrator;
+GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
 SQL
 unset AUTH_PW USER_PW USER_SYS_PW LESSONS_PW LESSONS_SYS_PW MIGRATOR_PW
 printf '%s\n' 'PostgreSQL application roles created.'

@@ -70,7 +70,7 @@ services:
       db-secret-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "tele_arch_bootstrap", "-d", "tele_arch"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "tele_arch_bootstrap", "-d", "tele_arch"]
       interval: 5s
       timeout: 3s
       retries: 20

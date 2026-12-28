@@ -18,7 +18,7 @@
 | `web` | React/Vite staff frontend and Mini App assets. |
 | `deploy`, `nginx`, `docker-compose.yml` | Container build, private service networks, edge reverse proxy and runtime configuration. |
 
-Each Go service is a separate module. The root `go.work` is for local development; CI is configured to build modules independently with `GOWORK=off`. PostgreSQL provisioning, schema installation, SQL migrations, role bootstrap and grants are external prerequisites. Runtime services now fail closed unless they connect through service-specific runtime/system identities; this validates role identity and RLS bypass flags, but does not prove that the external table grants and RLS policies are correctly provisioned.
+Each Go service is a separate module. The root `go.work` also includes the standalone `db/migrate` module; CI and the migration Docker build compile it independently with `GOWORK=off`. PostgreSQL is provisioned by Compose with persistent data and service-scoped credentials. The migration engine is separate infrastructure and is deliberately not wired as an application startup dependency yet. The database currently contains the bootstrap roles and can host the migration history table, but application schemas, domain tables, table grants and RLS policies are separate future migrations.
 
 ## Merged migration branches
 
@@ -44,7 +44,7 @@ The Gateway route inventory is in [gateway/API_INVENTORY.md](gateway/API_INVENTO
 
 ## Release blockers found during integration review
 
-1. **Deployment configuration had several wiring and isolation gaps.** The current deployment files now explicitly configure the User-to-Lessons client URL, the Gateway's trusted Nginx peer, and a required Lessons public Origin. The edge Docker network is internal, so Nginx/Gateway do not gain general outbound access through that ingress network; only services attached to `egress_net` can reach external PostgreSQL/Telegram endpoints. The service-specific PostgreSQL variables are now documented in `deploy/README.md`. These settings still require a real deployment with provisioned PostgreSQL, actual secrets, the correct public Origin, and the real host TLS proxy to validate at runtime.
+1. **Deployment configuration had several wiring and isolation gaps.** The current deployment files now explicitly configure the User-to-Lessons client URL, the Gateway's trusted Nginx peer, and a required Lessons public Origin. The edge Docker network is internal, so Nginx/Gateway do not gain general outbound access through that ingress network; only services attached to `egress_net` can reach external PostgreSQL/Telegram endpoints. The service-specific PostgreSQL variables are now documented in `deploy/README.md`. These settings still require a real deployment with persistent Compose database/secret volumes, actual application secrets, the correct public Origin, and the real host TLS proxy to validate at runtime.
 
 2. **Inter-service HTTP contracts have been statically reconciled; runtime contract tests remain pending CI execution.** The current route tables contain the paths used by Lessons Bot under User Service `/internal/v1/users/...` and Lessons `/internal/v1/catalog/...` plus the student learning routes. Notifications Bot's staff-event and conversation-delivery outbox paths are registered in User Service, and both claim payloads accept the supplied `worker_id`, lease and channel fields. The importDOCX `POST /internal/v1/lessons/courses/{courseID}/authoring/import-draft` path and response wrapper are registered and match the client DTO. The Task 3 review did find a DOCX CSRF integration defect: importDOCX previously expected a `csrf_token_hash` that Auth Service does not return and failed to forward the browser's CSRF header/cookie to Auth. This was corrected by forwarding only `X-CSRF-Token` and `staff_csrf` to Auth's existing session-validation contract; the CSRF hash remains inside Auth Service. Contract regression tests were added.
 
@@ -68,7 +68,9 @@ Before release, rerun the CI workflows on an available runner and obtain passing
 
 ## Deployment boundary
 
-PostgreSQL is external to this Compose stack by design. Provide the required databases, roles, grants, schema and migrations separately; do not make a DB-backed service report ready before its real dependencies are available. Redis is internal to the stack and used by Auth / importDOCX. Set unique production secrets from a secret manager rather than using the empty development placeholders in `.env.example`.
+Compose now starts PostgreSQL on a private database network with a persistent `postgres_data` volume. A one-shot initializer creates unique role credentials and stores them in persistent, service-scoped named volumes; the PostgreSQL bootstrap creates the six scoped roles. The dedicated `tele_arch_migrator` is `NOSUPERUSER NOBYPASSRLS` and receives only the DDL privileges required by the migration engine. No PostgreSQL host port is published. See [PostgreSQL bootstrap](docs/database/postgresql-bootstrap.md) and [migration engine](docs/database/migrations.md).
+
+This is only the database infrastructure foundation. `db/migrations/` currently contains no domain migrations: Auth, User and Lessons schemas/tables, application table grants and RLS policies have not been created. The migration engine is not an automatic Compose dependency; do not treat a healthy PostgreSQL container as proof that the application schema is ready. Redis remains internal to the stack. Set unique application secrets from a secret manager rather than using empty development placeholders in `.env.example`.
 
 ## Promotion policy
 
@@ -77,7 +79,7 @@ PostgreSQL is external to this Compose stack by design. Provide the required dat
 
 ## TASK 5 — architecture and security audit
 
-The static architecture/security review and changes are recorded in [docs/audits/task-5-architecture-security.md](docs/audits/task-5-architecture-security.md). The branch introduces peer-specific internal credentials, route-level caller ACLs, service-specific PostgreSQL role identity checks, and transaction-local RLS context tests. This is **not** a production security certification: DB DDL/grants/RLS policies are external and unavailable in this repository; Auth and User still share staff identity/role tables; database least-privilege grants and signed RLS context still need a separately provisioned PostgreSQL integration test.
+The static architecture/security review and changes are recorded in [docs/audits/task-5-architecture-security.md](docs/audits/task-5-architecture-security.md). The branch introduces peer-specific internal credentials, route-level caller ACLs, service-specific PostgreSQL role identity checks, and transaction-local RLS context tests. The PostgreSQL bootstrap now creates scoped roles and grants only the dedicated migration identity the DDL rights needed for the migration history table and future schema creation. This is **not** a production security certification: domain DDL, application table grants, RLS policies and signed RLS context still need their own migrations and live PostgreSQL integration tests; Auth and User still share staff identity/role tables.
 
 
 ## TASK 6 — runtime and resilience audit
