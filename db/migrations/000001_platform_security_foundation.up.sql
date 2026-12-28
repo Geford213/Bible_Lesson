@@ -186,7 +186,7 @@ DECLARE
     token_backend integer;
     authorization_revision bigint;
     operation_exists boolean;
-    current_role text := session_user;
+    session_identity text := session_user;
 BEGIN
     IF context_token IS NULL OR pg_catalog.length(context_token) > 8192 THEN
         RAISE EXCEPTION 'invalid RLS context token' USING ERRCODE = '28000';
@@ -251,12 +251,12 @@ BEGIN
         RAISE EXCEPTION 'RLS context scope mismatch' USING ERRCODE = '28000';
     END IF;
 
-    IF (current_role = 'auth_runtime' AND fields[4] <> 'auth-service')
-       OR (current_role = 'user_runtime' AND fields[4] <> 'user-service')
-       OR (current_role = 'lessons_runtime' AND fields[4] <> 'lessons-service')
-       OR (current_role = 'user_system' AND fields[4] <> 'user-system')
-       OR (current_role = 'lessons_system' AND fields[4] <> 'lessons-system')
-       OR current_role NOT IN (
+    IF (session_identity = 'auth_runtime' AND fields[4] <> 'auth-service')
+       OR (session_identity = 'user_runtime' AND fields[4] <> 'user-service')
+       OR (session_identity = 'lessons_runtime' AND fields[4] <> 'lessons-service')
+       OR (session_identity = 'user_system' AND fields[4] <> 'user-system')
+       OR (session_identity = 'lessons_system' AND fields[4] <> 'lessons-system')
+       OR session_identity NOT IN (
            'auth_runtime', 'user_runtime', 'lessons_runtime',
            'user_system', 'lessons_system'
        ) THEN
@@ -293,7 +293,7 @@ BEGIN
         RAISE EXCEPTION 'RLS context transaction binding mismatch' USING ERRCODE = '28000';
     END IF;
 
-    current_epoch := pg_catalog.floor(pg_catalog.extract(epoch FROM pg_catalog.clock_timestamp()))::bigint;
+    current_epoch := pg_catalog.floor(pg_catalog.date_part('epoch', pg_catalog.clock_timestamp()))::bigint;
     IF issued_epoch <= 0
        OR expires_epoch <= issued_epoch
        OR expires_epoch - issued_epoch > 300
