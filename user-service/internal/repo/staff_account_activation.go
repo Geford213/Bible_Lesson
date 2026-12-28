@@ -90,6 +90,9 @@ func (r *StaffManagementRepository) SyncStaffAuthorizationProjection(
 		(authStatus != "inactive" && authStatus != "active" && authStatus != "disabled") {
 		return ErrInvalidInput
 	}
+	// Auth-issued projection writes are service-only at the database policy
+	// boundary. The actor identity is validated by the caller before this method.
+	ctx = withSystemAccess(ctx)
 	for _, role := range roleCodes {
 		if role != "administrator" && role != "curator" {
 			return ErrInvalidInput
@@ -156,6 +159,7 @@ func (r *StaffManagementRepository) EnsureStaffBusinessProfileProjection(
 	if r == nil || r.pool == nil || staffID <= 0 || displayName == "" || len(displayName) > 200 {
 		return ErrInvalidInput
 	}
+	ctx = withSystemAccess(ctx)
 
 	_, err := r.pool.Exec(ctx, `
 		INSERT INTO "user".staff_profiles (
