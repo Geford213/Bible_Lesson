@@ -556,7 +556,7 @@ func assertAuthSchemaConstraintsAndIndexes(t *testing.T, ctx context.Context, po
 	}
 
 	requiredConstraints := []string{
-		"staff_auth_accounts_password_hash_nonempty",
+		"staff_auth_accounts_password_hash_format",
 		"staff_auth_accounts_mfa_state",
 		"staff_role_assignments_revocation_time",
 		"staff_sessions_token_hash_size",
@@ -595,6 +595,13 @@ func assertAuthSchemaConstraintsAndIndexes(t *testing.T, ctx context.Context, po
 		VALUES (9223372036854770000, decode(repeat('00',32),'hex'))
 	`); err == nil {
 		t.Error("MFA recovery code accepted a reference to a missing Auth account")
+	}
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO auth.staff_auth_accounts(login_email, password_hash)
+		VALUES ($1, 'this-is-a-plaintext-password-that-must-never-be-stored')
+	`, integrationEmail(t)); err == nil {
+		t.Error("Auth schema accepted a non-PBKDF2 password value")
 	}
 }
 
