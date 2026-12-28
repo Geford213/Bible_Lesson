@@ -1,0 +1,115 @@
+name: User PostgreSQL implementation
+
+on:
+  push:
+    branches:
+      - implementation/postgresql-user
+  pull_request:
+    branches:
+      - integration/postgresql-foundation
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: user-postgresql-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  user-postgresql:
+    name: User migrations, repositories and RLS on PostgreSQL 18
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:18.7-bookworm
+        env:
+          POSTGRES_DB: tele_arch
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: tele_arch_ci_only_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tele_arch"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go 1.27
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: user-service/go.mod
+          cache: false
+
+      - name: Bootstrap isolated C0 database identities for CI
+        env:
+          PGPASSWORD: tele_arch_ci_only_password
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d tele_arch <<'SQL'
+          CREATE ROLE auth_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'auth_ci_runtime_password';
+          CREATE ROLE user_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'user_ci_runtime_password';
+          CREATE ROLE user_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'user_ci_system_password';
+          CREATE ROLE lessons_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'lessons_ci_runtime_password';
+          CREATE ROLE lessons_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'lessons_ci_system_password';
+          CREATE ROLE tele_arch_migrator LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'migrator_ci_password';
+          CREATE ROLE platform_key_provisioner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'platform_key_ci_password';
+          CREATE ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'platform_audit_ci_password';
+          GRANT CONNECT ON DATABASE tele_arch TO
+              auth_runtime, user_runtime, user_system, lessons_runtime,
+              lessons_system, tele_arch_migrator,
+              platform_key_provisioner, platform_audit_ingestor;
+          GRANT CREATE ON DATABASE tele_arch TO tele_arch_migrator;
+          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
+          SQL
+
+      - name: Download shared Migration Engine dependencies
+        working-directory: db/migrate
+        run: go mod download
+
+      - name: Verify and apply Platform + User migrations with the shared runner
+        working-directory: db/migrate
+        env:
+          TELE_ARCH_MIGRATOR_DATABASE_URL: postgres://tele_arch_migrator:migrator_ci_password@127.0.0.1:5432/tele_arch?sslmode=disable
+        run: |
+          go run ./cmd/migrate up
+          go run ./cmd/migrate status
+          go run ./cmd/migrate up
+
+      - name: Provision isolated test HMAC key
+        env:
+          PGPASSWORD: platform_key_ci_password
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 -h 127.0.0.1 -U platform_key_provisioner -d tele_arch \
+            -c "SELECT platform.provision_security_context_key('0123456789abcdef', decode(repeat('11', 32), 'hex'), NULL)"
+          printf '%064d' 0 | tr '0' '1' > /tmp/user-postgres-context-key
+          chmod 0600 /tmp/user-postgres-context-key
+
+      - name: Download User Service dependencies
+        working-directory: user-service
+        run: go mod download
+
+      - name: Verify User Service module
+        working-directory: user-service
+        run: go mod tidy -diff
+
+      - name: Run User Service tests with real PostgreSQL schema and RLS
+        working-directory: user-service
+        env:
+          USER_POSTGRES_TEST_ADMIN_DATABASE_URL: postgres://postgres:tele_arch_ci_only_password@127.0.0.1:5432/tele_arch?sslmode=disable
+          USER_POSTGRES_TEST_RUNTIME_DATABASE_URL: postgres://user_runtime:user_ci_runtime_password@127.0.0.1:5432/tele_arch?sslmode=disable
+          USER_POSTGRES_TEST_CONTEXT_KEY_FILE: /tmp/user-postgres-context-key
+          USER_POSTGRES_TEST_CONTEXT_KEY_ID: "0123456789abcdef"
+        run: go test -count=1 -v ./...
+
+      - name: Vet and build User Service
+        working-directory: user-service
+        run: |
+          go vet ./...
+          go build ./cmd/...
