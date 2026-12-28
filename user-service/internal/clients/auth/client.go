@@ -12,6 +12,9 @@ import (
 )
 
 var ErrUnauthorized = errors.New("auth service rejected session")
+var ErrForbidden = errors.New("auth service denied the operation")
+var ErrNotFound = errors.New("auth service resource not found")
+var ErrInvalidInput = errors.New("auth service rejected the request")
 var ErrUnavailable = errors.New("auth service unavailable")
 var ErrAuthorizationRevisionConflict = errors.New("auth staff authorization revision conflict")
 
