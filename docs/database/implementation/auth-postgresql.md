@@ -84,7 +84,7 @@ The runner validates checksums and global version history, holds the session adv
 
 For an existing deployment, the migration copies the audited Auth credential fields from `public.staff_accounts`, role definitions from `public.staff_roles`, and assignments from `public.staff_role_assignments` when those source relations exist. It preserves IDs, advances identity sequences, and seeds the current role codes only after the legacy role IDs are copied.
 
-The migration fails closed when required legacy columns are missing, role codes collide case-insensitively, role assignments point to missing accounts/roles/grantors, or duplicate active assignments would violate the new constraints. It does not drop, rename, alter or revoke privileges on the legacy tables. This is deliberate: User Service must complete its API cutover before a separate reviewed cleanup migration removes legacy relations.
+The migration fails closed when required legacy columns are missing, role codes collide case-insensitively, role/session/MFA records point to missing accounts/roles/grantors, multiple pending device rotations exist for one account, or duplicate active assignments would violate the new constraints. It does not drop, rename, alter or revoke privileges on the legacy tables. This is deliberate: User Service must complete its API cutover before a separate reviewed cleanup migration removes legacy relations.
 
 Only `staff.mfa.reset` rows from legacy `public.audit_events` are copied into Auth-local cooldown history. Other services' audit records are not imported into Auth.
 
@@ -143,7 +143,7 @@ The provisioning API shape remains compatible, but Auth no longer persists `disp
 
 Auth's repository integration tests use `AUTH_TEST_DATABASE_URL` and a real isolated PostgreSQL database whose C2 and Auth migrations have already been applied. Without this variable, the real database tests explicitly skip; a skip must not be reported as a successful integration test.
 
-The test suite covers schema readiness and identity, constraints/indexes, credential provisioning and duplicate email, authorization snapshots, role grant/revoke and idempotent/concurrent command replay, stale revision rejection, MFA enrollment, recovery-code login, session listing/revocation, device rotation start/cancel/complete, and negative runtime privilege checks.
+The test suite covers schema readiness and identity, constraints/indexes, credential provisioning and duplicate email, authorization snapshots, role grant/revoke and idempotent/concurrent command replay, stale revision rejection, MFA enrollment, recovery-code login, session listing/revocation, device rotation start/cancel/complete, negative runtime privilege checks, and an optional legacy cutover fixture that verifies preserved account/session/challenge/recovery/rotation/cooldown data.
 
 Example after the shared migration runner has applied migrations to a disposable database:
 
