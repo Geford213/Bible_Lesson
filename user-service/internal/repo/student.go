@@ -41,7 +41,7 @@ func (r *StudentRepository) Create(ctx context.Context, params CreateStudentPara
 	}
 
 	const query = `
-		INSERT INTO students (telegram_id, display_name, telegram_username, preferred_name)
+		INSERT INTO "user".students (telegram_id, display_name, telegram_username, preferred_name)
 		VALUES ($1, $2, $3, $4)
 		RETURNING id, telegram_id, display_name, telegram_username, preferred_name,
 		          account_status, registered_at, last_active_at, updated_at
@@ -66,7 +66,7 @@ func (r *StudentRepository) GetByTelegramID(ctx context.Context, telegramID int6
 	const query = `
 		SELECT id, telegram_id, display_name, telegram_username, preferred_name,
 		       account_status, registered_at, last_active_at, updated_at
-		FROM students
+		FROM "user".students
 		WHERE telegram_id = $1
 	`
 	student, err := scanStudent(r.pool.QueryRow(ctx, query, telegramID))
