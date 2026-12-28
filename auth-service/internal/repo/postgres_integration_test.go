@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/Quantum103/Tele_arch/auth-service/internal/auth"
 	"github.com/Quantum103/Tele_arch/auth-service/internal/domain"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -108,7 +108,7 @@ func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 		credentials.AccountStatus != "active" {
 		t.Fatalf("unexpected Auth credential projection: %#v", credentials)
 	}
-	if _, err := repository.ProvisionStaffAccount(ctx, "Duplicate", adminEmail, passwordHash); err != ErrConflict {
+	if _, err := repository.ProvisionStaffAccount(ctx, "Duplicate", adminEmail, passwordHash); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicate login email error = %v, want ErrConflict", err)
 	}
 
@@ -153,7 +153,7 @@ func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 		!containsString(targetSnapshot.Roles, "curator") {
 		t.Fatalf("target authorization after grant: snapshot=%#v err=%v", targetSnapshot, err)
 	}
-	if _, err := repository.GrantStaffRole(ctx, adminID, targetID, "curator", integrationUUID(t), 1); err != ErrConflict {
+	if _, err := repository.GrantStaffRole(ctx, adminID, targetID, "curator", integrationUUID(t), 1); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale authorization revision error = %v, want ErrConflict", err)
 	}
 
@@ -288,7 +288,7 @@ func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 	if err := repository.RevokeSessionByTokenHash(ctx, secondSession.TokenHash); err != nil {
 		t.Fatalf("revoke MFA session: %v", err)
 	}
-	if _, err := repository.GetActiveSessionByTokenHash(ctx, secondSession.TokenHash); err != ErrNotFound {
+	if _, err := repository.GetActiveSessionByTokenHash(ctx, secondSession.TokenHash); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("revoked session validation error = %v, want ErrNotFound", err)
 	}
 }
@@ -327,7 +327,7 @@ func TestPostgreSQLAuthRuntimeSecurityBoundary(t *testing.T) {
 		"SELECT * FROM auth.audit_outbox",
 		"SELECT key_material FROM platform.security_context_keys",
 		"SELECT * FROM platform.audit_events",
-		"SELECT * FROM user.staff_profiles",
+		"SELECT * FROM \"user\".staff_profiles",
 		"SELECT * FROM lessons.lessons",
 		"CREATE TABLE auth.auth_runtime_probe(id integer)",
 		"CREATE TABLE public.auth_runtime_probe(id integer)",
@@ -439,6 +439,3 @@ func containsString(values []string, target string) bool {
 	}
 	return false
 }
-
-// Compile-time reference keeps direct pgx use explicit in this integration test.
-var _ pgx.Tx = (pgx.Tx)(nil)
