@@ -227,7 +227,8 @@ CREATE TABLE "user".conversation_messages (
     CONSTRAINT user_conversation_message_sender_membership_fk
         FOREIGN KEY (sender_participant_id, conversation_id)
         REFERENCES "user".conversation_participants(id, conversation_id)
-        ON DELETE RESTRICT
+        ON DELETE NO ACTION
+        DEFERRABLE INITIALLY DEFERRED
 );
 CREATE UNIQUE INDEX user_conversation_message_telegram_uq
     ON "user".conversation_messages(telegram_chat_id, telegram_message_id)
