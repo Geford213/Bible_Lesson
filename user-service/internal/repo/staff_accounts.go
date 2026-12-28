@@ -6,9 +6,9 @@ import (
  models "github.com/Quantum103/Tele_arch/user-service/internal/models"
  "github.com/jackc/pgx/v5/pgxpool"
 )
-type StaffManagementRepository struct{pool *pgxpool.Pool;referralHMACKey []byte}
-func NewStaffManagementRepository(pool *pgxpool.Pool)*StaffManagementRepository{return &StaffManagementRepository{pool:pool}}
-func NewStaffManagementRepositoryWithReferralHMACKey(pool *pgxpool.Pool,key []byte)(*StaffManagementRepository,error){
+type StaffManagementRepository struct{pool DatabaseExecutor;referralHMACKey []byte}
+func NewStaffManagementRepository(pool DatabaseExecutor)*StaffManagementRepository{return &StaffManagementRepository{pool:pool}}
+func NewStaffManagementRepositoryWithReferralHMACKey(pool DatabaseExecutor,key []byte)(*StaffManagementRepository,error){
  if pool==nil{return nil,fmt.Errorf("staff management PostgreSQL pool is required")}
  if len(key)!=32{return nil,fmt.Errorf("staff referral HMAC key must contain 32 bytes")}
  return &StaffManagementRepository{pool:pool,referralHMACKey:append([]byte(nil),key...)},nil
