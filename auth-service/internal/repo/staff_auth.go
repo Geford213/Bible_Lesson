@@ -33,18 +33,18 @@ func (r *StaffAuthRepository) GetCredentialsByEmail(ctx context.Context, email s
 	}
 
 	rows, err := r.pool.Query(ctx, `
-		SELECT account.id, account.display_name, account.email, account.password_hash,
-		       account.account_status, account.must_change_password, account.mfa_enabled,
+		SELECT account.id, ''::text, account.login_email, account.password_hash,
+		       account.auth_status, account.must_change_password, account.mfa_enabled,
 		       account.auth_version,
 		       ARRAY(
 		           SELECT DISTINCT role.role_code
-		           FROM staff_role_assignments assignment
-		           JOIN staff_roles role ON role.id = assignment.role_id
+		           FROM auth.staff_role_assignments assignment
+		           JOIN auth.staff_roles role ON role.id = assignment.role_id
 		           WHERE assignment.staff_id = account.id AND assignment.revoked_at IS NULL
 		           ORDER BY role.role_code
 		       )
-		FROM staff_accounts account
-		WHERE lower(account.email) = lower($1)
+		FROM auth.staff_auth_accounts account
+		WHERE lower(account.login_email) = lower($1)
 		LIMIT 2
 	`, email)
 	if err != nil {
@@ -83,17 +83,17 @@ func (r *StaffAuthRepository) GetCredentialsByID(ctx context.Context, staffID in
 	}
 	var credentials domain.StaffCredentials
 	err := r.pool.QueryRow(ctx, `
-		SELECT account.id, account.display_name, account.email, account.password_hash,
-		       account.account_status, account.must_change_password, account.mfa_enabled,
+		SELECT account.id, ''::text, account.login_email, account.password_hash,
+		       account.auth_status, account.must_change_password, account.mfa_enabled,
 		       account.auth_version,
 		       ARRAY(
 		           SELECT DISTINCT role.role_code
-		           FROM staff_role_assignments assignment
-		           JOIN staff_roles role ON role.id = assignment.role_id
+		           FROM auth.staff_role_assignments assignment
+		           JOIN auth.staff_roles role ON role.id = assignment.role_id
 		           WHERE assignment.staff_id = account.id AND assignment.revoked_at IS NULL
 		           ORDER BY role.role_code
 		       )
-		FROM staff_accounts account
+		FROM auth.staff_auth_accounts account
 		WHERE account.id = $1
 	`, staffID).Scan(
 		&credentials.ID, &credentials.DisplayName, &credentials.Email,
@@ -120,13 +120,13 @@ func (r *StaffAuthRepository) UpdatePasswordAndRevokeSessions(ctx context.Contex
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	tag, err := tx.Exec(ctx, `
-		UPDATE staff_accounts
+		UPDATE auth.staff_auth_accounts
 		SET password_hash = $2,
 		    must_change_password = FALSE,
 		    auth_version = auth_version + 1,
 		    mfa_challenge_last_issued_at = NULL,
 		    updated_at = now()
-		WHERE id = $1 AND account_status = 'active'
+		WHERE id = $1 AND auth_status = 'active'
 	`, staffID, passwordHash)
 	if err != nil {
 		return mapDatabaseError("сохранить новый пароль сотрудника", err)
@@ -134,10 +134,10 @@ func (r *StaffAuthRepository) UpdatePasswordAndRevokeSessions(ctx context.Contex
 	if tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, "UPDATE staff_sessions SET revoked_at = now() WHERE staff_id = $1 AND revoked_at IS NULL", staffID); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE auth.staff_sessions SET revoked_at = now() WHERE staff_id = $1 AND revoked_at IS NULL", staffID); err != nil {
 		return mapDatabaseError("отозвать сессии после смены пароля", err)
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM staff_mfa_challenges WHERE staff_id = $1", staffID); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM auth.staff_mfa_challenges WHERE staff_id = $1", staffID); err != nil {
 		return mapDatabaseError("инвалидировать MFA challenges после смены пароля", err)
 	}
 	cancelledRotations, err := cancelPendingStaffMFADeviceRotationsTx(ctx, tx, staffID)
@@ -145,7 +145,7 @@ func (r *StaffAuthRepository) UpdatePasswordAndRevokeSessions(ctx context.Contex
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
 		VALUES ($1, 'staff.password.change', 'staff_account', $1, jsonb_build_object('sessions_revoked', TRUE, 'pending_mfa_rotations_cancelled', $2::bigint))
 	`, staffID, cancelledRotations); err != nil {
 		return mapDatabaseError("записать аудит смены пароля", err)
@@ -162,7 +162,7 @@ func (r *StaffAuthRepository) CreateSession(ctx context.Context, session domain.
 		return ErrInvalidInput
 	}
 	const query = `
-		INSERT INTO staff_sessions
+		INSERT INTO auth.staff_sessions
 			(staff_id, token_hash, csrf_token_hash, expires_at, user_agent, ip_address)
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6, '')::inet)
 	`
@@ -187,26 +187,26 @@ func (r *StaffAuthRepository) GetActiveSessionByTokenHash(
 	var csrfHash []byte
 
 	err := r.pool.QueryRow(ctx, `
-		SELECT s.staff_id, a.display_name, a.email, s.csrf_token_hash,
+		SELECT s.staff_id, ''::text, a.login_email, s.csrf_token_hash,
 			s.expires_at, s.last_seen_at, a.must_change_password,
 			(s.mfa_verified_at IS NOT NULL),
 			ARRAY(
 				SELECT DISTINCT role.role_code
-				FROM staff_role_assignments assignment
-				JOIN staff_roles role ON role.id = assignment.role_id
+				FROM auth.staff_role_assignments assignment
+				JOIN auth.staff_roles role ON role.id = assignment.role_id
 				WHERE assignment.staff_id = s.staff_id
 					AND assignment.revoked_at IS NULL
 				ORDER BY role.role_code
 			) AS active_roles
-		FROM staff_sessions AS s
-		JOIN staff_accounts AS a ON a.id = s.staff_id
+		FROM auth.staff_sessions AS s
+		JOIN auth.staff_auth_accounts AS a ON a.id = s.staff_id
 		WHERE s.token_hash = $1
 			AND s.revoked_at IS NULL
 			AND s.expires_at > now()
 			AND s.mfa_verified_at IS NOT NULL
-			AND a.account_status = 'active'
-			AND a.email IS NOT NULL
-			AND length(btrim(a.email)) > 0
+			AND a.auth_status = 'active'
+			AND a.login_email IS NOT NULL
+			AND length(btrim(a.login_email)) > 0
 	`, tokenHash[:]).Scan(
 		&identity.StaffID,
 		&identity.DisplayName,
@@ -238,16 +238,16 @@ func (r *StaffAuthRepository) TouchSessionByTokenHash(ctx context.Context, token
 		return domain.ErrInvalidInput
 	}
 	tag, err := r.pool.Exec(ctx, `
-		UPDATE staff_sessions AS s
+		UPDATE auth.staff_sessions AS s
 		SET last_seen_at = now()
-		FROM staff_accounts AS a
+		FROM auth.staff_auth_accounts AS a
 		WHERE a.id = s.staff_id
 			AND s.token_hash = $1
 			AND s.revoked_at IS NULL
 			AND s.expires_at > now()
 			AND s.mfa_verified_at IS NOT NULL
 			AND s.last_seen_at > now() - ($2 * INTERVAL '1 second')
-			AND a.account_status = 'active'
+			AND a.auth_status = 'active'
 	`, tokenHash[:], idleTimeout.Seconds())
 	if err != nil {
 		return mapDatabaseError("обновить активность сессии сотрудника", err)
@@ -262,7 +262,7 @@ func (r *StaffAuthRepository) TouchSessionByTokenHash(ctx context.Context, token
 // to know whether the token exists. Repeated logout calls are intentionally idempotent.
 func (r *StaffAuthRepository) RevokeSessionByTokenHash(ctx context.Context, tokenHash [32]byte) error {
 	_, err := r.pool.Exec(ctx, `
-		UPDATE staff_sessions
+		UPDATE auth.staff_sessions
 		SET revoked_at = now()
 		WHERE token_hash = $1
 			AND revoked_at IS NULL
@@ -288,10 +288,10 @@ func (r *StaffAuthRepository) ListActiveSessions(
 		SELECT s.id, COALESCE(s.user_agent, ''), COALESCE(host(s.ip_address), ''),
 		       s.created_at, s.last_seen_at, s.expires_at,
 		       (s.token_hash = $2) AS is_current
-		FROM staff_sessions AS s
+		FROM auth.staff_sessions AS s
 		WHERE s.staff_id = $1
 		  AND EXISTS (
-			SELECT 1 FROM staff_sessions AS current_session
+			SELECT 1 FROM auth.staff_sessions AS current_session
 			WHERE current_session.staff_id = $1
 			  AND current_session.token_hash = $2
 			  AND current_session.revoked_at IS NULL
@@ -346,7 +346,7 @@ func (r *StaffAuthRepository) RevokeSessionByID(
 
 	var currentSessionID int64
 	err = tx.QueryRow(ctx, `
-		SELECT id FROM staff_sessions
+		SELECT id FROM auth.staff_sessions
 		WHERE staff_id = $1 AND token_hash = $2
 		  AND revoked_at IS NULL AND expires_at > now()
 		  AND mfa_verified_at IS NOT NULL
@@ -361,7 +361,7 @@ func (r *StaffAuthRepository) RevokeSessionByID(
 
 	var wasCurrent bool
 	err = tx.QueryRow(ctx, `
-		UPDATE staff_sessions
+		UPDATE auth.staff_sessions
 		SET revoked_at = now()
 		WHERE id = $1 AND staff_id = $2
 		  AND revoked_at IS NULL AND expires_at > now()
@@ -374,7 +374,7 @@ func (r *StaffAuthRepository) RevokeSessionByID(
 		return false, mapDatabaseError("отозвать указанную сессию сотрудника", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
 		VALUES ($1, 'staff.session.revoke', 'staff_session', $2,
 		        jsonb_build_object('was_current', $3::boolean))
 	`, staffID, sessionID, wasCurrent); err != nil {
@@ -405,7 +405,7 @@ func (r *StaffAuthRepository) RevokeOtherSessions(
 
 	var currentSessionID int64
 	err = tx.QueryRow(ctx, `
-		SELECT id FROM staff_sessions
+		SELECT id FROM auth.staff_sessions
 		WHERE staff_id = $1 AND token_hash = $2
 		  AND revoked_at IS NULL AND expires_at > now()
 		  AND mfa_verified_at IS NOT NULL
@@ -419,7 +419,7 @@ func (r *StaffAuthRepository) RevokeOtherSessions(
 	}
 
 	tag, err := tx.Exec(ctx, `
-		UPDATE staff_sessions
+		UPDATE auth.staff_sessions
 		SET revoked_at = now()
 		WHERE staff_id = $1 AND token_hash <> $2
 		  AND revoked_at IS NULL AND expires_at > now()
@@ -429,7 +429,7 @@ func (r *StaffAuthRepository) RevokeOtherSessions(
 	}
 	revokedCount := tag.RowsAffected()
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
 		VALUES ($1, 'staff.sessions.revoke_others', 'staff_account', $1,
 		        jsonb_build_object('sessions_revoked', $2::bigint))
 	`, staffID, revokedCount); err != nil {
