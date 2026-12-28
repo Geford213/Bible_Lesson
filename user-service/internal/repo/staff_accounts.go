@@ -4,7 +4,6 @@ import (
  "context"
  "fmt"
  models "github.com/Quantum103/Tele_arch/user-service/internal/models"
- "github.com/jackc/pgx/v5/pgxpool"
 )
 type StaffManagementRepository struct{pool DatabaseExecutor;referralHMACKey []byte}
 func NewStaffManagementRepository(pool DatabaseExecutor)*StaffManagementRepository{return &StaffManagementRepository{pool:pool}}
