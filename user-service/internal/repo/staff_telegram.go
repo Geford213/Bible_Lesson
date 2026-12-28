@@ -26,12 +26,12 @@ func (r *StaffTelegramRepository) GetBindingStatus(ctx context.Context, staffID 
 	err := r.pool.QueryRow(ctx, `
 		SELECT staff.telegram_id, staff.telegram_username,
 		       staff.account_status = 'active' AND EXISTS (
-		         SELECT 1 FROM staff_role_assignments assignment
-		         JOIN staff_roles role ON role.id = assignment.role_id
+		         SELECT 1 FROM "user".staff_role_assignments assignment
+		         JOIN "user".staff_roles role ON role.id = assignment.role_id
 		         WHERE assignment.staff_id = staff.id
 		           AND assignment.revoked_at IS NULL AND role.role_code IN ('curator', 'administrator')
 		       )
-		FROM staff_accounts staff WHERE staff.id = $1
+		FROM "user".staff_accounts staff WHERE staff.id = $1
 	`, staffID).Scan(&telegramID, &username, &active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffTelegramBindingStatus{}, ErrNotFound
@@ -60,12 +60,12 @@ func (r *StaffTelegramRepository) IssueLinkToken(ctx context.Context, staffID in
 	var activeCurator bool
 	err = tx.QueryRow(ctx, `
 		SELECT staff.account_status = 'active' AND EXISTS (
-			SELECT 1 FROM staff_role_assignments assignment
-			JOIN staff_roles role ON role.id = assignment.role_id
+			SELECT 1 FROM "user".staff_role_assignments assignment
+			JOIN "user".staff_roles role ON role.id = assignment.role_id
 			WHERE assignment.staff_id = staff.id
 			  AND assignment.revoked_at IS NULL AND role.role_code IN ('curator', 'administrator')
 		)
-		FROM staff_accounts staff WHERE staff.id = $1 FOR UPDATE
+		FROM "user".staff_accounts staff WHERE staff.id = $1 FOR UPDATE
 	`, staffID).Scan(&activeCurator)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
@@ -76,11 +76,11 @@ func (r *StaffTelegramRepository) IssueLinkToken(ctx context.Context, staffID in
 	if !activeCurator {
 		return ErrInvalidState
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM staff_telegram_link_tokens WHERE staff_id = $1 AND consumed_at IS NULL", staffID); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM "user".staff_telegram_link_tokens WHERE staff_id = $1 AND consumed_at IS NULL", staffID); err != nil {
 		return mapDatabaseError("отозвать предыдущие Telegram-коды привязки", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO staff_telegram_link_tokens (staff_id, token_hash, expires_at)
+		INSERT INTO "user".staff_telegram_link_tokens (staff_id, token_hash, expires_at)
 		VALUES ($1, $2, $3)
 	`, staffID, tokenHash[:], expiresAt); err != nil {
 		return mapDatabaseError("сохранить Telegram-код привязки", err)
@@ -103,7 +103,7 @@ func (r *StaffTelegramRepository) BindTelegramAccount(ctx context.Context, teleg
 	defer func() { _ = tx.Rollback(ctx) }()
 	var staffID int64
 	err = tx.QueryRow(ctx, `
-		SELECT staff_id FROM staff_telegram_link_tokens
+		SELECT staff_id FROM "user".staff_telegram_link_tokens
 		WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now()
 		FOR UPDATE
 	`, tokenHash[:]).Scan(&staffID)
@@ -117,18 +117,18 @@ func (r *StaffTelegramRepository) BindTelegramAccount(ctx context.Context, teleg
 	err = tx.QueryRow(ctx, `
 		SELECT staff.id, staff.display_name, staff.account_status,
 		       EXISTS (
-		         SELECT 1 FROM staff_role_assignments assignment
-		         JOIN staff_roles role ON role.id = assignment.role_id
+		         SELECT 1 FROM "user".staff_role_assignments assignment
+		         JOIN "user".staff_roles role ON role.id = assignment.role_id
 		         WHERE assignment.staff_id = staff.id
 		           AND assignment.revoked_at IS NULL AND role.role_code = 'curator'
 		       ),
 		       EXISTS (
-		         SELECT 1 FROM staff_role_assignments assignment
-		         JOIN staff_roles role ON role.id = assignment.role_id
+		         SELECT 1 FROM "user".staff_role_assignments assignment
+		         JOIN "user".staff_roles role ON role.id = assignment.role_id
 		         WHERE assignment.staff_id = staff.id
 		           AND assignment.revoked_at IS NULL AND role.role_code = 'administrator'
 		       )
-		FROM staff_accounts staff WHERE staff.id = $1 FOR UPDATE
+		FROM "user".staff_accounts staff WHERE staff.id = $1 FOR UPDATE
 	`, staffID).Scan(&account.StaffID, &account.DisplayName, &account.AccountStatus, &account.IsCurator, &account.IsAdministrator)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffTelegramAccount{}, ErrNotFound
@@ -140,13 +140,13 @@ func (r *StaffTelegramRepository) BindTelegramAccount(ctx context.Context, teleg
 		return domain.StaffTelegramAccount{}, ErrInvalidState
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE staff_accounts
+		UPDATE "user".staff_accounts
 		SET telegram_id = $2, telegram_username = NULLIF($3, ''), updated_at = now()
 		WHERE id = $1
 	`, staffID, telegramID, username); err != nil {
 		return domain.StaffTelegramAccount{}, mapDatabaseError("сохранить Telegram ID сотрудника", err)
 	}
-	if _, err := tx.Exec(ctx, "UPDATE staff_telegram_link_tokens SET consumed_at = now() WHERE token_hash = $1", tokenHash[:]); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE "user".staff_telegram_link_tokens SET consumed_at = now() WHERE token_hash = $1", tokenHash[:]); err != nil {
 		return domain.StaffTelegramAccount{}, mapDatabaseError("погасить одноразовый Telegram-код", err)
 	}
 	if err := restoreStaffNotificationsTx(ctx, tx, staffID); err != nil {
@@ -166,18 +166,18 @@ func (r *StaffTelegramRepository) FindByTelegramID(ctx context.Context, telegram
 	err := r.pool.QueryRow(ctx, `
 		SELECT staff.id, staff.display_name, staff.account_status,
 		       EXISTS (
-		         SELECT 1 FROM staff_role_assignments assignment
-		         JOIN staff_roles role ON role.id = assignment.role_id
+		         SELECT 1 FROM "user".staff_role_assignments assignment
+		         JOIN "user".staff_roles role ON role.id = assignment.role_id
 		         WHERE assignment.staff_id = staff.id
 		           AND assignment.revoked_at IS NULL AND role.role_code = 'curator'
 		       ),
 		       EXISTS (
-		         SELECT 1 FROM staff_role_assignments assignment
-		         JOIN staff_roles role ON role.id = assignment.role_id
+		         SELECT 1 FROM "user".staff_role_assignments assignment
+		         JOIN "user".staff_roles role ON role.id = assignment.role_id
 		         WHERE assignment.staff_id = staff.id
 		           AND assignment.revoked_at IS NULL AND role.role_code = 'administrator'
 		       )
-		FROM staff_accounts staff WHERE staff.telegram_id = $1
+		FROM "user".staff_accounts staff WHERE staff.telegram_id = $1
 	`, telegramID).Scan(&account.StaffID, &account.DisplayName, &account.AccountStatus, &account.IsCurator, &account.IsAdministrator)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffTelegramAccount{}, ErrNotFound
