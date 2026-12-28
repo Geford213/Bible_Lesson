@@ -59,8 +59,6 @@ func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 	if err := repository.CheckReady(ctx); err != nil {
 		t.Fatalf("Auth database readiness: %v", err)
 	}
-	assertAuthSchemaConstraintsAndIndexes(t, ctx, pool)
-
 	var currentRole, sessionRole, databaseName string
 	var superuser, bypassRLS bool
 	if err := pool.QueryRow(ctx, `
@@ -86,6 +84,7 @@ func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provision administrator account: %v", err)
 	}
+	assertAuthSchemaConstraintsAndIndexes(t, ctx, pool, adminID)
 	targetID, err := repository.ProvisionStaffAccount(ctx, "Target display name must not persist", targetEmail, passwordHash)
 	if err != nil {
 		t.Fatalf("provision target account: %v", err)
@@ -472,7 +471,7 @@ func containsString(values []string, target string) bool {
 }
 
 
-func assertAuthSchemaConstraintsAndIndexes(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+func assertAuthSchemaConstraintsAndIndexes(t *testing.T, ctx context.Context, pool *pgxpool.Pool, validStaffID int64) {
 	t.Helper()
 	requiredIndexes := []string{
 		"staff_auth_accounts_login_email_uq",
@@ -530,8 +529,8 @@ func assertAuthSchemaConstraintsAndIndexes(t *testing.T, ctx context.Context, po
 
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO auth.staff_sessions(staff_id, token_hash, csrf_token_hash, expires_at)
-		VALUES (1, decode('00','hex'), decode(repeat('00',32),'hex'), now() + interval '1 hour')
-	`); err == nil {
+		VALUES ($1, decode('00','hex'), decode(repeat('00',32),'hex'), now() + interval '1 hour')
+	`, validStaffID); err == nil {
 		t.Error("staff_sessions accepted a token digest with invalid length")
 	}
 	if _, err := pool.Exec(ctx, `
