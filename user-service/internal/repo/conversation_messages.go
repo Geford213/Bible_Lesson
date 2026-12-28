@@ -63,7 +63,7 @@ func (r *ConversationRepository) CreateStudentMessage(ctx context.Context, param
 	} else if err != nil {
 		return domain.ConversationMessage{}, mapDatabaseError("сохранить сообщение ученика", err)
 	} else {
-		if _, err := tx.Exec(ctx, "UPDATE "user".conversations SET updated_at = now() WHERE id = $1", conversation.ID); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE \"user\".conversations SET updated_at = now() WHERE id = $1", conversation.ID); err != nil {
 			return domain.ConversationMessage{}, mapDatabaseError("обновить активность диалога", err)
 		}
 		// Сообщение и намерение уведомить назначенного куратора фиксируются атомарно.
