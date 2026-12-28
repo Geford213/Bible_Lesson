@@ -12,9 +12,12 @@ import (
 // ProvisionStaffAccount creates an inactive account with a fully initialized
 // password credential. User Service activates it only after committing its role.
 func (r *StaffAuthRepository) ProvisionStaffAccount(ctx context.Context, displayName, email, passwordHash string) (int64, error) {
-	displayName = strings.TrimSpace(displayName)
+	// displayName is retained in the method signature for the existing User
+	// Service API contract, but it is User-owned profile data and is deliberately
+	// not validated, copied or persisted by Auth.
+	_ = displayName
 	email = strings.ToLower(strings.TrimSpace(email))
-	if displayName == "" || len(displayName) > 200 || email == "" || len(email) > 254 || passwordHash == "" {
+	if email == "" || len(email) > 254 || passwordHash == "" {
 		return 0, domain.ErrInvalidInput
 	}
 	var staffID int64
