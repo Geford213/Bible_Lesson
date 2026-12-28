@@ -110,15 +110,15 @@ $function$;
 -- revision (or the trusted User service). This is a read model, not authority.
 DROP POLICY IF EXISTS user_staff_authorization_projection_read
     ON "user".staff_authorization_projection;
+-- This projection is the local input to the actor-role verifier. Its policy
+-- must not call is_active_staff_actor itself (that would recurse); API handlers
+-- expose only the current actor's snapshot after Auth validation.
 CREATE POLICY user_staff_authorization_projection_read
     ON "user".staff_authorization_projection
     FOR SELECT TO user_runtime
     USING (
-        "user".verified_context('service') IS NOT NULL
-        OR (
-            "user".verified_context('actor') IS NOT NULL
-            AND "user".is_active_staff_actor() 
-        )
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
         OR EXISTS (
             SELECT 1
             FROM "user".student_curator_assignments assignment
