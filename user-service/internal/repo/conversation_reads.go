@@ -58,7 +58,7 @@ func (r *ConversationRepository) markRead(ctx context.Context, conversationID in
 	if err != nil {
 		return 0, mapDatabaseError("отметить сообщения прочитанными", err)
 	}
-	if _, err := tx.Exec(ctx, "UPDATE "user".conversation_participants SET last_read_at = now() WHERE id = $1", participantID); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE \"user\".conversation_participants SET last_read_at = now() WHERE id = $1", participantID); err != nil {
 		return 0, mapDatabaseError("обновить last_read_at участника", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
