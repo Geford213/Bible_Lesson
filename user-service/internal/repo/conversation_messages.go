@@ -153,7 +153,7 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 	} else if err != nil {
 		return domain.ConversationMessage{}, mapDatabaseError("сохранить сообщение Mini App", err)
 	} else {
-		if _, err := tx.Exec(ctx, "UPDATE "user".conversations SET updated_at = now() WHERE id = $1", conversation.ID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE "user".conversations SET updated_at = now() WHERE id = $1`, conversation.ID); err != nil {
 			return domain.ConversationMessage{}, mapDatabaseError("обновить активность диалога", err)
 		}
 		if _, err := tx.Exec(ctx, `
@@ -368,7 +368,7 @@ func (r *ConversationRepository) createCuratorMessageTx(
 		}
 	}
 	if !message.Replayed {
-		if _, err := tx.Exec(ctx, "UPDATE "user".conversations SET updated_at = now() WHERE id = $1", conversationID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE "user".conversations SET updated_at = now() WHERE id = $1`, conversationID); err != nil {
 			return domain.ConversationMessage{}, mapDatabaseError("update conversation activity", err)
 		}
 		var recipientChatID int64
