@@ -17,7 +17,7 @@ func (r *StaffManagementRepository) AssignStudentCurator(ctx context.Context, ac
 	defer func(){ _ = tx.Rollback(ctx) }()
 	if err := requireActiveRoleTx(ctx, tx, actorID, "administrator"); err != nil { return err }
 	var status string
-	if err := tx.QueryRow(ctx, "SELECT account_status FROM "user".students WHERE id=$1 FOR UPDATE", studentID).Scan(&status); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT account_status FROM \"user\".students WHERE id=$1 FOR UPDATE", studentID).Scan(&status); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) { return ErrNotFound }; return mapDatabaseError("lock student for curator assignment", err)
 	}
 	if status != "active" { return ErrInvalidState }
