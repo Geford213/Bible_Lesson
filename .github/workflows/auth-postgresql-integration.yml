@@ -176,7 +176,7 @@ jobs:
             mfa_recovery_codes_rotated_at, created_at, updated_at
           ) VALUES (
             900001, 'Legacy profile is User-owned', 'legacy-auth@example.test',
-            repeat('a',64), 'active', FALSE, 1, TRUE,
+            'pbkdf2-sha256$600000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'active', FALSE, 1, TRUE,
             decode(repeat('ab',64),'hex'), 0, clock_timestamp(),
             clock_timestamp(), clock_timestamp(), clock_timestamp()
           );
