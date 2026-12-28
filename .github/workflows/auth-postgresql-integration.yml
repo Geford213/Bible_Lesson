@@ -210,6 +210,20 @@ jobs:
           );
           INSERT INTO public.audit_events(actor_staff_id,action,entity_type,entity_id,details)
           VALUES (900001,'staff.mfa.reset','staff_account','900001','{}'::jsonb);
+
+          -- Temporary, read-only access for the reviewed Auth-owned legacy
+          -- backfill. The migration process is isolated and this grant is
+          -- revoked immediately after migration application.
+          GRANT SELECT ON
+            public.staff_accounts,
+            public.staff_roles,
+            public.staff_role_assignments,
+            public.staff_sessions,
+            public.staff_mfa_challenges,
+            public.staff_mfa_recovery_codes,
+            public.staff_mfa_device_rotations,
+            public.audit_events
+          TO tele_arch_migrator;
           SQL
 
       - name: Apply Auth migration twice through Migration Engine
@@ -221,6 +235,21 @@ jobs:
           GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" up
           GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" status
           GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" version
+
+      - name: Revoke temporary legacy backfill grants
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
+          REVOKE SELECT ON
+            public.staff_accounts,
+            public.staff_roles,
+            public.staff_role_assignments,
+            public.staff_sessions,
+            public.staff_mfa_challenges,
+            public.staff_mfa_recovery_codes,
+            public.staff_mfa_device_rotations,
+            public.audit_events
+          FROM tele_arch_migrator;
+          SQL
 
       - name: Auth unit and real PostgreSQL integration tests
         working-directory: auth-service
