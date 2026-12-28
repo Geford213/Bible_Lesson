@@ -36,6 +36,8 @@ Platform owns the central append-only audit ledger `platform.audit_events` and t
 
 The first seven relations are the core data objects named by the ownership contract. The remaining relations support authorization, idempotency, local audit delivery and operational readiness. The former shared `audit_events` table is Platform-owned and is not recreated under Auth.
 
+The existing application and User middleware use the role codes `administrator` and `curator`; the migration preserves/seeds those definitions. The permission catalog and role-permission mapping are created, but no permission codes are seeded because the approved C1-D documents and current source do not define a permission vocabulary or policy matrix. Auth returns the effective permission array (empty until an approved catalog is added); inventing grants from role names would silently change authorization policy.
+
 ## 2. Schema invariants and indexes
 
 Migration `000002` defines primary/foreign keys, unique and partial-unique indexes, check constraints, timestamps and defaults.
@@ -116,7 +118,7 @@ No unsigned GUC is used as identity. Auth does not set `app.rls_student_id`, `ap
 
 All Auth repository SQL now targets `auth.*`. It does not directly query User-owned `staff_profiles`, legacy User/role tables, Lessons relations or Platform's central audit ledger.
 
-The existing transaction boundaries remain in place for credential changes, account status changes, session revocation, MFA enrollment/login, recovery-code rotation, device rotation, administrative MFA reset and authorization changes. Security-event inserts and outbox trigger writes participate in the originating transaction. Database unique/FK/check failures and serialization/deadlock errors are translated into Auth domain errors.
+The existing transaction boundaries remain in place for credential changes, account status changes, session revocation, MFA enrollment/login, recovery-code rotation, device rotation, administrative MFA reset and authorization changes. Security-event inserts and outbox trigger writes participate in the originating transaction. Role and account-status mutations share a transaction-scoped PostgreSQL advisory lock so reciprocal concurrent administrator demotions cannot both pass a stale active-admin count. Database unique/FK/check failures and serialization/deadlock errors are translated into Auth domain errors.
 
 The authorization adapter additionally exposes current roles, permissions and an `authorization_revision`. Role grant/revoke requests require a caller-provided command UUID and expected revision; conflicting stale revisions fail instead of silently overwriting newer authorization state. Removing the last active administrator is rejected.
 
