@@ -19,12 +19,12 @@ var ErrTelegramUpdateClaimLost = errors.New("telegram update processing claim wa
 // TelegramUpdateReceiptRepository owns durable update de-duplication for both bots.
 // Each bot has an independent (bot_key, update_id) namespace and a five-minute lease.
 type TelegramUpdateReceiptRepository struct {
-	pool *pgxpool.Pool
+	pool DatabaseExecutor
 	mu sync.Mutex
 	lastCleanup time.Time
 }
 
-func NewTelegramUpdateReceiptRepository(pool *pgxpool.Pool) *TelegramUpdateReceiptRepository {
+func NewTelegramUpdateReceiptRepository(pool DatabaseExecutor) *TelegramUpdateReceiptRepository {
 	return &TelegramUpdateReceiptRepository{pool: pool}
 }
 
