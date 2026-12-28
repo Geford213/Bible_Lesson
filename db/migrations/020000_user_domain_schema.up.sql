@@ -195,7 +195,11 @@ CREATE TABLE "user".conversation_participants (
         OR (student_id IS NULL AND staff_id IS NOT NULL)
     ),
     CONSTRAINT user_conversation_participant_leave_time CHECK (left_at IS NULL OR left_at >= joined_at),
-    CONSTRAINT user_conversation_participant_id_conversation_uq UNIQUE (id, conversation_id)
+    CONSTRAINT user_conversation_participant_id_conversation_uq UNIQUE (id, conversation_id),
+    CONSTRAINT user_conversation_participant_student_conversation_fk
+        FOREIGN KEY (conversation_id, student_id)
+        REFERENCES "user".conversations(id, student_id)
+        ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX user_conversation_participants_active_student_uq
     ON "user".conversation_participants(conversation_id, student_id)
@@ -631,16 +635,33 @@ CREATE POLICY user_staff_authorization_projection_update ON "user".staff_authori
 
 ALTER TABLE "user".student_curator_assignments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "user".student_curator_assignments FORCE ROW LEVEL SECURITY;
-CREATE POLICY user_student_curator_assignments_scope ON "user".student_curator_assignments
-    FOR ALL TO user_runtime
+CREATE POLICY user_student_curator_assignments_read ON "user".student_curator_assignments
+    FOR SELECT TO user_runtime
     USING (
         student_id = COALESCE(("user".verified_context('student')->>'subject_id')::bigint, -1)
         OR "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
+    );
+CREATE POLICY user_student_curator_assignments_insert ON "user".student_curator_assignments
+    FOR INSERT TO user_runtime
+    WITH CHECK (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    );
+CREATE POLICY user_student_curator_assignments_update ON "user".student_curator_assignments
+    FOR UPDATE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
     )
     WITH CHECK (
-        student_id = COALESCE(("user".verified_context('student')->>'subject_id')::bigint, -1)
-        OR "user".verified_context('actor') IS NOT NULL
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    );
+CREATE POLICY user_student_curator_assignments_delete ON "user".student_curator_assignments
+    FOR DELETE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
     );
 
@@ -667,41 +688,72 @@ BEGIN
 END
 $rls$;
 
-CREATE POLICY user_conversations_signed_scope ON "user".conversations
-    FOR ALL TO user_runtime
+CREATE POLICY user_conversations_read ON "user".conversations
+    FOR SELECT TO user_runtime
     USING (
         student_id = COALESCE(("user".verified_context('student')->>'subject_id')::bigint, -1)
         OR "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
-    )
+    );
+CREATE POLICY user_conversations_student_insert ON "user".conversations
+    FOR INSERT TO user_runtime
     WITH CHECK (
-        student_id = COALESCE(("user".verified_context('student')->>'subject_id')::bigint, -1)
+        (student_id = COALESCE(("user".verified_context('student')->>'subject_id')::bigint, -1)
+         AND assigned_curator_staff_id IS NULL)
         OR "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
     );
+CREATE POLICY user_conversations_staff_update ON "user".conversations
+    FOR UPDATE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    )
+    WITH CHECK (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    );
+CREATE POLICY user_conversations_staff_delete ON "user".conversations
+    FOR DELETE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    );
 
-CREATE POLICY user_conversation_participants_signed_scope ON "user".conversation_participants
-    FOR ALL TO user_runtime
+CREATE POLICY user_conversation_participants_read ON "user".conversation_participants
+    FOR SELECT TO user_runtime
     USING (
         student_id = COALESCE(("user".verified_context('student')->>'subject_id')::bigint, -1)
         OR "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
-        OR EXISTS (
-            SELECT 1 FROM "user".conversations conversation
-             WHERE conversation.id = conversation_id
-               AND conversation.student_id = COALESCE(
-                   ("user".verified_context('student')->>'subject_id')::bigint, -1
-               )
-        )
-    )
+    );
+CREATE POLICY user_conversation_participants_student_insert ON "user".conversation_participants
+    FOR INSERT TO user_runtime
     WITH CHECK (
-        student_id = COALESCE(("user".verified_context('student')->>'subject_id')::bigint, -1)
+        (student_id = COALESCE(("user".verified_context('student')->>'subject_id')::bigint, -1)
+         AND staff_id IS NULL)
         OR "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
     );
+CREATE POLICY user_conversation_participants_staff_update ON "user".conversation_participants
+    FOR UPDATE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    )
+    WITH CHECK (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    );
+CREATE POLICY user_conversation_participants_staff_delete ON "user".conversation_participants
+    FOR DELETE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    );
 
-CREATE POLICY user_conversation_messages_signed_scope ON "user".conversation_messages
-    FOR ALL TO user_runtime
+CREATE POLICY user_conversation_messages_read ON "user".conversation_messages
+    FOR SELECT TO user_runtime
     USING (
         "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
@@ -712,21 +764,42 @@ CREATE POLICY user_conversation_messages_signed_scope ON "user".conversation_mes
                    ("user".verified_context('student')->>'subject_id')::bigint, -1
                )
         )
-    )
+    );
+CREATE POLICY user_conversation_messages_student_insert ON "user".conversation_messages
+    FOR INSERT TO user_runtime
     WITH CHECK (
         "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
         OR EXISTS (
-            SELECT 1 FROM "user".conversations conversation
-             WHERE conversation.id = conversation_id
-               AND conversation.student_id = COALESCE(
+            SELECT 1
+              FROM "user".conversation_participants participant
+             WHERE participant.id = sender_participant_id
+               AND participant.conversation_id = conversation_id
+               AND participant.student_id = COALESCE(
                    ("user".verified_context('student')->>'subject_id')::bigint, -1
                )
+               AND participant.left_at IS NULL
         )
     );
+CREATE POLICY user_conversation_messages_staff_update ON "user".conversation_messages
+    FOR UPDATE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    )
+    WITH CHECK (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    );
+CREATE POLICY user_conversation_messages_staff_delete ON "user".conversation_messages
+    FOR DELETE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    );
 
-CREATE POLICY user_conversation_reads_signed_scope ON "user".conversation_message_reads
-    FOR ALL TO user_runtime
+CREATE POLICY user_conversation_reads_read ON "user".conversation_message_reads
+    FOR SELECT TO user_runtime
     USING (
         "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
@@ -737,21 +810,40 @@ CREATE POLICY user_conversation_reads_signed_scope ON "user".conversation_messag
                    ("user".verified_context('student')->>'subject_id')::bigint, -1
                )
         )
-    )
+    );
+CREATE POLICY user_conversation_reads_student_insert ON "user".conversation_message_reads
+    FOR INSERT TO user_runtime
     WITH CHECK (
         "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
         OR EXISTS (
             SELECT 1 FROM "user".conversation_participants participant
              WHERE participant.id = participant_id
+               AND participant.conversation_id = conversation_id
                AND participant.student_id = COALESCE(
                    ("user".verified_context('student')->>'subject_id')::bigint, -1
                )
         )
     );
+CREATE POLICY user_conversation_reads_staff_update ON "user".conversation_message_reads
+    FOR UPDATE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    )
+    WITH CHECK (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    );
+CREATE POLICY user_conversation_reads_staff_delete ON "user".conversation_message_reads
+    FOR DELETE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    );
 
-CREATE POLICY user_conversation_deliveries_signed_scope ON "user".conversation_message_deliveries
-    FOR ALL TO user_runtime
+CREATE POLICY user_conversation_deliveries_read ON "user".conversation_message_deliveries
+    FOR SELECT TO user_runtime
     USING (
         "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
@@ -764,23 +856,32 @@ CREATE POLICY user_conversation_deliveries_signed_scope ON "user".conversation_m
                    ("user".verified_context('student')->>'subject_id')::bigint, -1
                )
         )
+    );
+CREATE POLICY user_conversation_deliveries_staff_insert ON "user".conversation_message_deliveries
+    FOR INSERT TO user_runtime
+    WITH CHECK (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    );
+CREATE POLICY user_conversation_deliveries_staff_update ON "user".conversation_message_deliveries
+    FOR UPDATE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
     )
     WITH CHECK (
         "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
-        OR EXISTS (
-            SELECT 1
-              FROM "user".conversation_messages message
-              JOIN "user".conversations conversation ON conversation.id = message.conversation_id
-             WHERE message.id = message_id
-               AND conversation.student_id = COALESCE(
-                   ("user".verified_context('student')->>'subject_id')::bigint, -1
-               )
-        )
+    );
+CREATE POLICY user_conversation_deliveries_staff_delete ON "user".conversation_message_deliveries
+    FOR DELETE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
     );
 
-CREATE POLICY user_conversation_response_waits_signed_scope ON "user".conversation_response_waits
-    FOR ALL TO user_runtime
+CREATE POLICY user_conversation_response_waits_read ON "user".conversation_response_waits
+    FOR SELECT TO user_runtime
     USING (
         "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
@@ -791,17 +892,28 @@ CREATE POLICY user_conversation_response_waits_signed_scope ON "user".conversati
                    ("user".verified_context('student')->>'subject_id')::bigint, -1
                )
         )
+    );
+CREATE POLICY user_conversation_response_waits_staff_insert ON "user".conversation_response_waits
+    FOR INSERT TO user_runtime
+    WITH CHECK (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
+    );
+CREATE POLICY user_conversation_response_waits_staff_update ON "user".conversation_response_waits
+    FOR UPDATE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
     )
     WITH CHECK (
         "user".verified_context('actor') IS NOT NULL
         OR "user".verified_context('service') IS NOT NULL
-        OR EXISTS (
-            SELECT 1 FROM "user".conversations conversation
-             WHERE conversation.id = conversation_id
-               AND conversation.student_id = COALESCE(
-                   ("user".verified_context('student')->>'subject_id')::bigint, -1
-               )
-        )
+    );
+CREATE POLICY user_conversation_response_waits_staff_delete ON "user".conversation_response_waits
+    FOR DELETE TO user_runtime
+    USING (
+        "user".verified_context('actor') IS NOT NULL
+        OR "user".verified_context('service') IS NOT NULL
     );
 
 CREATE POLICY user_student_chat_modes_signed_scope ON "user".student_chat_modes
