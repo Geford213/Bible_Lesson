@@ -16,11 +16,16 @@ type EnsureStudentParams = domain.EnsureStudentParams
 type UpdateStudentProfileParams = domain.UpdateStudentProfileParams
 
 type StudentRepository struct {
-	pool *scopedPool
+	pool DatabaseExecutor
 }
 
 func NewStudentRepository(pool *pgxpool.Pool) *StudentRepository {
-	return NewStudentRepositoryWithPools(pool, pool)
+	return NewStudentRepositoryWithPools(pool, nil)
+}
+
+// NewStudentRepositoryWithExecutor uses the signed User runtime executor.
+func NewStudentRepositoryWithExecutor(pool DatabaseExecutor) *StudentRepository {
+	return &StudentRepository{pool: pool}
 }
 
 // NewStudentRepositoryWithPools uses the runtime role and binds each lookup to
