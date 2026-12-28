@@ -41,6 +41,16 @@ func WithActorRLS(ctx context.Context, staffID, authorizationRevision int64) con
 	})
 }
 
+// ActorAuthorizationRevision returns the middleware-validated Auth revision
+// associated with this request context. It never queries the User projection.
+func ActorAuthorizationRevision(ctx context.Context, staffID int64) int64 {
+	identity, ok := ctx.Value(actorRLSContextKey{}).(actorRLSIdentity)
+	if !ok || identity.staffID != staffID {
+		return 0
+	}
+	return identity.revision
+}
+
 // withSystemAccess marks a repository method whose API/service layer has
 // already performed the relevant business authorization. It NEVER selects a
 // BYPASSRLS pool; the operation still uses user_runtime and a signed context.
