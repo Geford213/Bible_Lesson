@@ -3,87 +3,141 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 
 	models "github.com/Quantum103/Tele_arch/user-service/internal/models"
 	"github.com/jackc/pgx/v5"
 )
 
-// ActivateProvisionedStaffAccount atomically assigns the first business role
-// and changes the Auth-created inactive account to active. Failed assignment
-// leaves the credential record inactive and unable to authenticate.
-func (r *StaffManagementRepository) ActivateProvisionedStaffAccount(
+// CreateStaffBusinessProfile persists only User-owned business data. The Auth
+// account is still inactive and remains owned by Auth while the provisioning
+// saga assigns its first role through the Auth internal API.
+func (r *StaffManagementRepository) CreateStaffBusinessProfile(
 	ctx context.Context,
 	actorID, targetID int64,
-	roleCode string,
+	displayName string,
 ) (models.StaffAccountSummary, error) {
+	displayName = strings.TrimSpace(displayName)
 	if r == nil || r.pool == nil || actorID <= 0 || targetID <= 0 || actorID == targetID ||
-		(roleCode != "administrator" && roleCode != "curator") {
+		displayName == "" || len(displayName) > 200 {
 		return models.StaffAccountSummary{}, ErrInvalidInput
 	}
+
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return models.StaffAccountSummary{}, mapDatabaseError("begin staff account activation", err)
+		return models.StaffAccountSummary{}, mapDatabaseError("begin staff business profile provisioning", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var administratorRoleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM "user".staff_roles WHERE role_code = 'administrator' FOR UPDATE").Scan(&administratorRoleID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) { return models.StaffAccountSummary{}, ErrInvalidState }
-		return models.StaffAccountSummary{}, mapDatabaseError("lock administrator role for new staff activation", err)
-	}
 	if err := requireActiveRoleTx(ctx, tx, actorID, "administrator"); err != nil {
 		return models.StaffAccountSummary{}, err
 	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO "user".staff_profiles (
+			staff_id, display_name, business_status, provisioning_state
+		) VALUES ($1, $2, 'pending', 'pending')
+		ON CONFLICT (staff_id) DO NOTHING
+	`, targetID, displayName); err != nil {
+		return models.StaffAccountSummary{}, mapDatabaseError("create User staff business profile", err)
+	}
+
 	var account models.StaffAccountSummary
-	var status string
+	var storedName string
 	err = tx.QueryRow(ctx, `
-		SELECT id, display_name, email, account_status, must_change_password, created_at, mfa_enabled
-		FROM "user".staff_accounts WHERE id = $1 FOR UPDATE
-	`, targetID).Scan(
-		&account.ID, &account.DisplayName, &account.Email, &status,
-		&account.MustChangePassword, &account.CreatedAt, &account.MFAEnabled,
-	)
+		SELECT staff_id, display_name, created_at
+		FROM "user".staff_profiles
+		WHERE staff_id = $1
+		FOR UPDATE
+	`, targetID).Scan(&account.ID, &storedName, &account.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return models.StaffAccountSummary{}, ErrNotFound
 	}
 	if err != nil {
-		return models.StaffAccountSummary{}, mapDatabaseError("lock provisioned staff account", err)
+		return models.StaffAccountSummary{}, mapDatabaseError("read provisioned User staff profile", err)
 	}
-	if status != "inactive" {
-		return models.StaffAccountSummary{}, ErrInvalidState
+	if storedName != displayName {
+		return models.StaffAccountSummary{}, ErrConflict
 	}
-	var roleID int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM "user".staff_roles WHERE role_code = $1", roleCode).Scan(&roleID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) { return models.StaffAccountSummary{}, ErrInvalidInput }
-		return models.StaffAccountSummary{}, mapDatabaseError("resolve first staff role", err)
-	}
+	account.DisplayName = storedName
+	account.AccountStatus = "pending"
+
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO "user".staff_role_assignments(staff_id, role_id, granted_by_staff_id)
-		VALUES($1, $2, $3)
-	`, targetID, roleID, actorID); err != nil {
-		return models.StaffAccountSummary{}, mapDatabaseError("assign first role to provisioned staff account", err)
+		INSERT INTO "user".audit_outbox (
+			actor_type, actor_id, action, entity_type, entity_id, details
+		) VALUES ('staff', $1::text, 'staff.business_profile.provisioned',
+		          'staff_profile', $2::text, jsonb_build_object('business_status', 'pending'))
+	`, actorID, targetID); err != nil {
+		return models.StaffAccountSummary{}, mapDatabaseError("append staff profile provisioning audit event", err)
 	}
-	tag, err := tx.Exec(ctx, `
-		UPDATE "user".staff_accounts
-		SET account_status = 'active', updated_at = now()
-		WHERE id = $1 AND account_status = 'inactive'
-	`, targetID)
+
+	if err := tx.Commit(ctx); err != nil {
+		return models.StaffAccountSummary{}, mapDatabaseError("commit User staff business profile", err)
+	}
+	return account, nil
+}
+
+// SyncStaffAuthorizationProjection stores the Auth-issued, versioned read
+// projection. It is never an authority for grant/revoke decisions.
+func (r *StaffManagementRepository) SyncStaffAuthorizationProjection(
+	ctx context.Context,
+	staffID int64,
+	authStatus string,
+	roleCodes []string,
+	revision int64,
+	loginEmail string,
+) error {
+	if r == nil || r.pool == nil || staffID <= 0 || revision <= 0 ||
+		(authStatus != "inactive" && authStatus != "active" && authStatus != "disabled") {
+		return ErrInvalidInput
+	}
+	for _, role := range roleCodes {
+		if role != "administrator" && role != "curator" {
+			return ErrInvalidInput
+		}
+	}
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO "user".staff_authorization_projection (
+			staff_id, auth_status, role_codes, authorization_revision, login_email, observed_at, updated_at
+		) VALUES ($1, $2, $3::text[], $4, NULLIF(lower($5), ''), clock_timestamp(), clock_timestamp())
+		ON CONFLICT (staff_id) DO UPDATE
+		SET auth_status = EXCLUDED.auth_status,
+		    role_codes = EXCLUDED.role_codes,
+		    authorization_revision = EXCLUDED.authorization_revision,
+		    login_email = EXCLUDED.login_email,
+		    observed_at = EXCLUDED.observed_at,
+		    updated_at = EXCLUDED.updated_at
+		WHERE "user".staff_authorization_projection.authorization_revision < EXCLUDED.authorization_revision
+	`, staffID, authStatus, roleCodes, revision, strings.TrimSpace(loginEmail))
 	if err != nil {
-		return models.StaffAccountSummary{}, mapDatabaseError("activate provisioned staff account", err)
+		return mapDatabaseError("sync Auth authorization projection", err)
+	}
+	return nil
+}
+
+// SetStaffBusinessProvisioningState updates only the User-owned profile state.
+func (r *StaffManagementRepository) SetStaffBusinessProvisioningState(
+	ctx context.Context,
+	staffID int64,
+	businessStatus, provisioningState string,
+) error {
+	if r == nil || r.pool == nil || staffID <= 0 ||
+		(businessStatus != "pending" && businessStatus != "active" && businessStatus != "suspended" && businessStatus != "terminated") ||
+		(provisioningState != "pending" && provisioningState != "role_assigned" && provisioningState != "active" && provisioningState != "failed") {
+		return ErrInvalidInput
+	}
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE "user".staff_profiles
+		SET business_status = $2,
+		    provisioning_state = $3,
+		    provisioned_at = CASE WHEN $3 = 'active' THEN COALESCE(provisioned_at, clock_timestamp()) ELSE provisioned_at END,
+		    updated_at = clock_timestamp()
+		WHERE staff_id = $1
+	`, staffID, businessStatus, provisioningState)
+	if err != nil {
+		return mapDatabaseError("update User staff business provisioning state", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return models.StaffAccountSummary{}, ErrInvalidState
+		return ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_events(actor_staff_id, action, entity_type, entity_id, details)
-		VALUES($1, 'staff.account.create', 'staff_account', $2,
-		       jsonb_build_object('role_code', $3::text, 'email', $4::text, 'must_change_password', TRUE))
-	`, actorID, targetID, roleCode, account.Email); err != nil {
-		return models.StaffAccountSummary{}, mapDatabaseError("audit new staff activation", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return models.StaffAccountSummary{}, mapDatabaseError("commit provisioned staff activation", err)
-	}
-	account.AccountStatus = "active"
-	account.Roles = []string{roleCode}
-	return account, nil
+	return nil
 }
