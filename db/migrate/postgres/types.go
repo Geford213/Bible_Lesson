@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/Quantum103/Tele_arch/db/migrate/catalog"
@@ -32,8 +33,10 @@ func DefaultConfig() Config {
 // Runner owns a dedicated pgx connection. Construct it with NewRunner; do not
 // use the zero value or share the connection with runtime services.
 type Runner struct {
-	conn *pgx.Conn
-	cfg  Config
+	conn   *pgx.Conn
+	cfg    Config
+	mu     sync.Mutex
+	closed bool
 }
 
 // MigrationRunner is the public behavior exposed by the PostgreSQL runner.
