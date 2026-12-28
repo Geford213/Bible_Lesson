@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -102,6 +103,71 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 		ctx, adminID, targetID, "curator", staleKey, "request-stale", "corr-stale", 1,
 	); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale authorization revision error=%v, want conflict", err)
+	}
+
+	// Distinct commands racing on the same target revision must serialize:
+	// exactly one grant mutates authorization state; the stale peer conflicts.
+	runConcurrentRoleCommands := func(label string, expectedRevision int64, grant bool, keys []string) {
+		t.Helper()
+		var wait sync.WaitGroup
+		results := make(chan error, len(keys))
+		for _, commandKey := range keys {
+			wait.Add(1)
+			go func(commandKey string) {
+				defer wait.Done()
+				var commandErr error
+				if grant {
+					_, commandErr = repository.GrantStaffRoleWithMetadata(
+						ctx, adminID, targetID, "curator", commandKey,
+						"request-"+label+"-"+commandKey[:8], "correlation-"+label+"-"+commandKey[:8],
+						expectedRevision,
+					)
+				} else {
+					_, commandErr = repository.RevokeStaffRoleWithMetadata(
+						ctx, adminID, targetID, "curator", commandKey,
+						"request-"+label+"-"+commandKey[:8], "correlation-"+label+"-"+commandKey[:8],
+						expectedRevision,
+					)
+				}
+				results <- commandErr
+			}(commandKey)
+		}
+		wait.Wait()
+		close(results)
+		successes, conflicts := 0, 0
+		for commandErr := range results {
+			switch {
+			case commandErr == nil:
+				successes++
+			case errors.Is(commandErr, ErrConflict):
+				conflicts++
+			default:
+				t.Errorf("%s concurrent role command failed unexpectedly: %v", label, commandErr)
+			}
+		}
+		if successes != 1 || conflicts != 1 {
+			t.Errorf("%s concurrent commands: successes=%d conflicts=%d, want 1 each", label, successes, conflicts)
+		}
+	}
+
+	runConcurrentRoleCommands("grant", 3, true, []string{
+		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+		"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+	})
+	afterConcurrentGrant, err := repository.GetStaffAuthorizationSnapshot(ctx, targetID)
+	if err != nil || afterConcurrentGrant.AuthorizationRevision != 4 ||
+		!containsString(afterConcurrentGrant.Roles, "curator") {
+		t.Fatalf("target snapshot after concurrent grant: snapshot=%#v err=%v", afterConcurrentGrant, err)
+	}
+
+	runConcurrentRoleCommands("revoke", 4, false, []string{
+		"1111111111111111111111111111111111111111111111111111111111111111",
+		"2222222222222222222222222222222222222222222222222222222222222222",
+	})
+	afterConcurrentRevoke, err := repository.GetStaffAuthorizationSnapshot(ctx, targetID)
+	if err != nil || afterConcurrentRevoke.AuthorizationRevision != 5 ||
+		containsString(afterConcurrentRevoke.Roles, "curator") {
+		t.Fatalf("target snapshot after concurrent revoke: snapshot=%#v err=%v", afterConcurrentRevoke, err)
 	}
 
 	unauthorizedID, err := repository.ProvisionStaffAccount(ctx, "Non-admin", integrationEmail(t), passwordHash)
