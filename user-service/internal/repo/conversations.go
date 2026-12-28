@@ -279,7 +279,7 @@ func getOrCreateConversationTx(ctx context.Context, tx pgx.Tx, studentID int64) 
 		}
 	}
 	if conversation.AssignedCuratorStaffID != curatorID {
-		if _, err := tx.Exec(ctx, "UPDATE "user".conversations SET assigned_curator_staff_id = NULLIF($2, 0), updated_at = now() WHERE id = $1", conversation.ID, curatorID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE "user".conversations SET assigned_curator_staff_id = NULLIF($2, 0), updated_at = now() WHERE id = $1`, conversation.ID, curatorID); err != nil {
 			return domain.Conversation{}, 0, 0, mapDatabaseError("синхронизировать куратора диалога", err)
 		}
 		conversation.AssignedCuratorStaffID = curatorID
