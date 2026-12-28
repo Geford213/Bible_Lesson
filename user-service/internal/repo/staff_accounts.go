@@ -17,9 +17,9 @@ func(r *StaffManagementRepository)ListStaffAccounts(ctx context.Context,actorID 
  if err:=requireActiveRole(ctx,r.pool,actorID,"administrator");err!=nil{return nil,err}
  rows,err:=r.pool.Query(ctx,`SELECT account.id,account.display_name,COALESCE(account.email,''),account.account_status,
  account.must_change_password,account.created_at,account.mfa_enabled,
- ARRAY(SELECT role.role_code FROM staff_role_assignments assignment JOIN staff_roles role ON role.id=assignment.role_id
+ ARRAY(SELECT role.role_code FROM "user".staff_role_assignments assignment JOIN "user".staff_roles role ON role.id=assignment.role_id
  WHERE assignment.staff_id=account.id AND assignment.revoked_at IS NULL ORDER BY role.role_code)
- FROM staff_accounts account
+ FROM "user".staff_accounts account
  ORDER BY account.created_at DESC,account.id DESC`)
  if err!=nil{return nil,mapDatabaseError("list staff profiles",err)};defer rows.Close()
  result:=make([]models.StaffAccountSummary,0)
