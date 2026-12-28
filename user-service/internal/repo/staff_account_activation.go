@@ -141,3 +141,43 @@ func (r *StaffManagementRepository) SetStaffBusinessProvisioningState(
 	}
 	return nil
 }
+
+
+// EnsureStaffBusinessProfileProjection bootstraps the User-owned profile for an
+// Auth-verified legacy staff identity. It never writes Auth-owned credentials,
+// status, MFA or role assignments. An existing User profile is preserved;
+// only a placeholder "Staff <id>" display name may be enriched from Auth.
+func (r *StaffManagementRepository) EnsureStaffBusinessProfileProjection(
+	ctx context.Context,
+	staffID int64,
+	displayName string,
+) error {
+	displayName = strings.TrimSpace(displayName)
+	if r == nil || r.pool == nil || staffID <= 0 || displayName == "" || len(displayName) > 200 {
+		return ErrInvalidInput
+	}
+
+	_, err := r.pool.Exec(ctx, `
+		INSERT INTO "user".staff_profiles (
+			staff_id, display_name, business_status, provisioning_state, provisioned_at
+		)
+		VALUES ($1, $2, 'active', 'active', clock_timestamp())
+		ON CONFLICT (staff_id) DO NOTHING
+	`, staffID, displayName)
+	if err != nil {
+		return mapDatabaseError("bootstrap User staff business profile projection", err)
+	}
+
+	_, err = r.pool.Exec(ctx, `
+		UPDATE "user".staff_profiles
+		SET display_name = $2,
+		    updated_at = clock_timestamp()
+		WHERE staff_id = $1
+		  AND display_name = 'Staff ' || $1::text
+		  AND display_name <> $2
+	`, staffID, displayName)
+	if err != nil {
+		return mapDatabaseError("enrich User staff business profile projection", err)
+	}
+	return nil
+}
