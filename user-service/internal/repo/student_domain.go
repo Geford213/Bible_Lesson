@@ -194,7 +194,7 @@ func (r *StudentRepository) UpdateProfile(ctx context.Context, params UpdateStud
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			var exists bool
-			if checkErr := r.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM "user".students WHERE id = $1)", params.StudentID).Scan(&exists); checkErr != nil {
+			if checkErr := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM "user".students WHERE id = $1)`, params.StudentID).Scan(&exists); checkErr != nil {
 				return Student{}, mapDatabaseError("проверить ученика перед обновлением профиля", checkErr)
 			}
 			if !exists {
