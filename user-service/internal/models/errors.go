@@ -14,4 +14,5 @@ var (
 	ErrNoCurator          = errors.New("для прохождения курса не назначен активный куратор")
 	ErrLegacyProgress     = errors.New("найдено старое незавершённое прохождение, которое нельзя однозначно связать с курсом")
 	ErrServiceUnavailable = errors.New("зависимый сервис временно недоступен")
+	ErrUnauthorized       = errors.New("действие не авторизовано")
 )
