@@ -16,9 +16,10 @@ jobs:
   auth-postgresql:
     name: Auth migration and repository integration (PostgreSQL 18.7)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18.7
+        image: postgres:18.7-bookworm
         env:
           POSTGRES_DB: tele_arch
           POSTGRES_USER: postgres
@@ -44,9 +45,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: auth-service/go.mod
           cache: false
