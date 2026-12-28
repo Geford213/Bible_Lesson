@@ -71,8 +71,10 @@ type staffIdentityResponse struct {
 	ID                 int64    `json:"id"`
 	DisplayName        string   `json:"display_name"`
 	Email              string   `json:"email"`
-	Roles              []string `json:"roles"`
-	MustChangePassword bool     `json:"must_change_password"`
+	Roles                  []string `json:"roles"`
+	Permissions             []string `json:"permissions"`
+	AuthorizationRevision  int64    `json:"authorization_revision"`
+	MustChangePassword     bool     `json:"must_change_password"`
 }
 
 type staffLoginResponse struct {
@@ -159,8 +161,10 @@ type internalSessionIdentityResponse struct {
 	StaffID            int64     `json:"staff_id"`
 	DisplayName        string    `json:"display_name"`
 	Email              string    `json:"email"`
-	Roles              []string  `json:"roles"`
-	ExpiresAt          time.Time `json:"expires_at"`
+	Roles                  []string  `json:"roles"`
+	Permissions             []string  `json:"permissions"`
+	AuthorizationRevision  int64     `json:"authorization_revision"`
+	ExpiresAt               time.Time `json:"expires_at"`
 	MustChangePassword bool      `json:"must_change_password"`
 	MFAAuthenticated   bool      `json:"mfa_authenticated"`
 }
