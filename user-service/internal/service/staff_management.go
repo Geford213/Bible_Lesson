@@ -41,30 +41,100 @@ func NewStaffManagementServiceWithAuth(store StaffManagementStore, auth StaffAcc
 	return &StaffManagementService{store: store, auth: auth}
 }
 
+type staffAuthorizationReader interface {
+	GetStaffAuthorizationSnapshot(context.Context, int64) (authclient.StaffAuthorizationSnapshot, error)
+}
+
+type staffAuthorizationProjectionWriter interface {
+	SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
+}
+
+func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Context, staffID int64, roles ...string) (authclient.StaffAuthorizationSnapshot, error) {
+	if s == nil || s.auth == nil || s.store == nil || staffID <= 0 {
+		return authclient.StaffAuthorizationSnapshot{}, models.ErrServiceUnavailable
+	}
+	reader, ok := s.auth.(staffAuthorizationReader)
+	if !ok {
+		return authclient.StaffAuthorizationSnapshot{}, models.ErrServiceUnavailable
+	}
+	projection, ok := s.store.(staffAuthorizationProjectionWriter)
+	if !ok {
+		return authclient.StaffAuthorizationSnapshot{}, models.ErrInvalidState
+	}
+	snapshot, err := reader.GetStaffAuthorizationSnapshot(ctx, staffID)
+	if err != nil {
+		return authclient.StaffAuthorizationSnapshot{}, err
+	}
+	if snapshot.StaffID != staffID || snapshot.AuthStatus != "active" || snapshot.AuthorizationRevision <= 0 {
+		return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
+	}
+	if actorID, actorRevision, hasActor := repository.ActorRLSIdentity(ctx); hasActor &&
+		actorID == staffID && actorRevision != snapshot.AuthorizationRevision {
+		return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
+	}
+	if len(roles) > 0 {
+		allowed := false
+		for _, required := range roles {
+			for _, actual := range snapshot.RoleCodes {
+				if required == actual {
+					allowed = true
+					break
+				}
+			}
+			if allowed {
+				break
+			}
+		}
+		if !allowed {
+			return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
+		}
+	}
+	if err := projection.SyncStaffAuthorizationProjection(ctx, snapshot.StaffID, snapshot.AuthStatus,
+		snapshot.RoleCodes, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
+		return authclient.StaffAuthorizationSnapshot{}, err
+	}
+	return snapshot, nil
+}
+
 func (s *StaffManagementService) ListStudents(ctx context.Context, actorID int64) ([]models.AdminStudent, error) {
 	if s == nil || s.store == nil || actorID <= 0 {
 		return nil, models.ErrInvalidInput
+	}
+	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator", "curator"); err != nil {
+		return nil, err
 	}
 	return s.store.ListStudentsForStaff(ctx, actorID)
 }
 
 func (s *StaffManagementService) SetStudentLabel(ctx context.Context, actorID, studentID int64, label string) error {
-	if s == nil || s.store == nil {
-		return models.ErrInvalidState
+	if s == nil || s.store == nil || actorID <= 0 || studentID <= 0 {
+		return models.ErrInvalidInput
+	}
+	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator", "curator"); err != nil {
+		return err
 	}
 	return s.store.SetStudentLabel(ctx, actorID, studentID, label)
 }
 
 func (s *StaffManagementService) AssignCurator(ctx context.Context, actorID, studentID, curatorID int64) error {
-	if s == nil || s.store == nil {
-		return models.ErrInvalidState
+	if s == nil || s.store == nil || actorID <= 0 || studentID <= 0 || curatorID <= 0 {
+		return models.ErrInvalidInput
+	}
+	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator"); err != nil {
+		return err
+	}
+	if _, err := s.requireCurrentStaffAuthorization(ctx, curatorID, "curator"); err != nil {
+		return err
 	}
 	return s.store.AssignStudentCurator(ctx, actorID, studentID, curatorID)
 }
 
 func (s *StaffManagementService) EndCuratorAssignment(ctx context.Context, actorID, studentID int64) error {
-	if s == nil || s.store == nil {
-		return models.ErrInvalidState
+	if s == nil || s.store == nil || actorID <= 0 || studentID <= 0 {
+		return models.ErrInvalidInput
+	}
+	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator"); err != nil {
+		return err
 	}
 	return s.store.EndStudentCuratorAssignment(ctx, actorID, studentID)
 }
@@ -130,6 +200,9 @@ func (s *StaffManagementService) RevokeStaffRole(ctx context.Context, actorID, t
 func (s *StaffManagementService) ListStaffAccounts(ctx context.Context, actorID int64) ([]models.StaffAccountSummary, error) {
 	if s == nil || s.store == nil || actorID <= 0 {
 		return nil, models.ErrInvalidInput
+	}
+	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator"); err != nil {
+		return nil, err
 	}
 	return s.store.ListStaffAccounts(ctx, actorID)
 }
@@ -264,6 +337,9 @@ func (s *StaffManagementService) CanAccessStudent(ctx context.Context, staffID, 
 	if s == nil || s.store == nil || staffID <= 0 || studentID <= 0 {
 		return models.ErrInvalidInput
 	}
+	if _, err := s.requireCurrentStaffAuthorization(ctx, staffID, "administrator", "curator"); err != nil {
+		return err
+	}
 	store, ok := s.store.(staffStudentAccessStore)
 	if !ok {
 		return models.ErrInvalidState
@@ -279,6 +355,9 @@ type staffDashboardIdentityStore interface {
 func (s *StaffManagementService) DashboardIdentityStatistics(ctx context.Context, staffID int64, timezone string, curatorPeriodDays int) (models.DashboardIdentitySnapshot, error) {
 	if s == nil || s.store == nil || staffID <= 0 {
 		return models.DashboardIdentitySnapshot{}, models.ErrInvalidInput
+	}
+	if _, err := s.requireCurrentStaffAuthorization(ctx, staffID, "administrator", "curator"); err != nil {
+		return models.DashboardIdentitySnapshot{}, err
 	}
 	store, ok := s.store.(staffDashboardIdentityStore)
 	if !ok {
