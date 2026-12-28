@@ -76,3 +76,57 @@ func (s *StaffAuthService) RevokeStaffRole(
 	}
 	return store.RevokeStaffRole(ctx, actorID, targetID, roleCode, commandID, expectedRevision)
 }
+
+
+// staffAuthorizationCommandStore persists User-Service role commands together
+// with their idempotency and tracing metadata.
+type staffAuthorizationCommandStore interface {
+	GrantStaffRoleWithMetadata(context.Context, int64, int64, string, string, string, string, int64) (domain.StaffAuthorizationSnapshot, error)
+	RevokeStaffRoleWithMetadata(context.Context, int64, int64, string, string, string, string, int64) (domain.StaffAuthorizationSnapshot, error)
+}
+
+func (s *StaffAuthService) GrantStaffRoleWithMetadata(
+	ctx context.Context,
+	actorID, targetID int64,
+	roleCode, idempotencyKey, requestID, correlationID string,
+	expectedRevision int64,
+) (domain.StaffAuthorizationSnapshot, error) {
+	if s == nil || s.store == nil || actorID <= 0 || targetID <= 0 ||
+		actorID == targetID || strings.TrimSpace(roleCode) == "" ||
+		len(idempotencyKey) != 64 || strings.TrimSpace(requestID) == "" ||
+		strings.TrimSpace(correlationID) == "" || len(requestID) > 128 ||
+		len(correlationID) > 128 || expectedRevision <= 0 {
+		return domain.StaffAuthorizationSnapshot{}, domain.ErrInvalidInput
+	}
+	store, ok := s.store.(staffAuthorizationCommandStore)
+	if !ok {
+		return domain.StaffAuthorizationSnapshot{}, domain.ErrInvalidState
+	}
+	return store.GrantStaffRoleWithMetadata(
+		ctx, actorID, targetID, strings.TrimSpace(roleCode), idempotencyKey,
+		requestID, correlationID, expectedRevision,
+	)
+}
+
+func (s *StaffAuthService) RevokeStaffRoleWithMetadata(
+	ctx context.Context,
+	actorID, targetID int64,
+	roleCode, idempotencyKey, requestID, correlationID string,
+	expectedRevision int64,
+) (domain.StaffAuthorizationSnapshot, error) {
+	if s == nil || s.store == nil || actorID <= 0 || targetID <= 0 ||
+		actorID == targetID || strings.TrimSpace(roleCode) == "" ||
+		len(idempotencyKey) != 64 || strings.TrimSpace(requestID) == "" ||
+		strings.TrimSpace(correlationID) == "" || len(requestID) > 128 ||
+		len(correlationID) > 128 || expectedRevision <= 0 {
+		return domain.StaffAuthorizationSnapshot{}, domain.ErrInvalidInput
+	}
+	store, ok := s.store.(staffAuthorizationCommandStore)
+	if !ok {
+		return domain.StaffAuthorizationSnapshot{}, domain.ErrInvalidState
+	}
+	return store.RevokeStaffRoleWithMetadata(
+		ctx, actorID, targetID, strings.TrimSpace(roleCode), idempotencyKey,
+		requestID, correlationID, expectedRevision,
+	)
+}

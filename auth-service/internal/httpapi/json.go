@@ -70,6 +70,8 @@ func writeServiceError(w http.ResponseWriter, err error, logger interface{ Error
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "invalid_mfa_code"})
 	case errors.Is(err, service.ErrInvalidMFAReauthentication):
 		writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "invalid_mfa_reauthentication"})
+	case errors.Is(err, domain.ErrForbidden):
+		writeJSON(w, http.StatusForbidden, apiErrorResponse{Error: "forbidden"})
 	case errors.Is(err, domain.ErrInvalidInput):
 		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_request"})
 	case errors.Is(err, domain.ErrNotFound):
