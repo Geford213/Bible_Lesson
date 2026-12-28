@@ -41,11 +41,8 @@ func requireActiveRoleTx(ctx context.Context, tx pgx.Tx, staffID int64, roleCode
 		return ErrInvalidInput
 	}
 	actorID, revision, hasActor := ActorRLSIdentity(ctx)
-	if !hasActor {
-		return ErrUnauthorized
-	}
 	var expectedRevision any
-	if staffID == actorID {
+	if hasActor && staffID == actorID {
 		expectedRevision = revision
 	}
 	var allowed bool
@@ -149,7 +146,7 @@ func (r *StaffManagementRepository) EndStudentCuratorAssignment(ctx context.Cont
 	defer func(){ _ = tx.Rollback(ctx) }()
 	if err := requireActiveRoleTx(ctx, tx, actorID, "administrator"); err != nil { return err }
 	var locked int64
-	if err := tx.QueryRow(ctx, "SELECT id FROM "user".students WHERE id=$1 FOR UPDATE", studentID).Scan(&locked); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT id FROM "user".students WHERE id=$1 FOR UPDATE`, studentID).Scan(&locked); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) { return ErrNotFound }; return mapDatabaseError("lock student before ending curator assignment", err)
 	}
 	var curatorID int64
@@ -160,7 +157,7 @@ func (r *StaffManagementRepository) EndStudentCuratorAssignment(ctx context.Cont
 		return mapDatabaseError("end curator assignment", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE "user".conversations SET assigned_curator_staff_id=NULL,updated_at=now() WHERE student_id=$1 AND status='active'`, studentID); err != nil {
-		return mapDatabaseError("clear curator from "user".conversations", err)
+		return mapDatabaseError("clear curator from User conversations", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE "user".conversation_participants p SET left_at=GREATEST(clock_timestamp(),p.joined_at) FROM "user".conversations c WHERE c.id=p.conversation_id AND c.student_id=$1 AND c.status='active' AND p.staff_id=$2 AND p.left_at IS NULL`, studentID, curatorID); err != nil {
 		return mapDatabaseError("end curator conversation membership", err)
