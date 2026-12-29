@@ -89,3 +89,34 @@ func TestSignedExecutorRejectsEmptyStudentScopeInsteadOfServiceFallback(t *testi
 		t.Fatal("database transaction started for empty student scope")
 	}
 }
+
+func TestWithSystemAccessPreservesAuthenticatedActorScope(t *testing.T) {
+	ctx := WithActorRLS(context.Background(), 42, 7, "opaque-session-token")
+	ctx = withSystemAccess(ctx)
+	if _, ok := ctx.Value(actorRLSContextKey{}).(actorRLSIdentity); !ok {
+		t.Fatal("withSystemAccess removed the authenticated actor scope")
+	}
+	if _, ok := ctx.Value(systemRLSContextKey{}).(bool); ok {
+		t.Fatal("withSystemAccess downgraded the actor request to service scope")
+	}
+}
+
+func TestWithSystemAccessPreservesAuthenticatedStudentScope(t *testing.T) {
+	ctx := withStudentRLS(context.Background(), 880001)
+	ctx = withSystemAccess(ctx)
+	identity, ok := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity)
+	if !ok || identity.studentID != 880001 {
+		t.Fatalf("student scope was not preserved: %#v", identity)
+	}
+	if _, ok := ctx.Value(systemRLSContextKey{}).(bool); ok {
+		t.Fatal("withSystemAccess downgraded the student request to service scope")
+	}
+}
+
+func TestWithSystemAccessMarksOnlyUnscopedInternalWork(t *testing.T) {
+	ctx := withSystemAccess(context.Background())
+	system, ok := ctx.Value(systemRLSContextKey{}).(bool)
+	if !ok || !system {
+		t.Fatal("unscoped internal work was not marked as service work")
+	}
+}
