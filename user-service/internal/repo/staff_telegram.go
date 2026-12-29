@@ -182,6 +182,7 @@ func (r *StaffTelegramRepository) BindTelegramAccount(ctx context.Context, teleg
 }
 
 func (r *StaffTelegramRepository) FindByTelegramID(ctx context.Context, telegramID int64) (domain.StaffTelegramAccount, error) {
+	ctx = withSystemAccess(ctx)
 	if r == nil || r.pool == nil || telegramID <= 0 {
 		return domain.StaffTelegramAccount{}, ErrInvalidInput
 	}
