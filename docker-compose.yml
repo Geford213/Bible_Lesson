@@ -84,6 +84,42 @@ services:
       driver: json-file
       options: {max-size: "10m", max-file: "5"}
 
+  postgres-role-hardening:
+    image: postgres:18.7-bookworm
+    restart: "no"
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=8m,noexec,nosuid,nodev
+    volumes:
+      - db_postgres_secrets:/run/tele-arch-db-secrets/postgres:ro
+    networks: [database_net]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export PGPASSWORD="$(cat /run/tele-arch-db-secrets/postgres/bootstrap_superuser_password)"
+        psql --no-psqlrc --set ON_ERROR_STOP=1 -h postgres -U tele_arch_bootstrap -d tele_arch <<'SQL'
+        DO $lockdown$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'user_system') THEN
+                EXECUTE 'ALTER ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS PASSWORD NULL';
+                EXECUTE 'REVOKE CONNECT ON DATABASE tele_arch FROM user_system';
+                IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'user') THEN
+                    EXECUTE 'REVOKE USAGE ON SCHEMA "user" FROM user_system';
+                END IF;
+                IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'platform') THEN
+                    EXECUTE 'REVOKE USAGE ON SCHEMA platform FROM user_system';
+                END IF;
+            END IF;
+        END
+        $lockdown$;
+        SQL
+
   platform-key-provisioner:
     image: tele-arch/platform-key-provisioner:${IMAGE_TAG:-dev}
     build:
@@ -272,6 +308,8 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      postgres-role-hardening:
+        condition: service_completed_successfully
 
   lessons:
     <<: *go-service
