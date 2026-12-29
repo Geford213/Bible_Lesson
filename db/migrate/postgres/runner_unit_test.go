@@ -118,6 +118,12 @@ func TestValidateTransactionalSQLRejectsUnsafeStatements(t *testing.T) {
 		"CHECKPOINT;",
 		"CREATE SUBSCRIPTION test_sub CONNECTION 'x' PUBLICATION test_pub;",
 		"SET ROLE postgres;",
+		"SET SESSION ROLE user_owner;",
+		"SET SESSION AUTHORIZATION postgres;",
+		"SET LOCAL SESSION AUTHORIZATION postgres;",
+		"RESET SESSION AUTHORIZATION;",
+		"SET LOCAL ROLE postgres;",
+		"SET LOCAL ROLE user_system;",
 		"UPDATE public.tele_arch_schema_migrations SET checksum = 'x';",
 	}
 	for _, sql := range unsafe {
@@ -126,6 +132,23 @@ func TestValidateTransactionalSQLRejectsUnsafeStatements(t *testing.T) {
 				t.Fatalf("expected unsupported SQL error, got %v", err)
 			}
 		})
+	}
+}
+
+func TestValidateTransactionalSQLAllowsApprovedLocalOwnerRoles(t *testing.T) {
+	roles := []string{
+		"auth_owner",
+		"user_owner",
+		"lessons_owner",
+		"platform_owner",
+		"platform_context_verifier",
+		"platform_audit_writer",
+	}
+	for _, role := range roles {
+		sql := "SET LOCAL ROLE " + role + "; RESET ROLE;"
+		if err := validateTransactionalSQL(sql); err != nil {
+			t.Errorf("approved transaction-local role switch rejected (%q): %v", sql, err)
+		}
 	}
 }
 
