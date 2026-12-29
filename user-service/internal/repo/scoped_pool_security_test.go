@@ -120,3 +120,18 @@ func TestWithSystemAccessMarksOnlyUnscopedInternalWork(t *testing.T) {
 		t.Fatal("unscoped internal work was not marked as service work")
 	}
 }
+
+func TestSignedExecutorRejectsUnscopedRepositoryOperation(t *testing.T) {
+	executor := &rlsScopeTrackingExecutor{}
+	scoped := &scopedPool{
+		pool: executor,
+		key: make([]byte, 32),
+		keyID: "0123456789abcdef",
+	}
+	if _, err := scoped.Begin(context.Background()); err == nil {
+		t.Fatal("repository operation without an explicit RLS scope was accepted")
+	}
+	if executor.beginCalled {
+		t.Fatal("database transaction started for an unscoped repository operation")
+	}
+}
