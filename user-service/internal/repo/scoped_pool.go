@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"time"
+	"strings"
 
 	"github.com/Quantum103/Tele_arch/shared/pkg/rlscontext"
 	"github.com/jackc/pgx/v5"
@@ -23,6 +24,21 @@ type studentRLSIdentity struct {
 type actorRLSIdentity struct {
 	staffID int64
 	revision int64
+	sessionToken string
+}
+
+type ActorContextSigner interface {
+	SignActorRLSContext(
+		context.Context,
+		string,
+		int64,
+		int64,
+		int64,
+		int32,
+		string,
+		string,
+		string,
+	) (string, error)
 }
 
 type studentRLSContextKey struct{}
@@ -31,13 +47,14 @@ type actorRLSContextKey struct{}
 
 // WithActorRLS binds a staff operation to the Auth-validated staff identity and
 // current authorization revision. The revision is required by C2 actor tokens.
-func WithActorRLS(ctx context.Context, staffID, authorizationRevision int64) context.Context {
-	if staffID <= 0 || authorizationRevision <= 0 {
+func WithActorRLS(ctx context.Context, staffID, authorizationRevision int64, sessionTokens ...string) context.Context {
+	if staffID <= 0 || authorizationRevision <= 0 || len(sessionTokens) != 1 || strings.TrimSpace(sessionTokens[0]) == "" {
 		return ctx
 	}
 	return context.WithValue(ctx, actorRLSContextKey{}, actorRLSIdentity{
 		staffID: staffID,
 		revision: authorizationRevision,
+		sessionToken: sessionTokens[0],
 	})
 }
 
@@ -109,9 +126,10 @@ type scopedPool struct {
 	pool DatabaseExecutor
 	key []byte
 	keyID string
+	actorSigner ActorContextSigner
 }
 
-func NewSignedDatabaseExecutor(pool DatabaseExecutor, key []byte, keyID string) (DatabaseExecutor, error) {
+func NewSignedDatabaseExecutor(pool DatabaseExecutor, key []byte, keyID string, actorSigners ...ActorContextSigner) (DatabaseExecutor, error) {
 	if pool == nil {
 		return nil, errors.New("User runtime PostgreSQL executor is required")
 	}
@@ -121,7 +139,14 @@ func NewSignedDatabaseExecutor(pool DatabaseExecutor, key []byte, keyID string) 
 	if keyID == "" {
 		return nil, errors.New("Platform RLS signing key ID is required")
 	}
-	return &scopedPool{pool: pool, key: append([]byte(nil), key...), keyID: keyID}, nil
+	if len(actorSigners) > 1 {
+		return nil, errors.New("at most one Auth actor context signer may be configured")
+	}
+	var actorSigner ActorContextSigner
+	if len(actorSigners) == 1 {
+		actorSigner = actorSigners[0]
+	}
+	return &scopedPool{pool: pool, key: append([]byte(nil), key...), keyID: keyID, actorSigner: actorSigner}, nil
 }
 
 // newScopedPool remains available to package tests. It has no signer and thus
@@ -191,14 +216,26 @@ func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, 
 		claims.Type = rlscontext.StudentContext
 		claims.SubjectID = strconv.FormatInt(identity.studentID, 10)
 	}
+	var token string
 	if actorScoped {
-		claims.Issuer = "auth"
-		claims.Type = rlscontext.ActorContext
-		claims.ActorStaffID = strconv.FormatInt(actor.staffID, 10)
-		claims.AuthorizationRevision = actor.revision
+		if actor.sessionToken == "" || p.actorSigner == nil {
+			_ = tx.Rollback(ctx)
+			return nil, errors.New("Auth actor RLS signer and validated staff session are required")
+		}
+		token, err = p.actorSigner.SignActorRLSContext(
+			ctx,
+			actor.sessionToken,
+			actor.staffID,
+			actor.revision,
+			transactionID,
+			backendPID,
+			nonce,
+			nonce,
+			nonce,
+		)
+	} else {
+		token, err = rlscontext.Sign(claims, p.key)
 	}
-
-	token, err := rlscontext.Sign(claims, p.key)
 	if err != nil {
 		_ = tx.Rollback(ctx)
 		return nil, fmt.Errorf("sign PostgreSQL RLS context: %w", err)
