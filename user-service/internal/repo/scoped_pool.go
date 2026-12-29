@@ -192,6 +192,9 @@ func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, 
 	if studentScoped && identity.studentID <= 0 && identity.telegramID <= 0 {
 		return nil, errors.New("invalid User student/Telegram RLS scope")
 	}
+	if !actorScoped && !studentScoped && !systemScoped {
+		return nil, errors.New("no explicit User PostgreSQL RLS scope was attached to this operation")
+	}
 
 	tx, err := p.pool.BeginTx(ctx, options)
 	if err != nil {
