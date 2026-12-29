@@ -32,7 +32,7 @@ func (r *StaffManagementRepository) ReserveStaffAuthorizationCommand(
 
 	// This repository method is a trusted service operation invoked only after
 	// the service validated the actor with Auth and fetched the target snapshot.
-	ctx = WithUserServiceRLSContext(ctx)
+	ctx = withUserServiceRLSContext(ctx)
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return 0, mapDatabaseError("begin User authorization command reservation", err)
@@ -89,7 +89,7 @@ func (r *StaffManagementRepository) CompleteStaffAuthorizationCommand(
 		return ErrInvalidInput
 	}
 
-	ctx = WithUserServiceRLSContext(ctx)
+	ctx = withUserServiceRLSContext(ctx)
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return mapDatabaseError("begin User authorization command completion", err)
