@@ -101,6 +101,15 @@ func (r *Runner) applyMigration(ctx context.Context, migration catalog.Migration
 		committed = true // rollbackTransaction has already attempted cleanup.
 		return errors.Join(fmt.Errorf("execute SQL: %w", err), rollbackErr)
 	}
+
+	// Migrations may use an approved SET LOCAL ROLE for DDL ownership. Restore
+	// the authenticated migration role before writing to its history table.
+	if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
+		rollbackErr := rollbackTransaction(tx)
+		committed = true
+		return errors.Join(fmt.Errorf("restore migration role before history write: %w", err), rollbackErr)
+	}
+
 	duration := time.Since(startedAt)
 	if duration < 0 {
 		duration = 0
