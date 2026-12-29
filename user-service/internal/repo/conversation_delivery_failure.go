@@ -5,6 +5,7 @@ import (
 )
 
 func (r *ConversationDeliveryRepository) MarkDeliveryFailed(ctx context.Context, deliveryID int64, errorCode string, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || errorCode == "" {
 		return ErrInvalidInput
 	}
