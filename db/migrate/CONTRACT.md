@@ -119,9 +119,12 @@ Each migration is executed in its own PostgreSQL transaction:
 
 1. Begin a transaction.
 2. Execute the complete migration SQL body.
-3. Insert the migration version, name, checksum, timestamp, and measured
+3. Restore the transaction's effective role to the authenticated
+   tele_arch_migrator identity with RESET ROLE. This is required even when
+   the migration leaves an approved SET LOCAL ROLE active.
+4. Insert the migration version, name, checksum, timestamp, and measured
    execution duration into the history table in the same transaction.
-4. Commit.
+5. Commit.
 
 Any SQL or history-write failure rolls back both the migration and its history
 record. The runner must execute a multi-statement migration body using pgx's
