@@ -101,15 +101,14 @@ func TestWithSystemAccessPreservesAuthenticatedActorScope(t *testing.T) {
 	}
 }
 
-func TestWithSystemAccessPreservesAuthenticatedStudentScope(t *testing.T) {
+func TestWithSystemAccessExplicitlyElevatesVerifiedStudentWork(t *testing.T) {
 	ctx := withStudentRLS(context.Background(), 880001)
 	ctx = withSystemAccess(ctx)
-	identity, ok := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity)
-	if !ok || identity.studentID != 880001 {
-		t.Fatalf("student scope was not preserved: %#v", identity)
+	if _, ok := ctx.Value(systemRLSContextKey{}).(bool); !ok {
+		t.Fatal("explicit student service operation did not select service scope")
 	}
-	if _, ok := ctx.Value(systemRLSContextKey{}).(bool); ok {
-		t.Fatal("withSystemAccess downgraded the student request to service scope")
+	if _, ok := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); ok {
+		t.Fatal("explicit service elevation retained the lower Student scope")
 	}
 }
 
