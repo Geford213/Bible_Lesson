@@ -35,6 +35,7 @@ services:
     tmpfs: [/tmp:size=8m,noexec,nosuid,nodev]
     volumes:
       - db_auth_secrets:/secrets/auth
+      - db_auth_context_secrets:/secrets/auth-context
       - db_user_secrets:/secrets/user
       - db_lessons_secrets:/secrets/lessons
       - db_migrator_secrets:/secrets/migrator
@@ -100,8 +101,11 @@ services:
       PLATFORM_KEY_PROVISIONER_DATABASE_URL_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_KEY_PROVISIONER_DATABASE_URL"
       PLATFORM_CONTEXT_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_HMAC_KEY"
       PLATFORM_CONTEXT_KEY_ID_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_KEY_ID"
+      AUTH_ACTOR_CONTEXT_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/auth-context/AUTH_ACTOR_CONTEXT_HMAC_KEY"
+      AUTH_ACTOR_CONTEXT_KEY_ID_FILE: "/run/tele-arch-db-secrets/auth-context/AUTH_ACTOR_CONTEXT_KEY_ID"
     volumes:
       - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
+      - db_auth_context_secrets:/run/tele-arch-db-secrets/auth-context:ro
     networks: [database_net]
     depends_on:
       postgres:
@@ -202,10 +206,13 @@ services:
       REDIS_DB: "${REDIS_DB:-0}"
       TRUSTED_UPSTREAM_PROXY_CIDR: "${DOCKER_GATEWAY_SERVICES_IPV4:-172.30.251.2}/32"
       AUTH_DATABASE_URL_FILE: "/run/tele-arch-db-secrets/auth/AUTH_DATABASE_URL"
+      AUTH_ACTOR_CONTEXT_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/auth-context/AUTH_ACTOR_CONTEXT_HMAC_KEY"
+      AUTH_ACTOR_CONTEXT_KEY_ID_FILE: "/run/tele-arch-db-secrets/auth-context/AUTH_ACTOR_CONTEXT_KEY_ID"
     expose:
       - "8081"
     volumes:
       - db_auth_secrets:/run/tele-arch-db-secrets/auth:ro
+      - db_auth_context_secrets:/run/tele-arch-db-secrets/auth-context:ro
     networks:
       services_net:
         ipv4_address: "${DOCKER_AUTH_SERVICES_IPV4:-172.30.251.3}"
@@ -435,6 +442,7 @@ volumes:
   redis_data:
   postgres_data:
   db_auth_secrets:
+  db_auth_context_secrets:
   db_user_secrets:
   db_lessons_secrets:
   db_migrator_secrets:
