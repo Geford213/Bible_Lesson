@@ -35,7 +35,7 @@ func StaffSession(client *authclient.Client,next http.Handler,trusted ...*net.IP
    if unsafe(r.Method)&&!csrfMatches(r){jsonError(w,http.StatusForbidden,"csrf_token_invalid");return}
   }
   ctx:=context.WithValue(r.Context(),identityKey{},identity)
-  ctx=repo.WithActorRLS(ctx,identity.StaffID,identity.AuthorizationRevision)
+  ctx=repo.WithActorRLS(ctx,identity.StaffID,identity.AuthorizationRevision,cookie.Value)
   next.ServeHTTP(w,r.WithContext(ctx))
  })
 }
