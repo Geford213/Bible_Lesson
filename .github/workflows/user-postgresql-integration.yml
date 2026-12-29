@@ -60,6 +60,7 @@ jobs:
           CREATE ROLE tele_arch_migrator LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'migrator_ci_password';
           CREATE ROLE platform_key_provisioner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'platform_key_ci_password';
           CREATE ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'platform_audit_ci_password';
+          REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC;
           GRANT CONNECT ON DATABASE tele_arch TO
               auth_runtime, user_runtime, lessons_runtime,
               lessons_system, tele_arch_migrator,
