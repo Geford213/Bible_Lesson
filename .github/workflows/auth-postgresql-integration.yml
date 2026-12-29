@@ -69,24 +69,36 @@ jobs:
           CREATE ROLE tele_arch_migrator LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'migrator-ci-password';
           CREATE ROLE platform_key_provisioner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'key-provisioner-ci-password';
           CREATE ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'audit-ingestor-ci-password';
+          CREATE ROLE auth_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          CREATE ROLE user_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          CREATE ROLE lessons_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          CREATE ROLE platform_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          CREATE ROLE platform_context_verifier NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          CREATE ROLE platform_audit_writer NOLOGIN NOSUPERUSER NOBYPASSRLS;
 
           REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC;
           GRANT CONNECT ON DATABASE tele_arch TO
             auth_runtime, user_runtime, lessons_runtime, lessons_system,
             tele_arch_migrator, platform_key_provisioner, platform_audit_ingestor;
           REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-          GRANT CONNECT, CREATE ON DATABASE tele_arch TO tele_arch_migrator;
+          GRANT CONNECT ON DATABASE tele_arch TO tele_arch_migrator;
+          GRANT CREATE ON DATABASE tele_arch TO tele_arch_migrator WITH GRANT OPTION;
+          GRANT auth_owner, user_owner, lessons_owner, platform_owner,
+                platform_context_verifier, platform_audit_writer
+          TO tele_arch_migrator WITH ADMIN OPTION, INHERIT FALSE, SET TRUE;
           GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
           SQL
 
-      - name: Install C2 security fixture in disposable database
-        # The merged C2 migration currently performs database-level GRANT/role
-        # ownership operations that the least-privilege migrator cannot perform
-        # from a clean bootstrap. Apply only this shared fixture as the isolated
-        # PostgreSQL bootstrap administrator. Auth migration 000002 is still
-        # applied and checksum-tracked by the real Migration Engine as migrator.
+      - name: Apply Platform foundation through shared Migration Engine
+        working-directory: db/migrate
+        env:
+          TELE_ARCH_MIGRATOR_DATABASE_URL: postgres://tele_arch_migrator:migrator-ci-password@127.0.0.1:5432/tele_arch?sslmode=disable
         run: |
-          psql --no-psqlrc --set ON_ERROR_STOP=1 --file=db/migrations/000001_platform_security_foundation.up.sql
+          mkdir -p "$RUNNER_TEMP/platform-migrations"
+          cp ../migrations/000001_platform_security_foundation.up.sql "$RUNNER_TEMP/platform-migrations/"
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/platform-migrations" up
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/platform-migrations" status
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/platform-migrations" up
 
       - name: Create legacy Auth cutover fixture
         run: |
@@ -232,8 +244,11 @@ jobs:
         working-directory: db/migrate
         run: |
           mkdir -p "$RUNNER_TEMP/auth-migrations"
+          cp ../migrations/000001_platform_security_foundation.up.sql "$RUNNER_TEMP/auth-migrations/"
           cp ../migrations/000002_auth_domain_schema.up.sql "$RUNNER_TEMP/auth-migrations/"
+          cp ../migrations/000003_platform_context_key_type_scoping.up.sql "$RUNNER_TEMP/auth-migrations/"
           GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" up
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" status
           GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" up
           GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" status
           GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" version
