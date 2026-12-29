@@ -31,7 +31,7 @@ func TestValidateStaffLoadsAuthoritativeAuthorizationSnapshot(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(StaffAuthorizationSnapshot{
-				APIVersion: 1, Permissions: []string{}, StaffID: 77, AuthStatus: "active", RoleCodes: []string{"curator"},
+				APIVersion: 1, Permissions: []string{"staff.read"}, StaffID: 77, AuthStatus: "active", RoleCodes: []string{"curator"},
 				AuthorizationRevision: 19, LoginEmail: "curator@example.invalid",
 			})
 		default:
@@ -44,7 +44,7 @@ func TestValidateStaffLoadsAuthoritativeAuthorizationSnapshot(t *testing.T) {
 	identity, err := client.ValidateStaff(context.Background(), "live-session-token")
 	if err != nil { t.Fatal(err) }
 	if identity.StaffID != 77 || identity.AuthorizationRevision != 19 ||
-		len(identity.Roles) != 1 || identity.Roles[0] != "curator" {
+		len(identity.Roles) != 1 || identity.Roles[0] != "curator" || len(identity.Permissions) != 1 || identity.Permissions[0] != "staff.read" {
 		t.Fatalf("unexpected Auth identity/snapshot: %#v", identity)
 	}
 }
