@@ -250,6 +250,7 @@ func (r *StaffEventNotificationRepository) ScheduleStaffEventNotificationRetry(c
 }
 
 func (r *StaffEventNotificationRepository) MarkStaffEventNotificationFailed(ctx context.Context, id int64, code string, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	attempt := 0
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if attempt <= 0 { return ErrInvalidInput }
