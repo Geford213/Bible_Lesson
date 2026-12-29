@@ -344,6 +344,5 @@ SET LOCAL ROLE platform_owner;
 REVOKE USAGE ON SCHEMA platform FROM user_system;
 RESET ROLE;
 SET LOCAL ROLE platform_owner;
-SET LOCAL ROLE platform_owner;
 REVOKE CREATE ON SCHEMA platform FROM platform_context_verifier;
 RESET ROLE;
