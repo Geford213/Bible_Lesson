@@ -18,6 +18,8 @@ PLATFORM_KEY_PW=$(read_secret "$SECRET_ROOT/platform/platform_key_provisioner_pa
 PLATFORM_AUDIT_PW=$(read_secret "$SECRET_ROOT/platform/platform_audit_ingestor_password")
 psql --no-psqlrc --set ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<SQL
 DO \$bootstrap\$
+DECLARE
+    role_name text;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'auth_runtime') THEN
         EXECUTE format('CREATE ROLE auth_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$AUTH_PW');
@@ -84,7 +86,7 @@ TO tele_arch_migrator WITH ADMIN OPTION, INHERIT FALSE, SET TRUE;
 GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
 GRANT CONNECT ON DATABASE tele_arch TO auth_runtime, user_runtime, lessons_runtime, lessons_system, platform_key_provisioner, platform_audit_ingestor, tele_arch_migrator;
 REVOKE CONNECT ON DATABASE tele_arch FROM user_system;
-DO \\$memberships\\$
+DO \$memberships\$
 DECLARE
     role_name text;
 BEGIN
@@ -97,7 +99,7 @@ BEGIN
         END IF;
     END LOOP;
 END
-\\$memberships\\$;
+\$memberships\$;
 SQL
 unset AUTH_PW USER_PW LESSONS_PW LESSONS_SYS_PW MIGRATOR_PW PLATFORM_KEY_PW PLATFORM_AUDIT_PW
 printf '%s\n' 'PostgreSQL application and Platform technical roles are provisioned.'
