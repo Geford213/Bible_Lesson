@@ -96,6 +96,7 @@ func (r *ConversationDeliveryRepository) IsCurrentCuratorDelivery(ctx context.Co
 }
 
 func (r *ConversationDeliveryRepository) IsCurrentAdminEscalation(ctx context.Context, deliveryID, staffID, telegramID int64, expectedAttempt ...int) (bool, error) {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || staffID <= 0 || telegramID <= 0 {
 		return false, ErrInvalidInput
 	}
