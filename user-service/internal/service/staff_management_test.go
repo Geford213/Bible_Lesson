@@ -24,6 +24,7 @@ type staffManagementStoreStub struct {
 	roleCalls int
 	revokeRoleCalls int
 	projectionWrites int
+	projectedPermissions []string
 	profileWrites int
 	provisioningStates []string
 	businessProfile models.StaffAccountSummary
@@ -108,6 +109,13 @@ func (s *staffManagementStoreStub) EnsureStaffBusinessProfileProjection(_ contex
 func (s *staffManagementStoreStub) SyncStaffAuthorizationProjection(_ context.Context, _ int64, _ string, _ []string, _ int64, _ string) error {
 	s.projectionWrites++
 	return nil
+}
+
+func (s *staffManagementStoreStub) SyncStaffAuthorizationProjectionWithPermissions(
+	ctx context.Context, staffID int64, status string, roles, permissions []string, revision int64, email string,
+) error {
+	s.projectedPermissions = append([]string(nil), permissions...)
+	return s.SyncStaffAuthorizationProjection(ctx, staffID, status, roles, revision, email)
 }
 
 func (s *staffManagementStoreStub) CreateStaffBusinessProfile(_ context.Context, actorID, staffID int64, displayName string) (models.StaffAccountSummary, error) {
