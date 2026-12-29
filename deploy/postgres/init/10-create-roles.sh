@@ -67,9 +67,20 @@ GRANT CONNECT, CREATE ON DATABASE tele_arch TO tele_arch_migrator;
 GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
 GRANT CONNECT ON DATABASE tele_arch TO auth_runtime, user_runtime, lessons_runtime, lessons_system, platform_key_provisioner, platform_audit_ingestor, tele_arch_migrator;
 REVOKE CONNECT ON DATABASE tele_arch FROM user_system;
-REVOKE auth_owner, user_owner, lessons_owner, platform_owner,
-       platform_context_verifier, platform_audit_writer, tele_arch_migrator
-FROM user_system;
+DO \\$memberships\\$
+DECLARE
+    role_name text;
+BEGIN
+    FOREACH role_name IN ARRAY ARRAY[
+        'auth_owner', 'user_owner', 'lessons_owner', 'platform_owner',
+        'platform_context_verifier', 'platform_audit_writer', 'tele_arch_migrator'
+    ] LOOP
+        IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = role_name) THEN
+            EXECUTE format('REVOKE %I FROM user_system', role_name);
+        END IF;
+    END LOOP;
+END
+\\$memberships\\$;
 SQL
 unset AUTH_PW USER_PW LESSONS_PW LESSONS_SYS_PW MIGRATOR_PW PLATFORM_KEY_PW PLATFORM_AUDIT_PW
 printf '%s\n' 'PostgreSQL application and Platform technical roles are provisioned.'
