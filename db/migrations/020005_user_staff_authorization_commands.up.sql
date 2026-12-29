@@ -35,7 +35,13 @@ CREATE TABLE "user".staff_authorization_commands (
     CONSTRAINT user_staff_auth_command_expected_revision
         CHECK (expected_authorization_revision > 0),
     CONSTRAINT user_staff_auth_command_result_revision
-        CHECK (resulting_authorization_revision IS NULL OR resulting_authorization_revision > 0),
+        CHECK (
+            resulting_authorization_revision IS NULL
+            OR (
+                resulting_authorization_revision >= expected_authorization_revision
+                AND resulting_authorization_revision - expected_authorization_revision <= 1
+            )
+        ),
     CONSTRAINT user_staff_auth_command_completion
         CHECK ((resulting_authorization_revision IS NULL AND completed_at IS NULL)
             OR (resulting_authorization_revision IS NOT NULL AND completed_at IS NOT NULL))
