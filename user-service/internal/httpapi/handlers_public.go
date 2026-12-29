@@ -2,6 +2,7 @@ package httpapi
 
 import (
  "context"
+ "encoding/hex"
  "encoding/json"
  "log/slog"
  "errors"
@@ -122,8 +123,43 @@ func(s *Server)staffAdminStudents(w http.ResponseWriter,r *http.Request){id,err:
 func(s *Server)staffStudentsList(w http.ResponseWriter,r *http.Request){id,err:=staffID(r);if err!=nil{writeError(w,http.StatusUnauthorized,"unauthorized");return};s.studentListForStaff(w,r,id)}
 func(s *Server)staffAdminAssignCurator(w http.ResponseWriter,r *http.Request){actor,err:=staffID(r);if err!=nil{writeError(w,401,"unauthorized");return};studentID,err:=idParam(r,"studentID");if err!=nil{writeError(w,400,"invalid_id");return};var body struct{CuratorStaffID int64 `json:"curator_staff_id"`};if !decodeJSONRequest(w,r,&body,4<<10){return};if body.CuratorStaffID<=0{writeError(w,400,"invalid_request");return};if err=s.deps.Management.AssignStudentCurator(r.Context(),actor,studentID,body.CuratorStaffID);err!=nil{mapError(w,err);return};w.WriteHeader(http.StatusNoContent)}
 func(s *Server)staffAdminEndCurator(w http.ResponseWriter,r *http.Request){actor,err:=staffID(r);if err!=nil{writeError(w,401,"unauthorized");return};studentID,err:=idParam(r,"studentID");if err!=nil{writeError(w,400,"invalid_id");return};if err=s.deps.Management.EndStudentCuratorAssignment(r.Context(),actor,studentID);err!=nil{mapError(w,err);return};w.WriteHeader(http.StatusNoContent)}
-func(s *Server)staffAssignRole(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};target,e:=idParam(r,"staffID");if e!=nil{writeError(w,400,"invalid_id");return};var body struct{RoleCode string `json:"role_code"`};if !decodeJSONRequest(w,r,&body,4<<10){return};if actor==target{writeError(w,400,"self_role_change_forbidden");return};body.RoleCode=strings.TrimSpace(body.RoleCode);if body.RoleCode!="administrator"&&body.RoleCode!="curator"{writeError(w,400,"invalid_role");return};if e=s.deps.Management.AssignStaffRole(r.Context(),actor,target,body.RoleCode);e!=nil{mapError(w,e);return};writeJSON(w,http.StatusCreated,map[string]any{"staff_id":target,"role_code":body.RoleCode})}
-func(s *Server)staffRevokeRole(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};target,e:=idParam(r,"staffID");if e!=nil{writeError(w,400,"invalid_id");return};role:=r.PathValue("roleCode");if actor==target{writeError(w,400,"self_role_change_forbidden");return};if role!="administrator"&&role!="curator"{writeError(w,400,"invalid_role");return};if e=s.deps.Management.RevokeStaffRole(r.Context(),actor,target,role);e!=nil{mapError(w,e);return};w.WriteHeader(http.StatusNoContent)}
+func staffRoleCommandIdempotencyKey(r *http.Request) (string, bool) {
+	values := r.Header.Values("Idempotency-Key")
+	if len(values) != 1 {
+		return "", false
+	}
+	key := strings.ToLower(strings.TrimSpace(values[0]))
+	if len(key) != 64 {
+		return "", false
+	}
+	if _, err := hex.DecodeString(key); err != nil {
+		return "", false
+	}
+	return key, true
+}
+
+func(s *Server)staffAssignRole(w http.ResponseWriter,r *http.Request){
+	actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return}
+	target,e:=idParam(r,"staffID");if e!=nil{writeError(w,400,"invalid_id");return}
+	key,ok:=staffRoleCommandIdempotencyKey(r);if !ok{writeError(w,400,"idempotency_key_required");return}
+	var body struct{RoleCode string `json:"role_code"`}
+	if !decodeJSONRequest(w,r,&body,4<<10){return}
+	if actor==target{writeError(w,400,"self_role_change_forbidden");return}
+	body.RoleCode=strings.TrimSpace(body.RoleCode)
+	if body.RoleCode!="administrator"&&body.RoleCode!="curator"{writeError(w,400,"invalid_role");return}
+	if e=s.deps.Management.AssignStaffRoleWithIdempotencyKey(r.Context(),actor,target,body.RoleCode,key);e!=nil{mapError(w,e);return}
+	writeJSON(w,http.StatusCreated,map[string]any{"staff_id":target,"role_code":body.RoleCode})
+}
+func(s *Server)staffRevokeRole(w http.ResponseWriter,r *http.Request){
+	actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return}
+	target,e:=idParam(r,"staffID");if e!=nil{writeError(w,400,"invalid_id");return}
+	key,ok:=staffRoleCommandIdempotencyKey(r);if !ok{writeError(w,400,"idempotency_key_required");return}
+	role:=r.PathValue("roleCode")
+	if actor==target{writeError(w,400,"self_role_change_forbidden");return}
+	if role!="administrator"&&role!="curator"{writeError(w,400,"invalid_role");return}
+	if e=s.deps.Management.RevokeStaffRoleWithIdempotencyKey(r.Context(),actor,target,role,key);e!=nil{mapError(w,e);return}
+	w.WriteHeader(http.StatusNoContent)
+}
 func(s *Server)staffSetStudentLabel(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};studentID,e:=idParam(r,"studentID");if e!=nil{writeError(w,400,"invalid_id");return};var body struct{Label *string `json:"label"`};if !decodeJSONRequest(w,r,&body,4<<10){return};if body.Label==nil{writeError(w,400,"invalid_input");return};if e=s.deps.Management.SetStudentLabel(r.Context(),actor,studentID,*body.Label);e!=nil{mapError(w,e);return};w.WriteHeader(http.StatusNoContent)}
 func(s *Server)staffEnsureConversation(w http.ResponseWriter,r *http.Request){actor,e:=staffID(r);if e!=nil{writeError(w,401,"unauthorized");return};studentID,e:=idParam(r,"studentID");if e!=nil{writeError(w,400,"invalid_id");return};c,e:=s.deps.Conversations.EnsureForCurator(r.Context(),actor,studentID);if e!=nil{mapError(w,e);return};writeJSON(w,http.StatusOK,c)}
 
