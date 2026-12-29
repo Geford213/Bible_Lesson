@@ -130,6 +130,7 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 }
 
 func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx context.Context, id int64, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	attempt := 0
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if r == nil || r.pool == nil || id <= 0 {
