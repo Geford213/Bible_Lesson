@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -73,6 +74,47 @@ func TestSignedRLSContextDoesNotLeakAcrossPooledTransactions(t *testing.T) {
 		t.Fatalf("execute signed transaction and commit: %v", err)
 	}
 	assertCleared("after commit")
+
+	// Exercise the durable cross-service role-command ledger against the real
+	// migrated User schema. A repeated key must retain its first target revision
+	// even when the caller observes a newer target snapshot on retry.
+	managementRepo := NewStaffManagementRepository(scoped)
+	const commandKey = "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"
+	reservedRevision, err := managementRepo.ReserveStaffAuthorizationCommand(
+		serviceCtx, commandKey, 10001, 10002, "grant", "curator", 2,
+	)
+	if err != nil || reservedRevision != 2 {
+		t.Fatalf("reserve durable User authorization command: revision=%d err=%v", reservedRevision, err)
+	}
+	replayedRevision, err := managementRepo.ReserveStaffAuthorizationCommand(
+		serviceCtx, commandKey, 10001, 10002, "grant", "curator", 3,
+	)
+	if err != nil || replayedRevision != 2 {
+		t.Fatalf("replay must retain first target revision 2: revision=%d err=%v", replayedRevision, err)
+	}
+	if _, err := managementRepo.ReserveStaffAuthorizationCommand(
+		serviceCtx, commandKey, 10001, 10003, "grant", "curator", 3,
+	); !errors.Is(err, ErrConflict) {
+		t.Fatalf("same idempotency key with another target error=%v, want conflict", err)
+	}
+	if err := managementRepo.CompleteStaffAuthorizationCommand(serviceCtx, commandKey, 3); err != nil {
+		t.Fatalf("complete durable User authorization command: %v", err)
+	}
+	var storedExpectedRevision, storedResultRevision int64
+	var completed bool
+	if err := scoped.QueryRow(serviceCtx, `
+		SELECT expected_authorization_revision, resulting_authorization_revision,
+		       completed_at IS NOT NULL
+		  FROM "user".staff_authorization_commands
+		 WHERE idempotency_key = $1
+	`, commandKey).Scan(&storedExpectedRevision, &storedResultRevision, &completed); err != nil {
+		t.Fatalf("read durable User authorization command: %v", err)
+	}
+	if storedExpectedRevision != 2 || storedResultRevision != 3 || !completed {
+		t.Fatalf("unexpected durable User authorization command state: expected=%d result=%d completed=%t",
+			storedExpectedRevision, storedResultRevision, completed)
+	}
+	assertCleared("after durable authorization command transactions")
 
 	if _, err := scoped.Exec(serviceCtx, "SELECT 1/0"); err == nil {
 		t.Fatal("expected statement error to force rollback")
