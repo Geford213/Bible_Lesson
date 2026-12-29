@@ -9,6 +9,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+func setNullableInt64(destination **int64, source pgtype.Int8) {
+	if !source.Valid {
+		*destination = nil
+		return
+	}
+	value := source.Int64
+	*destination = &value
+}
+
 // GetCurrentForStudent находит последнее активное прохождение с сохранённым текущим вопросом.
 func (r *EnrollmentRepository) GetCurrentForStudent(ctx context.Context, studentID int64) (Enrollment, error) {
 	ctx = withStudentRLS(ctx, studentID)

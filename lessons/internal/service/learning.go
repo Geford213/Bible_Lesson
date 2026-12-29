@@ -5,6 +5,10 @@ import (
 	"github.com/Quantum103/Tele_arch/lessons/internal/domain"
 )
 
+type StudentStore interface {
+	GetByID(context.Context, int64) (domain.Student, error)
+}
+
 type EnrollmentStore interface {
 	Start(context.Context, domain.StartEnrollmentParams) (domain.Enrollment, error)
 	GetByIDForStudent(context.Context, int64, int64) (domain.Enrollment, error)
