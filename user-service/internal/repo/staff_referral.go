@@ -120,6 +120,7 @@ func (r *StaffManagementRepository) CreateLessonReferralCode(ctx context.Context
 // GetLessonReferralTarget resolves the invitation metadata from User Service's
 // own table. Course/lesson existence and publication are checked by Lessons over HTTP.
 func (r *StaffManagementRepository) GetLessonReferralTarget(ctx context.Context, code string) (models.StaffLessonReferralLink, error) {
+	ctx = withSystemAccess(ctx)
 	if r == nil || r.pool == nil || !validStaffLessonReferralCode(code) || len(r.referralHMACKey) != 32 {
 		return models.StaffLessonReferralLink{}, ErrInvalidInput
 	}

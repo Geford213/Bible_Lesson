@@ -9,6 +9,7 @@ import (
 )
 
 func (r *ConversationDeliveryRepository) CheckCuratorDelivery(ctx context.Context, deliveryID, staffID, telegramID int64, expectedAttempt ...int) (domain.DeliveryAuthorization, error) {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || staffID <= 0 || telegramID <= 0 {
 		return domain.DeliveryAuthorization{}, ErrInvalidInput
 	}
@@ -95,6 +96,7 @@ func (r *ConversationDeliveryRepository) IsCurrentCuratorDelivery(ctx context.Co
 }
 
 func (r *ConversationDeliveryRepository) IsCurrentAdminEscalation(ctx context.Context, deliveryID, staffID, telegramID int64, expectedAttempt ...int) (bool, error) {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || staffID <= 0 || telegramID <= 0 {
 		return false, ErrInvalidInput
 	}
@@ -132,6 +134,7 @@ func (r *ConversationDeliveryRepository) IsCurrentAdminEscalation(ctx context.Co
 // AuthorizeDelivery revalidates the recipient against the current assignment/role and
 // the exact outbox attempt. attempt_count is a monotonic fencing token.
 func (r *ConversationDeliveryRepository) AuthorizeDelivery(ctx context.Context, deliveryID int64, attempt int) (domain.DeliveryAuthorization, error) {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || attempt <= 0 {
 		return domain.DeliveryAuthorization{}, ErrInvalidInput
 	}
@@ -176,6 +179,7 @@ func (r *ConversationDeliveryRepository) AuthorizeDelivery(ctx context.Context, 
 // AuthorizeStudentDelivery revalidates the student's active account and current
 // Telegram destination immediately before a reply is sent.
 func (r *ConversationDeliveryRepository) AuthorizeStudentDelivery(ctx context.Context, deliveryID int64, expectedAttempt int) (domain.DeliveryAuthorization, error) {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || expectedAttempt <= 0 {
 		return domain.DeliveryAuthorization{}, ErrInvalidInput
 	}

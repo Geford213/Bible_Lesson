@@ -6,6 +6,7 @@ import (
 )
 
 func (r *ConversationDeliveryRepository) DeferDelivery(ctx context.Context, deliveryID int64, nextAttemptAt time.Time, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || nextAttemptAt.IsZero() {
 		return ErrInvalidInput
 	}
@@ -38,6 +39,7 @@ func (r *ConversationDeliveryRepository) DeferDelivery(ctx context.Context, deli
 }
 
 func (r *ConversationDeliveryRepository) MarkDeliveryCancelled(ctx context.Context, deliveryID int64, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 {
 		return ErrInvalidInput
 	}

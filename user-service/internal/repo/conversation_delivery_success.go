@@ -8,6 +8,7 @@ import (
 )
 
 func (r *ConversationDeliveryRepository) MarkDeliverySent(ctx context.Context, deliveryID int64, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 {
 		return ErrInvalidInput
 	}

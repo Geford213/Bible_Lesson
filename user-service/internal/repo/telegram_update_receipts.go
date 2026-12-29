@@ -49,6 +49,7 @@ func newReceiptClaimToken() (string, error) {
 // ClaimUpdate claims a new/expired receipt, or reports an already completed or
 // currently leased update. A random UUID is required to complete or release it.
 func (r *TelegramUpdateReceiptRepository) ClaimUpdate(ctx context.Context, botKey string, updateID int64) (token string, claimed, processed bool, err error) {
+	ctx = withSystemAccess(ctx)
 	if r == nil || r.pool == nil || !validTelegramBotKey(botKey) || updateID <= 0 {
 		return "", false, false, models.ErrInvalidInput
 	}
@@ -91,6 +92,7 @@ func (r *TelegramUpdateReceiptRepository) ClaimUpdate(ctx context.Context, botKe
 }
 
 func (r *TelegramUpdateReceiptRepository) MarkUpdateProcessed(ctx context.Context, botKey string, updateID int64, token string) error {
+	ctx = withSystemAccess(ctx)
 	if r == nil || r.pool == nil || !validTelegramBotKey(botKey) || updateID <= 0 || strings.TrimSpace(token) == "" {
 		return models.ErrInvalidInput
 	}
@@ -110,6 +112,7 @@ func (r *TelegramUpdateReceiptRepository) MarkUpdateProcessed(ctx context.Contex
 }
 
 func (r *TelegramUpdateReceiptRepository) ReleaseUpdateClaim(ctx context.Context, botKey string, updateID int64, token string) error {
+	ctx = withSystemAccess(ctx)
 	if r == nil || r.pool == nil || !validTelegramBotKey(botKey) || updateID <= 0 || strings.TrimSpace(token) == "" {
 		return models.ErrInvalidInput
 	}

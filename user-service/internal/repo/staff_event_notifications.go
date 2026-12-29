@@ -20,6 +20,7 @@ func NewStaffEventNotificationRepository(pool DatabaseExecutor) *StaffEventNotif
 }
 
 func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
+	ctx = withSystemAccess(ctx)
 	ctx context.Context,
 	lease time.Duration,
 ) (domain.StaffEventNotification, error) {
@@ -129,6 +130,7 @@ func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
 }
 
 func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx context.Context, id int64, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	attempt := 0
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if r == nil || r.pool == nil || id <= 0 {
@@ -222,6 +224,7 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx co
 }
 
 func (r *StaffEventNotificationRepository) DeferStaffEventNotification(ctx context.Context, id int64, until time.Time, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	attempt := 0
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if attempt <= 0 { return ErrInvalidInput }
@@ -233,6 +236,7 @@ func (r *StaffEventNotificationRepository) DeferStaffEventNotification(ctx conte
 }
 
 func (r *StaffEventNotificationRepository) ScheduleStaffEventNotificationRetry(ctx context.Context, id int64, code string, delay time.Duration, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	attempt := 0
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if attempt <= 0 { return ErrInvalidInput }
@@ -246,6 +250,7 @@ func (r *StaffEventNotificationRepository) ScheduleStaffEventNotificationRetry(c
 }
 
 func (r *StaffEventNotificationRepository) MarkStaffEventNotificationFailed(ctx context.Context, id int64, code string, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	attempt := 0
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if attempt <= 0 { return ErrInvalidInput }
@@ -258,6 +263,7 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationFailed(ctx 
 }
 
 func (r *StaffEventNotificationRepository) MarkStaffEventNotificationCancelled(ctx context.Context, id int64, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	attempt := 0
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if attempt <= 0 { return ErrInvalidInput }
@@ -310,6 +316,7 @@ func (r *StaffEventNotificationRepository) update(ctx context.Context, id int64,
 // User-owned students, assignments, staff accounts and roles; the lesson enrollment
 // identifier is an opaque event reference owned by Lessons.
 func (r *StaffEventNotificationRepository) EnqueueStudentLessonCompleted(ctx context.Context, studentID, enrollmentID int64) error {
+	ctx = withSystemAccess(ctx)
 	if r == nil || r.pool == nil || studentID <= 0 || enrollmentID <= 0 {
 		return ErrInvalidInput
 	}
