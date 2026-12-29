@@ -224,6 +224,7 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationSent(ctx co
 }
 
 func (r *StaffEventNotificationRepository) DeferStaffEventNotification(ctx context.Context, id int64, until time.Time, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	attempt := 0
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if attempt <= 0 { return ErrInvalidInput }
