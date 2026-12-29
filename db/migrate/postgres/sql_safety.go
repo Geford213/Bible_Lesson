@@ -83,8 +83,27 @@ func validateTransactionalSQL(sql string) error {
 			if second == "ALL" {
 				return fmt.Errorf("%w: DISCARD ALL is forbidden inside a migration", ErrUnsupportedMigrationSQL)
 			}
-		case "SET", "RESET":
-			if second == "ROLE" || ((second == "SESSION" || second == "LOCAL") && third == "ROLE") || (second == "SESSION" && third == "AUTHORIZATION") {
+		case "SET":
+			if second == "LOCAL" && third == "ROLE" {
+				role := tokenAt(tokens, 3)
+				if len(tokens) != 4 || !isAllowedMigrationOwnerRole(role) {
+					return fmt.Errorf("%w: SET LOCAL ROLE target is not an approved migration owner role", ErrUnsupportedMigrationSQL)
+				}
+				break
+			}
+			if second == "ROLE" ||
+				(second == "SESSION" && (third == "ROLE" || third == "AUTHORIZATION")) ||
+				(second == "LOCAL" && third == "SESSION" && tokenAt(tokens, 3) == "AUTHORIZATION") {
+				return fmt.Errorf("%w: changing the migration session identity is forbidden", ErrUnsupportedMigrationSQL)
+			}
+		case "RESET":
+			if second == "ROLE" {
+				if len(tokens) != 2 {
+					return fmt.Errorf("%w: malformed RESET ROLE statement", ErrUnsupportedMigrationSQL)
+				}
+				break
+			}
+			if second == "SESSION" && third == "AUTHORIZATION" {
 				return fmt.Errorf("%w: changing the migration session identity is forbidden", ErrUnsupportedMigrationSQL)
 			}
 		}
@@ -246,4 +265,19 @@ func dollarDelimiter(input string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+  
+// isAllowedMigrationOwnerRole limits transaction-local role changes to the
+// non-login, non-privileged owner roles provisioned for schema migrations.
+// SET LOCAL ROLE is scoped to the current migration transaction; session_user
+// remains tele_arch_migrator and PostgreSQL restores current_user at commit.
+func isAllowedMigrationOwnerRole(role string) bool {
+	switch role {
+	case "AUTH_OWNER", "USER_OWNER", "LESSONS_OWNER", "PLATFORM_OWNER",
+		"PLATFORM_CONTEXT_VERIFIER", "PLATFORM_AUDIT_WRITER":
+		return true
+	default:
+		return false
+	}
 }
