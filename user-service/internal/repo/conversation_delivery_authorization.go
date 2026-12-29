@@ -179,6 +179,7 @@ func (r *ConversationDeliveryRepository) AuthorizeDelivery(ctx context.Context, 
 // AuthorizeStudentDelivery revalidates the student's active account and current
 // Telegram destination immediately before a reply is sent.
 func (r *ConversationDeliveryRepository) AuthorizeStudentDelivery(ctx context.Context, deliveryID int64, expectedAttempt int) (domain.DeliveryAuthorization, error) {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || expectedAttempt <= 0 {
 		return domain.DeliveryAuthorization{}, ErrInvalidInput
 	}
