@@ -314,3 +314,21 @@ func TestStaffAuthorizationSnapshotFailsClosedWhenAuthIsUnavailable(t *testing.T
 		t.Fatalf("Auth unavailable error = %v, want ErrUnavailable", err)
 	}
 }
+
+
+func TestAuthRoleCommandRejectsResponseMissingCommandResultRevision(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"api_version":1,"staff_id":9,"auth_status":"active","role_codes":["curator"],"permissions":[],"authorization_revision":3,"login_email":"target@example.invalid"}`)
+	}))
+	defer server.Close()
+
+	client := New(server.URL, "user-service-test-token")
+	_, err := client.GrantStaffRoleWithIdempotencyKey(
+		context.Background(), 7, 2, 9, "curator",
+		"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	)
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("mutation response without command_resulting_revision error = %v, want ErrUnavailable", err)
+	}
+}
