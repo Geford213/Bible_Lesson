@@ -6,6 +6,7 @@ import "time"
 type StaffCredentials struct {
 	ID                 int64
 	AuthVersion        int64
+	AuthorizationRevision int64
 	DisplayName        string
 	Email              string
 	PasswordHash       string
@@ -13,6 +14,7 @@ type StaffCredentials struct {
 	MustChangePassword bool
 	MFAEnabled         bool
 	Roles              []string
+	Permissions        []string
 }
 
 // StaffSession contains token digests intended for persistent storage.
@@ -44,6 +46,8 @@ type StaffSessionIdentity struct {
 	DisplayName        string
 	Email              string
 	Roles              []string
+	Permissions        []string
+	AuthorizationRevision int64
 	CSRFTokenHash      [32]byte
 	ExpiresAt          time.Time
 	LastSeenAt         time.Time
@@ -77,4 +81,19 @@ type StaffMFADeviceRotation struct {
 	PendingSecretCiphertext []byte
 	ExpiresAt               time.Time
 	Attempts                int
+}
+
+type StaffAuthorizationSnapshot struct {
+	StaffID                  int64    `json:"staff_id"`
+	AccountStatus            string   `json:"account_status"`
+	AuthorizationRevision    int64    `json:"authorization_revision"`
+	CommandResultingRevision int64    `json:"-"`
+	Roles                    []string `json:"roles"`
+	Permissions              []string `json:"permissions"`
+	LoginEmail               string   `json:"-"`
+}
+
+type StaffRoleDefinition struct {
+	Code        string   `json:"role_code"`
+	Permissions []string `json:"permissions"`
 }

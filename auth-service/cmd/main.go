@@ -49,6 +49,12 @@ func main() {
 		} else {
 			poolConfig.MaxConns = 10
 			poolConfig.MinConns = 1
+			if poolConfig.ConnConfig.RuntimeParams == nil {
+				poolConfig.ConnConfig.RuntimeParams = make(map[string]string)
+			}
+			// Keep name resolution inside the Auth owner schema; all application
+			// relations are still schema-qualified in repository SQL.
+			poolConfig.ConnConfig.RuntimeParams["search_path"] = "pg_catalog, auth"
 			poolConfig.ConnConfig.ConnectTimeout = 5 * time.Second
 			databasePool, err = pgxpool.NewWithConfig(context.Background(), poolConfig)
 			if err != nil {
@@ -64,11 +70,19 @@ func main() {
 	}
 
 	authStore := repo.NewStaffAuthRepository(databasePool)
-	var authAPI httpapi.AuthAPI = service.NewStaffAuthService(authStore)
+	baseAuthService := service.NewStaffAuthService(authStore)
+	if err := baseAuthService.ConfigureActorContextSigningKey(cfg.ActorContextKey, cfg.ActorContextKeyID); err != nil {
+		logger.Error("cannot configure Auth actor RLS context signer", "error", err)
+		os.Exit(1)
+	}
+	var authAPI httpapi.AuthAPI = baseAuthService
 	if len(cfg.MFAEncryptionKey) == 32 {
 		mfaAPI, mfaErr := service.NewStaffAuthServiceWithMFA(authStore, cfg.MFAEncryptionKey)
 		if mfaErr != nil {
 			logger.Error("cannot initialize MFA-capable staff authentication service", "error", mfaErr)
+		} else if mfaErr = mfaAPI.ConfigureActorContextSigningKey(cfg.ActorContextKey, cfg.ActorContextKeyID); mfaErr != nil {
+			logger.Error("cannot configure MFA Auth actor RLS context signer", "error", mfaErr)
+			os.Exit(1)
 		} else {
 			authAPI = mfaAPI
 		}

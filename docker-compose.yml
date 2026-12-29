@@ -35,8 +35,8 @@ services:
     tmpfs: [/tmp:size=8m,noexec,nosuid,nodev]
     volumes:
       - db_auth_secrets:/secrets/auth
+      - db_auth_context_secrets:/secrets/auth-context
       - db_user_secrets:/secrets/user
-      - db_user_system_secrets:/secrets/user-system
       - db_lessons_secrets:/secrets/lessons
       - db_migrator_secrets:/secrets/migrator
       - db_postgres_secrets:/secrets/postgres
@@ -63,7 +63,7 @@ services:
       - postgres_data:/var/lib/postgresql
       - db_auth_secrets:/run/tele-arch-db-secrets/auth:ro
       - db_user_secrets:/run/tele-arch-db-secrets/user:ro
-      - db_user_system_secrets:/run/tele-arch-db-secrets/user-system:ro
+      - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
       - db_lessons_secrets:/run/tele-arch-db-secrets/lessons:ro
       - db_migrator_secrets:/run/tele-arch-db-secrets/migrator:ro
       - db_postgres_secrets:/run/tele-arch-db-secrets/postgres:ro
@@ -83,6 +83,56 @@ services:
       driver: json-file
       options: {max-size: "10m", max-file: "5"}
 
+  postgres-role-hardening:
+    image: postgres:18.7-bookworm
+    restart: "no"
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=8m,noexec,nosuid,nodev
+    volumes:
+      - db_postgres_secrets:/run/tele-arch-db-secrets/postgres:ro
+    networks: [database_net]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export PGPASSWORD="$(cat /run/tele-arch-db-secrets/postgres/bootstrap_superuser_password)"
+        psql --no-psqlrc --set ON_ERROR_STOP=1 -h postgres -U tele_arch_bootstrap -d tele_arch <<'SQL'
+        DO $lockdown$
+        DECLARE
+            role_name text;
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'user_system') THEN
+                EXECUTE 'ALTER ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS PASSWORD NULL';
+                EXECUTE 'REVOKE CONNECT ON DATABASE tele_arch FROM user_system';
+                IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'user') THEN
+                    EXECUTE 'REVOKE USAGE ON SCHEMA "user" FROM user_system';
+                END IF;
+                IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'platform') THEN
+                    EXECUTE 'REVOKE USAGE ON SCHEMA platform FROM user_system';
+                END IF;
+                FOREACH role_name IN ARRAY ARRAY[
+                    'auth_owner', 'user_owner', 'lessons_owner', 'platform_owner',
+                    'platform_context_verifier', 'platform_audit_writer', 'tele_arch_migrator'
+                ] LOOP
+                    IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = role_name) THEN
+                        EXECUTE pg_catalog.format('REVOKE %I FROM user_system', role_name);
+                    END IF;
+                END LOOP;
+            END IF;
+        END
+        $lockdown$;
+        REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC;
+        GRANT CONNECT ON DATABASE tele_arch TO
+            auth_runtime, user_runtime, lessons_runtime, lessons_system,
+            tele_arch_migrator, platform_key_provisioner, platform_audit_ingestor;
+        SQL
+
   platform-key-provisioner:
     image: tele-arch/platform-key-provisioner:${IMAGE_TAG:-dev}
     build:
@@ -100,8 +150,11 @@ services:
       PLATFORM_KEY_PROVISIONER_DATABASE_URL_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_KEY_PROVISIONER_DATABASE_URL"
       PLATFORM_CONTEXT_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_HMAC_KEY"
       PLATFORM_CONTEXT_KEY_ID_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_KEY_ID"
+      AUTH_ACTOR_CONTEXT_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/auth-context/AUTH_ACTOR_CONTEXT_HMAC_KEY"
+      AUTH_ACTOR_CONTEXT_KEY_ID_FILE: "/run/tele-arch-db-secrets/auth-context/AUTH_ACTOR_CONTEXT_KEY_ID"
     volumes:
       - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
+      - db_auth_context_secrets:/run/tele-arch-db-secrets/auth-context:ro
     networks: [database_net]
     depends_on:
       postgres:
@@ -202,10 +255,13 @@ services:
       REDIS_DB: "${REDIS_DB:-0}"
       TRUSTED_UPSTREAM_PROXY_CIDR: "${DOCKER_GATEWAY_SERVICES_IPV4:-172.30.251.2}/32"
       AUTH_DATABASE_URL_FILE: "/run/tele-arch-db-secrets/auth/AUTH_DATABASE_URL"
+      AUTH_ACTOR_CONTEXT_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/auth-context/AUTH_ACTOR_CONTEXT_HMAC_KEY"
+      AUTH_ACTOR_CONTEXT_KEY_ID_FILE: "/run/tele-arch-db-secrets/auth-context/AUTH_ACTOR_CONTEXT_KEY_ID"
     expose:
       - "8081"
     volumes:
       - db_auth_secrets:/run/tele-arch-db-secrets/auth:ro
+      - db_auth_context_secrets:/run/tele-arch-db-secrets/auth-context:ro
     networks:
       services_net:
         ipv4_address: "${DOCKER_AUTH_SERVICES_IPV4:-172.30.251.3}"
@@ -264,6 +320,8 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      postgres-role-hardening:
+        condition: service_completed_successfully
 
   lessons:
     <<: *go-service
@@ -434,8 +492,8 @@ volumes:
   redis_data:
   postgres_data:
   db_auth_secrets:
+  db_auth_context_secrets:
   db_user_secrets:
-  db_user_system_secrets:
   db_lessons_secrets:
   db_migrator_secrets:
   db_postgres_secrets:

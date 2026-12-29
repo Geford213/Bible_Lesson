@@ -1,0 +1,279 @@
+name: Auth PostgreSQL integration
+
+on:
+  push:
+    branches:
+      - validation/postgresql-auth-user
+  pull_request:
+    branches:
+      - validation/postgresql-auth-user
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  auth-postgresql:
+    name: Auth migration and repository integration (PostgreSQL 18.7)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18.7-bookworm
+        env:
+          POSTGRES_DB: tele_arch
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres-test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tele_arch"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGDATABASE: tele_arch
+      PGUSER: postgres
+      PGPASSWORD: postgres-test-password
+      AUTH_RUNTIME_PASSWORD: auth-runtime-ci-password
+      MIGRATOR_PASSWORD: migrator-ci-password
+      TELE_ARCH_MIGRATOR_DATABASE_URL: postgres://tele_arch_migrator:migrator-ci-password@127.0.0.1:5432/tele_arch?sslmode=disable
+      AUTH_TEST_DATABASE_URL: postgres://auth_runtime:auth-runtime-ci-password@127.0.0.1:5432/tele_arch?sslmode=disable
+      AUTH_TEST_DATABASE_ADMIN_URL: postgres://postgres:postgres-test-password@127.0.0.1:5432/tele_arch?sslmode=disable
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: auth-service/go.mod
+          cache: false
+
+      - name: Verify Go toolchain
+        run: go version
+
+      - name: Bootstrap isolated database roles
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE auth_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'auth-runtime-ci-password';
+          CREATE ROLE user_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'user-runtime-ci-password';
+          CREATE ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          CREATE ROLE lessons_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'lessons-runtime-ci-password';
+          CREATE ROLE lessons_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'lessons-system-ci-password';
+          CREATE ROLE tele_arch_migrator LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'migrator-ci-password';
+          CREATE ROLE platform_key_provisioner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'key-provisioner-ci-password';
+          CREATE ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'audit-ingestor-ci-password';
+          CREATE ROLE auth_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          CREATE ROLE user_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          CREATE ROLE lessons_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          CREATE ROLE platform_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          CREATE ROLE platform_context_verifier NOLOGIN NOSUPERUSER NOBYPASSRLS;
+          CREATE ROLE platform_audit_writer NOLOGIN NOSUPERUSER NOBYPASSRLS;
+
+          REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC;
+          GRANT CONNECT ON DATABASE tele_arch TO
+            auth_runtime, user_runtime, lessons_runtime, lessons_system,
+            tele_arch_migrator, platform_key_provisioner, platform_audit_ingestor;
+          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+          GRANT CONNECT ON DATABASE tele_arch TO tele_arch_migrator;
+          GRANT CREATE ON DATABASE tele_arch TO tele_arch_migrator WITH GRANT OPTION;
+          GRANT auth_owner, user_owner, lessons_owner, platform_owner,
+                platform_context_verifier, platform_audit_writer
+          TO tele_arch_migrator WITH ADMIN OPTION, INHERIT FALSE, SET TRUE;
+          GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
+          SQL
+
+      - name: Apply Platform foundation through shared Migration Engine
+        working-directory: db/migrate
+        env:
+          TELE_ARCH_MIGRATOR_DATABASE_URL: postgres://tele_arch_migrator:migrator-ci-password@127.0.0.1:5432/tele_arch?sslmode=disable
+        run: |
+          mkdir -p "$RUNNER_TEMP/platform-migrations"
+          cp ../migrations/000001_platform_security_foundation.up.sql "$RUNNER_TEMP/platform-migrations/"
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/platform-migrations" up
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/platform-migrations" status
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/platform-migrations" up
+
+      - name: Create legacy Auth cutover fixture
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE public.staff_accounts (
+            id BIGINT PRIMARY KEY,
+            display_name TEXT NOT NULL,
+            email TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            account_status TEXT NOT NULL,
+            must_change_password BOOLEAN NOT NULL DEFAULT TRUE,
+            auth_version BIGINT NOT NULL DEFAULT 1,
+            mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+            mfa_secret_ciphertext BYTEA,
+            mfa_last_counter BIGINT NOT NULL DEFAULT -1,
+            mfa_enabled_at TIMESTAMPTZ,
+            mfa_recovery_codes_rotated_at TIMESTAMPTZ,
+            mfa_challenge_last_issued_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+          );
+          CREATE TABLE public.staff_roles (
+            id BIGINT PRIMARY KEY,
+            role_code TEXT NOT NULL
+          );
+          CREATE TABLE public.staff_role_assignments (
+            id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            staff_id BIGINT NOT NULL,
+            role_id BIGINT NOT NULL,
+            granted_by_staff_id BIGINT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+            revoked_at TIMESTAMPTZ
+          );
+          CREATE TABLE public.staff_sessions (
+            id BIGINT PRIMARY KEY,
+            staff_id BIGINT NOT NULL,
+            token_hash BYTEA NOT NULL,
+            csrf_token_hash BYTEA NOT NULL,
+            expires_at TIMESTAMPTZ NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL,
+            last_seen_at TIMESTAMPTZ NOT NULL,
+            revoked_at TIMESTAMPTZ,
+            mfa_verified_at TIMESTAMPTZ,
+            user_agent TEXT,
+            ip_address INET
+          );
+          CREATE TABLE public.staff_mfa_challenges (
+            id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            staff_id BIGINT NOT NULL,
+            token_hash BYTEA NOT NULL,
+            auth_version BIGINT NOT NULL,
+            challenge_type TEXT NOT NULL,
+            pending_secret_ciphertext BYTEA,
+            expires_at TIMESTAMPTZ NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            consumed_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+          );
+          CREATE TABLE public.staff_mfa_recovery_codes (
+            id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            staff_id BIGINT NOT NULL,
+            code_hash BYTEA NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+          );
+          CREATE TABLE public.staff_mfa_device_rotations (
+            id BIGINT PRIMARY KEY,
+            staff_id BIGINT NOT NULL,
+            pending_secret_ciphertext BYTEA,
+            status TEXT NOT NULL,
+            expires_at TIMESTAMPTZ NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+            finished_at TIMESTAMPTZ
+          );
+          CREATE TABLE public.audit_events (
+            id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+            actor_staff_id BIGINT,
+            action TEXT NOT NULL,
+            entity_type TEXT NOT NULL,
+            entity_id TEXT,
+            details JSONB NOT NULL DEFAULT '{}'::jsonb,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+          );
+
+          INSERT INTO public.staff_accounts (
+            id, display_name, email, password_hash, account_status,
+            must_change_password, auth_version, mfa_enabled,
+            mfa_secret_ciphertext, mfa_last_counter, mfa_enabled_at,
+            mfa_recovery_codes_rotated_at, created_at, updated_at
+          ) VALUES (
+            900001, 'Legacy profile is User-owned', 'legacy-auth@example.test',
+            'pbkdf2-sha256$600000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'active', FALSE, 1, TRUE,
+            decode(repeat('ab',64),'hex'), 0, clock_timestamp(),
+            clock_timestamp(), clock_timestamp(), clock_timestamp()
+          );
+          INSERT INTO public.staff_roles(id,role_code)
+          VALUES (900002,'administrator');
+          INSERT INTO public.staff_role_assignments(
+            staff_id,role_id,granted_by_staff_id,created_at
+          ) VALUES (900001,900002,NULL,clock_timestamp());
+          INSERT INTO public.staff_sessions(
+            id,staff_id,token_hash,csrf_token_hash,expires_at,created_at,
+            last_seen_at,mfa_verified_at,user_agent,ip_address
+          ) VALUES (
+            900011,900001,decode(repeat('01',32),'hex'),
+            decode(repeat('02',32),'hex'),clock_timestamp()+interval '1 hour',
+            clock_timestamp(),clock_timestamp(),clock_timestamp(),
+            'legacy-auth-fixture','127.0.0.1'
+          );
+          INSERT INTO public.staff_mfa_challenges(
+            staff_id,token_hash,auth_version,challenge_type,expires_at,attempts
+          ) VALUES (
+            900001,decode(repeat('03',32),'hex'),1,'login',
+            clock_timestamp()+interval '10 minutes',0
+          );
+          INSERT INTO public.staff_mfa_recovery_codes(staff_id,code_hash)
+          VALUES (900001,decode(repeat('04',32),'hex'));
+          INSERT INTO public.staff_mfa_device_rotations(
+            id,staff_id,pending_secret_ciphertext,status,expires_at,attempts,created_at
+          ) VALUES (
+            900021,900001,decode(repeat('cd',64),'hex'),'pending',
+            clock_timestamp()+interval '5 minutes',0,clock_timestamp()
+          );
+          INSERT INTO public.audit_events(actor_staff_id,action,entity_type,entity_id,details)
+          VALUES (900001,'staff.mfa.reset','staff_account','900001','{}'::jsonb);
+
+          -- Temporary, read-only access for the reviewed Auth-owned legacy
+          -- backfill. The migration process is isolated and this grant is
+          -- revoked immediately after migration application.
+          GRANT SELECT ON
+            public.staff_accounts,
+            public.staff_roles,
+            public.staff_role_assignments,
+            public.staff_sessions,
+            public.staff_mfa_challenges,
+            public.staff_mfa_recovery_codes,
+            public.staff_mfa_device_rotations,
+            public.audit_events
+          TO tele_arch_migrator;
+          SQL
+
+      - name: Apply Auth migration twice through Migration Engine
+        working-directory: db/migrate
+        run: |
+          mkdir -p "$RUNNER_TEMP/auth-migrations"
+          cp ../migrations/000001_platform_security_foundation.up.sql "$RUNNER_TEMP/auth-migrations/"
+          cp ../migrations/000002_auth_domain_schema.up.sql "$RUNNER_TEMP/auth-migrations/"
+          cp ../migrations/000003_platform_context_key_type_scoping.up.sql "$RUNNER_TEMP/auth-migrations/"
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" up
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" status
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" up
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" status
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" version
+
+      - name: Revoke temporary legacy backfill grants
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
+          REVOKE SELECT ON
+            public.staff_accounts,
+            public.staff_roles,
+            public.staff_role_assignments,
+            public.staff_sessions,
+            public.staff_mfa_challenges,
+            public.staff_mfa_recovery_codes,
+            public.staff_mfa_device_rotations,
+            public.audit_events
+          FROM tele_arch_migrator;
+          SQL
+
+      - name: Auth unit and real PostgreSQL integration tests
+        working-directory: auth-service
+        run: GOWORK=off go test -count=1 ./...
+
+      - name: Auth static analysis
+        working-directory: auth-service
+        run: |
+          GOWORK=off go vet ./...
+          GOWORK=off go build ./...

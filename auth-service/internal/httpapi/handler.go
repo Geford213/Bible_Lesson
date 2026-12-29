@@ -71,6 +71,8 @@ func NewHandler(api AuthAPI, cfg Config) http.Handler {
 	mux.Handle("POST /internal/v1/auth/session/validate", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service", "lessons", "importdocx"}, internal))
 	registerMiniAppAuth(mux, h)
 	registerStaffLifecycleInternal(mux, h)
+	registerStaffAuthorizationInternal(mux, h)
+	registerStaffActorRLSContextInternal(mux, h)
 
 	var handler http.Handler = securityHeaders(mux)
 	handler = NewMiniAppRequestRateLimitMiddleware(handler, h.telegramBotToken, h.miniAppRateLimiter)
@@ -210,14 +212,16 @@ func (h *Handler) withAction(action string, next http.Handler) http.Handler {
 func staffIdentity(result service.StaffLoginResult) staffIdentityResponse {
 	return staffIdentityResponse{
 		ID: result.StaffID, DisplayName: result.DisplayName, Email: result.Email,
-		Roles: result.Roles, MustChangePassword: result.MustChangePassword,
+		Roles: result.Roles, Permissions: result.Permissions, AuthorizationRevision: result.AuthorizationRevision,
+		MustChangePassword: result.MustChangePassword,
 	}
 }
 
 func identityResponse(identity domain.StaffSessionIdentity) staffIdentityResponse {
 	return staffIdentityResponse{
 		ID: identity.StaffID, DisplayName: identity.DisplayName, Email: identity.Email,
-		Roles: identity.Roles, MustChangePassword: identity.MustChangePassword,
+		Roles: identity.Roles, Permissions: identity.Permissions, AuthorizationRevision: identity.AuthorizationRevision,
+		MustChangePassword: identity.MustChangePassword,
 	}
 }
 
@@ -857,7 +861,8 @@ func (h *Handler) validateInternalSession(w http.ResponseWriter, r *http.Request
 	}
 	writeJSON(w, http.StatusOK, internalSessionIdentityResponse{
 		StaffID: identity.StaffID, DisplayName: identity.DisplayName,
-		Email: identity.Email, Roles: identity.Roles,
+		Email: identity.Email, Roles: identity.Roles, Permissions: identity.Permissions,
+		AuthorizationRevision: identity.AuthorizationRevision,
 		ExpiresAt: identity.ExpiresAt,
 		MustChangePassword: identity.MustChangePassword,
 		MFAAuthenticated: identity.MFAAuthenticated,
