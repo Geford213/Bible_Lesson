@@ -105,11 +105,16 @@ func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Co
 	if err != nil {
 		return authclient.StaffAuthorizationSnapshot{}, err
 	}
+	if actorID, _, hasActor := repository.ActorRLSIdentity(ctx); hasActor && actorID != staffID {
+		// The method argument is an application-level selector, never an
+		// override for the authenticated principal already bound by middleware.
+		return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
+	}
 	if snapshot.StaffID != staffID || snapshot.AuthStatus != "active" || snapshot.AuthorizationRevision <= 0 {
 		return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
 	}
 	if actorID, actorRevision, hasActor := repository.ActorRLSIdentity(ctx); hasActor &&
-		actorID == staffID && actorRevision != snapshot.AuthorizationRevision {
+		(actorID != staffID || actorRevision != snapshot.AuthorizationRevision) {
 		return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
 	}
 	if len(roles) > 0 {
