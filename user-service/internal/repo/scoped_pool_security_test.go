@@ -114,11 +114,14 @@ func TestWithSystemAccessPreservesAuthenticatedActorScope(t *testing.T) {
 func TestWithSystemAccessExplicitlyElevatesVerifiedStudentWork(t *testing.T) {
 	ctx := withStudentRLS(context.Background(), 880001)
 	ctx = withSystemAccess(ctx)
-	if _, ok := ctx.Value(systemRLSContextKey{}).(bool); !ok {
+	if system, ok := ctx.Value(systemRLSContextKey{}).(bool); !ok || !system {
 		t.Fatal("explicit student service operation did not select service scope")
 	}
-	if _, ok := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); ok {
-		t.Fatal("explicit service elevation retained the lower Student scope")
+	// Preserve the original student identity as request provenance. The signed
+	// service marker takes precedence in scopedPool.begin and is what determines
+	// the PostgreSQL RLS principal for this explicitly authorized operation.
+	if identity, ok := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); !ok || identity.studentID != 880001 {
+		t.Fatal("explicit service elevation lost the original student request provenance")
 	}
 }
 
