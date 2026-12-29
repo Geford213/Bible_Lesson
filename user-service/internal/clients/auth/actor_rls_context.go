@@ -10,14 +10,14 @@ import (
 )
 
 type ActorRLSContextRequest struct {
-	SessionToken string
-	StaffID int64
-	AuthorizationRevision int64
-	TransactionID int64
-	BackendPID int32
-	Nonce string
-	RequestID string
-	CorrelationID string
+	SessionToken string `json:"session_token"`
+	StaffID int64 `json:"staff_id"`
+	AuthorizationRevision int64 `json:"authorization_revision"`
+	TransactionID int64 `json:"transaction_id"`
+	BackendPID int32 `json:"backend_pid"`
+	Nonce string `json:"nonce"`
+	RequestID string `json:"request_id"`
+	CorrelationID string `json:"correlation_id"`
 }
 
 type actorRLSContextResponse struct {
