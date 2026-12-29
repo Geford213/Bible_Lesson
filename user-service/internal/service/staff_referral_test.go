@@ -234,10 +234,12 @@ func TestAssignStudentByReferralAcceptsLegacyTelegramStartCodeFormat(t *testing.
 }
 
 func TestCreateLessonReferralLinkGeneratesOpaqueTelegramToken(t *testing.T) {
-	store := &staffReferralTestStore{lessonLink: domain.StaffLessonReferralLink{
-		CourseTitle: "Основы Библии", LessonTitle: "Начало изучения",
-	}}
-	result, err := NewStaffReferralService(store).CreateLessonReferralLink(context.Background(), 42, 10, 100)
+	store := &staffReferralTestStore{}
+	referrals := NewStaffReferralService(store)
+	referrals.SetLessonReferralCatalog(&lessonReferralCatalogTestStub{target: domain.StaffLessonReferralLink{
+		CourseID: 10, LessonID: 100, CourseTitle: "Основы Библии", LessonTitle: "Начало изучения",
+	}})
+	result, err := referrals.CreateLessonReferralLink(context.Background(), 42, 10, 100)
 	if err != nil {
 		t.Fatalf("CreateLessonReferralLink() error = %v", err)
 	}
