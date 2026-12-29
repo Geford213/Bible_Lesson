@@ -68,12 +68,13 @@ func TestSignedRLSContextDoesNotLeakAcrossPooledTransactions(t *testing.T) {
 		}
 	}
 
-	if _, err := scoped.Exec(ctx, "SELECT 1"); err != nil {
+	serviceCtx := WithUserServiceRLSContext(ctx)
+	if _, err := scoped.Exec(serviceCtx, "SELECT 1"); err != nil {
 		t.Fatalf("execute signed transaction and commit: %v", err)
 	}
 	assertCleared("after commit")
 
-	if _, err := scoped.Exec(ctx, "SELECT 1/0"); err == nil {
+	if _, err := scoped.Exec(serviceCtx, "SELECT 1/0"); err == nil {
 		t.Fatal("expected statement error to force rollback")
 	}
 	assertCleared("after rollback")
