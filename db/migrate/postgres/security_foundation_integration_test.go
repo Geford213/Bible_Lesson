@@ -29,9 +29,15 @@ func TestPostgreSQLSecurityFoundation(t *testing.T) {
  ctx,cancel:=context.WithTimeout(context.Background(),90*time.Second); defer cancel()
  createSecurityRoles(t,ctx,env.admin)
  t.Cleanup(func(){cleanupSecurityRoles(t,env.admin)})
- migrations,err:=catalog.LoadDir("../../migrations")
+ allMigrations,err:=catalog.LoadDir("../../migrations")
  if err!=nil { t.Fatal(err) }
- if len(migrations)!=2 || migrations[0].Version!=1 || migrations[0].Name!="platform_security_foundation" || migrations[1].Version!=3 || migrations[1].Name!="platform_context_key_type_scoping" { t.Fatalf("unexpected migration catalog: %#v",migrations) }
+ migrations:=make([]catalog.Migration,0,2)
+ for _,migration:=range allMigrations {
+  if migration.Version==1 || migration.Version==3 {
+   migrations=append(migrations,migration)
+  }
+ }
+ if len(migrations)!=2 || migrations[0].Version!=1 || migrations[0].Name!="platform_security_foundation" || migrations[1].Version!=3 || migrations[1].Name!="platform_context_key_scoping" { t.Fatalf("unexpected Platform migration catalog: %#v",migrations) }
  if err:=env.newRunner(t).Up(ctx,migrations); err!=nil { t.Fatalf("apply security foundation migration: %v",err) }
 
  key:=make([]byte,32); for i:=range key { key[i]=byte(i+1) }
