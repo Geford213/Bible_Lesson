@@ -1,7 +1,7 @@
 FROM golang:1.27-bookworm AS build
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.source="https://github.com/Quantum103/Tele_arch" \
-      org.opencontainers.image.revision="\${VCS_REF}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.title="Tele_arch Platform Context Key Provisioner"
 
 WORKDIR /src
