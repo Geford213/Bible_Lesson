@@ -60,7 +60,7 @@ func main() {
 		os.Exit(1)
 	}
 	referralBackfillCtx, referralBackfillCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	err = staffRepo.BackfillLegacyReferralCodes(referralBackfillCtx)
+	err = staffRepo.BackfillLegacyReferralCodes(repo.WithUserServiceRLSContext(referralBackfillCtx))
 	referralBackfillCancel()
 	if err != nil {
 		logger.Error("legacy staff referral code backfill failed", "error", err)
