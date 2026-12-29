@@ -16,6 +16,10 @@ COPY db/migrate/go.mod db/migrate/go.sum ./
 RUN go mod download
 
 COPY db/migrate/ ./
+
+# Catch package and unit-test regressions before producing the runtime image.
+RUN go test ./...
+
 RUN mkdir -p /out && \
     GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" \
     go build \
