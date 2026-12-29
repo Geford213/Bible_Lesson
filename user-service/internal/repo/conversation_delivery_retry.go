@@ -6,6 +6,7 @@ import (
 )
 
 func (r *ConversationDeliveryRepository) ScheduleDeliveryRetry(ctx context.Context, deliveryID int64, errorCode string, delay time.Duration, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || errorCode == "" {
 		return ErrInvalidInput
 	}
