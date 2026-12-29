@@ -101,6 +101,8 @@ func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Co
 	if !ok {
 		return authclient.StaffAuthorizationSnapshot{}, models.ErrInvalidState
 	}
+	var snapshot authclient.StaffAuthorizationSnapshot
+	var err error
 	if repository.HasActorRLSContext(ctx) {
 		actorID, actorRevision, valid := repository.ActorRLSIdentity(ctx)
 		// The method argument is an application-level selector, never an
@@ -108,7 +110,7 @@ func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Co
 		if !valid || actorID != staffID {
 			return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
 		}
-		snapshot, err := reader.GetStaffAuthorizationSnapshot(ctx, staffID)
+		snapshot, err = reader.GetStaffAuthorizationSnapshot(ctx, staffID)
 		if err != nil {
 			return authclient.StaffAuthorizationSnapshot{}, err
 		}
@@ -117,7 +119,7 @@ func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Co
 			return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
 		}
 	} else {
-		snapshot, err := reader.GetStaffAuthorizationSnapshot(ctx, staffID)
+		snapshot, err = reader.GetStaffAuthorizationSnapshot(ctx, staffID)
 		if err != nil {
 			return authclient.StaffAuthorizationSnapshot{}, err
 		}

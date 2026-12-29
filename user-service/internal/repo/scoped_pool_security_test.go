@@ -145,7 +145,7 @@ func TestSignedExecutorRejectsUnscopedRepositoryOperation(t *testing.T) {
 	}
 }
 
-func TestwithUserServiceRLSContextExplicitlyOverridesActorScope(t *testing.T) {
+func TestWithUserServiceRLSContextExplicitlyOverridesActorScope(t *testing.T) {
 	actorCtx := WithActorRLS(context.Background(), 42, 7, "opaque-session-token")
 	serviceCtx := withUserServiceRLSContext(actorCtx)
 
