@@ -19,7 +19,6 @@ import (
 )
 
 const sfUserPassword="security_test_user_runtime_password"
-const sfSystemPassword="security_test_user_system_password"
 const sfKeyPassword="security_test_key_provisioner_password"
 const sfAuditPassword="security_test_audit_ingestor_password"
 
@@ -32,14 +31,16 @@ func TestPostgreSQLSecurityFoundation(t *testing.T) {
  t.Cleanup(func(){cleanupSecurityRoles(t,env.admin)})
  migrations,err:=catalog.LoadDir("../../migrations")
  if err!=nil { t.Fatal(err) }
- if len(migrations)!=1||migrations[0].Version!=1||migrations[0].Name!="platform_security_foundation" { t.Fatalf("unexpected migration catalog: %#v",migrations) }
+ if len(migrations)!=2 || migrations[0].Version!=1 || migrations[0].Name!="platform_security_foundation" || migrations[1].Version!=3 || migrations[1].Name!="platform_context_key_type_scoping" { t.Fatalf("unexpected migration catalog: %#v",migrations) }
  if err:=env.newRunner(t).Up(ctx,migrations); err!=nil { t.Fatalf("apply security foundation migration: %v",err) }
 
  key:=make([]byte,32); for i:=range key { key[i]=byte(i+1) }
  provisioner:=connectSecurityRole(t,ctx,env.adminURL,"platform_key_provisioner",sfKeyPassword); defer provisioner.Close(context.Background())
  var inserted bool
- if err:=provisioner.QueryRow(ctx,"SELECT platform.provision_security_context_key($1,$2,NULL)","security-key-001",key).Scan(&inserted); err!=nil||!inserted { t.Fatalf("provision HMAC key: %t %v",inserted,err) }
- if err:=provisioner.QueryRow(ctx,"SELECT platform.provision_security_context_key($1,$2,NULL)","security-key-001",key).Scan(&inserted); err!=nil||inserted { t.Fatalf("key provision was not idempotent: %t %v",inserted,err) }
+ if err:=provisioner.QueryRow(ctx,"SELECT platform.provision_security_context_key($1,$2,NULL)","security-key-001",key).Scan(&inserted); err!=nil||!inserted { t.Fatalf("provision User context key: %t %v",inserted,err) }
+ if err:=provisioner.QueryRow(ctx,"SELECT platform.provision_security_context_key($1,$2,NULL)","security-key-001",key).Scan(&inserted); err!=nil||inserted { t.Fatalf("User key provision was not idempotent: %t %v",inserted,err) }
+ actorKey:=make([]byte,32); for i:=range actorKey { actorKey[i]=byte(255-i) }
+ if err:=provisioner.QueryRow(ctx,"SELECT platform.provision_security_context_key($1,$2,$3::text[],NULL)","auth-actor-key-001",actorKey,[]string{"actor"}).Scan(&inserted); err!=nil||!inserted { t.Fatalf("provision Auth actor-only key: %t %v",inserted,err) }
 
  assertSecurityGrants(t,ctx,env.admin)
  userPool:=newSecurityPool(t,ctx,env.adminURL,"user_runtime",sfUserPassword); defer userPool.Close()
@@ -54,7 +55,7 @@ func TestPostgreSQLSecurityFoundation(t *testing.T) {
  } { if _,err:=userPool.Exec(ctx,sql); err==nil { t.Errorf("user_runtime unexpectedly executed: %s",sql) } }
 
  testStudentContextBinding(t,ctx,userPool,key)
- testActorContextRevision(t,ctx,userPool,key)
+ testActorContextRevision(t,ctx,userPool,key,"security-key-001",actorKey,"auth-actor-key-001")
  testInvalidContextsAndUnsignedGUC(t,ctx,userPool,key)
  testConcurrentContexts(t,ctx,userPool,key)
  registerSystemOperation(t,ctx,env.admin)
@@ -72,7 +73,7 @@ func createSecurityRoles(t *testing.T,ctx context.Context,admin *pgx.Conn) {
  statements:=[]string{
   "CREATE ROLE auth_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'security_test_auth_runtime_password'",
   "CREATE ROLE user_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '"+sfUserPassword+"'",
-  "CREATE ROLE user_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD '"+sfSystemPassword+"'",
+  "CREATE ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS",
   "CREATE ROLE lessons_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'security_test_lessons_runtime_password'",
   "CREATE ROLE lessons_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'security_test_lessons_system_password'",
   "CREATE ROLE auth_owner NOLOGIN NOSUPERUSER NOBYPASSRLS",
@@ -83,7 +84,7 @@ func createSecurityRoles(t *testing.T,ctx context.Context,admin *pgx.Conn) {
   "CREATE ROLE platform_audit_writer NOLOGIN NOSUPERUSER NOBYPASSRLS",
   "CREATE ROLE platform_key_provisioner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '"+sfKeyPassword+"'",
   "CREATE ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '"+sfAuditPassword+"'",
-  "GRANT CONNECT ON DATABASE tele_arch TO auth_runtime,user_runtime,user_system,lessons_runtime,lessons_system,platform_key_provisioner,platform_audit_ingestor",
+  "GRANT CONNECT ON DATABASE tele_arch TO auth_runtime,user_runtime,lessons_runtime,lessons_system,platform_key_provisioner,platform_audit_ingestor",
   "GRANT CREATE ON DATABASE tele_arch TO tele_arch_migrator",
   "GRANT USAGE,CREATE ON SCHEMA public TO tele_arch_migrator",
   "GRANT auth_owner,user_owner,lessons_owner,platform_owner,platform_context_verifier,platform_audit_writer TO tele_arch_migrator WITH INHERIT FALSE, SET TRUE",
@@ -137,7 +138,12 @@ func assertSecurityGrants(t *testing.T,ctx context.Context,admin *pgx.Conn) {
   {"SELECT has_function_privilege('user_runtime','platform.verify_rls_context(text,text,text,text,text,text)','EXECUTE')",true},
  }
  for _,check:=range checks { var got bool; if err:=admin.QueryRow(ctx,check.query).Scan(&got); err!=nil { t.Fatal(err) }; if got!=check.want { t.Errorf("%s = %t want %t",check.query,got,check.want) } }
- for _,role:=range []string{"user_system","lessons_system"} { var login,bypass bool; if err:=admin.QueryRow(ctx,"SELECT rolcanlogin,rolbypassrls FROM pg_catalog.pg_roles WHERE rolname=$1",role).Scan(&login,&bypass); err!=nil { t.Fatal(err) }; if !login||!bypass { t.Errorf("legacy C0 role %s changed unexpectedly",role) } }
+ for _,role:=range []string{"user_system","lessons_system"} {
+  var login,bypass bool
+  if err:=admin.QueryRow(ctx,"SELECT rolcanlogin,rolbypassrls FROM pg_catalog.pg_roles WHERE rolname=$1",role).Scan(&login,&bypass); err!=nil { t.Fatal(err) }
+  if role=="user_system" && (login||bypass) { t.Errorf("retired User system role must be NOLOGIN/NOBYPASSRLS, got login=%t bypass=%t",login,bypass) }
+  if role=="lessons_system" && (!login||!bypass) { t.Errorf("active Lessons system role must remain provisioned with its documented system capability") }
+ }
 }
 
 func testStudentContextBinding(t *testing.T,ctx context.Context,pool *pgxpool.Pool,key []byte) {
@@ -163,16 +169,21 @@ func testStudentContextBinding(t *testing.T,ctx context.Context,pool *pgxpool.Po
  assertNoContextLeak(t,ctx,first)
 }
 
-func testActorContextRevision(t *testing.T,ctx context.Context,pool *pgxpool.Pool,key []byte) {
+func testActorContextRevision(t *testing.T,ctx context.Context,pool *pgxpool.Pool,userKey []byte,userKeyID string,actorKey []byte,actorKeyID string) {
  t.Helper()
  conn,err:=pool.Acquire(ctx); if err!=nil { t.Fatal(err) }; defer conn.Release()
  tx,err:=conn.Begin(ctx); if err!=nil { t.Fatal(err) }
  id,pid:=securityTxIdentity(t,ctx,tx)
- bad:=securityToken(key,"security-key-001","auth","user-service","user","user","staff_profiles","select","actor","","staff-42","","req","corr",id,pid,time.Now().Add(-time.Second),time.Now().Add(time.Minute))
+ bad:=securityToken(actorKey,actorKeyID,"auth","auth-service","user","user","staff_profiles","select","actor","","staff-42","","req","corr",id,pid,time.Now().Add(-time.Second),time.Now().Add(time.Minute))
  if err:=setAndVerifyContext(ctx,tx,bad,"user","user","staff_profiles","select","actor"); err==nil { _=tx.Rollback(ctx); t.Fatal("actor context without revision accepted") }; _=tx.Rollback(ctx)
  tx,err=conn.Begin(ctx); if err!=nil { t.Fatal(err) }
  id,pid=securityTxIdentity(t,ctx,tx)
- good:=securityToken(key,"security-key-001","auth","user-service","user","user","staff_profiles","select","actor","","staff-42","17","req","corr",id,pid,time.Now().Add(-time.Second),time.Now().Add(time.Minute))
+ forged:=securityToken(userKey,userKeyID,"auth","auth-service","user","user","staff_profiles","select","actor","","staff-42","17","req","corr",id,pid,time.Now().Add(-time.Second),time.Now().Add(time.Minute))
+ if err:=setAndVerifyContext(ctx,tx,forged,"user","user","staff_profiles","select","actor"); err==nil { _=tx.Rollback(ctx); t.Fatal("User context key was able to mint an Auth actor context") }
+ _=tx.Rollback(ctx)
+ tx,err=conn.Begin(ctx); if err!=nil { t.Fatal(err) }
+ id,pid=securityTxIdentity(t,ctx,tx)
+ good:=securityToken(actorKey,actorKeyID,"auth","auth-service","user","user","staff_profiles","select","actor","","staff-42","17","req","corr",id,pid,time.Now().Add(-time.Second),time.Now().Add(time.Minute))
  if err:=setAndVerifyContext(ctx,tx,good,"user","user","staff_profiles","select","actor"); err!=nil { _=tx.Rollback(ctx); t.Fatalf("actor context with revision rejected: %v",err) }
  var raw []byte
  if err:=tx.QueryRow(ctx,"SELECT platform.current_rls_context('user','user','staff_profiles','select','actor')").Scan(&raw); err!=nil { _=tx.Rollback(ctx); t.Fatal(err) }
@@ -233,15 +244,15 @@ func testConcurrentContexts(t *testing.T,ctx context.Context,pool *pgxpool.Pool,
 
 func registerSystemOperation(t *testing.T,ctx context.Context,admin *pgx.Conn) {
  t.Helper()
- _,err:=admin.Exec(ctx,"INSERT INTO platform.security_context_system_operations(operation_code,caller,audience,schema_name,resource,action) VALUES ('privacy.erase.student','user-system','user','user','students','delete')")
+ _,err:=admin.Exec(ctx,"INSERT INTO platform.security_context_system_operations(operation_code,caller,audience,schema_name,resource,action) VALUES ('privacy.erase.student','user-service','user','user','students','delete')")
  if err!=nil { t.Fatalf("register reviewed operation: %v",err) }
 }
 func testRegisteredSystemOperation(t *testing.T,ctx context.Context,adminURL string,key []byte) {
  t.Helper()
- conn:=connectSecurityRole(t,ctx,adminURL,"user_system",sfSystemPassword); defer conn.Close(context.Background())
+ conn:=connectSecurityRole(t,ctx,adminURL,"user_runtime",sfUserPassword); defer conn.Close(context.Background())
  tx,err:=conn.Begin(ctx); if err!=nil { t.Fatal(err) }
  id,pid:=securityTxIdentity(t,ctx,tx)
- token:=securityToken(key,"security-key-001","platform","user-system","user","user","students","delete","system_operation","privacy.erase.student","","","system-req","system-corr",id,pid,time.Now().Add(-time.Second),time.Now().Add(time.Minute))
+ token:=securityToken(key,"security-key-001","platform","user-service","user","user","students","delete","system_operation","privacy.erase.student","","","system-req","system-corr",id,pid,time.Now().Add(-time.Second),time.Now().Add(time.Minute))
  if err:=setAndVerifyContext(ctx,tx,token,"user","user","students","delete","system_operation"); err!=nil { _=tx.Rollback(ctx); t.Fatalf("registered system context rejected: %v",err) }
  if err:=tx.Commit(ctx); err!=nil { t.Fatal(err) }
 }
