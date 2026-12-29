@@ -120,15 +120,16 @@ BEGIN
             AND NOT (
                 (fields[9] = 'actor' AND fields[3] = 'auth' AND fields[4] = 'auth-service')
                 OR
-                (fields[9] <> 'actor' AND fields[3] = 'user' AND fields[4] = 'user-service')
+                (fields[9] IN ('student', 'service') AND fields[3] = 'user' AND fields[4] = 'user-service')
+                OR
+                (fields[9] = 'system_operation' AND fields[3] = 'platform' AND fields[4] = 'user-service')
             ))
        OR (session_identity = 'lessons_runtime'
             AND (fields[3] <> 'lessons' OR fields[4] <> 'lessons-service'))
-       OR (session_identity = 'user_system' AND fields[4] <> 'user-system')
        OR (session_identity = 'lessons_system' AND fields[4] <> 'lessons-system')
        OR session_identity NOT IN (
            'auth_runtime', 'user_runtime', 'lessons_runtime',
-           'user_system', 'lessons_system'
+           'lessons_system'
        ) THEN
         RAISE EXCEPTION 'RLS context caller does not match database identity' USING ERRCODE = '28000';
     END IF;
@@ -333,7 +334,16 @@ REVOKE ALL ON FUNCTION platform.provision_security_context_key(text, bytea, text
 GRANT EXECUTE ON FUNCTION platform.provision_security_context_key(text, bytea, text[], timestamptz)
     TO platform_key_provisioner;
 
+-- user_system is a C0-era BYPASSRLS login. The User Service no longer opens
+-- that connection: narrowly registered system operations now use user_runtime.
 RESET ROLE;
+SET LOCAL ROLE user_owner;
+REVOKE USAGE ON SCHEMA "user" FROM user_system;
+RESET ROLE;
+SET LOCAL ROLE platform_owner;
+REVOKE USAGE ON SCHEMA platform FROM user_system;
+RESET ROLE;
+SET LOCAL ROLE platform_owner;
 SET LOCAL ROLE platform_owner;
 REVOKE CREATE ON SCHEMA platform FROM platform_context_verifier;
 RESET ROLE;
