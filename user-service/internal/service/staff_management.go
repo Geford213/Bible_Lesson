@@ -83,8 +83,8 @@ func (s *StaffManagementService) SyncStaffActorProjection(ctx context.Context, i
 	if err := profileWriter.EnsureStaffBusinessProfileProjection(ctx, identity.StaffID, displayName); err != nil {
 		return err
 	}
-	return projection.SyncStaffAuthorizationProjection(
-		ctx, identity.StaffID, "active", identity.Roles,
+	return projection.SyncStaffAuthorizationProjectionWithPermissions(
+		ctx, identity.StaffID, "active", identity.Roles, identity.Permissions,
 		identity.AuthorizationRevision, identity.Email,
 	)
 }
@@ -543,8 +543,8 @@ func (s *StaffManagementService) changeStaffRoleWithIdempotencyKey(
 	if !ok {
 		return models.ErrInvalidState
 	}
-	if err := projection.SyncStaffAuthorizationProjection(
-		ctx, snapshot.StaffID, snapshot.AuthStatus, snapshot.RoleCodes,
+	if err := projection.SyncStaffAuthorizationProjectionWithPermissions(
+		ctx, snapshot.StaffID, snapshot.AuthStatus, snapshot.RoleCodes, snapshot.Permissions,
 		snapshot.AuthorizationRevision, snapshot.LoginEmail,
 	); err != nil {
 		return err
