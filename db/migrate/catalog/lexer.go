@@ -340,10 +340,14 @@ func forbiddenStatement(statement []sqlToken) string {
 		return "CHECKPOINT"
 	case word(0, "discard") && word(1, "all"):
 		return "DISCARD ALL"
-	case word(0, "set") && (word(1, "role") || ((word(1, "session") || word(1, "local")) && word(2, "role")) || (word(1, "session") && word(2, "authorization"))):
+	case word(0, "set") && (
+		word(1, "role") ||
+			(word(1, "session") && (word(2, "role") || word(2, "authorization"))) ||
+			(word(1, "local") && word(2, "session") && word(3, "authorization"))
+	):
 		return "SET ROLE/SESSION AUTHORIZATION"
-	case word(0, "reset") && word(1, "role"):
-		return "RESET ROLE"
+	case word(0, "reset") && word(1, "session") && word(2, "authorization"):
+		return "RESET SESSION AUTHORIZATION"
 	case word(0, "alter") && word(1, "subscription"):
 		for _, token := range statement {
 			if token.kind == tokenWord && token.text == "refresh" {
