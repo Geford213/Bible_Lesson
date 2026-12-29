@@ -76,8 +76,9 @@ func (r *StaffManagementRepository) CreateStaffBusinessProfile(
 	return account, nil
 }
 
-// SyncStaffAuthorizationProjection stores the Auth-issued, versioned read
-// projection. It is never an authority for grant/revoke decisions.
+// SyncStaffAuthorizationProjection is retained for compatibility with callers
+// that only have role data. New Auth integrations must use the permissions-aware
+// method so the local projection reflects the complete versioned Auth snapshot.
 func (r *StaffManagementRepository) SyncStaffAuthorizationProjection(
 	ctx context.Context,
 	staffID int64,
@@ -86,35 +87,72 @@ func (r *StaffManagementRepository) SyncStaffAuthorizationProjection(
 	revision int64,
 	loginEmail string,
 ) error {
+	return r.SyncStaffAuthorizationProjectionWithPermissions(
+		ctx, staffID, authStatus, roleCodes, []string{}, revision, loginEmail,
+	)
+}
+
+// SyncStaffAuthorizationProjectionWithPermissions stores the complete
+// Auth-issued, versioned read projection. It is never an authority for grants.
+func (r *StaffManagementRepository) SyncStaffAuthorizationProjectionWithPermissions(
+	ctx context.Context,
+	staffID int64,
+	authStatus string,
+	roleCodes, permissionCodes []string,
+	revision int64,
+	loginEmail string,
+) error {
 	if r == nil || r.pool == nil || staffID <= 0 || revision <= 0 ||
-		(authStatus != "inactive" && authStatus != "active" && authStatus != "disabled") {
+		(authStatus != "inactive" && authStatus != "active" && authStatus != "disabled") ||
+		len(roleCodes) > 16 || len(permissionCodes) > 256 {
 		return ErrInvalidInput
 	}
-	// Auth-issued projection writes are service-only at the database policy
-	// boundary. The actor identity is validated by the caller before this method.
+	// This is an explicit trusted service write after the service accepted an
+	// Auth-issued snapshot. Actor-scoped projection writes are denied by RLS.
 	ctx = WithUserServiceRLSContext(ctx)
 	for _, role := range roleCodes {
 		if role != "administrator" && role != "curator" {
 			return ErrInvalidInput
 		}
 	}
+	for _, permission := range permissionCodes {
+		if !validStaffPermissionCode(permission) {
+			return ErrInvalidInput
+		}
+	}
 	_, err := r.pool.Exec(ctx, `
 		INSERT INTO "user".staff_authorization_projection (
-			staff_id, auth_status, role_codes, authorization_revision, login_email, observed_at, updated_at
-		) VALUES ($1, $2, $3::text[], $4, NULLIF(lower($5), ''), clock_timestamp(), clock_timestamp())
+			staff_id, auth_status, role_codes, permission_codes,
+			authorization_revision, login_email, observed_at, updated_at
+		) VALUES ($1, $2, $3::text[], $4::text[], $5, NULLIF(lower($6), ''),
+		          clock_timestamp(), clock_timestamp())
 		ON CONFLICT (staff_id) DO UPDATE
 		SET auth_status = EXCLUDED.auth_status,
 		    role_codes = EXCLUDED.role_codes,
+		    permission_codes = EXCLUDED.permission_codes,
 		    authorization_revision = EXCLUDED.authorization_revision,
 		    login_email = EXCLUDED.login_email,
 		    observed_at = EXCLUDED.observed_at,
 		    updated_at = EXCLUDED.updated_at
 		WHERE "user".staff_authorization_projection.authorization_revision < EXCLUDED.authorization_revision
-	`, staffID, authStatus, roleCodes, revision, strings.TrimSpace(loginEmail))
+	`, staffID, authStatus, roleCodes, permissionCodes, revision, strings.TrimSpace(loginEmail))
 	if err != nil {
 		return mapDatabaseError("sync Auth authorization projection", err)
 	}
 	return nil
+}
+
+func validStaffPermissionCode(code string) bool {
+	if len(code) == 0 || len(code) > 128 || code[0] < 'a' || code[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(code); i++ {
+		ch := code[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.') {
+			return false
+		}
+	}
+	return true
 }
 
 // SetStaffBusinessProvisioningState updates only the User-owned profile state.
