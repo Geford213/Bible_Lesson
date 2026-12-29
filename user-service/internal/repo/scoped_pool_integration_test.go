@@ -124,6 +124,16 @@ func TestSignedRLSContextDoesNotLeakAcrossPooledTransactions(t *testing.T) {
 		t.Fatalf("unexpected durable User authorization command state: expected=%d result=%d completed=%t",
 			storedExpectedRevision, storedResultRevision, completed)
 	}
+
+	const noOpCommandKey = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+	if revision, err := managementRepo.ReserveStaffAuthorizationCommand(
+		serviceCtx, noOpCommandKey, 10001, 10003, "revoke", "curator", 5,
+	); err != nil || revision != 5 {
+		t.Fatalf("reserve no-op User command: revision=%d err=%v", revision, err)
+	}
+	if err := managementRepo.CompleteStaffAuthorizationCommand(serviceCtx, noOpCommandKey, 5); err != nil {
+		t.Fatalf("complete no-op command without revision increment: %v", err)
+	}
 	assertCleared("after durable authorization command transactions")
 
 	if _, err := scoped.Exec(serviceCtx, "SELECT 1/0"); err == nil {
