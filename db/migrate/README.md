@@ -61,8 +61,11 @@ approved no-login owner roles (auth_owner, user_owner, lessons_owner,
 platform_owner, platform_context_verifier, platform_audit_writer). This lets
 the migration apply DDL as the actual schema/object owner without changing
 session_user; PostgreSQL automatically restores the migrator role at commit.
-RESET ROLE is transaction-safe and permitted. Session-level role changes and
-session-authorization changes are rejected.
+RESET ROLE is transaction-safe and permitted. After each migration body, the
+runner issues RESET ROLE itself before inserting the history row, so the
+migration history write always executes as tele_arch_migrator even when a
+migration did not explicitly reset its local role. Session-level role changes
+and session-authorization changes are rejected.
 
 The PostgreSQL Compose bootstrap creates `tele_arch_migrator` as a dedicated
 LOGIN role with `NOSUPERUSER NOBYPASSRLS`. It grants only `CONNECT` and `CREATE`
