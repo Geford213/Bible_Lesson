@@ -65,13 +65,22 @@ jobs:
           config = json.loads(Path("/tmp/compose.json").read_text(encoding="utf-8"))
           services = config["services"]
           expected = {
+              "db-secret-init", "postgres", "postgres-role-hardening", "platform-key-provisioner",
               "nginx", "gateway", "auth-service", "user-service", "lessons",
               "importdocx", "lessons-bot", "notifications-bot", "redis",
           }
           assert set(services) == expected, f"unexpected Compose services: {sorted(services)}"
-          assert not any("postgres" in name.lower() for name in services)
-          assert "postgres_data" not in config.get("volumes", {})
+
+          # PostgreSQL is part of the production stack, but remains private:
+          # only the four data-owning services and DB maintenance helpers join it.
+          assert "postgres_data" in config.get("volumes", {})
           assert "redis_data" in config.get("volumes", {})
+          assert services["db-secret-init"].get("network_mode") == "none"
+          assert services["platform-key-provisioner"].get("profiles") == ["security-provisioning"]
+          for name in ("postgres", "postgres-role-hardening", "platform-key-provisioner"):
+              assert set(services[name].get("networks", {})) == {"database_net"}
+          assert "ports" not in services["postgres"], "PostgreSQL must not publish a host port"
+          assert "ports" not in services["postgres-role-hardening"]
 
           expected_ports = {
               "gateway": "8080",
@@ -99,21 +108,29 @@ jobs:
 
           nginx_networks = set(services["nginx"].get("networks", {}))
           gateway_networks = set(services["gateway"].get("networks", {}))
-          assert len(nginx_networks) == 1
+          assert nginx_networks == {"edge_net"}
           assert nginx_networks.issubset(gateway_networks)
           assert "redis_net" not in gateway_networks
           assert set(services["redis"].get("networks", {})) == {"redis_net"}
-          assert set(services["auth-service"].get("networks", {})) == {"services_net", "redis_net", "egress_net"}
-          assert set(services["user-service"].get("networks", {})) == {"services_net", "egress_net"}
-          assert set(services["lessons"].get("networks", {})) == {"services_net", "egress_net"}
-          assert set(services["importdocx"].get("networks", {})) == {"services_net", "redis_net", "egress_net"}
+          assert set(services["auth-service"].get("networks", {})) == {
+              "services_net", "redis_net", "database_net", "egress_net"
+          }
+          assert set(services["user-service"].get("networks", {})) == {
+              "services_net", "database_net", "egress_net"
+          }
+          assert set(services["lessons"].get("networks", {})) == {
+              "services_net", "database_net", "egress_net"
+          }
+          assert set(services["importdocx"].get("networks", {})) == {
+              "services_net", "redis_net", "egress_net"
+          }
           assert set(services["lessons-bot"].get("networks", {})) == {"services_net", "egress_net"}
           assert set(services["notifications-bot"].get("networks", {})) == {"services_net", "egress_net"}
           assert services["redis"]["networks"]["redis_net"] == {"ipv4_address": "172.30.252.2"}
           assert services["gateway"]["networks"]["services_net"]["ipv4_address"] == "172.30.251.2"
-          assert config["networks"]["edge_net"].get("internal") is True
-          assert config["networks"]["services_net"].get("internal") is True
-          assert config["networks"]["redis_net"].get("internal") is True
+          for network in ("edge_net", "services_net", "redis_net", "database_net"):
+              assert config["networks"][network].get("internal") is True
+          assert config["networks"]["egress_net"].get("internal") is not True
           assert services["user-service"]["environment"]["LESSONS_SERVICE_URL"] == "http://lessons:8083"
           assert services["importdocx"]["environment"]["LESSONS_SERVICE_URL"] == "http://lessons:8083"
           assert services["gateway"]["environment"]["TRUSTED_PROXY_CIDRS"] == "172.30.250.10/32"
@@ -130,7 +147,7 @@ jobs:
           redis_command = " ".join(services["redis"].get("command", []))
           assert "--appendonly yes" in redis_command
           assert "--appendfsync always" in redis_command, "Redis must fsync session/replay writes before ACK"
-          print("Compose service inventory, port isolation, DNS networks and Redis isolation validated.")
+          print("Compose service inventory, PostgreSQL isolation, port bindings and Redis durability validated.")
           PY
 
       - name: Validate Nginx template syntax

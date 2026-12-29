@@ -465,7 +465,7 @@ services:
         if [ -n "$$REDIS_PASSWORD" ]; then
           exec redis-server --appendonly yes --appendfsync always --requirepass "$$REDIS_PASSWORD" --maxmemory 256mb --maxmemory-policy noeviction
         fi
-        exec redis-server --appendonly yes --appendfsync everysec --maxmemory 256mb --maxmemory-policy noeviction
+        exec redis-server --appendonly yes --appendfsync always --maxmemory 256mb --maxmemory-policy noeviction
     volumes:
       - redis_data:/data
     tmpfs:
