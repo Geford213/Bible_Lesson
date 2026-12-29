@@ -134,3 +134,22 @@ func TestSignedExecutorRejectsUnscopedRepositoryOperation(t *testing.T) {
 		t.Fatal("database transaction started for an unscoped repository operation")
 	}
 }
+
+func TestWithUserServiceRLSContextExplicitlyOverridesActorScope(t *testing.T) {
+	actorCtx := WithActorRLS(context.Background(), 42, 7, "opaque-session-token")
+	serviceCtx := WithUserServiceRLSContext(actorCtx)
+
+	if _, ok := serviceCtx.Value(actorRLSContextKey{}).(actorRLSIdentity); !ok {
+		t.Fatal("explicit service context should retain actor metadata for application/audit use")
+	}
+	if system, ok := serviceCtx.Value(systemRLSContextKey{}).(bool); !ok || !system {
+		t.Fatal("explicit trusted User service operation did not select signed service scope")
+	}
+
+	// The ordinary helper must not silently undo an explicit, reviewed service
+	// operation; it preserves existing actor semantics and never elevates alone.
+	again := withSystemAccess(actorCtx)
+	if _, ok := again.Value(systemRLSContextKey{}).(bool); ok {
+		t.Fatal("ordinary withSystemAccess unexpectedly elevated an actor request")
+	}
+}
