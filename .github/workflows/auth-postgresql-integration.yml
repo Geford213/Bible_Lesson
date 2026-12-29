@@ -3,10 +3,10 @@ name: Auth PostgreSQL integration
 on:
   push:
     branches:
-      - implementation/postgresql-auth
+      - validation/postgresql-auth-user
   pull_request:
     branches:
-      - integration/postgresql-foundation
+      - validation/postgresql-auth-user
   workflow_dispatch:
 
 permissions:
