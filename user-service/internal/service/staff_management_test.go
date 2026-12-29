@@ -64,7 +64,22 @@ func (s *staffManagementStoreStub) ReserveStaffAuthorizationCommand(
 }
 
 func (s *staffManagementStoreStub) CompleteStaffAuthorizationCommand(_ context.Context, key string, resultingRevision int64) error {
-	if s.completedCommands == nil { s.completedCommands = map[string]int64{} }
+	if _, ok := s.authorizationCommands[key]; !ok {
+		return models.ErrNotFound
+	}
+	if s.completedCommands == nil {
+		s.completedCommands = map[string]int64{}
+	}
+	if stored, ok := s.completedCommands[key]; ok {
+		if stored != resultingRevision {
+			return models.ErrConflict
+		}
+		return nil
+	}
+	command := s.authorizationCommands[key]
+	if resultingRevision < command.expectedRevision {
+		return models.ErrConflict
+	}
 	s.completedCommands[key] = resultingRevision
 	return nil
 }
