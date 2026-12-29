@@ -849,9 +849,9 @@ func assertStaffProfileIsolation(t *testing.T, ctx context.Context, runtime *pgx
 		_ = curatorTx.Rollback(ctx)
 		t.Fatalf("curator UPDATE another staff profile must be denied: rows=%d err=%v", tag.RowsAffected(), err)
 	}
-	if _, err := curatorTx.Exec(ctx, `DELETE FROM "user".staff_profiles WHERE staff_id = $1`, curatorID+1); err == nil {
+	if tag, err := curatorTx.Exec(ctx, `DELETE FROM "user".staff_profiles WHERE staff_id = $1`, curatorID+1); err != nil || tag.RowsAffected() != 0 {
 		_ = curatorTx.Rollback(ctx)
-		t.Fatal("curator DELETE another staff profile was accepted")
+		t.Fatalf("curator DELETE another staff profile must affect zero rows: rows=%d err=%v", tag.RowsAffected(), err)
 	}
 	_ = curatorTx.Rollback(ctx)
 }
