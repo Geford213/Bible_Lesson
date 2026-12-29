@@ -1,5 +1,3 @@
-BEGIN;
-
 SET LOCAL ROLE user_owner;
 
 -- Keep effective permissions alongside roles so the projection is a
@@ -64,4 +62,3 @@ CREATE POLICY user_staff_authorization_commands_service_only
 REVOKE ALL ON "user".staff_authorization_commands FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON "user".staff_authorization_commands TO user_runtime;
 
-COMMIT;
