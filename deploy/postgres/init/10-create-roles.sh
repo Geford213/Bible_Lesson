@@ -30,9 +30,9 @@ BEGIN
         EXECUTE format('ALTER ROLE user_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$USER_PW');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'user_system') THEN
-        CREATE ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS;
+        EXECUTE 'CREATE ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS';
     ELSE
-        ALTER ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS PASSWORD NULL;
+        EXECUTE 'ALTER ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS PASSWORD NULL';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'lessons_runtime') THEN
         EXECUTE format('CREATE ROLE lessons_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$LESSONS_PW');
@@ -61,11 +61,15 @@ BEGIN
     END IF;
 END
 \$bootstrap\$;
+REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT CONNECT, CREATE ON DATABASE tele_arch TO tele_arch_migrator;
 GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
-GRANT CONNECT ON DATABASE tele_arch TO auth_runtime, user_runtime, lessons_runtime, lessons_system, platform_key_provisioner, platform_audit_ingestor;
+GRANT CONNECT ON DATABASE tele_arch TO auth_runtime, user_runtime, lessons_runtime, lessons_system, platform_key_provisioner, platform_audit_ingestor, tele_arch_migrator;
 REVOKE CONNECT ON DATABASE tele_arch FROM user_system;
+REVOKE auth_owner, user_owner, lessons_owner, platform_owner,
+       platform_context_verifier, platform_audit_writer, tele_arch_migrator
+FROM user_system;
 SQL
 unset AUTH_PW USER_PW LESSONS_PW LESSONS_SYS_PW MIGRATOR_PW PLATFORM_KEY_PW PLATFORM_AUDIT_PW
 printf '%s\n' 'PostgreSQL application and Platform technical roles are provisioned.'
