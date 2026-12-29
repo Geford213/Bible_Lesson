@@ -22,7 +22,8 @@ func TestInternalClientsDoNotFollowRedirects(t *testing.T) {
 	provided := redirect.Client()
 	auth, user, err := New(Config{
 		AuthBaseURL: redirect.URL, UserBaseURL: redirect.URL,
-		InternalToken: "service-secret-for-tests-32-bytes-minimum", HTTPClient: provided,
+		AuthServiceToken: "auth-service-secret-for-tests-32-bytes-minimum",
+		UserServiceToken: "user-service-secret-for-tests-32-bytes-minimum", HTTPClient: provided,
 	})
 	if err != nil {
 		t.Fatal(err)
