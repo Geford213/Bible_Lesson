@@ -367,15 +367,16 @@ func TestStaffManagementRoleMutationsUseTargetAuthorizationRevision(t *testing.T
 		authclient.StaffAuthorizationSnapshot{StaffID: 9, AuthStatus: "active", RoleCodes: []string{"curator"}, AuthorizationRevision: 2},
 	)
 	management := NewStaffManagementServiceWithAuth(store, auth)
+	actorCtx := repository.WithActorRLS(context.Background(), 5, 11, "validated-session-for-staff-5")
 
-	if err := management.AssignStaffRole(context.Background(), 5, 9, "administrator"); err != nil {
+	if err := management.AssignStaffRole(actorCtx, 5, 9, "administrator"); err != nil {
 		t.Fatalf("AssignStaffRole() error = %v", err)
 	}
 	if !reflect.DeepEqual(auth.grantExpectedRevisions, []int64{2}) || !reflect.DeepEqual(auth.grantTargets, []int64{9}) {
 		t.Fatalf("grant must use target revision 2, not actor revision 11: %+v", auth)
 	}
 
-	if err := management.RevokeStaffRole(context.Background(), 5, 9, "administrator"); err != nil {
+	if err := management.RevokeStaffRole(actorCtx, 5, 9, "administrator"); err != nil {
 		t.Fatalf("RevokeStaffRole() error = %v", err)
 	}
 	if !reflect.DeepEqual(auth.revokeExpectedRevisions, []int64{3}) || !reflect.DeepEqual(auth.revokeTargets, []int64{9}) {
