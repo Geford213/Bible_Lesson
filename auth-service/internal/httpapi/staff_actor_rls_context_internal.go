@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/Quantum103/Tele_arch/auth-service/internal/service"
@@ -90,7 +91,7 @@ func (h *Handler) signInternalStaffActorRLSContext(w http.ResponseWriter, r *htt
 		input.CorrelationID,
 	)
 	if err != nil {
-		if err == service.ErrInvalidStaffSession {
+		if errors.Is(err, service.ErrInvalidStaffSession) {
 			writeJSON(w, http.StatusUnauthorized, apiErrorResponse{Error: "unauthorized"})
 			return
 		}
