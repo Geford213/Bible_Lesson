@@ -55,7 +55,7 @@ func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
 	assertUserSchemaCatalog(t, ctx, admin)
 	assertUserRuntimePrivileges(t, ctx, runtime)
 	studentA, studentB, actorID := seedUserRLSFixtures(t, ctx, admin)
-	assertStudentContextIsolation(t, ctx, runtime, key, keyID, studentA, studentB)
+	assertStudentContextIsolation(t, ctx, runtime, key, keyID, studentA, studentB, actorID)
 	assertUnsignedAndForgedContextDenied(t, ctx, runtime, studentA)
 	assertUserKeyCannotSignActorContext(t, ctx, runtime, key, keyID, actorID)
 	assertActorContextAccess(t, ctx, runtime, actorKey, actorKeyID, actorID, studentA, studentB)
@@ -362,7 +362,7 @@ func signUserTestContext(t *testing.T, ctx context.Context, tx pgx.Tx, key []byt
 	return token
 }
 
-func assertStudentContextIsolation(t *testing.T, ctx context.Context, runtime *pgx.Conn, key []byte, keyID string, studentA, studentB int64) {
+func assertStudentContextIsolation(t *testing.T, ctx context.Context, runtime *pgx.Conn, key []byte, keyID string, studentA, studentB, actorID int64) {
 	t.Helper()
 	tx, err := runtime.Begin(ctx)
 	if err != nil {
