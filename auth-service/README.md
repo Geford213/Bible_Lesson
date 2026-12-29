@@ -112,6 +112,23 @@ The earlier PUT/DELETE role routes remain only for staged compatibility.
 - `REDIS_DB` (default `0`)
 - `TRUSTED_UPSTREAM_PROXY_CIDR` (comma-separated trusted proxy CIDRs; only those peers may supply `X-Real-IP`)
 
+### Initial administrator bootstrap
+
+- `INITIAL_ADMIN_EMAIL` — email for the first administrator.
+- `INITIAL_ADMIN_PASSWORD` — initial password (minimum 8 characters).
+
+At startup, Auth checks the Auth-owned role assignments under the same advisory
+transaction lock used for staff authorization mutations. If no administrator role
+assignment exists, it creates the active Auth account, assigns the
+`administrator` role, and records a system security event in one transaction.
+If an administrator already exists, startup does not modify any account, regardless
+of the current environment values. If no administrator exists and the credentials
+are absent or invalid, startup fails closed.
+
+The User-owned staff profile and authorization projection are synchronized by the
+existing staff-session flow after the administrator completes the first-login MFA
+enrollment; Auth does not write User-owned tables.
+
 ## PostgreSQL persistence
 
 Staff credentials, staff sessions, MFA challenges, TOTP device rotations, recovery-code

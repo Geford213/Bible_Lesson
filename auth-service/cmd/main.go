@@ -75,6 +75,22 @@ func main() {
 		logger.Error("cannot configure Auth actor RLS context signer", "error", err)
 		os.Exit(1)
 	}
+	if databasePool != nil {
+		bootstrapCtx, bootstrapCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		created, bootstrapErr := baseAuthService.EnsureBootstrapAdministrator(
+			bootstrapCtx, cfg.InitialAdminEmail, cfg.InitialAdminPassword,
+		)
+		bootstrapCancel()
+		if bootstrapErr != nil {
+			logger.Error("initial administrator bootstrap failed", "error", bootstrapErr)
+			os.Exit(1)
+		}
+		if created {
+			logger.Info("initial administrator created from environment; MFA enrollment is required on first login")
+		}
+	} else {
+		logger.Warn("initial administrator bootstrap skipped because Auth PostgreSQL is unavailable")
+	}
 	var authAPI httpapi.AuthAPI = baseAuthService
 	if len(cfg.MFAEncryptionKey) == 32 {
 		mfaAPI, mfaErr := service.NewStaffAuthServiceWithMFA(authStore, cfg.MFAEncryptionKey)

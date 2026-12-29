@@ -20,6 +20,27 @@
 
 Each Go service is a separate module. The root `go.work` also includes the standalone `db/migrate` module; CI and the migration Docker build compile it independently with `GOWORK=off`. PostgreSQL is provisioned by Compose with persistent data and service-scoped credentials. The migration engine is separate infrastructure and is deliberately not wired as an application startup dependency yet. The database currently contains the bootstrap roles and can host the migration history table, but application schemas, domain tables, table grants and RLS policies are separate future migrations.
 
+## First-run administrator
+
+Set these two values in the local `.env` file before the first application start:
+
+```dotenv
+INITIAL_ADMIN_EMAIL=admin@example.com
+INITIAL_ADMIN_PASSWORD=replace-with-a-strong-password
+```
+
+Auth Service creates an active account with the `administrator` role only when the
+Auth database has no administrator-role assignment. The password is stored as the
+existing PBKDF2-HMAC-SHA256 hash; the plaintext value is never written to PostgreSQL
+or logged. On the first login, the administrator must complete MFA enrollment.
+
+The bootstrap is idempotent: later starts do not replace the password, reactivate an
+account, or promote another account, even when the values in `.env` change. Once the
+first administrator has been created, the two variables can be cleared from `.env`.
+If the Auth database has no administrator and the variables are missing, Auth Service
+fails startup with an explicit configuration error rather than exposing an installation
+without an administrator. Keep `.env` private and never commit real credentials.
+
 ## Merged migration branches
 
 The nine service-migration branches listed below were merged into the `migration/integration` ancestry with merge commits (no squash and no force push). This finalization work is carried out separately on `migration/integration-fixes`; `main` remains untouched.
