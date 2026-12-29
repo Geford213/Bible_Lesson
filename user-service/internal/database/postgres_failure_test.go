@@ -28,8 +28,8 @@ func TestOpenFailsPromptlyWhenPostgreSQLIsUnavailable(t *testing.T) {
 
 	cfg := config.DatabaseConfig{
 		Host: "127.0.0.1", Port: port, Name: "test",
-		User: "bible_runtime", Password: "runtime-secret",
-		SystemPassword: "system-secret", SSLMode: "disable",
+		User: "user_runtime", Password: "runtime-secret",
+		SSLMode: "disable",
 		ConnectTimeout: 250 * time.Millisecond, MaxConns: 3, MinConns: 1,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)

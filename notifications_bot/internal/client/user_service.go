@@ -140,7 +140,7 @@ func (c *UserServiceClient) FindByTelegramID(ctx context.Context, telegramID int
 		return models.StaffTelegramAccount{}, models.ErrInvalidInput
 	}
 	var account models.StaffTelegramAccount
-	_, err := c.doJSON(ctx, http.MethodGet, "/internal/v1/users/staff/telegram/"+strconv.FormatInt(telegramID, 10), nil, &account)
+	_, err := c.doJSON(ctx, http.MethodGet, "/internal/v1/users/telegram/staff/"+strconv.FormatInt(telegramID, 10), nil, &account)
 	return account, err
 }
 

@@ -81,7 +81,15 @@ func(c *Client) ValidateStaff(ctx context.Context,token string)(StaffIdentity,er
 	// Roles/revision are fetched from Auth's authoritative versioned snapshot
 	// contract, not trusted from a potentially stale session projection.
 	snapshot,err:=c.GetStaffAuthorizationSnapshot(ctx,out.StaffID)
-	if err!=nil{return out,err}
+	if err!=nil {
+		// Once session validation has succeeded, a missing authoritative snapshot
+		// endpoint means the Auth authorization contract is unavailable. Do not
+		// misreport a broken service contract as a missing user resource.
+		if errors.Is(err, ErrNotFound) {
+			return StaffIdentity{}, fmt.Errorf("%w: Auth authorization snapshot endpoint is missing", ErrUnavailable)
+		}
+		return out,err
+	}
 	if snapshot.AuthStatus!="active"||snapshot.AuthorizationRevision<=0||
 		(!containsRole(snapshot.RoleCodes,"administrator")&&!containsRole(snapshot.RoleCodes,"curator")){
 		return StaffIdentity{},ErrUnauthorized

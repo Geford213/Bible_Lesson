@@ -38,7 +38,7 @@ func(s *Server)internalStudentCabinet(w http.ResponseWriter,r *http.Request){
  student,e:=s.deps.Students.GetByID(r.Context(),id);if e!=nil{mapError(w,e);return}
  cabinet,e:=s.deps.Lessons.StudentCabinet(r.Context(),id);if e!=nil{writeError(w,http.StatusServiceUnavailable,"student_cabinet_unavailable");return}
  cabinet.RegisteredAt=student.RegisteredAt
- if s.deps.Conversations!=nil{cabinet.UnreadConversationMessages,e=s.deps.Conversations.UnreadCountForStudent(r.Context(),id);if e!=nil{mapError(w,e);return}}
+ if s.deps.Conversations!=nil{unread,e:=s.deps.Conversations.UnreadCountForStudent(r.Context(),id);if e!=nil{mapError(w,e);return};cabinet.UnreadConversationMessages=int(unread)}
  if cabinet.Courses==nil{cabinet.Courses=[]models.StudentCabinetCourse{}}
  writeJSON(w,http.StatusOK,cabinet)
 }

@@ -20,10 +20,10 @@ func NewStaffEventNotificationRepository(pool DatabaseExecutor) *StaffEventNotif
 }
 
 func (r *StaffEventNotificationRepository) ClaimDueStaffEventNotification(
-	ctx = withSystemAccess(ctx)
 	ctx context.Context,
 	lease time.Duration,
 ) (domain.StaffEventNotification, error) {
+	ctx = withSystemAccess(ctx)
 	if r == nil || r.pool == nil {
 		return domain.StaffEventNotification{}, fmt.Errorf("staff event notification repository is not configured")
 	}

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Quantum103/Tele_arch/user-service/internal/models"
+	domain "github.com/Quantum103/Tele_arch/user-service/internal/models"
 )
 
 type staffReferralTestStore struct {
@@ -77,12 +77,37 @@ func (s *staffReferralTestStore) CreateLessonReferralCode(
 	return result, nil
 }
 
+func (s *staffReferralTestStore) GetLessonReferralTarget(_ context.Context, code string) (domain.StaffLessonReferralLink, error) {
+	if s.lessonLinkErr != nil {
+		return domain.StaffLessonReferralLink{}, s.lessonLinkErr
+	}
+	if s.lessonLink.Code == "" || s.lessonLink.Code != code {
+		return domain.StaffLessonReferralLink{}, domain.ErrNotFound
+	}
+	return s.lessonLink, nil
+}
+
 func (s *staffReferralTestStore) AssignStudentByLessonReferral(
 	_ context.Context, _ int64, code string,
 ) (domain.LessonReferralAssignmentResult, error) {
 	s.lessonAssignCalls++
 	s.lessonAssignCode = code
 	return s.lessonAssignment, s.lessonAssignErr
+}
+
+type lessonReferralCatalogTestStub struct {
+	target domain.StaffLessonReferralLink
+	err error
+}
+
+func (s *lessonReferralCatalogTestStub) GetPublishedLessonReferralTarget(_ context.Context, courseID, lessonID int64) (domain.StaffLessonReferralLink, error) {
+	if s.err != nil {
+		return domain.StaffLessonReferralLink{}, s.err
+	}
+	if s.target.CourseID != courseID || s.target.LessonID != lessonID {
+		return domain.StaffLessonReferralLink{}, domain.ErrNotFound
+	}
+	return s.target, nil
 }
 
 func TestGetOrCreateReferralCodeReturnsStableShortCode(t *testing.T) {
@@ -209,10 +234,12 @@ func TestAssignStudentByReferralAcceptsLegacyTelegramStartCodeFormat(t *testing.
 }
 
 func TestCreateLessonReferralLinkGeneratesOpaqueTelegramToken(t *testing.T) {
-	store := &staffReferralTestStore{lessonLink: domain.StaffLessonReferralLink{
-		CourseTitle: "Основы Библии", LessonTitle: "Начало изучения",
-	}}
-	result, err := NewStaffReferralService(store).CreateLessonReferralLink(context.Background(), 42, 10, 100)
+	store := &staffReferralTestStore{}
+	referrals := NewStaffReferralService(store)
+	referrals.SetLessonReferralCatalog(&lessonReferralCatalogTestStub{target: domain.StaffLessonReferralLink{
+		CourseID: 10, LessonID: 100, CourseTitle: "Основы Библии", LessonTitle: "Начало изучения",
+	}})
+	result, err := referrals.CreateLessonReferralLink(context.Background(), 42, 10, 100)
 	if err != nil {
 		t.Fatalf("CreateLessonReferralLink() error = %v", err)
 	}
@@ -241,13 +268,18 @@ func TestCreateLessonReferralLinkRejectsInvalidIDs(t *testing.T) {
 }
 
 func TestAssignStudentByLessonReferralValidatesTokenAndPublishesOnlyNewAssignment(t *testing.T) {
+	code := "l_" + hex.EncodeToString(make([]byte, staffReferralCodeBytes))
 	store := &staffReferralTestStore{
+		lessonLink: domain.StaffLessonReferralLink{Code: code, CourseID: 10, LessonID: 100},
 		lessonAssignment: domain.LessonReferralAssignmentResult{
 			CuratorStaffID: 42, CourseID: 10, LessonID: 100, Assigned: true,
 		},
 	}
 	publisher := &conversationEventPublisherTestStub{}
 	referrals := NewStaffReferralService(store, publisher)
+	referrals.SetLessonReferralCatalog(&lessonReferralCatalogTestStub{target: domain.StaffLessonReferralLink{
+		CourseID: 10, LessonID: 100, CourseTitle: "Course", LessonTitle: "Lesson",
+	}})
 	if _, err := referrals.AssignStudentByLessonReferral(context.Background(), 11, "l_invalid"); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("invalid lesson referral token error = %v, want ErrInvalidInput", err)
 	}
@@ -255,7 +287,6 @@ func TestAssignStudentByLessonReferralValidatesTokenAndPublishesOnlyNewAssignmen
 		t.Fatal("invalid lesson referral token reached the store")
 	}
 
-	code := "l_" + hex.EncodeToString(make([]byte, staffReferralCodeBytes))
 	result, err := referrals.AssignStudentByLessonReferral(context.Background(), 11, code)
 	if err != nil {
 		t.Fatalf("AssignStudentByLessonReferral() error = %v", err)

@@ -1,5 +1,7 @@
 package models
 
+import "time"
+
 type ReferralAssignmentResult struct {
 	CuratorStaffID   int64  `json:"curator_staff_id"`
 	Assigned         bool   `json:"assigned"`

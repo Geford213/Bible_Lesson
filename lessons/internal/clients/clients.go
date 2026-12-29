@@ -104,7 +104,7 @@ func(c *UserClient)GetByID(ctx context.Context,id int64)(domain.Student,error){
 }
 func(c *UserClient)GetByTelegramID(ctx context.Context,id int64)(domain.Student,error){
  var out domain.Student
- err:=c.request(ctx,http.MethodGet,"/internal/v1/users/students/by-telegram-id/"+strconv.FormatInt(id,10),nil,&out)
+ err:=c.request(ctx,http.MethodGet,"/internal/v1/users/telegram/students/"+strconv.FormatInt(id,10),nil,&out)
  return out,err
 }
 func(c *UserClient)GetLearningContext(ctx context.Context,id int64)(StudentLearningContext,error){

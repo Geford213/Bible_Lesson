@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	domain "github.com/Quantum103/Tele_arch/user-service/internal/models"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )

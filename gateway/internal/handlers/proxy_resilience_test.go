@@ -34,7 +34,7 @@ func TestReverseProxyReturnsServiceUnavailableOnUpstreamHeaderTimeout(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy := newReverseProxy(target, "gateway-secret")
+	proxy := newReverseProxy(target)
 	transport := proxy.Transport.(*http.Transport)
 	transport.ResponseHeaderTimeout = 25 * time.Millisecond
 	defer transport.CloseIdleConnections()
@@ -58,7 +58,7 @@ func TestReverseProxyPreservesUpstreamHTTP500(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy := newReverseProxy(target, "gateway-secret")
+	proxy := newReverseProxy(target)
 	defer proxy.Transport.(*http.Transport).CloseIdleConnections()
 
 	recorder := httptest.NewRecorder()

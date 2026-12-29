@@ -39,7 +39,7 @@ func staffAdminIdentity(w http.ResponseWriter, r *http.Request) (authclient.Staf
 	}
 	if !middleware.HasRole(identity, "administrator") {
 		writeError(w, http.StatusForbidden, "insufficient_permissions")
-		return middleware.StaffIdentity{}, false
+		return authclient.StaffIdentity{}, false
 	}
 	return identity, true
 }

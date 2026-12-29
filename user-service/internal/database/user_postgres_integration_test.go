@@ -10,7 +10,6 @@ import (
 
 	"github.com/Quantum103/Tele_arch/shared/pkg/rlscontext"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {

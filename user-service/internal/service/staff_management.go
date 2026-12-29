@@ -101,6 +101,8 @@ func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Co
 	if !ok {
 		return authclient.StaffAuthorizationSnapshot{}, models.ErrInvalidState
 	}
+	var snapshot authclient.StaffAuthorizationSnapshot
+	var err error
 	if repository.HasActorRLSContext(ctx) {
 		actorID, actorRevision, valid := repository.ActorRLSIdentity(ctx)
 		// The method argument is an application-level selector, never an
@@ -108,7 +110,7 @@ func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Co
 		if !valid || actorID != staffID {
 			return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
 		}
-		snapshot, err := reader.GetStaffAuthorizationSnapshot(ctx, staffID)
+		snapshot, err = reader.GetStaffAuthorizationSnapshot(ctx, staffID)
 		if err != nil {
 			return authclient.StaffAuthorizationSnapshot{}, err
 		}
@@ -117,7 +119,7 @@ func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Co
 			return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
 		}
 	} else {
-		snapshot, err := reader.GetStaffAuthorizationSnapshot(ctx, staffID)
+		snapshot, err = reader.GetStaffAuthorizationSnapshot(ctx, staffID)
 		if err != nil {
 			return authclient.StaffAuthorizationSnapshot{}, err
 		}
@@ -479,6 +481,7 @@ type staffAuthorizationIdempotentClient interface {
 }
 
 type staffAuthorizationCommandStore interface {
+	ValidateStaffAuthorizationCommand(context.Context, string, int64, int64, string, string) error
 	ReserveStaffAuthorizationCommand(context.Context, string, int64, int64, string, string, int64) (int64, error)
 	CompleteStaffAuthorizationCommand(context.Context, string, int64) error
 }
@@ -526,6 +529,16 @@ func (s *StaffManagementService) changeStaffRoleWithIdempotencyKey(
 		return err
 	}
 
+	commands, ok := s.store.(staffAuthorizationCommandStore)
+	if !ok {
+		return models.ErrInvalidState
+	}
+	// Reject reuse of an already-bound key before making any target lookup in
+	// Auth. The key identifies one command tuple independently of target state.
+	if err := commands.ValidateStaffAuthorizationCommand(ctx, idempotencyKey, actorID, targetID, operation, roleCode); err != nil {
+		return err
+	}
+
 	authz, ok := s.auth.(staffAuthorizationReader)
 	if !ok {
 		return models.ErrServiceUnavailable
@@ -536,11 +549,6 @@ func (s *StaffManagementService) changeStaffRoleWithIdempotencyKey(
 	}
 	if targetSnapshot.StaffID != targetID || targetSnapshot.AuthorizationRevision <= 0 {
 		return models.ErrServiceUnavailable
-	}
-
-	commands, ok := s.store.(staffAuthorizationCommandStore)
-	if !ok {
-		return models.ErrInvalidState
 	}
 	expectedTargetRevision, err := commands.ReserveStaffAuthorizationCommand(
 		ctx, idempotencyKey, actorID, targetID, operation, roleCode,

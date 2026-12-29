@@ -21,7 +21,7 @@ func TestOpenPoolFailsPromptlyWhenPostgreSQLIsUnavailable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	_, err = OpenPool(ctx, fmt.Sprintf("postgres://test:test@%s/test?sslmode=disable", address), 1)
+	_, err = OpenPool(ctx, fmt.Sprintf("postgres://test:test@%s/test?sslmode=disable", address), 1, "lessons_runtime", false)
 	if err == nil {
 		t.Fatal("OpenPool() succeeded although no PostgreSQL server was listening")
 	}

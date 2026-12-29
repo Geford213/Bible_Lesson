@@ -164,4 +164,3 @@ type staffRevokeOthersResponse struct {
 	RevokedCount int64 `json:"revoked_count"`
 }
 
-type staffSessionContextKey struct{}
