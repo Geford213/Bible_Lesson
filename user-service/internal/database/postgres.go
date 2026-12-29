@@ -72,6 +72,19 @@ func openPool(ctx context.Context, cfg config.DatabaseConfig) (*pgxpool.Pool, er
 	return pool, nil
 }
 
+func validateRoleIdentity(currentRole string, bypassRLS, superuser bool, expectedRole string, expectedBypassRLS bool) error {
+	if currentRole != expectedRole {
+		return fmt.Errorf("current PostgreSQL role %q does not match expected role %q", currentRole, expectedRole)
+	}
+	if bypassRLS != expectedBypassRLS {
+		return fmt.Errorf("PostgreSQL role %q BYPASSRLS=%t, want %t", currentRole, bypassRLS, expectedBypassRLS)
+	}
+	if superuser {
+		return fmt.Errorf("PostgreSQL role %q must not be a superuser", currentRole)
+	}
+	return nil
+}
+
 func verifyRuntimeDatabase(ctx context.Context, pool *pgxpool.Pool, cfg config.DatabaseConfig) error {
 	var currentUser, sessionUser, databaseName string
 	var bypass, super bool
@@ -90,10 +103,12 @@ func verifyRuntimeDatabase(ctx context.Context, pool *pgxpool.Pool, cfg config.D
 	`).Scan(&currentUser, &sessionUser, &databaseName, &bypass, &super, &schemaOwner); err != nil {
 		return fmt.Errorf("inspect User PostgreSQL runtime identity and schema: %w", err)
 	}
-	if currentUser != "user_runtime" || sessionUser != "user_runtime" || databaseName != cfg.Name ||
-		bypass || super || schemaOwner != "user_owner" {
-		return fmt.Errorf("unsafe User PostgreSQL identity: current_user=%s session_user=%s database=%s BYPASSRLS=%t SUPERUSER=%t user_schema_owner=%s",
-			currentUser, sessionUser, databaseName, bypass, super, schemaOwner)
+	if currentUser != "user_runtime" || sessionUser != "user_runtime" || databaseName != cfg.Name || schemaOwner != "user_owner" {
+		return fmt.Errorf("unsafe User PostgreSQL identity: current_user=%s session_user=%s database=%s user_schema_owner=%s",
+			currentUser, sessionUser, databaseName, schemaOwner)
+	}
+	if err := validateRoleIdentity(currentUser, bypass, super, "user_runtime", false); err != nil {
+		return fmt.Errorf("unsafe User PostgreSQL role: %w", err)
 	}
 
 	var hasCreate, hasUserUsage, hasAuthUsage, hasLessonsUsage bool
