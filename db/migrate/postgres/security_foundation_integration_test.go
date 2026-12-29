@@ -66,6 +66,8 @@ func TestPostgreSQLSecurityFoundation(t *testing.T) {
  testConcurrentContexts(t,ctx,userPool,key)
  registerSystemOperation(t,ctx,env.admin)
  testRegisteredSystemOperation(t,ctx,env.adminURL,key)
+ testContextSchemaResourceActionBinding(t,ctx,userPool,key)
+ testRevokedSigningKey(t,ctx,env.adminURL,userPool,key)
  testAppendOnlyAudit(t,ctx,env.adminURL,env.admin)
 }
 
@@ -228,6 +230,44 @@ func testInvalidContextsAndUnsignedGUC(t *testing.T,ctx context.Context,pool *pg
  err=tx.QueryRow(ctx,"SELECT platform.current_rls_context('lessons','lessons','student_answers','select','student')").Scan(&raw)
  _=tx.Rollback(ctx)
  if err==nil { t.Fatal("unsigned GUC accepted as identity") }
+}
+
+func testContextSchemaResourceActionBinding(t *testing.T,ctx context.Context,pool *pgxpool.Pool,key []byte) {
+ t.Helper()
+ cases:=[]struct{name,audience,schema,resource,action,kind string}{
+  {"wrong schema","lessons","user","student_answers","select","student"},
+  {"wrong resource","lessons","lessons","student_answers_private","select","student"},
+  {"wrong action","lessons","lessons","student_answers","update","student"},
+ }
+ for _,tc:=range cases {
+  conn,err:=pool.Acquire(ctx); if err!=nil { t.Fatal(err) }
+  tx,err:=conn.Begin(ctx); if err!=nil { conn.Release(); t.Fatal(err) }
+  id,pid:=securityTxIdentity(t,ctx,tx)
+  token:=securityToken(key,"security-key-001","user","user-service","lessons","lessons","student_answers","select","student","student-scope-1","","","scope-req","scope-corr",id,pid,time.Now().Add(-time.Second),time.Now().Add(time.Minute))
+  err=setAndVerifyContext(ctx,tx,token,tc.audience,tc.schema,tc.resource,tc.action,tc.kind)
+  _=tx.Rollback(ctx)
+  conn.Release()
+  if err==nil { t.Errorf("%s mismatch accepted",tc.name) }
+ }
+}
+
+func testRevokedSigningKey(t *testing.T,ctx context.Context,adminURL string,pool *pgxpool.Pool,key []byte) {
+ t.Helper()
+ provisioner:=connectSecurityRole(t,ctx,adminURL,"platform_key_provisioner",sfKeyPassword)
+ defer provisioner.Close(context.Background())
+ if _,err:=provisioner.Exec(ctx,"SELECT platform.revoke_security_context_key($1)","security-key-001"); err!=nil {
+  t.Fatalf("revoke User context key: %v",err)
+ }
+ conn,err:=pool.Acquire(ctx); if err!=nil { t.Fatal(err) }
+ defer conn.Release()
+ tx,err:=conn.Begin(ctx); if err!=nil { t.Fatal(err) }
+ id,pid:=securityTxIdentity(t,ctx,tx)
+ token:=securityToken(key,"security-key-001","user","user-service","lessons","lessons","student_answers","select","student","revoked-key-probe","","","revoke-req","revoke-corr",id,pid,time.Now().Add(-time.Second),time.Now().Add(time.Minute))
+ if err:=setAndVerifyContext(ctx,tx,token,"lessons","lessons","student_answers","select","student"); err==nil {
+  _=tx.Rollback(ctx)
+  t.Fatal("revoked Platform signing key remained valid")
+ }
+ _=tx.Rollback(ctx)
 }
 
 func testConcurrentContexts(t *testing.T,ctx context.Context,pool *pgxpool.Pool,key []byte) {
