@@ -498,6 +498,10 @@ func (s *StaffManagementService) changeStaffRoleWithIdempotencyKey(
 		len(strings.TrimSpace(idempotencyKey)) != 64 {
 		return models.ErrInvalidInput
 	}
+	validatedActorID, _, actorContextOK := repository.ActorRLSIdentity(ctx)
+	if !actorContextOK || validatedActorID != actorID {
+		return models.ErrUnauthorized
+	}
 
 	// Actor authority and target concurrency are separate checks. In
 	// particular, the actor's current revision is never passed as target revision.
