@@ -513,8 +513,8 @@ func TestStaffRoleCommandReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *te
 	// while User must project the newer current snapshot (revision 4).
 	snapshot := auth.snapshots[9]
 	snapshot.AuthorizationRevision = 4
-	snapshot.RoleCodes = []
-	auth.snapshots[9] = snapshotstring{}
+	snapshot.RoleCodes = []string{}
+	auth.snapshots[9] = snapshot
 	if err := management.AssignStaffRoleWithIdempotencyKey(actorCtx, 5, 9, "curator", key); err != nil {
 		t.Fatalf("replayed grant error = %v", err)
 	}
