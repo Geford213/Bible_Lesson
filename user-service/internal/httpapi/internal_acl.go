@@ -17,8 +17,10 @@ func userServiceInternalRoutes() []servicehttp.InternalServiceRoute {
 	// Lessons Service: identity lookups and curator authorization/aggregation.
 	for _, p := range []string{
 		"/internal/v1/users/students/{studentID}",
-				"/internal/v1/users/students/{studentID}/learning-context",
-	} { add("lessons", http.MethodGet, p) }
+		"/internal/v1/users/students/{studentID}/learning-context",
+	} {
+		add("lessons", http.MethodGet, p)
+	}
 	add("lessons", http.MethodGet, "/internal/v1/users/telegram/students/{telegramID}")
 	add("lessons", http.MethodPost, "/internal/v1/users/students/{studentID}/curator-assignment/ensure")
 	add("lessons", http.MethodGet, "/internal/v1/users/curators/{staffID}/students")
@@ -30,8 +32,6 @@ func userServiceInternalRoutes() []servicehttp.InternalServiceRoute {
 
 	// Student-facing Telegram bot: registration, referrals, learning-mode and
 	// conversation delivery. It is intentionally not allowed to use staff APIs.
-	for _, p := range []string{
-			} { add("lessons_bot", http.MethodGet, p) }
 	add("lessons_bot", http.MethodPost, "/internal/v1/users/students/ensure")
 	add("lessons_bot", http.MethodGet, "/internal/v1/users/students/{studentID}")
 	add("lessons_bot", http.MethodGet, "/internal/v1/users/students/{studentID}/profile")
