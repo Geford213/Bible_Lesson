@@ -478,8 +478,12 @@ func startIntegrationEnvironment(t *testing.T) (*integrationEnvironment, error) 
 		_ = admin.Close(context.Background())
 		return nil, fmt.Errorf("test URL must connect as a PostgreSQL superuser to the isolated tele_arch database")
 	}
-	var roleExists, historyExists bool
+	var roleExists, ownerRoleExists, historyExists bool
 	if err := admin.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, testMigratorRole).Scan(&roleExists); err != nil {
+		_ = admin.Close(context.Background())
+		return nil, err
+	}
+	if err := admin.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'user_owner')`).Scan(&ownerRoleExists); err != nil {
 		_ = admin.Close(context.Background())
 		return nil, err
 	}
@@ -487,9 +491,9 @@ func startIntegrationEnvironment(t *testing.T) (*integrationEnvironment, error) 
 		_ = admin.Close(context.Background())
 		return nil, err
 	}
-	if roleExists || historyExists {
+	if roleExists || ownerRoleExists || historyExists {
 		_ = admin.Close(context.Background())
-		return nil, fmt.Errorf("test database is not isolated: migration role or history table already exists")
+		return nil, fmt.Errorf("test database is not isolated: migration role, user_owner role, or history table already exists")
 	}
 	passwordBytes := make([]byte, 24)
 	if _, err := rand.Read(passwordBytes); err != nil {
@@ -520,8 +524,10 @@ func (env *integrationEnvironment) cleanup() {
 	if env.admin != nil && !env.admin.IsClosed() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_, _ = env.admin.Exec(ctx, `DROP TABLE IF EXISTS public.b2_atomicity_probe`)
+		_, _ = env.admin.Exec(ctx, `DROP TABLE IF EXISTS public.b2_local_role_probe`)
 		_, _ = env.admin.Exec(ctx, `DROP TABLE IF EXISTS public.tele_arch_schema_migrations`)
 		_, _ = env.admin.Exec(ctx, `DROP ROLE IF EXISTS tele_arch_migrator`)
+		_, _ = env.admin.Exec(ctx, `DROP ROLE IF EXISTS user_owner`)
 		cancel()
 		_ = env.admin.Close(context.Background())
 	}
@@ -559,6 +565,9 @@ func (env *integrationEnvironment) clearHistory(t *testing.T) {
 	}
 	if _, err := env.admin.Exec(context.Background(), `DROP TABLE IF EXISTS public.b2_atomicity_probe`); err != nil {
 		t.Fatalf("drop test probe table: %v", err)
+	}
+	if _, err := env.admin.Exec(context.Background(), `DROP TABLE IF EXISTS public.b2_local_role_probe`); err != nil {
+		t.Fatalf("drop transaction-local role probe table: %v", err)
 	}
 }
 
