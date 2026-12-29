@@ -114,7 +114,8 @@ func (r *StaffManagementRepository) CompleteStaffAuthorizationCommand(
 		}
 		return mapDatabaseError("read User authorization command completion", err)
 	}
-	if resultingRevision < expectedRevision {
+	resultRevisionDelta := resultingRevision - expectedRevision
+	if resultRevisionDelta < 0 || resultRevisionDelta > 1 {
 		return ErrConflict
 	}
 	if completed {
