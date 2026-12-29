@@ -484,7 +484,8 @@ func TestStaffRoleCommandReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *te
 	management := NewStaffManagementServiceWithAuth(store, auth)
 	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-	if err := management.AssignStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
+	actorCtx := repository.WithActorRLS(context.Background(), 5, 11, "validated-session-for-staff-5")
+	if err := management.AssignStaffRoleWithIdempotencyKey(actorCtx, 5, 9, "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
 		t.Fatalf("first grant error = %v, want simulated ambiguous HTTP result", err)
 	}
 	if auth.snapshots[9].AuthorizationRevision != 3 || !reflect.DeepEqual(auth.snapshots[9].RoleCodes, []string{"curator"}) {
@@ -524,7 +525,8 @@ func TestStaffRoleRevokeReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *tes
 	management := NewStaffManagementServiceWithAuth(store, auth)
 	key := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
 
-	if err := management.RevokeStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
+	actorCtx := repository.WithActorRLS(context.Background(), 5, 11, "validated-session-for-staff-5")
+	if err := management.RevokeStaffRoleWithIdempotencyKey(actorCtx, 5, 9, "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
 		t.Fatalf("first revoke error = %v, want simulated ambiguous HTTP result", err)
 	}
 	if auth.snapshots[9].AuthorizationRevision != 3 || len(auth.snapshots[9].RoleCodes) != 0 {
@@ -547,6 +549,27 @@ func TestStaffRoleRevokeReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *tes
 	}
 }
 
+
+
+func TestStaffRoleMutationRequiresValidatedActorContext(t *testing.T) {
+	store := &staffManagementStoreStub{}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 5, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 11},
+		authclient.StaffAuthorizationSnapshot{StaffID: 9, AuthStatus: "active", AuthorizationRevision: 2},
+	)
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	key := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+	if err := management.AssignStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); !errors.Is(err, models.ErrUnauthorized) {
+		t.Fatalf("grant without Auth-validated actor context error = %v, want unauthorized", err)
+	}
+	if err := management.RevokeStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); !errors.Is(err, models.ErrUnauthorized) {
+		t.Fatalf("revoke without Auth-validated actor context error = %v, want unauthorized", err)
+	}
+	if len(store.reservationRevisions) != 0 || len(store.authorizationCommands) != 0 {
+		t.Fatalf("role mutation reserved a command without actor context: %+v", store)
+	}
+}
 
 func TestStaffManagementRejectsActorArgumentDifferentFromValidatedRLSIdentity(t *testing.T) {
 	store := &staffManagementStoreStub{}
