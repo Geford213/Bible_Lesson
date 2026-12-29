@@ -97,7 +97,7 @@ func (c *Client) GrantStaffRole(
 	actorID, expectedRevision, targetID int64,
 	roleCode string,
 ) (StaffAuthorizationSnapshot, error) {
-	return c.changeStaffRole(ctx, "grant", actorID, expectedRevision, targetID, roleCode)
+	return c.changeStaffRole(ctx, "grant", actorID, expectedRevision, targetID, roleCode, "")
 }
 
 func (c *Client) RevokeStaffRole(
@@ -105,7 +105,28 @@ func (c *Client) RevokeStaffRole(
 	actorID, expectedRevision, targetID int64,
 	roleCode string,
 ) (StaffAuthorizationSnapshot, error) {
-	return c.changeStaffRole(ctx, "revoke", actorID, expectedRevision, targetID, roleCode)
+	return c.changeStaffRole(ctx, "revoke", actorID, expectedRevision, targetID, roleCode, "")
+}
+
+
+// GrantStaffRoleWithIdempotencyKey reuses a caller-persisted command key across
+// timeouts, process restarts, and retries, independent of a newly read target revision.
+func (c *Client) GrantStaffRoleWithIdempotencyKey(
+	ctx context.Context,
+	actorID, expectedRevision, targetID int64,
+	roleCode, idempotencyKey string,
+) (StaffAuthorizationSnapshot, error) {
+	return c.changeStaffRole(ctx, "grant", actorID, expectedRevision, targetID, roleCode, idempotencyKey)
+}
+
+// RevokeStaffRoleWithIdempotencyKey reuses a caller-persisted command key across
+// timeouts, process restarts, and retries, independent of a newly read target revision.
+func (c *Client) RevokeStaffRoleWithIdempotencyKey(
+	ctx context.Context,
+	actorID, expectedRevision, targetID int64,
+	roleCode, idempotencyKey string,
+) (StaffAuthorizationSnapshot, error) {
+	return c.changeStaffRole(ctx, "revoke", actorID, expectedRevision, targetID, roleCode, idempotencyKey)
 }
 
 func (c *Client) changeStaffRole(
@@ -113,6 +134,7 @@ func (c *Client) changeStaffRole(
 	operation string,
 	actorID, expectedRevision, targetID int64,
 	roleCode string,
+	providedIdempotencyKey string,
 ) (StaffAuthorizationSnapshot, error) {
 	var snapshot StaffAuthorizationSnapshot
 	if c == nil || c.baseURL == "" || c.token == "" ||
@@ -122,17 +144,25 @@ func (c *Client) changeStaffRole(
 		return snapshot, ErrUnauthorized
 	}
 
-	// Deterministic over the optimistic-concurrency tuple: retries of the same
-	// command reuse the same idempotency key instead of duplicating a role change.
-	material := strings.Join([]string{
-		"auth-staff-role-v1", operation,
-		strconv.FormatInt(actorID, 10),
-		strconv.FormatInt(expectedRevision, 10),
-		strconv.FormatInt(targetID, 10),
-		roleCode,
-	}, "|")
-	sum := sha256.Sum256([]byte(material))
-	idempotencyKey := hex.EncodeToString(sum[:])
+	idempotencyKey := strings.ToLower(strings.TrimSpace(providedIdempotencyKey))
+	if idempotencyKey == "" {
+		// Compatibility path for internal onboarding callers that have not yet
+		// adopted a durable User command record. Public role mutations must use
+		// the explicit, persisted key methods above.
+		material := strings.Join([]string{
+			"auth-staff-role-v1", operation,
+			strconv.FormatInt(actorID, 10),
+			strconv.FormatInt(expectedRevision, 10),
+			strconv.FormatInt(targetID, 10),
+			roleCode,
+		}, "|")
+		sum := sha256.Sum256([]byte(material))
+		idempotencyKey = hex.EncodeToString(sum[:])
+	} else if len(idempotencyKey) != 64 {
+		return snapshot, ErrInvalidInput
+	} else if _, err := hex.DecodeString(idempotencyKey); err != nil {
+		return snapshot, ErrInvalidInput
+	}
 	request := staffRoleCommand{
 		APIVersion: 1,
 		ActorStaffID: actorID,
