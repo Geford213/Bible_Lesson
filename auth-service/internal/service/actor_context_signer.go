@@ -46,7 +46,12 @@ func (s *StaffAuthService) SignActorRLSContext(
 	if err != nil {
 		return "", err
 	}
-	if identity.StaffID != expectedStaffID {
+	now := s.now().UTC()
+	if identity.StaffID != expectedStaffID ||
+		!identity.MFAAuthenticated ||
+		identity.MustChangePassword ||
+		identity.ExpiresAt.IsZero() ||
+		!identity.ExpiresAt.After(now) {
 		return "", ErrInvalidStaffSession
 	}
 
@@ -61,7 +66,6 @@ func (s *StaffAuthService) SignActorRLSContext(
 		return "", ErrInvalidStaffSession
 	}
 
-	now := s.now().UTC()
 	return rlscontext.Sign(rlscontext.Claims{
 		KeyID: s.actorContextKeyID,
 		Issuer: "auth",
