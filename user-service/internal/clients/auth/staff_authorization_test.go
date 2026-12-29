@@ -262,3 +262,41 @@ func TestStaffAuthorizationSnapshotAcceptsCompleteVersionedContract(t *testing.T
 		t.Fatalf("unexpected decoded snapshot: %#v", snapshot)
 	}
 }
+
+
+func TestStaffAuthorizationClientDoesNotForwardInternalTokenAcrossRedirect(t *testing.T) {
+	const internalToken = "user-service-private-test-token"
+	destinationRequests := 0
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		destinationRequests++
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(StaffAuthorizationSnapshot{
+			APIVersion: 1, StaffID: 77, AuthStatus: "active",
+			RoleCodes: []string{}, Permissions: []string{},
+			AuthorizationRevision: 4, LoginEmail: "staff@example.invalid",
+		})
+	}))
+	defer destination.Close()
+
+	var redirectToken string
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectToken = r.Header.Get("X-Internal-Service-Token")
+		http.Redirect(w, r, destination.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+
+	client := New(redirector.URL, internalToken)
+	_, err := client.GetStaffAuthorizationSnapshot(context.Background(), 77)
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("redirect response error = %v, want fail-closed ErrUnavailable", err)
+	}
+	if redirectToken != internalToken {
+		t.Fatalf("first-party Auth request did not carry User token: %q", redirectToken)
+	}
+	if destinationRequests != 0 {
+		t.Fatalf("internal token may have been forwarded to redirect target: requests=%d", destinationRequests)
+	}
+	if strings.Contains(err.Error(), internalToken) {
+		t.Fatal("internal service token leaked into an error response")
+	}
+}
