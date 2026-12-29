@@ -63,7 +63,7 @@ jobs:
           psql --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
           CREATE ROLE auth_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'auth-runtime-ci-password';
           CREATE ROLE user_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'user-runtime-ci-password';
-          CREATE ROLE user_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'user-system-ci-password';
+          CREATE ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS;
           CREATE ROLE lessons_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'lessons-runtime-ci-password';
           CREATE ROLE lessons_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'lessons-system-ci-password';
           CREATE ROLE tele_arch_migrator LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'migrator-ci-password';
@@ -71,7 +71,7 @@ jobs:
           CREATE ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'audit-ingestor-ci-password';
 
           GRANT CONNECT ON DATABASE tele_arch TO
-            auth_runtime, user_runtime, user_system, lessons_runtime, lessons_system,
+            auth_runtime, user_runtime, lessons_runtime, lessons_system,
             tele_arch_migrator, platform_key_provisioner, platform_audit_ingestor;
           REVOKE CREATE ON SCHEMA public FROM PUBLIC;
           GRANT CONNECT, CREATE ON DATABASE tele_arch TO tele_arch_migrator;
