@@ -5,6 +5,7 @@ LABEL org.opencontainers.image.source="https://github.com/Quantum103/Tele_arch" 
       org.opencontainers.image.title="Tele_arch Platform Context Key Provisioner"
 
 WORKDIR /src
+RUN mkdir -p /out
 COPY deploy/postgres/provisioner/go.mod ./
 RUN go mod download
 COPY deploy/postgres/provisioner/ ./
