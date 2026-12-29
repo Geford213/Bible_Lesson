@@ -8,12 +8,14 @@ Engine history table is authoritative for applied versions.
 
 | Version | Owner | Filename | Purpose | Dependency | Status |
 |---:|---|---|---|---|---|
-| 000001 | Platform | `000001_platform_security_foundation.up.sql` | Create service schemas and owner roles, protected HMAC key storage/verifier, registered system-operation table, Platform audit ledger and controlled function grants | C0 PostgreSQL bootstrap and Migration Engine | Reserved for C2; merged through PR #24 and privilege-order fix PR #26; PostgreSQL execution validation pending |
-| 000002 | Auth | `000002_auth_domain_schema.up.sql` | Create Auth-owned credentials, authorization, sessions, MFA, local security events and transactional audit outbox | Platform security foundation 000001 | Reserved for C3-A; not applied |
-| 020000 | User | `020000_user_domain_schema.up.sql` | Create User-owned students, curator assignments, staff profiles/read projection, read-only Auth compatibility views, referrals, conversations, deliveries, Telegram receipts, local staff audit and audit outbox | Platform 000001 and C2 security foundation | Reserved by C3-B; pending PostgreSQL 18 integration verification |
-| 020001 | User | `020001_user_curator_rls.up.sql` | Enforce live Auth authorization revision and User curator assignment isolation in student, conversation, message, read and delivery RLS policies | User 020000 domain schema | Reserved by C3-B; pending PostgreSQL 18 integration verification |
-| 020002 | User | `020002_user_conversation_graph_integrity.up.sql` | Enforce same-conversation message/delivery and response-wait/delivery relationships using composite foreign keys and a SECURITY INVOKER guard trigger | User 020000 domain schema | Reserved by C3-B finalization; not applied |
-| 020003 | User | `020003_user_staff_projection_rls_hardening.up.sql` | Scope Auth authorization projection reads to the current actor, restrict writes to signed service context, and remove indirect assignment-policy recursion | User 020001 RLS policies | Reserved by C3-B finalization; not applied |
+| 000001 | Platform | `000001_platform_security_foundation.up.sql` | Create service schemas and owner roles, protected HMAC key storage/verifier, registered system-operation table, Platform audit ledger and controlled function grants | C0 PostgreSQL bootstrap and Migration Engine | C2 integrated into foundation; PostgreSQL 18 application not verified |
+| 000002 | Auth | `000002_auth_domain_schema.up.sql` | Create Auth-owned credentials, authorization, sessions, MFA, local security events and transactional audit outbox | Platform security foundation 000001 | Reserved by Auth; PostgreSQL 18 application not verified |
+| 000003 | Platform | `000003_platform_context_key_type_scoping.up.sql` | Restrict HMAC key IDs to explicit context types; legacy User key excludes `actor`, while a separate Auth key may sign only Auth actor contexts | Platform 000001 | Reserved by TASK 2 security hardening; PostgreSQL 18 application not verified |
+| 020000 | User | `020000_user_domain_schema.up.sql` | Create User-owned students, curator assignments, staff profiles/read projection, read-only Auth compatibility views, referrals, conversations, deliveries, Telegram receipts, local staff audit and audit outbox | Platform 000001 and C2 security foundation | Reserved by User; PostgreSQL 18 application not verified |
+| 020001 | User | `020001_user_curator_rls.up.sql` | Enforce live Auth authorization revision and User curator assignment isolation in student, conversation, message, read and delivery RLS policies | User 020000 domain schema | Reserved by User; PostgreSQL 18 application not verified |
+| 020002 | User | `020002_user_conversation_graph_integrity.up.sql` | Enforce same-conversation message/delivery and response-wait/delivery relationships using composite foreign keys and a SECURITY INVOKER guard trigger | User 020000 domain schema | Reserved by User; PostgreSQL 18 application not verified |
+| 020003 | User | `020003_user_staff_projection_rls_hardening.up.sql` | Scope Auth authorization projection reads to the current actor, restrict writes to signed service context, and remove indirect assignment-policy recursion | User 020001 RLS policies | Reserved by User; PostgreSQL 18 application not verified |
+| 020004 | User | `020004_user_staff_profile_and_student_crud_hardening.up.sql` | Split staff-profile and Student CRUD policies; restrict staff directory visibility to own profile, assigned curator profile or current administrator; prevent curator hard-delete of Student rows | User 020001 and 020003 RLS policies | Reserved by TASK 2; PostgreSQL 18 application not verified |
 
 ## Allocation rules
 
@@ -25,45 +27,31 @@ Engine history table is authoritative for applied versions.
 6. If a reservation is abandoned before application, update the registry in a reviewed commit; never reassign an already-applied version.
 7. Check this registry and `db/migrations/` before adding any migration.
 
-## C2 reservation
+## C2 and Platform security hardening
 
-- Branch: `infrastructure/postgresql-security-foundation`
-- Base: `integration/postgresql-foundation`
-- Base SHA: `f58ecf7cdd3f846212ef0b827b6fb56e6a8ee4f7`
-- Merged into target by: `2a015aa5b549b64079c2950ca5e0da6f13f4c2b1`
-- Reserved version: `000001`
-- Migration: `db/migrations/000001_platform_security_foundation.up.sql`
-- Follow-up: PR #26 merged the schema-grant-before-owner-transfer correction into `integration/postgresql-foundation`; target now includes commit `ed31df183dd797205951989cb48af4c1bfe7b19d`.
-- Status: C2 is integrated, but successful application is not claimed. GitHub Actions attempts on the target failed before runner assignment (job steps/logs were not generated); reruns showed the same condition.
+- Base integration branch: `integration/postgresql-foundation`.
+- C2 migration: `000001_platform_security_foundation.up.sql`.
+- TASK 2 adds `000003_platform_context_key_type_scoping.up.sql`.
+- The new Platform key-provisioner bootstrap creates the NOLOGIN owner/verifier/audit roles and grants the dedicated Migration Engine role only the membership/DDL delegation needed to perform controlled owner transfers.
+- Status: migration files and deployment bootstrap are committed on the security-hardening branch. No successful PostgreSQL 18 execution is claimed.
 
-## C3-A reservation
+## Auth reservation
 
-- Branch: `implementation/postgresql-auth`
-- Base: `integration/postgresql-foundation` at `ed31df183dd797205951989cb48af4c1bfe7b19d`
-- Reserved version: `000002`
-- Migration: `db/migrations/000002_auth_domain_schema.up.sql`
-- Status: reserved; implementation is committed on `implementation/postgresql-auth`. It has not been applied to a live/disposable PostgreSQL instance; GitHub Actions has not assigned a runner.
+- Branch: `implementation/postgresql-auth`.
+- Migration: `db/migrations/000002_auth_domain_schema.up.sql`.
+- Status: Auth implementation and the Auth-only actor-context signer are committed on the Auth feature branch. PostgreSQL 18 application is not verified.
 
-## User C3-B reservation
+## User reservations
 
-- Branch: `implementation/postgresql-user`
-- Base: `integration/postgresql-foundation` after the C2 security-foundation repair
-- Reserved version: `020000`
-- Migration: `db/migrations/020000_user_domain_schema.up.sql`
-- Status: reserved; not applied.
+- Branch: `implementation/postgresql-user`.
+- Migrations: `020000`, `020001`, `020002`, `020003`, and `020004`.
+- Status: User implementation and RLS hardening are committed on the User feature branch. PostgreSQL 18 application is not verified.
 
-## User C3-B RLS hardening reservation
+## Known cross-workstream allocation conflict
 
-- Branch: `implementation/postgresql-user`
-- Reserved version: `020001`
-- Migration: `db/migrations/020001_user_curator_rls.up.sql`
-- Status: reserved; not applied.
-
-## User C3-B finalization reservations
-
-- Branch: `implementation/postgresql-user`
-- Reserved versions: `020002` and `020003`
-- Migrations:
-  - `db/migrations/020002_user_conversation_graph_integrity.up.sql`
-  - `db/migrations/020003_user_staff_projection_rls_hardening.up.sql`
-- Status: reserved; not applied.
+The separate Lessons implementation branch also reserves `000002` for
+`000002_lessons_persistence.up.sql`, while Auth reserves `000002` for
+`000002_auth_domain_schema.up.sql`. This TASK 2 validation scope is Auth + User
+and does not include applying Lessons migrations. The global registry therefore
+still has a cross-service version collision; do not renumber either migration
+until the applied-history state of every target database is established.

@@ -11,7 +11,6 @@ read_secret() {
 }
 AUTH_PW=$(read_secret "$SECRET_ROOT/auth/auth_runtime_password")
 USER_PW=$(read_secret "$SECRET_ROOT/user/DATABASE_PASSWORD")
-USER_SYS_PW=$(read_secret "$SECRET_ROOT/user-system/DATABASE_SYSTEM_PASSWORD")
 LESSONS_PW=$(read_secret "$SECRET_ROOT/lessons/lessons_runtime_password")
 LESSONS_SYS_PW=$(read_secret "$SECRET_ROOT/lessons/lessons_system_password")
 MIGRATOR_PW=$(read_secret "$SECRET_ROOT/migrator/tele_arch_migrator_password")
@@ -19,6 +18,8 @@ PLATFORM_KEY_PW=$(read_secret "$SECRET_ROOT/platform/platform_key_provisioner_pa
 PLATFORM_AUDIT_PW=$(read_secret "$SECRET_ROOT/platform/platform_audit_ingestor_password")
 psql --no-psqlrc --set ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<SQL
 DO \$bootstrap\$
+DECLARE
+    role_name text;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'auth_runtime') THEN
         EXECUTE format('CREATE ROLE auth_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$AUTH_PW');
@@ -31,9 +32,9 @@ BEGIN
         EXECUTE format('ALTER ROLE user_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$USER_PW');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'user_system') THEN
-        EXECUTE format('CREATE ROLE user_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD %L', '$USER_SYS_PW');
+        EXECUTE 'CREATE ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS';
     ELSE
-        EXECUTE format('ALTER ROLE user_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD %L', '$USER_SYS_PW');
+        EXECUTE 'ALTER ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS PASSWORD NULL';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'lessons_runtime') THEN
         EXECUTE format('CREATE ROLE lessons_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$LESSONS_PW');
@@ -60,12 +61,45 @@ BEGIN
     ELSE
         EXECUTE format('ALTER ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$PLATFORM_AUDIT_PW');
     END IF;
+
+    -- C2 technical owner/verifier roles are created by bootstrap so the
+    -- dedicated Migration Engine role never needs CREATEROLE or SUPERUSER.
+    FOREACH role_name IN ARRAY ARRAY[
+        'auth_owner', 'user_owner', 'lessons_owner', 'platform_owner',
+        'platform_context_verifier', 'platform_audit_writer'
+    ] LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = role_name) THEN
+            EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOBYPASSRLS', role_name);
+        ELSE
+            EXECUTE format('ALTER ROLE %I NOLOGIN NOSUPERUSER NOBYPASSRLS', role_name);
+        END IF;
+    END LOOP;
 END
 \$bootstrap\$;
+REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-GRANT CONNECT, CREATE ON DATABASE tele_arch TO tele_arch_migrator;
+GRANT CONNECT ON DATABASE tele_arch TO tele_arch_migrator;
+GRANT CREATE ON DATABASE tele_arch TO tele_arch_migrator WITH GRANT OPTION;
+GRANT auth_owner, user_owner, lessons_owner, platform_owner,
+      platform_context_verifier, platform_audit_writer
+TO tele_arch_migrator WITH ADMIN OPTION, INHERIT FALSE, SET TRUE;
 GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
-GRANT CONNECT ON DATABASE tele_arch TO auth_runtime, user_runtime, user_system, lessons_runtime, lessons_system, platform_key_provisioner, platform_audit_ingestor;
+GRANT CONNECT ON DATABASE tele_arch TO auth_runtime, user_runtime, lessons_runtime, lessons_system, platform_key_provisioner, platform_audit_ingestor, tele_arch_migrator;
+REVOKE CONNECT ON DATABASE tele_arch FROM user_system;
+DO \$memberships\$
+DECLARE
+    role_name text;
+BEGIN
+    FOREACH role_name IN ARRAY ARRAY[
+        'auth_owner', 'user_owner', 'lessons_owner', 'platform_owner',
+        'platform_context_verifier', 'platform_audit_writer', 'tele_arch_migrator'
+    ] LOOP
+        IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = role_name) THEN
+            EXECUTE format('REVOKE %I FROM user_system', role_name);
+        END IF;
+    END LOOP;
+END
+\$memberships\$;
 SQL
-unset AUTH_PW USER_PW USER_SYS_PW LESSONS_PW LESSONS_SYS_PW MIGRATOR_PW PLATFORM_KEY_PW PLATFORM_AUDIT_PW
+unset AUTH_PW USER_PW LESSONS_PW LESSONS_SYS_PW MIGRATOR_PW PLATFORM_KEY_PW PLATFORM_AUDIT_PW
 printf '%s\n' 'PostgreSQL application and Platform technical roles are provisioned.'
