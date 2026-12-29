@@ -72,7 +72,9 @@ jobs:
               lessons_system, tele_arch_migrator,
               platform_key_provisioner, platform_audit_ingestor;
           GRANT CREATE ON DATABASE tele_arch TO tele_arch_migrator WITH GRANT OPTION;
-          GRANT auth_owner, user_owner, lessons_owner, platform_owner,\n                platform_context_verifier, platform_audit_writer\n          TO tele_arch_migrator WITH ADMIN OPTION, INHERIT FALSE, SET TRUE;
+          GRANT auth_owner, user_owner, lessons_owner, platform_owner,
+                platform_context_verifier, platform_audit_writer
+          TO tele_arch_migrator WITH ADMIN OPTION, INHERIT FALSE, SET TRUE;
           REVOKE CREATE ON SCHEMA public FROM PUBLIC;
           GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
           SQL
