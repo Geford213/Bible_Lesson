@@ -74,6 +74,21 @@ func TestSignActorRLSContextRequiresValidatedActiveCurrentStaff(t *testing.T) {
 			wantErr: ErrInvalidStaffSession,
 		},
 		{
+			name: "MFA not verified",
+			mutate: func(store *fakeActorContextStore) { store.lookupIdentity.MFAAuthenticated = false },
+			wantErr: ErrInvalidStaffSession,
+		},
+		{
+			name: "password change required",
+			mutate: func(store *fakeActorContextStore) { store.lookupIdentity.MustChangePassword = true },
+			wantErr: ErrInvalidStaffSession,
+		},
+		{
+			name: "expired session",
+			mutate: func(store *fakeActorContextStore) { store.lookupIdentity.ExpiresAt = time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC) },
+			wantErr: ErrInvalidStaffSession,
+		},
+		{
 			name: "inactive account",
 			mutate: func(store *fakeActorContextStore) { store.snapshot.AccountStatus = "inactive" },
 			wantErr: ErrInvalidStaffSession,
