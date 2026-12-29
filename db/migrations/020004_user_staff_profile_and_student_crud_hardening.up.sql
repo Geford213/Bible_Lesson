@@ -13,31 +13,27 @@ CREATE POLICY user_staff_profiles_read_scope
     FOR SELECT TO user_runtime
     USING (
         "user".verified_context('service') IS NOT NULL
-        OR (
-            "user".verified_context('actor') IS NOT NULL
-            AND (
-                staff_id = COALESCE(
-                    ("user".verified_context('actor')->>'actor_staff_id')::bigint,
-                    -1
-                )
-                OR EXISTS (
-                    SELECT 1
-                    FROM "user".staff_authorization_projection authorization
-                    WHERE authorization.staff_id = COALESCE(
-                        ("user".verified_context('actor')->>'actor_staff_id')::bigint,
-                        -1
-                    )
-                      AND authorization.auth_status = 'active'
-                      AND authorization.authorization_revision = COALESCE(
-                          ("user".verified_context('actor')->>'authorization_revision')::bigint,
-                          -1
-                      )
-                      AND 'administrator' = ANY(authorization.role_codes)
-                )
-            )
+        OR EXISTS (
+            SELECT 1
+            FROM "user".staff_authorization_projection authorization
+            WHERE authorization.auth_status = 'active'
+              AND authorization.authorization_revision = COALESCE(
+                  ("user".verified_context('actor')->>'authorization_revision')::bigint,
+                  -1
+              )
+              AND authorization.staff_id = COALESCE(
+                  ("user".verified_context('actor')->>'actor_staff_id')::bigint,
+                  -1
+              )
+              AND (
+                  staff_id = authorization.staff_id
+                  OR 'administrator' = ANY(authorization.role_codes)
+              )
+              AND authorization.role_codes && ARRAY['administrator', 'curator']::text[]
         )
         OR (
-            "user".verified_context('student') IS NOT NULL
+            business_status = 'active'
+            AND "user".verified_context('student') IS NOT NULL
             AND EXISTS (
                 SELECT 1
                 FROM "user".student_curator_assignments assignment
