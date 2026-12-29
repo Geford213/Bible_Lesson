@@ -13,6 +13,8 @@ Engine history table is authoritative for applied versions.
 | 020001 | User | `020001_user_curator_rls.up.sql` | Enforce live Auth authorization revision and User curator assignment isolation in student, conversation, message, read and delivery RLS policies | User 020000 domain schema | Reserved by `implementation/postgresql-user`; pending PostgreSQL 18 integration verification |
 | 020002 | User | `020002_user_conversation_graph_integrity.up.sql` | Enforce same-conversation message/delivery and response-wait/delivery relationships using composite foreign keys and a SECURITY INVOKER guard trigger | User 020000 domain schema | Reserved by User C3-B finalization; not applied |
 | 020003 | User | `020003_user_staff_projection_rls_hardening.up.sql` | Scope Auth authorization projection reads to the current actor, restrict writes to signed service context, and remove indirect assignment-policy recursion | User 020001 RLS policies | Reserved by User C3-B finalization; not applied |
+| 020004 | User | `020004_user_staff_profile_and_student_crud_hardening.up.sql` | Restrict staff profile directory reads/writes to current Auth actor/service scopes and harden student CRUD | User 020003 projection RLS hardening | Reserved by User PostgreSQL implementation; verify application before release |
+| 020005 | User | `020005_user_staff_authorization_commands.up.sql` | Persist User-side role mutation idempotency keys and original target authorization revisions for safe cross-service replay | User 020000 staff profiles and User 020003 service-only projection RLS | Reserved by TASK 3; pending PostgreSQL 18 migration validation |
 
 ## Allocation rules
 
