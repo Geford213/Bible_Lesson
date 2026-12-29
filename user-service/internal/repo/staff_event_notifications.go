@@ -263,6 +263,7 @@ func (r *StaffEventNotificationRepository) MarkStaffEventNotificationFailed(ctx 
 }
 
 func (r *StaffEventNotificationRepository) MarkStaffEventNotificationCancelled(ctx context.Context, id int64, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	attempt := 0
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	if attempt <= 0 { return ErrInvalidInput }
