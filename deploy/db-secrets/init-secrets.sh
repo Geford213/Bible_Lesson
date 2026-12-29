@@ -94,7 +94,12 @@ done
 used=''
 auth=$(ensure_password "$AUTH_DIR/auth_runtime_password" "$used"); used=$auth
 user=$(ensure_password "$USER_DIR/DATABASE_PASSWORD" "$used"); used="$used $user"
-user_system=$(ensure_password "$USER_DIR/DATABASE_SYSTEM_PASSWORD" "$used"); used="$used $user_system"
+# User Service no longer has a system/BYPASSRLS database pool. Remove the
+# credential from legacy secret volumes so it cannot be reused accidentally.
+if [ -e "$USER_DIR/DATABASE_SYSTEM_PASSWORD" ] || [ -L "$USER_DIR/DATABASE_SYSTEM_PASSWORD" ]; then
+    [ -f "$USER_DIR/DATABASE_SYSTEM_PASSWORD" ] && [ ! -L "$USER_DIR/DATABASE_SYSTEM_PASSWORD" ] || fail "invalid legacy User system credential file"
+    rm -f "$USER_DIR/DATABASE_SYSTEM_PASSWORD" || fail "cannot remove retired User system credential"
+fi
 lessons=$(ensure_password "$LESSONS_DIR/lessons_runtime_password" "$used"); used="$used $lessons"
 lessons_system=$(ensure_password "$LESSONS_DIR/lessons_system_password" "$used"); used="$used $lessons_system"
 migrator=$(ensure_password "$MIGRATOR_DIR/tele_arch_migrator_password" "$used"); used="$used $migrator"
@@ -119,4 +124,4 @@ for dir in "$AUTH_DIR" "$AUTH_CONTEXT_DIR" "$USER_DIR" "$LESSONS_DIR" "$MIGRATOR
 done
 
 printf '%s\n' 'PostgreSQL credentials and Platform context secrets are present with restricted permissions.'
-unset auth user user_system lessons lessons_system migrator platform_key_password platform_audit_password bootstrap used context_key context_key_id auth_actor_context_key auth_actor_context_key_id
+unset auth user lessons lessons_system migrator platform_key_password platform_audit_password bootstrap used context_key context_key_id auth_actor_context_key auth_actor_context_key_id
