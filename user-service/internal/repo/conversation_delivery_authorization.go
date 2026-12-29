@@ -134,6 +134,7 @@ func (r *ConversationDeliveryRepository) IsCurrentAdminEscalation(ctx context.Co
 // AuthorizeDelivery revalidates the recipient against the current assignment/role and
 // the exact outbox attempt. attempt_count is a monotonic fencing token.
 func (r *ConversationDeliveryRepository) AuthorizeDelivery(ctx context.Context, deliveryID int64, attempt int) (domain.DeliveryAuthorization, error) {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || attempt <= 0 {
 		return domain.DeliveryAuthorization{}, ErrInvalidInput
 	}
