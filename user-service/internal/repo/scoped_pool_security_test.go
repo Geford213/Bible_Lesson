@@ -135,9 +135,9 @@ func TestSignedExecutorRejectsUnscopedRepositoryOperation(t *testing.T) {
 	}
 }
 
-func TestWithUserServiceRLSContextExplicitlyOverridesActorScope(t *testing.T) {
+func TestwithUserServiceRLSContextExplicitlyOverridesActorScope(t *testing.T) {
 	actorCtx := WithActorRLS(context.Background(), 42, 7, "opaque-session-token")
-	serviceCtx := WithUserServiceRLSContext(actorCtx)
+	serviceCtx := withUserServiceRLSContext(actorCtx)
 
 	if _, ok := serviceCtx.Value(actorRLSContextKey{}).(actorRLSIdentity); !ok {
 		t.Fatal("explicit service context should retain actor metadata for application/audit use")
