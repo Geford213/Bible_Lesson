@@ -92,9 +92,9 @@ func createSecurityRoles(t *testing.T,ctx context.Context,admin *pgx.Conn) {
   "CREATE ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '"+sfAuditPassword+"'",
   "REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC",
   "GRANT CONNECT ON DATABASE tele_arch TO auth_runtime,user_runtime,lessons_runtime,lessons_system,tele_arch_migrator,platform_key_provisioner,platform_audit_ingestor",
-  "GRANT CREATE ON DATABASE tele_arch TO tele_arch_migrator",
+  "GRANT CREATE ON DATABASE tele_arch TO tele_arch_migrator WITH GRANT OPTION",
   "GRANT USAGE,CREATE ON SCHEMA public TO tele_arch_migrator",
-  "GRANT auth_owner,user_owner,lessons_owner,platform_owner,platform_context_verifier,platform_audit_writer TO tele_arch_migrator WITH INHERIT FALSE, SET TRUE",
+  "GRANT auth_owner,user_owner,lessons_owner,platform_owner,platform_context_verifier,platform_audit_writer TO tele_arch_migrator WITH ADMIN OPTION, INHERIT FALSE, SET TRUE",
  }
  for _,sql:=range statements { if _,err:=admin.Exec(ctx,sql); err!=nil { t.Fatalf("prepare security integration DB: %v SQL=%s",err,sql) } }
 }
