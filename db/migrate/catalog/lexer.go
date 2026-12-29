@@ -233,6 +233,15 @@ func isIdentifierContinueAt(sql string, i int) bool {
 	return r == '_' || r == '$' || unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
+func forbiddenSetStatement(statement []sqlToken) bool {
+	word := func(index int, expected string) bool {
+		return index < len(statement) && statement[index].kind == tokenWord && statement[index].text == expected
+	}
+	return word(1, "role") ||
+		(word(1, "session") && (word(2, "role") || word(2, "authorization"))) ||
+		(word(1, "local") && word(2, "session") && word(3, "authorization"))
+}
+
 func findNonTransactionalStatement(tokens []sqlToken) string {
 	start := 0
 	for end := 0; end <= len(tokens); end++ {
@@ -340,11 +349,7 @@ func forbiddenStatement(statement []sqlToken) string {
 		return "CHECKPOINT"
 	case word(0, "discard") && word(1, "all"):
 		return "DISCARD ALL"
-	case word(0, "set") && (
-		word(1, "role") ||
-			(word(1, "session") && (word(2, "role") || word(2, "authorization"))) ||
-			(word(1, "local") && word(2, "session") && word(3, "authorization"))
-	):
+	case word(0, "set") && forbiddenSetStatement(statement):
 		return "SET ROLE/SESSION AUTHORIZATION"
 	case word(0, "reset") && word(1, "session") && word(2, "authorization"):
 		return "RESET SESSION AUTHORIZATION"
