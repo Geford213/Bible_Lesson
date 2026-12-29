@@ -10,11 +10,12 @@ import (
 )
 
 type bootstrapAdministratorStoreStub struct {
-	called      bool
-	email       string
+	StaffAuthStore
+	called       bool
+	email        string
 	passwordHash string
-	created     bool
-	err         error
+	created      bool
+	err          error
 }
 
 func (s *bootstrapAdministratorStoreStub) EnsureBootstrapAdministrator(
@@ -25,6 +26,10 @@ func (s *bootstrapAdministratorStoreStub) EnsureBootstrapAdministrator(
 	s.email = email
 	s.passwordHash = passwordHash
 	return s.created, s.err
+}
+
+type unsupportedBootstrapAdministratorStore struct {
+	StaffAuthStore
 }
 
 func TestEnsureBootstrapAdministratorHashesPasswordAndNormalizesEmail(t *testing.T) {
@@ -102,7 +107,7 @@ func TestEnsureBootstrapAdministratorPropagatesRepositoryError(t *testing.T) {
 }
 
 func TestEnsureBootstrapAdministratorRequiresSupportedStore(t *testing.T) {
-	svc := &StaffAuthService{store: struct{}{}}
+	svc := &StaffAuthService{store: unsupportedBootstrapAdministratorStore{}}
 	if _, err := svc.EnsureBootstrapAdministrator(context.Background(), "", ""); !errors.Is(err, domain.ErrInvalidState) {
 		t.Fatalf("error = %v, want invalid state", err)
 	}
