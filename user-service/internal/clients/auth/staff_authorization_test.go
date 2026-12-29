@@ -28,7 +28,8 @@ func TestValidateStaffLoadsAuthoritativeAuthorizationSnapshot(t *testing.T) {
 				t.Errorf("contract version header = %q", r.Header.Get("X-Contract-Version"))
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(StaffAuthorizationSnapshot{
+			w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(StaffAuthorizationSnapshot{
 				APIVersion: 1, Permissions: []string{}, StaffID: 77, AuthStatus: "active", RoleCodes: []string{"curator"},
 				AuthorizationRevision: 19, LoginEmail: "curator@example.invalid",
 			})
