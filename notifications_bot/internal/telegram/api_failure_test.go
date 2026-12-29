@@ -35,7 +35,14 @@ func TestTelegramAPIHonorsCallerDeadline(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	}))
-	defer server.Close()
+	defer func() {
+		// Server.Close waits for active handlers but does not forcibly close
+		// their connections. Explicitly close the client connection so the
+		// handler's request context is cancelled even on runners where the
+		// transport keeps the timed-out connection alive briefly.
+		server.CloseClientConnections()
+		server.Close()
+	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
