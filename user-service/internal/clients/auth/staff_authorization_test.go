@@ -300,3 +300,16 @@ func TestStaffAuthorizationClientDoesNotForwardInternalTokenAcrossRedirect(t *te
 		t.Fatal("internal service token leaked into an error response")
 	}
 }
+
+
+func TestStaffAuthorizationSnapshotFailsClosedWhenAuthIsUnavailable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	client := New(server.URL, "user-service-private-test-token")
+	if _, err := client.GetStaffAuthorizationSnapshot(context.Background(), 77); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Auth unavailable error = %v, want ErrUnavailable", err)
+	}
+}
