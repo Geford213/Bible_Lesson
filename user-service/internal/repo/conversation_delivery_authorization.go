@@ -9,6 +9,7 @@ import (
 )
 
 func (r *ConversationDeliveryRepository) CheckCuratorDelivery(ctx context.Context, deliveryID, staffID, telegramID int64, expectedAttempt ...int) (domain.DeliveryAuthorization, error) {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || staffID <= 0 || telegramID <= 0 {
 		return domain.DeliveryAuthorization{}, ErrInvalidInput
 	}
