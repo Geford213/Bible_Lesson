@@ -214,6 +214,15 @@ func TestLoadDirRejectsNonTransactionalStatements(t *testing.T) {
 	}
 }
 
+func TestLoadDirAllowsTransactionLocalRoleSwitch(t *testing.T) {
+	dir := t.TempDir()
+	sql := "SET LOCAL ROLE user_owner;\nALTER TABLE \"user\".students ADD COLUMN migration_probe integer;\nRESET ROLE;"
+	writeMigration(t, dir, "000001_local_role.up.sql", sql)
+	if _, err := LoadDir(dir); err != nil {
+		t.Fatalf("LoadDir() rejected transaction-local role switching: %v", err)
+	}
+}
+
 func TestLoadDirDoesNotTreatCommentsStringsOrQuotedIdentifiersAsCommands(t *testing.T) {
 	dir := t.TempDir()
 	sql := `-- BEGIN; COMMIT; VACUUM;
@@ -328,7 +337,10 @@ func TestLoadDirRejectsSessionAndSubscriptionOperations(t *testing.T) {
 		"CHECKPOINT;",
 		"DISCARD ALL;",
 		"SET ROLE postgres;",
-		"RESET ROLE;",
+		"SET SESSION ROLE postgres;",
+		"SET SESSION AUTHORIZATION postgres;",
+		"SET LOCAL SESSION AUTHORIZATION postgres;",
+		"RESET SESSION AUTHORIZATION;",
 		"ALTER SUBSCRIPTION sample REFRESH PUBLICATION;",
 	}
 	for i, sql := range unsupported {
