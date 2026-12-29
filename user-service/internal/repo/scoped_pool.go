@@ -48,13 +48,16 @@ type actorRLSContextKey struct{}
 // WithActorRLS binds a staff operation to the Auth-validated staff identity and
 // current authorization revision. The revision is required by C2 actor tokens.
 func WithActorRLS(ctx context.Context, staffID, authorizationRevision int64, sessionTokens ...string) context.Context {
-	if staffID <= 0 || authorizationRevision <= 0 || len(sessionTokens) != 1 || strings.TrimSpace(sessionTokens[0]) == "" {
-		return ctx
+	var sessionToken string
+	if len(sessionTokens) == 1 {
+		sessionToken = strings.TrimSpace(sessionTokens[0])
 	}
+	// Always retain actor intent. Missing/invalid identity must fail in the
+	// executor, never fall back to the default signed service context.
 	return context.WithValue(ctx, actorRLSContextKey{}, actorRLSIdentity{
 		staffID: staffID,
 		revision: authorizationRevision,
-		sessionToken: sessionTokens[0],
+		sessionToken: sessionToken,
 	})
 }
 
@@ -94,7 +97,8 @@ func WithUserServiceRLSContext(ctx context.Context) context.Context {
 
 func withStudentRLS(ctx context.Context, studentID int64) context.Context {
 	if studentID <= 0 {
-		return ctx
+		// Retain the requested student scope so the executor fails closed.
+		return context.WithValue(ctx, studentRLSContextKey{}, studentRLSIdentity{studentID: studentID})
 	}
 	// A request authenticated as staff must retain its Auth-issued actor
 	// context. Repository methods still validate the requested student against
@@ -112,9 +116,6 @@ func withStudentRLS(ctx context.Context, studentID int64) context.Context {
 // identify the registration path; it produces a service context until User
 // resolves the Telegram identity to a canonical student row.
 func withTelegramRLS(ctx context.Context, telegramID int64) context.Context {
-	if telegramID <= 0 {
-		return ctx
-	}
 	return context.WithValue(ctx, studentRLSContextKey{}, studentRLSIdentity{telegramID: telegramID})
 }
 
@@ -175,8 +176,11 @@ func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, 
 	} else if actorScoped {
 		studentScoped = false
 	}
-	if actorScoped && (actor.staffID <= 0 || actor.revision <= 0) {
+	if actorScoped && (actor.staffID <= 0 || actor.revision <= 0 || actor.sessionToken == "") {
 		return nil, errors.New("invalid Auth actor authorization context")
+	}
+	if studentScoped && identity.studentID <= 0 && identity.telegramID <= 0 {
+		return nil, errors.New("invalid User student/Telegram RLS scope")
 	}
 
 	tx, err := p.pool.BeginTx(ctx, options)
