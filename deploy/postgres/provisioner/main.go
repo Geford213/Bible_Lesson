@@ -28,40 +28,22 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	keyHex, err := readSecretFile("PLATFORM_CONTEXT_HMAC_KEY_FILE", true)
+	userKey, userKeyID, err := readScopedKey("PLATFORM_CONTEXT_HMAC_KEY_FILE", "PLATFORM_CONTEXT_KEY_ID_FILE")
 	if err != nil {
 		return err
 	}
-	keyID, err := readSecretFile("PLATFORM_CONTEXT_KEY_ID_FILE", true)
+	authKey, authKeyID, err := readScopedKey("AUTH_ACTOR_CONTEXT_HMAC_KEY_FILE", "AUTH_ACTOR_CONTEXT_KEY_ID_FILE")
 	if err != nil {
 		return err
-	}
-
-	keyID = strings.TrimSpace(keyID)
-	keyHex = strings.TrimSpace(keyHex)
-	if !keyIDPattern.MatchString(keyID) {
-		return errors.New("invalid Platform context key ID")
-	}
-	if len(keyHex) != 64 {
-		return errors.New("Platform context key must contain 64 lowercase hexadecimal characters")
-	}
-	key, err := hex.DecodeString(keyHex)
-	if err != nil || len(key) != 32 {
-		return errors.New("invalid Platform context key encoding")
 	}
 
 	parsedURL, err := url.Parse(databaseURL)
 	if err != nil || parsedURL.Scheme != "postgres" && parsedURL.Scheme != "postgresql" {
 		return errors.New("invalid Platform key-provisioner database URL")
 	}
-	if parsedURL.User == nil {
-		return errors.New("Platform key-provisioner URL has no database user")
-	}
-	username := parsedURL.User.Username()
-	if username != "platform_key_provisioner" || parsedURL.Path != "/tele_arch" {
+	if parsedURL.User == nil || parsedURL.User.Username() != "platform_key_provisioner" || parsedURL.Path != "/tele_arch" {
 		return errors.New("Platform key-provisioner URL has an unexpected database identity")
 	}
-
 	config, err := pgx.ParseConfig(databaseURL)
 	if err != nil {
 		return fmt.Errorf("parse Platform key-provisioner database URL: %w", err)
@@ -91,23 +73,60 @@ func run() error {
 		previousValidUntil = &parsed
 	}
 
+	if err := provisionKey(ctx, connection, userKeyID, userKey, []string{"student", "service", "system_operation"}, previousValidUntil); err != nil {
+		return fmt.Errorf("provision User context key: %w", err)
+	}
+	// The Auth key is independently stored and is permitted to sign actor
+	// contexts only. Provisioning it does not rotate or expire the User key.
+	if err := provisionKey(ctx, connection, authKeyID, authKey, []string{"actor"}, previousValidUntil); err != nil {
+		return fmt.Errorf("provision Auth actor context key: %w", err)
+	}
+	return nil
+}
+
+func provisionKey(ctx context.Context, connection *pgx.Conn, keyID string, key []byte, types []string, previousValidUntil *time.Time) error {
 	var inserted bool
-	err = connection.QueryRow(
+	err := connection.QueryRow(
 		ctx,
-		"SELECT platform.provision_security_context_key($1, $2, $3)",
+		"SELECT platform.provision_security_context_key($1, $2, $3::text[], $4)",
 		keyID,
 		key,
+		types,
 		previousValidUntil,
 	).Scan(&inserted)
 	if err != nil {
-		return fmt.Errorf("call Platform key-provisioning function: %w", err)
+		return err
 	}
 	if inserted {
-		fmt.Println("Platform context key provisioned.")
+		fmt.Printf("Provisioned Platform RLS key scope %v.\n", types)
 	} else {
-		fmt.Println("Platform context key was already provisioned; persistent key material is unchanged.")
+		fmt.Printf("Platform RLS key scope %v was already provisioned; key material is unchanged.\n", types)
 	}
 	return nil
+}
+
+func readScopedKey(keyEnvironment, idEnvironment string) ([]byte, string, error) {
+	keyHex, err := readSecretFile(keyEnvironment, true)
+	if err != nil {
+		return nil, "", err
+	}
+	keyID, err := readSecretFile(idEnvironment, true)
+	if err != nil {
+		return nil, "", err
+	}
+	keyID = strings.TrimSpace(keyID)
+	keyHex = strings.TrimSpace(keyHex)
+	if !keyIDPattern.MatchString(keyID) {
+		return nil, "", fmt.Errorf("%s is invalid", idEnvironment)
+	}
+	if len(keyHex) != 64 {
+		return nil, "", fmt.Errorf("%s must contain 64 lowercase hexadecimal characters", keyEnvironment)
+	}
+	key, err := hex.DecodeString(keyHex)
+	if err != nil || len(key) != 32 {
+		return nil, "", fmt.Errorf("%s contains invalid key material", keyEnvironment)
+	}
+	return key, keyID, nil
 }
 
 func readSecretFile(environmentName string, rejectNewlines bool) (string, error) {
