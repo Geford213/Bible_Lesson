@@ -109,7 +109,7 @@ func (r *StaffManagementRepository) SyncStaffAuthorizationProjectionWithPermissi
 	}
 	// This is an explicit trusted service write after the service accepted an
 	// Auth-issued snapshot. Actor-scoped projection writes are denied by RLS.
-	ctx = WithUserServiceRLSContext(ctx)
+	ctx = withUserServiceRLSContext(ctx)
 	if roleCodes == nil {
 		roleCodes = []string{}
 	}
@@ -203,7 +203,7 @@ func (r *StaffManagementRepository) EnsureStaffBusinessProfileProjection(
 	if r == nil || r.pool == nil || staffID <= 0 || displayName == "" || len(displayName) > 200 {
 		return ErrInvalidInput
 	}
-	ctx = WithUserServiceRLSContext(ctx)
+	ctx = withUserServiceRLSContext(ctx)
 
 	_, err := r.pool.Exec(ctx, `
 		INSERT INTO "user".staff_profiles (

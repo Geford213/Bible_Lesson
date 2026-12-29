@@ -68,7 +68,7 @@ func TestSignedRLSContextDoesNotLeakAcrossPooledTransactions(t *testing.T) {
 		}
 	}
 
-	serviceCtx := WithUserServiceRLSContext(ctx)
+	serviceCtx := withUserServiceRLSContext(ctx)
 	if _, err := scoped.Exec(serviceCtx, "SELECT 1"); err != nil {
 		t.Fatalf("execute signed transaction and commit: %v", err)
 	}

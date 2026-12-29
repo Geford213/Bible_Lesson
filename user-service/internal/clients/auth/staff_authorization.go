@@ -229,7 +229,11 @@ func decodeAndValidateStaffAuthorizationSnapshot(
 	if err != nil || mediaType != "application/json" {
 		return fmt.Errorf("%w: Auth authorization response is not JSON", ErrUnavailable)
 	}
-	decoder := json.NewDecoder(io.LimitReader(resp.Body, maxStaffAuthorizationSnapshotBytes))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxStaffAuthorizationSnapshotBytes+1))
+	if err != nil || len(raw) > maxStaffAuthorizationSnapshotBytes {
+		return fmt.Errorf("%w: Auth authorization snapshot exceeds the response limit", ErrUnavailable)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(snapshot); err != nil {
 		return fmt.Errorf("%w: malformed Auth authorization snapshot", ErrUnavailable)
