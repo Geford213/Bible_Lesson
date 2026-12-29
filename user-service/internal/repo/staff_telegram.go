@@ -103,6 +103,7 @@ func (r *StaffTelegramRepository) IssueLinkToken(ctx context.Context, staffID in
 // BindTelegramAccount consumes a single-use token and updates only the User
 // business profile. Authentication identity and credentials remain in Auth.
 func (r *StaffTelegramRepository) BindTelegramAccount(ctx context.Context, telegramID int64, username string, tokenHash [32]byte) (domain.StaffTelegramAccount, error) {
+	ctx = withSystemAccess(ctx)
 	if r == nil || r.pool == nil || telegramID <= 0 {
 		return domain.StaffTelegramAccount{}, ErrInvalidInput
 	}
