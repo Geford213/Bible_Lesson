@@ -316,6 +316,7 @@ func (r *StaffEventNotificationRepository) update(ctx context.Context, id int64,
 // User-owned students, assignments, staff accounts and roles; the lesson enrollment
 // identifier is an opaque event reference owned by Lessons.
 func (r *StaffEventNotificationRepository) EnqueueStudentLessonCompleted(ctx context.Context, studentID, enrollmentID int64) error {
+	ctx = withSystemAccess(ctx)
 	if r == nil || r.pool == nil || studentID <= 0 || enrollmentID <= 0 {
 		return ErrInvalidInput
 	}
