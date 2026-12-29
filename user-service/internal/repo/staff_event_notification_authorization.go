@@ -16,6 +16,7 @@ func (r *StaffEventNotificationRepository) AuthorizeStaffEventNotification(
 	id int64,
 	expectedAttempt int,
 ) (domain.StaffNotificationAuthorization, error) {
+	ctx = withSystemAccess(ctx)
 	if r == nil || r.pool == nil || id <= 0 || expectedAttempt <= 0 {
 		return domain.StaffNotificationAuthorization{}, ErrInvalidInput
 	}
