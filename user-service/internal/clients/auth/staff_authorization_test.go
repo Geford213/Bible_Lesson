@@ -63,7 +63,7 @@ func TestAuthRoleCommandsUseStableIdempotencyKeyAndRevision(t *testing.T) {
 		var command staffRoleCommand
 		if err := json.NewDecoder(r.Body).Decode(&command); err != nil { t.Fatal(err) }
 		if command.APIVersion != 1 || command.ActorStaffID != 7 ||
-			command.ExpectedAuthorizationRevision != 11 || command.TargetStaffID != 9 ||
+			command.ExpectedAuthorizationRevision != 2 || command.TargetStaffID != 9 ||
 			command.RoleCode != "curator" || command.IdempotencyKey == "" ||
 			command.RequestID != command.IdempotencyKey || command.CorrelationID != command.IdempotencyKey {
 			t.Errorf("invalid Auth role command payload: %#v", command)
@@ -71,10 +71,9 @@ func TestAuthRoleCommandsUseStableIdempotencyKeyAndRevision(t *testing.T) {
 		calls++
 		if calls == 1 { firstKey = r.Header.Get("Idempotency-Key") } else { secondKey = r.Header.Get("Idempotency-Key") }
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(StaffAuthorizationSnapshot{
-			APIVersion: 1, Permissions: []string{}, StaffID: 9, AuthStatus: "active", RoleCodes: []string{"curator"},
-			AuthorizationRevision: 2, LoginEmail: "target@example.invalid",
+			APIVersion: 1, Permissions: []string{}, StaffID: 9, AuthStatus: "active", RoleCodes: []string{},
+			AuthorizationRevision: 4, CommandResultingRevision: 3, LoginEmail: "target@example.invalid",
 		})
 	}))
 	defer server.Close()
@@ -83,7 +82,9 @@ func TestAuthRoleCommandsUseStableIdempotencyKeyAndRevision(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		snapshot, err := client.GrantStaffRoleWithIdempotencyKey(context.Background(), 7, 2, 9, "curator", key)
 		if err != nil { t.Fatal(err) }
-		if snapshot.AuthorizationRevision != 2 { t.Fatalf("target revision = %d, want 2 (independent of actor revision 11)", snapshot.AuthorizationRevision) }
+		if snapshot.AuthorizationRevision != 4 || snapshot.CommandResultingRevision != 3 || len(snapshot.RoleCodes) != 0 {
+			t.Fatalf("late idempotency replay must retain command result revision 3 and return current snapshot revision 4: %#v", snapshot)
+		}
 	}
 	if calls != 2 || firstKey != key || secondKey != key {
 		t.Fatalf("role command retries did not reuse idempotency key: calls=%d first=%q second=%q", calls, firstKey, secondKey)
