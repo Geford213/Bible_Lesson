@@ -31,7 +31,6 @@ func userServiceInternalRoutes() []servicehttp.InternalServiceRoute {
 	// Student-facing Telegram bot: registration, referrals, learning-mode and
 	// conversation delivery. It is intentionally not allowed to use staff APIs.
 	for _, p := range []string{
-		"/internal/v1/users/students/telegram/{telegramID}",
 		"/internal/v1/users/students/by-telegram-id/{telegramID}",
 	} { add("lessons_bot", http.MethodGet, p) }
 	add("lessons_bot", http.MethodPost, "/internal/v1/users/students/ensure")
