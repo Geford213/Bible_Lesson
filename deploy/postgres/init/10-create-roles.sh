@@ -59,11 +59,28 @@ BEGIN
     ELSE
         EXECUTE format('ALTER ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$PLATFORM_AUDIT_PW');
     END IF;
+
+    -- C2 technical owner/verifier roles are created by bootstrap so the
+    -- dedicated Migration Engine role never needs CREATEROLE or SUPERUSER.
+    FOREACH role_name IN ARRAY ARRAY[
+        'auth_owner', 'user_owner', 'lessons_owner', 'platform_owner',
+        'platform_context_verifier', 'platform_audit_writer'
+    ] LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = role_name) THEN
+            EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOBYPASSRLS', role_name);
+        ELSE
+            EXECUTE format('ALTER ROLE %I NOLOGIN NOSUPERUSER NOBYPASSRLS', role_name);
+        END IF;
+    END LOOP;
 END
 \$bootstrap\$;
 REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-GRANT CONNECT, CREATE ON DATABASE tele_arch TO tele_arch_migrator;
+GRANT CONNECT ON DATABASE tele_arch TO tele_arch_migrator;
+GRANT CREATE ON DATABASE tele_arch TO tele_arch_migrator WITH GRANT OPTION;
+GRANT auth_owner, user_owner, lessons_owner, platform_owner,
+      platform_context_verifier, platform_audit_writer
+TO tele_arch_migrator WITH ADMIN OPTION, INHERIT FALSE, SET TRUE;
 GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
 GRANT CONNECT ON DATABASE tele_arch TO auth_runtime, user_runtime, lessons_runtime, lessons_system, platform_key_provisioner, platform_audit_ingestor, tele_arch_migrator;
 REVOKE CONNECT ON DATABASE tele_arch FROM user_system;
