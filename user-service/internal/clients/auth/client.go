@@ -87,7 +87,7 @@ func(c *Client) ValidateStaff(ctx context.Context,token string)(StaffIdentity,er
 		return StaffIdentity{},ErrUnauthorized
 	}
 	out.Roles=append([]string(nil),snapshot.RoleCodes...)
-	out.Permissions=append([]string(nil),snapshot.Permissions...)
+	out.Permissions=append([]string{},snapshot.Permissions...)
 	out.AuthorizationRevision=snapshot.AuthorizationRevision
 	return out,nil
 }
