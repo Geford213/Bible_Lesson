@@ -92,6 +92,7 @@ func (r *TelegramUpdateReceiptRepository) ClaimUpdate(ctx context.Context, botKe
 }
 
 func (r *TelegramUpdateReceiptRepository) MarkUpdateProcessed(ctx context.Context, botKey string, updateID int64, token string) error {
+	ctx = withSystemAccess(ctx)
 	if r == nil || r.pool == nil || !validTelegramBotKey(botKey) || updateID <= 0 || strings.TrimSpace(token) == "" {
 		return models.ErrInvalidInput
 	}
