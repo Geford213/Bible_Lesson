@@ -4,10 +4,9 @@ on:
   push:
     branches:
       - "infrastructure/**"
-      - "implementation/**"
   pull_request:
     branches:
-      - integration/postgresql-foundation
+      - validation/postgresql-auth-user
   workflow_dispatch:
 
 permissions:
