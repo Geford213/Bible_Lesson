@@ -569,7 +569,11 @@ func (s *StaffManagementService) changeStaffRoleWithIdempotencyKey(
 		// succeeded even when its HTTP response was lost. Retry must replay it.
 		return err
 	}
-	if snapshot.StaffID != targetID || snapshot.AuthorizationRevision <= 0 {
+	commandRevisionDelta := snapshot.CommandResultingRevision - expectedTargetRevision
+	if snapshot.StaffID != targetID || snapshot.AuthorizationRevision <= 0 ||
+		snapshot.CommandResultingRevision <= 0 ||
+		commandRevisionDelta < 0 || commandRevisionDelta > 1 ||
+		snapshot.AuthorizationRevision < snapshot.CommandResultingRevision {
 		return models.ErrServiceUnavailable
 	}
 
@@ -583,5 +587,5 @@ func (s *StaffManagementService) changeStaffRoleWithIdempotencyKey(
 	); err != nil {
 		return err
 	}
-	return commands.CompleteStaffAuthorizationCommand(ctx, idempotencyKey, snapshot.AuthorizationRevision)
+	return commands.CompleteStaffAuthorizationCommand(ctx, idempotencyKey, snapshot.CommandResultingRevision)
 }
