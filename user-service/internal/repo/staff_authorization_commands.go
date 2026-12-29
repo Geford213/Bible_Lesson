@@ -10,6 +10,46 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// ValidateStaffAuthorizationCommand rejects reuse of a durable idempotency key
+// for a different actor/target/operation/role tuple before remote Auth lookups.
+func (r *StaffManagementRepository) ValidateStaffAuthorizationCommand(
+	ctx context.Context,
+	idempotencyKey string,
+	actorID, targetID int64,
+	operation, roleCode string,
+) error {
+	key := strings.ToLower(strings.TrimSpace(idempotencyKey))
+	if r == nil || r.pool == nil || len(key) != 64 || actorID <= 0 ||
+		targetID <= 0 || actorID == targetID ||
+		(operation != "grant" && operation != "revoke") ||
+		(roleCode != "administrator" && roleCode != "curator") {
+		return ErrInvalidInput
+	}
+	if _, err := hex.DecodeString(key); err != nil {
+		return ErrInvalidInput
+	}
+
+	ctx = withUserServiceRLSContext(ctx)
+	var storedActorID, storedTargetID int64
+	var storedOperation, storedRoleCode string
+	err := r.pool.QueryRow(ctx, `
+		SELECT actor_staff_id, target_staff_id, operation, role_code
+		  FROM "user".staff_authorization_commands
+		 WHERE idempotency_key = $1
+	`, key).Scan(&storedActorID, &storedTargetID, &storedOperation, &storedRoleCode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return mapDatabaseError("validate User authorization command identity", err)
+	}
+	if storedActorID != actorID || storedTargetID != targetID ||
+		storedOperation != operation || storedRoleCode != roleCode {
+		return ErrConflict
+	}
+	return nil
+}
+
 // ReserveStaffAuthorizationCommand durably binds a public idempotency key to
 // one actor/target/operation/role tuple and the target's first observed Auth
 // revision. A retry ignores a newer observed revision and reuses the original.

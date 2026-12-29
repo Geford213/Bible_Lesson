@@ -481,6 +481,7 @@ type staffAuthorizationIdempotentClient interface {
 }
 
 type staffAuthorizationCommandStore interface {
+	ValidateStaffAuthorizationCommand(context.Context, string, int64, int64, string, string) error
 	ReserveStaffAuthorizationCommand(context.Context, string, int64, int64, string, string, int64) (int64, error)
 	CompleteStaffAuthorizationCommand(context.Context, string, int64) error
 }
@@ -528,6 +529,16 @@ func (s *StaffManagementService) changeStaffRoleWithIdempotencyKey(
 		return err
 	}
 
+	commands, ok := s.store.(staffAuthorizationCommandStore)
+	if !ok {
+		return models.ErrInvalidState
+	}
+	// Reject reuse of an already-bound key before making any target lookup in
+	// Auth. The key identifies one command tuple independently of target state.
+	if err := commands.ValidateStaffAuthorizationCommand(ctx, idempotencyKey, actorID, targetID, operation, roleCode); err != nil {
+		return err
+	}
+
 	authz, ok := s.auth.(staffAuthorizationReader)
 	if !ok {
 		return models.ErrServiceUnavailable
@@ -538,11 +549,6 @@ func (s *StaffManagementService) changeStaffRoleWithIdempotencyKey(
 	}
 	if targetSnapshot.StaffID != targetID || targetSnapshot.AuthorizationRevision <= 0 {
 		return models.ErrServiceUnavailable
-	}
-
-	commands, ok := s.store.(staffAuthorizationCommandStore)
-	if !ok {
-		return models.ErrInvalidState
 	}
 	expectedTargetRevision, err := commands.ReserveStaffAuthorizationCommand(
 		ctx, idempotencyKey, actorID, targetID, operation, roleCode,
