@@ -57,6 +57,9 @@ func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
 	studentA, studentB, actorID := seedUserRLSFixtures(t, ctx, admin)
 	assertStudentContextIsolation(t, ctx, runtime, key, keyID, studentA, studentB, actorID)
 	assertUnsignedAndForgedContextDenied(t, ctx, runtime, studentA)
+	assertStudentContextCRUD(t, ctx, runtime, key, keyID, studentA, studentB)
+	assertUntrustedContextCRUDDenied(t, ctx, runtime, studentA, studentB)
+	assertAdministratorRLSAccess(t, ctx, runtime, actorKey, actorKeyID, actorID+1, studentA, studentB)
 	assertUserKeyCannotSignActorContext(t, ctx, runtime, key, keyID, actorID)
 	assertActorContextAccess(t, ctx, runtime, actorKey, actorKeyID, actorID, studentA, studentB)
 	assertConversationForeignKeyConsistency(t, ctx, admin, studentA, studentB)
@@ -446,6 +449,175 @@ func assertUnsignedAndForgedContextDenied(t *testing.T, ctx context.Context, run
 		if err := tx.Commit(ctx); err != nil {
 			t.Fatalf("%s: commit: %v", test.name, err)
 		}
+	}
+}
+
+func assertStudentContextCRUD(t *testing.T, ctx context.Context, runtime *pgx.Conn, key []byte, keyID string, studentA, studentB int64) {
+	t.Helper()
+	tx, err := runtime.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin Student CRUD transaction: %v", err)
+	}
+	token := signUserTestContext(t, ctx, tx, key, keyID, rlscontext.StudentContext, fmt.Sprint(studentA), "", 0)
+	if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("set Student CRUD context: %v", err)
+	}
+
+	var ownRows, foreignRows int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".students WHERE id = $1`, studentA).Scan(&ownRows); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("Student SELECT own row: %v", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".students WHERE id = $1`, studentB).Scan(&foreignRows); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("Student SELECT foreign row: %v", err)
+	}
+	if ownRows != 1 || foreignRows != 0 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("Student SELECT scope: own=%d foreign=%d", ownRows, foreignRows)
+	}
+
+	tag, err := tx.Exec(ctx, `UPDATE "user".students SET display_name = 'Student RLS own update' WHERE id = $1`, studentA)
+	if err != nil || tag.RowsAffected() != 1 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("Student UPDATE own row: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+	tag, err = tx.Exec(ctx, `UPDATE "user".students SET display_name = 'forbidden foreign update' WHERE id = $1`, studentB)
+	if err != nil || tag.RowsAffected() != 0 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("Student UPDATE foreign row should affect zero rows: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+	tag, err = tx.Exec(ctx, `DELETE FROM "user".students WHERE id = $1`, studentB)
+	if err != nil || tag.RowsAffected() != 0 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("Student DELETE foreign row should affect zero rows: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+	tag, err = tx.Exec(ctx, `DELETE FROM "user".students WHERE id = $1`, studentA)
+	if err != nil || tag.RowsAffected() != 1 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("Student DELETE own row: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("rollback Student CRUD fixture changes: %v", err)
+	}
+
+	// A Student may not create or mutate another student's identity, even with
+	// a correctly signed context. Use a distinct key so a duplicate PK cannot
+	// be the reason this INSERT fails.
+	insertTx, err := runtime.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin Student INSERT denial test: %v", err)
+	}
+	insertToken := signUserTestContext(t, ctx, insertTx, key, keyID, rlscontext.StudentContext, fmt.Sprint(studentA), "", 0)
+	if _, err := insertTx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", insertToken); err != nil {
+		_ = insertTx.Rollback(ctx)
+		t.Fatalf("set Student INSERT denial context: %v", err)
+	}
+	if _, err := insertTx.Exec(ctx, `
+		INSERT INTO "user".students (id, telegram_id, display_name)
+		VALUES ($1, $2, 'forbidden foreign student')
+	`, studentB+1000, 779999); err == nil {
+		_ = insertTx.Rollback(ctx)
+		t.Fatal("Student context inserted a row outside its subject scope")
+	}
+	_ = insertTx.Rollback(ctx)
+}
+
+func assertUntrustedContextCRUDDenied(t *testing.T, ctx context.Context, runtime *pgx.Conn, studentA, studentB int64) {
+	t.Helper()
+	cases := []struct {
+		name string
+		setting string
+		value string
+	}{
+		{name: "missing context"},
+		{name: "unsigned legacy GUC", setting: "app.rls_student_id", value: fmt.Sprint(studentA)},
+		{name: "forged signed context", setting: "app.rls_context", value: "unsigned-or-forged-token"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			tx, err := runtime.Begin(ctx)
+			if err != nil {
+				t.Fatalf("begin untrusted CRUD transaction: %v", err)
+			}
+			if test.setting != "" {
+				if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config($1, $2, true)", test.setting, test.value); err != nil {
+					_ = tx.Rollback(ctx)
+					t.Fatalf("set untrusted RLS value: %v", err)
+				}
+			}
+			var visible int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".students WHERE id = $1`, studentA).Scan(&visible); err != nil {
+				_ = tx.Rollback(ctx)
+				t.Fatalf("untrusted SELECT: %v", err)
+			}
+			if visible != 0 {
+				_ = tx.Rollback(ctx)
+				t.Fatalf("untrusted SELECT exposed %d rows", visible)
+			}
+			tag, err := tx.Exec(ctx, `UPDATE "user".students SET display_name = 'forbidden update' WHERE id = $1`, studentA)
+			if err != nil || tag.RowsAffected() != 0 {
+				_ = tx.Rollback(ctx)
+				t.Fatalf("untrusted UPDATE should affect zero rows: rows=%d err=%v", tag.RowsAffected(), err)
+			}
+			tag, err = tx.Exec(ctx, `DELETE FROM "user".students WHERE id = $1`, studentA)
+			if err != nil || tag.RowsAffected() != 0 {
+				_ = tx.Rollback(ctx)
+				t.Fatalf("untrusted DELETE should affect zero rows: rows=%d err=%v", tag.RowsAffected(), err)
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO "user".students (id, telegram_id, display_name)
+				VALUES ($1, $2, 'forbidden untrusted student')
+			`, studentB+2000, 779998); err == nil {
+				_ = tx.Rollback(ctx)
+				t.Fatal("untrusted context inserted a protected student row")
+			}
+			_ = tx.Rollback(ctx)
+		})
+	}
+}
+
+func assertAdministratorRLSAccess(t *testing.T, ctx context.Context, runtime *pgx.Conn, actorKey []byte, actorKeyID string, adminID, studentA, studentB int64) {
+	t.Helper()
+	tx, err := runtime.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin administrator RLS transaction: %v", err)
+	}
+	token := signAuthActorTestContext(t, ctx, tx, actorKey, actorKeyID, fmt.Sprint(adminID), 1)
+	if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("set Auth administrator context: %v", err)
+	}
+	var visible int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".students WHERE id = ANY($1::bigint[])`, []int64{studentA, studentB}).Scan(&visible); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("administrator SELECT all students: %v", err)
+	}
+	if visible != 2 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("administrator saw %d students, want 2", visible)
+	}
+	tag, err := tx.Exec(ctx, `UPDATE "user".students SET display_name = 'administrator update' WHERE id = $1`, studentB)
+	if err != nil || tag.RowsAffected() != 1 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("administrator UPDATE: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+	insertID := studentB + 3000
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO "user".students (id, telegram_id, display_name)
+		VALUES ($1, $2, 'administrator insert')
+	`, insertID, 779997); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("administrator INSERT: %v", err)
+	}
+	tag, err = tx.Exec(ctx, `DELETE FROM "user".students WHERE id = $1`, insertID)
+	if err != nil || tag.RowsAffected() != 1 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("administrator DELETE: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("rollback administrator RLS fixture changes: %v", err)
 	}
 }
 
