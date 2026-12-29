@@ -110,6 +110,12 @@ func (r *StaffManagementRepository) SyncStaffAuthorizationProjectionWithPermissi
 	// This is an explicit trusted service write after the service accepted an
 	// Auth-issued snapshot. Actor-scoped projection writes are denied by RLS.
 	ctx = WithUserServiceRLSContext(ctx)
+	if roleCodes == nil {
+		roleCodes = []string{}
+	}
+	if permissionCodes == nil {
+		permissionCodes = []string{}
+	}
 	for _, role := range roleCodes {
 		if role != "administrator" && role != "curator" {
 			return ErrInvalidInput
