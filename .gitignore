@@ -1,0 +1,26 @@
+# Local environment files and secrets
+.env
+.env.*
+!.env.example
+.env.tokens
+
+# Secret material
+secrets/
+**/secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.kubeconfig
+
+# Generated frontend/build output
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+coverage/
+**/coverage/
+
+# Local Go build/test artifacts
+*.test
+*.out
