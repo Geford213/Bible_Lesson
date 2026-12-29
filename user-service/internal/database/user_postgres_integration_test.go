@@ -798,12 +798,16 @@ func assertActorContextInvalidation(t *testing.T, ctx context.Context, admin, ru
 
 	// Restore fixture state for any remaining test cases.
 	if _, err := admin.Exec(ctx, `
-		UPDATE "user".staff_profiles SET business_status = 'active' WHERE staff_id = $1;
+		UPDATE "user".staff_profiles SET business_status = 'active' WHERE staff_id = $1
+	`, actorID); err != nil {
+		t.Fatalf("restore actor profile state: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `
 		UPDATE "user".staff_authorization_projection
 		SET authorization_revision = 5, role_codes = ARRAY['curator']::text[]
 		WHERE staff_id = $1
 	`, actorID); err != nil {
-		t.Fatalf("restore actor fixture state: %v", err)
+		t.Fatalf("restore actor projection state: %v", err)
 	}
 }
 
