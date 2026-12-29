@@ -62,6 +62,8 @@ func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
 	assertAdministratorRLSAccess(t, ctx, runtime, actorKey, actorKeyID, actorID+1, studentA, studentB)
 	assertUserKeyCannotSignActorContext(t, ctx, runtime, key, keyID, actorID)
 	assertActorContextAccess(t, ctx, runtime, actorKey, actorKeyID, actorID, studentA, studentB)
+	assertCuratorStudentCRUD(t, ctx, runtime, actorKey, actorKeyID, actorID, studentA, studentB)
+	assertStaffProfileIsolation(t, ctx, runtime, actorKey, actorKeyID, actorID, studentA)
 	assertActorContextInvalidation(t, ctx, admin, runtime, actorKey, actorKeyID, actorID, studentA)
 	assertUserSystemRoleRetired(t, ctx, admin)
 	assertConversationForeignKeyConsistency(t, ctx, admin, studentA, studentB)
@@ -600,6 +602,15 @@ func assertAdministratorRLSAccess(t *testing.T, ctx context.Context, runtime *pg
 		_ = tx.Rollback(ctx)
 		t.Fatalf("administrator saw %d students, want 2", visible)
 	}
+	var staffProfilesVisible int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_profiles`).Scan(&staffProfilesVisible); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("administrator SELECT staff directory: %v", err)
+	}
+	if staffProfilesVisible < 3 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("administrator saw %d staff profiles, want the complete directory fixture", staffProfilesVisible)
+	}
 	tag, err := tx.Exec(ctx, `UPDATE "user".students SET display_name = 'administrator update' WHERE id = $1`, studentB)
 	if err != nil || tag.RowsAffected() != 1 {
 		_ = tx.Rollback(ctx)
@@ -642,6 +653,15 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 	if count != 1 {
 		_ = tx.Rollback(ctx)
 		t.Fatalf("Auth actor context exposed %d own staff profiles, want 1", count)
+	}
+	var foreignProfileRows int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_profiles WHERE staff_id = $1`, actorID+1).Scan(&foreignProfileRows); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("read another staff profile under curator actor context: %v", err)
+	}
+	if foreignProfileRows != 0 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("curator actor exposed %d unrelated staff profiles", foreignProfileRows)
 	}
 	var actorProjectionRows int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_authorization_projection WHERE staff_id IN ($1, $2)`, actorID, actorID+1).Scan(&actorProjectionRows); err != nil {
@@ -731,6 +751,109 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 	if err := serviceTx.Commit(ctx); err != nil {
 		t.Fatalf("commit signed service context transaction: %v", err)
 	}
+}
+
+func assertCuratorStudentCRUD(t *testing.T, ctx context.Context, runtime *pgx.Conn, actorKey []byte, actorKeyID string, curatorID, assignedStudentID, foreignStudentID int64) {
+	t.Helper()
+	tx, err := runtime.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin curator Student CRUD transaction: %v", err)
+	}
+	token := signAuthActorTestContext(t, ctx, tx, actorKey, actorKeyID, fmt.Sprint(curatorID), 1)
+	if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("set curator CRUD context: %v", err)
+	}
+	var assignedVisible, foreignVisible int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".students WHERE id = $1`, assignedStudentID).Scan(&assignedVisible); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("curator SELECT assigned Student: %v", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".students WHERE id = $1`, foreignStudentID).Scan(&foreignVisible); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("curator SELECT foreign Student: %v", err)
+	}
+	if assignedVisible != 1 || foreignVisible != 0 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("curator SELECT scope assigned=%d foreign=%d", assignedVisible, foreignVisible)
+	}
+	tag, err := tx.Exec(ctx, `UPDATE "user".students SET display_name = 'curator assigned Student update' WHERE id = $1`, assignedStudentID)
+	if err != nil || tag.RowsAffected() != 1 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("curator UPDATE assigned Student: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+	tag, err = tx.Exec(ctx, `UPDATE "user".students SET display_name = 'forbidden curator foreign update' WHERE id = $1`, foreignStudentID)
+	if err != nil || tag.RowsAffected() != 0 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("curator UPDATE foreign Student should affect zero rows: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+	tag, err = tx.Exec(ctx, `DELETE FROM "user".students WHERE id = $1`, assignedStudentID)
+	if err != nil || tag.RowsAffected() != 0 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("curator DELETE assigned Student must be denied: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO "user".students (id, telegram_id, display_name)
+		VALUES ($1, $2, 'forbidden curator Student insert')
+	`, foreignStudentID+4000, 779996); err == nil {
+		_ = tx.Rollback(ctx)
+		t.Fatal("curator INSERT Student was accepted")
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("rollback curator Student CRUD fixture changes: %v", err)
+	}
+}
+
+func assertStaffProfileIsolation(t *testing.T, ctx context.Context, runtime *pgx.Conn, actorKey []byte, actorKeyID string, curatorID, assignedStudentID int64) {
+	t.Helper()
+	studentTx, err := runtime.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin Student assigned staff-profile test: %v", err)
+	}
+	studentToken := signUserTestContext(t, ctx, studentTx, actorKey, actorKeyID, rlscontext.StudentContext, fmt.Sprint(assignedStudentID), "", 0)
+	if _, err := studentTx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", studentToken); err != nil {
+		_ = studentTx.Rollback(ctx)
+		t.Fatalf("set Student assigned-profile context: %v", err)
+	}
+	var assignedProfiles int
+	if err := studentTx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_profiles WHERE staff_id = $1`, curatorID).Scan(&assignedProfiles); err != nil {
+		_ = studentTx.Rollback(ctx)
+		t.Fatalf("Student SELECT assigned curator profile: %v", err)
+	}
+	if assignedProfiles != 1 {
+		_ = studentTx.Rollback(ctx)
+		t.Fatalf("Student saw %d assigned curator profiles, want 1", assignedProfiles)
+	}
+	var unassignedProfiles int
+	if err := studentTx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_profiles WHERE staff_id = $1`, curatorID+1).Scan(&unassignedProfiles); err != nil {
+		_ = studentTx.Rollback(ctx)
+		t.Fatalf("Student SELECT unassigned staff profile: %v", err)
+	}
+	if unassignedProfiles != 0 {
+		_ = studentTx.Rollback(ctx)
+		t.Fatalf("Student saw %d unassigned staff profiles", unassignedProfiles)
+	}
+	_ = studentTx.Rollback(ctx)
+
+	curatorTx, err := runtime.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin curator staff-profile test: %v", err)
+	}
+	curatorToken := signAuthActorTestContext(t, ctx, curatorTx, actorKey, actorKeyID, fmt.Sprint(curatorID), 1)
+	if _, err := curatorTx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", curatorToken); err != nil {
+		_ = curatorTx.Rollback(ctx)
+		t.Fatalf("set curator staff-profile context: %v", err)
+	}
+	tag, err := curatorTx.Exec(ctx, `UPDATE "user".staff_profiles SET display_name = 'forbidden curator profile edit' WHERE staff_id = $1`, curatorID+1)
+	if err != nil || tag.RowsAffected() != 0 {
+		_ = curatorTx.Rollback(ctx)
+		t.Fatalf("curator UPDATE another staff profile must be denied: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+	if _, err := curatorTx.Exec(ctx, `DELETE FROM "user".staff_profiles WHERE staff_id = $1`, curatorID+1); err == nil {
+		_ = curatorTx.Rollback(ctx)
+		t.Fatal("curator DELETE another staff profile was accepted")
+	}
+	_ = curatorTx.Rollback(ctx)
 }
 
 func assertActorContextInvalidation(t *testing.T, ctx context.Context, admin, runtime *pgx.Conn, actorKey []byte, actorKeyID string, actorID, studentID int64) {
