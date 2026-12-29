@@ -5,41 +5,42 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Quantum103/Tele_arch/user-service/internal/models"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type StaffTelegramRepository struct{ pool *pgxpool.Pool }
+type StaffTelegramRepository struct{ pool DatabaseExecutor }
 
-func NewStaffTelegramRepository(pool *pgxpool.Pool) *StaffTelegramRepository {
+func NewStaffTelegramRepository(pool DatabaseExecutor) *StaffTelegramRepository {
 	return &StaffTelegramRepository{pool: pool}
 }
 
 func (r *StaffTelegramRepository) GetBindingStatus(ctx context.Context, staffID int64) (domain.StaffTelegramBindingStatus, error) {
-	if staffID <= 0 {
+	if r == nil || r.pool == nil || staffID <= 0 {
 		return domain.StaffTelegramBindingStatus{}, ErrInvalidInput
 	}
+
 	var telegramID pgtype.Int8
 	var username pgtype.Text
 	var active bool
 	err := r.pool.QueryRow(ctx, `
-		SELECT staff.telegram_id, staff.telegram_username,
-		       staff.account_status = 'active' AND EXISTS (
-		         SELECT 1 FROM staff_role_assignments assignment
-		         JOIN staff_roles role ON role.id = assignment.role_id
-		         WHERE assignment.staff_id = staff.id
-		           AND assignment.revoked_at IS NULL AND role.role_code IN ('curator', 'administrator')
-		       )
-		FROM staff_accounts staff WHERE staff.id = $1
+		SELECT profile.telegram_id,
+		       profile.telegram_username,
+		       profile.business_status = 'active'
+		       AND authorization.auth_status = 'active'
+		       AND authorization.role_codes && ARRAY['curator', 'administrator']::text[]
+		FROM "user".staff_profiles profile
+		LEFT JOIN "user".staff_authorization_projection authorization
+		  ON authorization.staff_id = profile.staff_id
+		WHERE profile.staff_id = $1
 	`, staffID).Scan(&telegramID, &username, &active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffTelegramBindingStatus{}, ErrNotFound
 	}
 	if err != nil {
-		return domain.StaffTelegramBindingStatus{}, mapDatabaseError("получить состояние Telegram-привязки", err)
+		return domain.StaffTelegramBindingStatus{}, mapDatabaseError("get User staff Telegram binding status", err)
 	}
+
 	status := domain.StaffTelegramBindingStatus{Linked: telegramID.Valid && active}
 	if username.Valid && status.Linked {
 		value := username.String
@@ -48,143 +49,164 @@ func (r *StaffTelegramRepository) GetBindingStatus(ctx context.Context, staffID 
 	return status, nil
 }
 
-// IssueLinkToken хранит только SHA-256 токена; предыдущие неиспользованные коды отзываются.
+// IssueLinkToken persists only a SHA-256 token digest and revokes older
+// outstanding tokens atomically for this User-owned staff profile.
 func (r *StaffTelegramRepository) IssueLinkToken(ctx context.Context, staffID int64, tokenHash [32]byte, expiresAt time.Time) error {
-	if staffID <= 0 || expiresAt.IsZero() || !expiresAt.After(time.Now()) {
+	if r == nil || r.pool == nil || staffID <= 0 || expiresAt.IsZero() || !expiresAt.After(time.Now()) {
 		return ErrInvalidInput
 	}
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return mapDatabaseError("начать создание Telegram-кода привязки", err)
+		return mapDatabaseError("begin staff Telegram token issuance", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var activeCurator bool
+
+	var eligible bool
 	err = tx.QueryRow(ctx, `
-		SELECT staff.account_status = 'active' AND EXISTS (
-			SELECT 1 FROM staff_role_assignments assignment
-			JOIN staff_roles role ON role.id = assignment.role_id
-			WHERE assignment.staff_id = staff.id
-			  AND assignment.revoked_at IS NULL AND role.role_code IN ('curator', 'administrator')
-		)
-		FROM staff_accounts staff WHERE staff.id = $1 FOR UPDATE
-	`, staffID).Scan(&activeCurator)
+		SELECT profile.business_status = 'active'
+		       AND authorization.auth_status = 'active'
+		       AND authorization.role_codes && ARRAY['curator', 'administrator']::text[]
+		FROM "user".staff_profiles profile
+		LEFT JOIN "user".staff_authorization_projection authorization
+		  ON authorization.staff_id = profile.staff_id
+		WHERE profile.staff_id = $1
+		FOR UPDATE OF profile
+	`, staffID).Scan(&eligible)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
-		return mapDatabaseError("проверить сотрудника для Telegram-привязки", err)
+		return mapDatabaseError("check User staff profile for Telegram token", err)
 	}
-	if !activeCurator {
+	if !eligible {
 		return ErrInvalidState
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM staff_telegram_link_tokens WHERE staff_id = $1 AND consumed_at IS NULL", staffID); err != nil {
-		return mapDatabaseError("отозвать предыдущие Telegram-коды привязки", err)
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM "user".staff_telegram_link_tokens
+		WHERE staff_id = $1 AND consumed_at IS NULL
+	`, staffID); err != nil {
+		return mapDatabaseError("revoke previous Telegram linking tokens", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO staff_telegram_link_tokens (staff_id, token_hash, expires_at)
+		INSERT INTO "user".staff_telegram_link_tokens (staff_id, token_hash, expires_at)
 		VALUES ($1, $2, $3)
 	`, staffID, tokenHash[:], expiresAt); err != nil {
-		return mapDatabaseError("сохранить Telegram-код привязки", err)
+		return mapDatabaseError("persist Telegram linking token digest", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return mapDatabaseError("зафиксировать Telegram-код привязки", err)
+		return mapDatabaseError("commit Telegram linking token issuance", err)
 	}
 	return nil
 }
 
-// BindTelegramAccount подтверждает владение Telegram ID одноразовым кодом из авторизованной веб-сессии.
+// BindTelegramAccount consumes a single-use token and updates only the User
+// business profile. Authentication identity and credentials remain in Auth.
 func (r *StaffTelegramRepository) BindTelegramAccount(ctx context.Context, telegramID int64, username string, tokenHash [32]byte) (domain.StaffTelegramAccount, error) {
-	if telegramID <= 0 {
+	ctx = withSystemAccess(ctx)
+	if r == nil || r.pool == nil || telegramID <= 0 {
 		return domain.StaffTelegramAccount{}, ErrInvalidInput
 	}
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return domain.StaffTelegramAccount{}, mapDatabaseError("начать подтверждение Telegram-привязки", err)
+		return domain.StaffTelegramAccount{}, mapDatabaseError("begin staff Telegram linking", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
 	var staffID int64
 	err = tx.QueryRow(ctx, `
-		SELECT staff_id FROM staff_telegram_link_tokens
-		WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now()
+		SELECT staff_id
+		FROM "user".staff_telegram_link_tokens
+		WHERE token_hash = $1
+		  AND consumed_at IS NULL
+		  AND expires_at > clock_timestamp()
 		FOR UPDATE
 	`, tokenHash[:]).Scan(&staffID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffTelegramAccount{}, ErrNotFound
 	}
 	if err != nil {
-		return domain.StaffTelegramAccount{}, mapDatabaseError("проверить одноразовый Telegram-код", err)
+		return domain.StaffTelegramAccount{}, mapDatabaseError("validate staff Telegram linking token", err)
 	}
+
 	var account domain.StaffTelegramAccount
 	err = tx.QueryRow(ctx, `
-		SELECT staff.id, staff.display_name, staff.account_status,
-		       EXISTS (
-		         SELECT 1 FROM staff_role_assignments assignment
-		         JOIN staff_roles role ON role.id = assignment.role_id
-		         WHERE assignment.staff_id = staff.id
-		           AND assignment.revoked_at IS NULL AND role.role_code = 'curator'
-		       ),
-		       EXISTS (
-		         SELECT 1 FROM staff_role_assignments assignment
-		         JOIN staff_roles role ON role.id = assignment.role_id
-		         WHERE assignment.staff_id = staff.id
-		           AND assignment.revoked_at IS NULL AND role.role_code = 'administrator'
-		       )
-		FROM staff_accounts staff WHERE staff.id = $1 FOR UPDATE
+		SELECT profile.staff_id,
+		       profile.display_name,
+		       CASE
+		         WHEN profile.business_status <> 'active' THEN profile.business_status
+		         WHEN authorization.auth_status IS DISTINCT FROM 'active' THEN 'inactive'
+		         ELSE 'active'
+		       END,
+		       COALESCE(authorization.role_codes @> ARRAY['curator']::text[], false),
+		       COALESCE(authorization.role_codes @> ARRAY['administrator']::text[], false)
+		FROM "user".staff_profiles profile
+		LEFT JOIN "user".staff_authorization_projection authorization
+		  ON authorization.staff_id = profile.staff_id
+		WHERE profile.staff_id = $1
+		FOR UPDATE OF profile
 	`, staffID).Scan(&account.StaffID, &account.DisplayName, &account.AccountStatus, &account.IsCurator, &account.IsAdministrator)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffTelegramAccount{}, ErrNotFound
 	}
 	if err != nil {
-		return domain.StaffTelegramAccount{}, mapDatabaseError("получить сотрудника для Telegram-привязки", err)
+		return domain.StaffTelegramAccount{}, mapDatabaseError("load User staff business profile for Telegram linking", err)
 	}
 	if account.AccountStatus != "active" || (!account.IsCurator && !account.IsAdministrator) {
 		return domain.StaffTelegramAccount{}, ErrInvalidState
 	}
+
 	if _, err := tx.Exec(ctx, `
-		UPDATE staff_accounts
-		SET telegram_id = $2, telegram_username = NULLIF($3, ''), updated_at = now()
-		WHERE id = $1
+		UPDATE "user".staff_profiles
+		SET telegram_id = $2,
+		    telegram_username = NULLIF($3, ''),
+		    updated_at = clock_timestamp()
+		WHERE staff_id = $1
 	`, staffID, telegramID, username); err != nil {
-		return domain.StaffTelegramAccount{}, mapDatabaseError("сохранить Telegram ID сотрудника", err)
+		return domain.StaffTelegramAccount{}, mapDatabaseError("update User staff Telegram profile", err)
 	}
-	if _, err := tx.Exec(ctx, "UPDATE staff_telegram_link_tokens SET consumed_at = now() WHERE token_hash = $1", tokenHash[:]); err != nil {
-		return domain.StaffTelegramAccount{}, mapDatabaseError("погасить одноразовый Telegram-код", err)
+	if _, err := tx.Exec(ctx, `
+		UPDATE "user".staff_telegram_link_tokens
+		SET consumed_at = clock_timestamp()
+		WHERE token_hash = $1 AND consumed_at IS NULL
+	`, tokenHash[:]); err != nil {
+		return domain.StaffTelegramAccount{}, mapDatabaseError("consume staff Telegram linking token", err)
 	}
 	if err := restoreStaffNotificationsTx(ctx, tx, staffID); err != nil {
 		return domain.StaffTelegramAccount{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return domain.StaffTelegramAccount{}, mapDatabaseError("зафиксировать Telegram-привязку", err)
+		return domain.StaffTelegramAccount{}, mapDatabaseError("commit User staff Telegram linking", err)
 	}
 	return account, nil
 }
 
 func (r *StaffTelegramRepository) FindByTelegramID(ctx context.Context, telegramID int64) (domain.StaffTelegramAccount, error) {
-	if telegramID <= 0 {
+	ctx = withSystemAccess(ctx)
+	if r == nil || r.pool == nil || telegramID <= 0 {
 		return domain.StaffTelegramAccount{}, ErrInvalidInput
 	}
 	var account domain.StaffTelegramAccount
 	err := r.pool.QueryRow(ctx, `
-		SELECT staff.id, staff.display_name, staff.account_status,
-		       EXISTS (
-		         SELECT 1 FROM staff_role_assignments assignment
-		         JOIN staff_roles role ON role.id = assignment.role_id
-		         WHERE assignment.staff_id = staff.id
-		           AND assignment.revoked_at IS NULL AND role.role_code = 'curator'
-		       ),
-		       EXISTS (
-		         SELECT 1 FROM staff_role_assignments assignment
-		         JOIN staff_roles role ON role.id = assignment.role_id
-		         WHERE assignment.staff_id = staff.id
-		           AND assignment.revoked_at IS NULL AND role.role_code = 'administrator'
-		       )
-		FROM staff_accounts staff WHERE staff.telegram_id = $1
+		SELECT profile.staff_id,
+		       profile.display_name,
+		       CASE
+		         WHEN profile.business_status <> 'active' THEN profile.business_status
+		         WHEN authorization.auth_status IS DISTINCT FROM 'active' THEN 'inactive'
+		         ELSE 'active'
+		       END,
+		       COALESCE(authorization.role_codes @> ARRAY['curator']::text[], false),
+		       COALESCE(authorization.role_codes @> ARRAY['administrator']::text[], false)
+		FROM "user".staff_profiles profile
+		LEFT JOIN "user".staff_authorization_projection authorization
+		  ON authorization.staff_id = profile.staff_id
+		WHERE profile.telegram_id = $1
 	`, telegramID).Scan(&account.StaffID, &account.DisplayName, &account.AccountStatus, &account.IsCurator, &account.IsAdministrator)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffTelegramAccount{}, ErrNotFound
 	}
 	if err != nil {
-		return domain.StaffTelegramAccount{}, mapDatabaseError("найти сотрудника по Telegram ID", err)
+		return domain.StaffTelegramAccount{}, mapDatabaseError("find User staff profile by Telegram ID", err)
 	}
 	return account, nil
 }

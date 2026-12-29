@@ -14,14 +14,14 @@ func (r *StaffTelegramRepository) GetUnreadMessageReminderInterval(ctx context.C
 	var minutes int
 	err := r.pool.QueryRow(ctx, `
 		SELECT COALESCE(preferences.unread_message_interval_minutes, 60)
-		FROM staff_accounts staff
-		LEFT JOIN staff_notification_preferences preferences ON preferences.staff_id = staff.id
+		FROM "user".staff_accounts staff
+		LEFT JOIN "user".staff_notification_preferences preferences ON preferences.staff_id = staff.id
 		WHERE staff.id = $1
 		  AND staff.account_status = 'active'
 		  AND EXISTS (
 		      SELECT 1
-		      FROM staff_role_assignments assignment
-		      JOIN staff_roles role ON role.id = assignment.role_id
+		      FROM "user".staff_role_assignments assignment
+		      JOIN "user".staff_roles role ON role.id = assignment.role_id
 		      WHERE assignment.staff_id = staff.id
 		        AND assignment.revoked_at IS NULL
 		        AND role.role_code IN ('curator', 'administrator')
@@ -50,10 +50,10 @@ func (r *StaffTelegramRepository) SetUnreadMessageReminderInterval(ctx context.C
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
 		    SELECT 1
-		    FROM staff_accounts staff
-		    JOIN staff_role_assignments assignment
+		    FROM "user".staff_accounts staff
+		    JOIN "user".staff_role_assignments assignment
 		      ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
-		    JOIN staff_roles role ON role.id = assignment.role_id
+		    JOIN "user".staff_roles role ON role.id = assignment.role_id
 		    WHERE staff.id = $1 AND staff.account_status = 'active'
 		      AND role.role_code IN ('curator', 'administrator')
 		)
@@ -65,7 +65,7 @@ func (r *StaffTelegramRepository) SetUnreadMessageReminderInterval(ctx context.C
 	}
 
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO staff_notification_preferences (staff_id, unread_message_interval_minutes)
+		INSERT INTO "user".staff_notification_preferences (staff_id, unread_message_interval_minutes)
 		VALUES ($1, $2)
 		ON CONFLICT (staff_id) DO UPDATE SET
 		    unread_message_interval_minutes = EXCLUDED.unread_message_interval_minutes,
@@ -76,7 +76,7 @@ func (r *StaffTelegramRepository) SetUnreadMessageReminderInterval(ctx context.C
 
 	if minutes == 0 {
 		if _, err := tx.Exec(ctx, `
-			UPDATE conversation_message_deliveries
+			UPDATE "user".conversation_message_deliveries
 			SET delivery_status = 'cancelled', attempt_count = 0, locked_at = NULL,
 			    last_error_code = 'unread_reminder_disabled', last_error_at = now(),
 			    updated_at = now()
@@ -87,7 +87,7 @@ func (r *StaffTelegramRepository) SetUnreadMessageReminderInterval(ctx context.C
 			return mapDatabaseError("отключить повторные уведомления", err)
 		}
 		if _, err := tx.Exec(ctx, `
-			UPDATE staff_event_notification_deliveries
+			UPDATE "user".staff_event_notification_deliveries
 			SET delivery_status = 'cancelled', attempt_count = 0, locked_at = NULL,
 			    last_error_code = 'unread_reminder_disabled', last_error_at = now(),
 			    updated_at = now()
@@ -100,7 +100,7 @@ func (r *StaffTelegramRepository) SetUnreadMessageReminderInterval(ctx context.C
 		}
 	} else {
 		if _, err := tx.Exec(ctx, `
-			UPDATE conversation_message_deliveries
+			UPDATE "user".conversation_message_deliveries
 			SET delivery_status = 'pending', attempt_count = 0, locked_at = NULL,
 			    next_attempt_at = GREATEST(
 			        now(),
@@ -117,7 +117,7 @@ func (r *StaffTelegramRepository) SetUnreadMessageReminderInterval(ctx context.C
 			return mapDatabaseError("пересчитать расписание повторных уведомлений", err)
 		}
 		if _, err := tx.Exec(ctx, `
-			UPDATE staff_event_notification_deliveries
+			UPDATE "user".staff_event_notification_deliveries
 			SET delivery_status = 'pending', attempt_count = 0, locked_at = NULL,
 			    next_attempt_at = GREATEST(
 			        now(),

@@ -2,6 +2,7 @@ package config
 
 import (
  "errors"
+ "fmt"
  "net/url"
  "os"
  "strings"
@@ -23,9 +24,13 @@ type Config struct {
  HTTPAddr string
 }
 func Load()(Config,error){
+ databaseURL, err := envValueOrFile("LESSONS_DATABASE_URL","LESSONS_DATABASE_URL_FILE")
+ if err != nil { return Config{}, fmt.Errorf("load Lessons runtime database credentials: %w",err) }
+ systemDatabaseURL, err := envValueOrFile("LESSONS_SYSTEM_DATABASE_URL","LESSONS_SYSTEM_DATABASE_URL_FILE")
+ if err != nil { return Config{}, fmt.Errorf("load Lessons system database credentials: %w",err) }
  c:=Config{
-  DatabaseURL:getenv("LESSONS_DATABASE_URL"),
-  SystemDatabaseURL:getenv("LESSONS_SYSTEM_DATABASE_URL"),
+  DatabaseURL:databaseURL,
+  SystemDatabaseURL:systemDatabaseURL,
   AuthServiceURL:getenv("AUTH_SERVICE_URL"),
   UserServiceURL:getenv("USER_SERVICE_URL"),
   NotificationsServiceURL:getenv("NOTIFICATIONS_SERVICE_URL"),
@@ -60,5 +65,14 @@ func Load()(Config,error){
   return Config{},errors.New("LESSONS_PUBLIC_ORIGIN must be an absolute http(s) origin")
  }
  return c,nil
+}
+func envValueOrFile(envName,fileEnvName string)(string,error){
+ path:=strings.TrimSpace(os.Getenv(fileEnvName))
+ if path==""{return getenv(envName),nil}
+ raw,err:=os.ReadFile(path)
+ if err!=nil{return "",fmt.Errorf("%s: cannot read secret file: %w",fileEnvName,err)}
+ value:=strings.TrimSpace(string(raw))
+ if value==""{return "",fmt.Errorf("%s points to an empty file",fileEnvName)}
+ return value,nil
 }
 func getenv(key string)string{return strings.TrimSpace(os.Getenv(key))}

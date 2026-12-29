@@ -32,7 +32,7 @@ func (r *StudentRepository) EnsureByTelegramID(ctx context.Context, params Ensur
 		SELECT id, telegram_id, display_name, telegram_username, preferred_name,
 		       account_status, registered_at, last_active_at, updated_at,
 		       last_active_at IS NULL OR last_active_at <= now() - interval '1 minute'
-		FROM students
+		FROM "user".students
 		WHERE telegram_id = $1
 		FOR UPDATE
 	`, params.TelegramID))
@@ -41,7 +41,7 @@ func (r *StudentRepository) EnsureByTelegramID(ctx context.Context, params Ensur
 		// DO NOTHING сохраняет атомарность регистрации при параллельных /start,
 		// не создавая новую версию строки при конфликте.
 		student, err = scanStudent(tx.QueryRow(ctx, `
-			INSERT INTO students (
+			INSERT INTO "user".students (
 				telegram_id, display_name, telegram_username, preferred_name, last_active_at
 			)
 			VALUES ($1, $2, $3, $4, now())
@@ -65,7 +65,7 @@ func (r *StudentRepository) EnsureByTelegramID(ctx context.Context, params Ensur
 			SELECT id, telegram_id, display_name, telegram_username, preferred_name,
 			       account_status, registered_at, last_active_at, updated_at,
 			       last_active_at IS NULL OR last_active_at <= now() - interval '1 minute'
-			FROM students
+			FROM "user".students
 			WHERE telegram_id = $1
 			FOR UPDATE
 		`, params.TelegramID))
@@ -95,7 +95,7 @@ func (r *StudentRepository) EnsureByTelegramID(ctx context.Context, params Ensur
 	}
 
 	student, err = scanStudent(tx.QueryRow(ctx, `
-		UPDATE students
+		UPDATE "user".students
 		SET display_name = $2,
 		    telegram_username = $3,
 		    preferred_name = COALESCE(preferred_name, $4),
@@ -163,7 +163,7 @@ func (r *StudentRepository) GetByID(ctx context.Context, studentID int64) (Stude
 	student, err := scanStudent(r.pool.QueryRow(ctx, `
 		SELECT id, telegram_id, display_name, telegram_username, preferred_name,
 		       account_status, registered_at, last_active_at, updated_at
-		FROM students
+		FROM "user".students
 		WHERE id = $1
 	`, studentID))
 	if err != nil {
@@ -181,7 +181,7 @@ func (r *StudentRepository) UpdateProfile(ctx context.Context, params UpdateStud
 		return Student{}, ErrInvalidInput
 	}
 	student, err := scanStudent(r.pool.QueryRow(ctx, `
-		UPDATE students
+		UPDATE "user".students
 		SET display_name = $2,
 		    telegram_username = $3,
 		    preferred_name = $4,
@@ -194,7 +194,7 @@ func (r *StudentRepository) UpdateProfile(ctx context.Context, params UpdateStud
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			var exists bool
-			if checkErr := r.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM students WHERE id = $1)", params.StudentID).Scan(&exists); checkErr != nil {
+			if checkErr := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM "user".students WHERE id = $1)`, params.StudentID).Scan(&exists); checkErr != nil {
 				return Student{}, mapDatabaseError("проверить ученика перед обновлением профиля", checkErr)
 			}
 			if !exists {
@@ -210,7 +210,7 @@ func (r *StudentRepository) UpdateProfile(ctx context.Context, params UpdateStud
 // EnsureCuratorAssigned assigns an unassigned active student to the least-loaded
 // active curator, regardless of Telegram linkage.
 func (r *StudentRepository) EnsureCuratorAssigned(ctx context.Context, studentID int64) error {
-	ctx = withStudentRLS(ctx, studentID)
+	ctx = withSystemAccess(ctx)
 	if studentID <= 0 {
 		return ErrInvalidInput
 	}
@@ -226,7 +226,7 @@ func (r *StudentRepository) EnsureCuratorAssigned(ctx context.Context, studentID
 	if _, err := lockActiveStudent(ctx, tx, studentID); err != nil {
 		return err
 	}
-	if err := ensureCoordinatorAssignedTx(ctx, tx, r.pool.systemPool, studentID, "student.curator.auto_assign"); err != nil {
+	if err := ensureCoordinatorAssignedTx(ctx, tx, studentID, "student.curator.auto_assign"); err != nil {
 		if errors.Is(err, errNoAvailableCoordinator) {
 			return domain.ErrNoCurator
 		}
@@ -248,7 +248,7 @@ func (r *StudentRepository) GetCourseModePolicy(ctx context.Context, studentID i
 	var policy string
 	err := r.pool.QueryRow(ctx, `
 		SELECT COALESCE(NULLIF(course_mode_policy, ''), 'choice')
-		FROM students
+		FROM "user".students
 		WHERE id = $1
 	`, studentID).Scan(&policy)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -270,21 +270,21 @@ func (r *StudentRepository) HasActiveCurator(ctx context.Context, studentID int6
 	err := r.pool.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
-			FROM student_curator_assignments assignment
-			JOIN staff_accounts staff ON staff.id = assignment.curator_staff_id
+			FROM "user".student_curator_assignments assignment
+			JOIN "user".staff_accounts staff ON staff.id = assignment.curator_staff_id
 			WHERE assignment.student_id = $1
 			  AND assignment.status = 'active'
 			  AND staff.account_status = 'active'
 			  AND EXISTS (
 				  SELECT 1
-				  FROM staff_role_assignments role_assignment
-				  JOIN staff_roles role ON role.id = role_assignment.role_id
+				  FROM "user".staff_role_assignments role_assignment
+				  JOIN "user".staff_roles role ON role.id = role_assignment.role_id
 				  WHERE role_assignment.staff_id = staff.id
 				    AND role_assignment.revoked_at IS NULL
 				    AND role.role_code IN ('curator', 'administrator')
 			  )
 		)
-		FROM students
+		FROM "user".students
 		WHERE id = $1
 	`, studentID).Scan(&hasCurator)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -308,15 +308,15 @@ func (r *StudentRepository) GetActiveCuratorStaffID(ctx context.Context, student
 	err := r.pool.QueryRow(ctx, `
 		SELECT (
 			SELECT assignment.curator_staff_id
-			FROM student_curator_assignments assignment
-			JOIN staff_accounts staff ON staff.id = assignment.curator_staff_id
+			FROM "user".student_curator_assignments assignment
+			JOIN "user".staff_accounts staff ON staff.id = assignment.curator_staff_id
 			  AND staff.account_status = 'active'
 			WHERE assignment.student_id = student.id
 			  AND assignment.status = 'active'
 			  AND EXISTS (
 				  SELECT 1
-				  FROM staff_role_assignments role_assignment
-				  JOIN staff_roles role ON role.id = role_assignment.role_id
+				  FROM "user".staff_role_assignments role_assignment
+				  JOIN "user".staff_roles role ON role.id = role_assignment.role_id
 				  WHERE role_assignment.staff_id = staff.id
 				    AND role_assignment.revoked_at IS NULL
 				    AND role.role_code IN ('curator', 'administrator')
@@ -324,7 +324,7 @@ func (r *StudentRepository) GetActiveCuratorStaffID(ctx context.Context, student
 			ORDER BY assignment.assigned_at DESC, assignment.id DESC
 			LIMIT 1
 		)
-		FROM students student
+		FROM "user".students student
 		WHERE student.id = $1
 	`, studentID).Scan(&curatorID)
 	if errors.Is(err, pgx.ErrNoRows) {

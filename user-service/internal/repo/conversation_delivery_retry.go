@@ -6,6 +6,7 @@ import (
 )
 
 func (r *ConversationDeliveryRepository) ScheduleDeliveryRetry(ctx context.Context, deliveryID int64, errorCode string, delay time.Duration, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || errorCode == "" {
 		return ErrInvalidInput
 	}
@@ -18,7 +19,7 @@ func (r *ConversationDeliveryRepository) ScheduleDeliveryRetry(ctx context.Conte
 		delay = 24 * time.Hour
 	}
 	tag, err := r.pool.Exec(ctx, `
-		UPDATE conversation_message_deliveries
+		UPDATE "user".conversation_message_deliveries
 		SET delivery_status = 'retry',
 		    next_attempt_at = now() + ($3::double precision * interval '1 second'),
 		    locked_at = NULL, last_error_code = $2, last_error_at = now(), updated_at = now()

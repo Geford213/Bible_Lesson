@@ -6,20 +6,21 @@ import (
 )
 
 func (r *ConversationDeliveryRepository) DeferDelivery(ctx context.Context, deliveryID int64, nextAttemptAt time.Time, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 || nextAttemptAt.IsZero() {
 		return ErrInvalidInput
 	}
 	attempt := 0
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	tag, err := r.pool.Exec(ctx, `
-		UPDATE conversation_message_deliveries delivery
+		UPDATE "user".conversation_message_deliveries delivery
 		SET delivery_status = 'pending',
 		    next_attempt_at = CASE
 		        WHEN delivery.channel = 'telegram' AND NOT EXISTS (
 		            SELECT 1
-		            FROM conversation_messages message
-		            JOIN conversations conversation ON conversation.id = message.conversation_id
-		            JOIN student_chat_modes screen_mode ON screen_mode.student_id = conversation.student_id
+		            FROM "user".conversation_messages message
+		            JOIN "user".conversations conversation ON conversation.id = message.conversation_id
+		            JOIN "user".student_chat_modes screen_mode ON screen_mode.student_id = conversation.student_id
 		            WHERE message.id = delivery.message_id
 		              AND screen_mode.lesson_mode_enabled = TRUE
 		        ) THEN now()
@@ -38,19 +39,20 @@ func (r *ConversationDeliveryRepository) DeferDelivery(ctx context.Context, deli
 }
 
 func (r *ConversationDeliveryRepository) MarkDeliveryCancelled(ctx context.Context, deliveryID int64, expectedAttempt ...int) error {
+	ctx = withSystemAccess(ctx)
 	if deliveryID <= 0 {
 		return ErrInvalidInput
 	}
 	attempt := 0
 	if len(expectedAttempt) > 0 { attempt = expectedAttempt[0] }
 	tag, err := r.pool.Exec(ctx, `
-		UPDATE conversation_message_deliveries
+		UPDATE "user".conversation_message_deliveries
 		SET delivery_status = 'cancelled', locked_at = NULL,
 		    last_error_code = CASE
 		        WHEN channel = 'curator_unread_reminder'
 		         AND COALESCE((
 		             SELECT preferences.unread_message_interval_minutes
-		             FROM staff_notification_preferences preferences
+		             FROM "user".staff_notification_preferences preferences
 		             WHERE preferences.staff_id = conversation_message_deliveries.recipient_staff_id
 		         ), 60) = 0
 		        THEN 'unread_reminder_disabled'
@@ -60,7 +62,7 @@ func (r *ConversationDeliveryRepository) MarkDeliveryCancelled(ctx context.Conte
 		        WHEN channel = 'curator_unread_reminder'
 		         AND COALESCE((
 		             SELECT preferences.unread_message_interval_minutes
-		             FROM staff_notification_preferences preferences
+		             FROM "user".staff_notification_preferences preferences
 		             WHERE preferences.staff_id = conversation_message_deliveries.recipient_staff_id
 		         ), 60) = 0
 		        THEN now()

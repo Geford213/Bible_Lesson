@@ -9,5 +9,6 @@ use (
 	./lessons_bot
 	./notifications_bot
 	./importDOCX
+	./db/migrate
 	./deploy/healthcheck
 )

@@ -16,17 +16,16 @@ type EnsureStudentParams = domain.EnsureStudentParams
 type UpdateStudentProfileParams = domain.UpdateStudentProfileParams
 
 type StudentRepository struct {
-	pool *scopedPool
+	pool DatabaseExecutor
 }
 
 func NewStudentRepository(pool *pgxpool.Pool) *StudentRepository {
-	return NewStudentRepositoryWithPools(pool, pool)
+	return &StudentRepository{pool: newScopedPool(pool)}
 }
 
-// NewStudentRepositoryWithPools uses the runtime role and binds each lookup to
-// the student or Telegram identity supplied by the authenticated caller.
-func NewStudentRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *StudentRepository {
-	return &StudentRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
+// NewStudentRepositoryWithExecutor uses the signed User runtime executor.
+func NewStudentRepositoryWithExecutor(pool DatabaseExecutor) *StudentRepository {
+	return &StudentRepository{pool: pool}
 }
 
 func (r *StudentRepository) Create(ctx context.Context, params CreateStudentParams) (Student, error) {
@@ -36,7 +35,7 @@ func (r *StudentRepository) Create(ctx context.Context, params CreateStudentPara
 	}
 
 	const query = `
-		INSERT INTO students (telegram_id, display_name, telegram_username, preferred_name)
+		INSERT INTO "user".students (telegram_id, display_name, telegram_username, preferred_name)
 		VALUES ($1, $2, $3, $4)
 		RETURNING id, telegram_id, display_name, telegram_username, preferred_name,
 		          account_status, registered_at, last_active_at, updated_at
@@ -61,7 +60,7 @@ func (r *StudentRepository) GetByTelegramID(ctx context.Context, telegramID int6
 	const query = `
 		SELECT id, telegram_id, display_name, telegram_username, preferred_name,
 		       account_status, registered_at, last_active_at, updated_at
-		FROM students
+		FROM "user".students
 		WHERE telegram_id = $1
 	`
 	student, err := scanStudent(r.pool.QueryRow(ctx, query, telegramID))
