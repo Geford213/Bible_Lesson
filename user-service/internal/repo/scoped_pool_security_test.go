@@ -59,6 +59,16 @@ func TestSignedExecutorRejectsActorIntentWithoutAuthSession(t *testing.T) {
 	}
 }
 
+func TestActorRLSIdentityRejectsMissingAuthSessionToken(t *testing.T) {
+	ctx := WithActorRLS(context.Background(), 42, 7)
+	if _, _, ok := ActorRLSIdentity(ctx); ok {
+		t.Fatal("actor identity without the opaque Auth session token was accepted")
+	}
+	if !HasActorRLSContext(ctx) {
+		t.Fatal("malformed actor context must remain distinguishable from absent context")
+	}
+}
+
 func TestSignedExecutorRejectsInvalidActorIdentityInsteadOfServiceFallback(t *testing.T) {
 	executor := &rlsScopeTrackingExecutor{}
 	scoped := &scopedPool{
