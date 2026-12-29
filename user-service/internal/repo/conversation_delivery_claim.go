@@ -20,6 +20,7 @@ func NewConversationDeliveryRepository(pool DatabaseExecutor) *ConversationDeliv
 
 // ClaimDueDelivery захватывает задачу PostgreSQL-lease; после рестарта просроченный processing снова доступен.
 func (r *ConversationDeliveryRepository) ClaimDueDelivery(ctx context.Context, lease time.Duration, channels ...string) (domain.ConversationDelivery, error) {
+	ctx = withSystemAccess(ctx)
 	if lease <= 0 {
 		lease = time.Minute
 	}
