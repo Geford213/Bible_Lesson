@@ -134,6 +134,16 @@ operations that cannot run inside a transaction, including CREATE/DROP
 DATABASE, CREATE/DROP TABLESPACE, VACUUM, ALTER SYSTEM, CREATE/DROP INDEX
 CONCURRENTLY, REINDEX ... CONCURRENTLY, or REFRESH MATERIALIZED VIEW
 CONCURRENTLY. Known unsupported constructs must be rejected before execution.
+
+Migrations may use SET LOCAL ROLE only for the provisioned non-login owner
+roles auth_owner, user_owner, lessons_owner, platform_owner,
+platform_context_verifier, and platform_audit_writer. This is scoped to the
+runner's explicit per-migration transaction; session_user remains
+tele_arch_migrator and PostgreSQL restores current_user at transaction end.
+RESET ROLE is allowed within that transaction. Session-level SET ROLE,
+SET SESSION AUTHORIZATION, SET LOCAL SESSION AUTHORIZATION, and
+RESET SESSION AUTHORIZATION remain forbidden. Bootstrap must grant the
+migration role SET membership only for the approved owner roles.
 PostgreSQL syntax/permission/runtime failures must be returned with migration
 version and filename context.
 
