@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"strings"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -27,8 +29,9 @@ func TestValidateStaffLoadsAuthoritativeAuthorizationSnapshot(t *testing.T) {
 			if r.Header.Get("X-Contract-Version") != staffAuthorizationContractVersion {
 				t.Errorf("contract version header = %q", r.Header.Get("X-Contract-Version"))
 			}
-			_ = json.NewEncoder(w).Encode(StaffAuthorizationSnapshot{
-				StaffID: 77, AuthStatus: "active", RoleCodes: []string{"curator"},
+			w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(StaffAuthorizationSnapshot{
+				APIVersion: 1, Permissions: []string{"staff.read"}, StaffID: 77, AuthStatus: "active", RoleCodes: []string{"curator"},
 				AuthorizationRevision: 19, LoginEmail: "curator@example.invalid",
 			})
 		default:
@@ -41,13 +44,14 @@ func TestValidateStaffLoadsAuthoritativeAuthorizationSnapshot(t *testing.T) {
 	identity, err := client.ValidateStaff(context.Background(), "live-session-token")
 	if err != nil { t.Fatal(err) }
 	if identity.StaffID != 77 || identity.AuthorizationRevision != 19 ||
-		len(identity.Roles) != 1 || identity.Roles[0] != "curator" {
+		len(identity.Roles) != 1 || identity.Roles[0] != "curator" || len(identity.Permissions) != 1 || identity.Permissions[0] != "staff.read" {
 		t.Fatalf("unexpected Auth identity/snapshot: %#v", identity)
 	}
 }
 
 func TestAuthRoleCommandsUseStableIdempotencyKeyAndRevision(t *testing.T) {
 	var firstKey, secondKey string
+	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/internal/v1/auth/staff/authorization/roles/grant" {
@@ -66,8 +70,10 @@ func TestAuthRoleCommandsUseStableIdempotencyKeyAndRevision(t *testing.T) {
 		}
 		calls++
 		if calls == 1 { firstKey = r.Header.Get("Idempotency-Key") } else { secondKey = r.Header.Get("Idempotency-Key") }
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(StaffAuthorizationSnapshot{
-			StaffID: 9, AuthStatus: "active", RoleCodes: []string{"curator"},
+			APIVersion: 1, Permissions: []string{}, StaffID: 9, AuthStatus: "active", RoleCodes: []string{"curator"},
 			AuthorizationRevision: 2, LoginEmail: "target@example.invalid",
 		})
 	}))
@@ -75,11 +81,11 @@ func TestAuthRoleCommandsUseStableIdempotencyKeyAndRevision(t *testing.T) {
 
 	client := New(server.URL, "user-service-test-token")
 	for i := 0; i < 2; i++ {
-		snapshot, err := client.GrantStaffRole(context.Background(), 7, 11, 9, "curator")
+		snapshot, err := client.GrantStaffRoleWithIdempotencyKey(context.Background(), 7, 2, 9, "curator", key)
 		if err != nil { t.Fatal(err) }
 		if snapshot.AuthorizationRevision != 2 { t.Fatalf("target revision = %d, want 2 (independent of actor revision 11)", snapshot.AuthorizationRevision) }
 	}
-	if calls != 2 || firstKey == "" || firstKey != secondKey {
+	if calls != 2 || firstKey != key || secondKey != key {
 		t.Fatalf("role command retries did not reuse idempotency key: calls=%d first=%q second=%q", calls, firstKey, secondKey)
 	}
 }
@@ -210,5 +216,48 @@ func TestGenericAuthHTTPErrorMappingPreservesStatusClasses(t *testing.T) {
 				t.Fatalf("status %d mapped to %v, want %v", tc.status, got, tc.want)
 			}
 		})
+	}
+}
+
+
+func TestStaffAuthorizationSnapshotRejectsMalformedOrIncompleteContract(t *testing.T) {
+	valid := `{"api_version":1,"staff_id":77,"auth_status":"active","role_codes":["curator"],"permissions":["staff.read"],"authorization_revision":9,"login_email":"staff@example.invalid"}`
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"missing api version", `{"staff_id":77,"auth_status":"active","role_codes":["curator"],"permissions":["staff.read"],"authorization_revision":9,"login_email":"staff@example.invalid"}`},
+		{"missing permissions", `{"api_version":1,"staff_id":77,"auth_status":"active","role_codes":["curator"],"authorization_revision":9,"login_email":"staff@example.invalid"}`},
+		{"null role codes", `{"api_version":1,"staff_id":77,"auth_status":"active","role_codes":null,"permissions":[],"authorization_revision":9,"login_email":"staff@example.invalid"}`},
+		{"null permissions", `{"api_version":1,"staff_id":77,"auth_status":"active","role_codes":[],"permissions":null,"authorization_revision":9,"login_email":"staff@example.invalid"}`},
+		{"wrong api version", `{"api_version":2,"staff_id":77,"auth_status":"active","role_codes":[],"permissions":[],"authorization_revision":9,"login_email":"staff@example.invalid"}`},
+		{"wrong staff id", `{"api_version":1,"staff_id":78,"auth_status":"active","role_codes":[],"permissions":[],"authorization_revision":9,"login_email":"staff@example.invalid"}`},
+		{"unknown role", `{"api_version":1,"staff_id":77,"auth_status":"active","role_codes":["root"],"permissions":[],"authorization_revision":9,"login_email":"staff@example.invalid"}`},
+		{"invalid permission", `{"api_version":1,"staff_id":77,"auth_status":"active","role_codes":[],"permissions":[" Staff.Read"],"authorization_revision":9,"login_email":"staff@example.invalid"}`},
+		{"trailing JSON", valid + ` {}`},
+		{"unknown field", `{"api_version":1,"staff_id":77,"auth_status":"active","role_codes":[],"permissions":[],"authorization_revision":9,"login_email":"staff@example.invalid","is_admin":true}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{Header: make(http.Header), Body: io.NopCloser(strings.NewReader(tc.body))}
+			resp.Header.Set("Content-Type", "application/json")
+			var snapshot StaffAuthorizationSnapshot
+			if err := decodeAndValidateStaffAuthorizationSnapshot(resp, 77, &snapshot); !errors.Is(err, ErrUnavailable) {
+				t.Fatalf("malformed snapshot error = %v, want ErrUnavailable", err)
+			}
+		})
+	}
+}
+
+func TestStaffAuthorizationSnapshotAcceptsCompleteVersionedContract(t *testing.T) {
+	body := `{"api_version":1,"staff_id":77,"auth_status":"active","role_codes":["curator"],"permissions":["staff.read"],"authorization_revision":9,"login_email":"staff@example.invalid"}`
+	resp := &http.Response{Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
+	resp.Header.Set("Content-Type", "application/json; charset=utf-8")
+	var snapshot StaffAuthorizationSnapshot
+	if err := decodeAndValidateStaffAuthorizationSnapshot(resp, 77, &snapshot); err != nil {
+		t.Fatalf("valid Auth snapshot rejected: %v", err)
+	}
+	if snapshot.APIVersion != 1 || snapshot.AuthorizationRevision != 9 || len(snapshot.Permissions) != 1 {
+		t.Fatalf("unexpected decoded snapshot: %#v", snapshot)
 	}
 }

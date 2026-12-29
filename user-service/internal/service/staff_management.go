@@ -48,7 +48,7 @@ type staffAuthorizationReader interface {
 }
 
 type staffAuthorizationProjectionWriter interface {
-	SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
+	SyncStaffAuthorizationProjectionWithPermissions(context.Context, int64, string, []string, []string, int64, string) error
 }
 
 type staffBusinessProfileProjectionWriter interface {
@@ -83,8 +83,8 @@ func (s *StaffManagementService) SyncStaffActorProjection(ctx context.Context, i
 	if err := profileWriter.EnsureStaffBusinessProfileProjection(ctx, identity.StaffID, displayName); err != nil {
 		return err
 	}
-	return projection.SyncStaffAuthorizationProjection(
-		ctx, identity.StaffID, "active", identity.Roles,
+	return projection.SyncStaffAuthorizationProjectionWithPermissions(
+		ctx, identity.StaffID, "active", identity.Roles, identity.Permissions,
 		identity.AuthorizationRevision, identity.Email,
 	)
 }
@@ -137,8 +137,8 @@ func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Co
 	if err := profileWriter.EnsureStaffBusinessProfileProjection(ctx, snapshot.StaffID, displayName); err != nil {
 		return authclient.StaffAuthorizationSnapshot{}, err
 	}
-	if err := projection.SyncStaffAuthorizationProjection(ctx, snapshot.StaffID, snapshot.AuthStatus,
-		snapshot.RoleCodes, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
+	if err := projection.SyncStaffAuthorizationProjectionWithPermissions(ctx, snapshot.StaffID, snapshot.AuthStatus,
+		snapshot.RoleCodes, snapshot.Permissions, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
 		return authclient.StaffAuthorizationSnapshot{}, err
 	}
 	return snapshot, nil
@@ -210,7 +210,7 @@ func (s *StaffManagementService) AssignStaffRole(ctx context.Context, actorID, t
 		return models.ErrServiceUnavailable
 	}
 	projection, ok := s.store.(interface {
-		SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
+		SyncStaffAuthorizationProjectionWithPermissions(context.Context, int64, string, []string, []string, int64, string) error
 	})
 	if !ok {
 		return models.ErrInvalidState
@@ -219,8 +219,8 @@ func (s *StaffManagementService) AssignStaffRole(ctx context.Context, actorID, t
 	if err != nil {
 		return err
 	}
-	return projection.SyncStaffAuthorizationProjection(ctx, snapshot.StaffID, snapshot.AuthStatus,
-		snapshot.RoleCodes, snapshot.AuthorizationRevision, snapshot.LoginEmail)
+	return projection.SyncStaffAuthorizationProjectionWithPermissions(ctx, snapshot.StaffID, snapshot.AuthStatus,
+		snapshot.RoleCodes, snapshot.Permissions, snapshot.AuthorizationRevision, snapshot.LoginEmail)
 }
 
 func (s *StaffManagementService) RevokeStaffRole(ctx context.Context, actorID, targetID int64, role string) error {
@@ -246,7 +246,7 @@ func (s *StaffManagementService) RevokeStaffRole(ctx context.Context, actorID, t
 		return models.ErrServiceUnavailable
 	}
 	projection, ok := s.store.(interface {
-		SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
+		SyncStaffAuthorizationProjectionWithPermissions(context.Context, int64, string, []string, []string, int64, string) error
 	})
 	if !ok {
 		return models.ErrInvalidState
@@ -255,8 +255,8 @@ func (s *StaffManagementService) RevokeStaffRole(ctx context.Context, actorID, t
 	if err != nil {
 		return err
 	}
-	return projection.SyncStaffAuthorizationProjection(ctx, snapshot.StaffID, snapshot.AuthStatus,
-		snapshot.RoleCodes, snapshot.AuthorizationRevision, snapshot.LoginEmail)
+	return projection.SyncStaffAuthorizationProjectionWithPermissions(ctx, snapshot.StaffID, snapshot.AuthStatus,
+		snapshot.RoleCodes, snapshot.Permissions, snapshot.AuthorizationRevision, snapshot.LoginEmail)
 }
 
 func (s *StaffManagementService) ListStaffAccounts(ctx context.Context, actorID int64) ([]models.StaffAccountSummary, error) {
@@ -306,7 +306,7 @@ func (s *StaffManagementService) CreateStaffAccount(ctx context.Context, actorID
 	}
 	provisioner, ok := s.store.(interface {
 		CreateStaffBusinessProfile(context.Context, int64, int64, string) (models.StaffAccountSummary, error)
-		SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
+		SyncStaffAuthorizationProjectionWithPermissions(context.Context, int64, string, []string, []string, int64, string) error
 		SetStaffBusinessProvisioningState(context.Context, int64, string, string) error
 	})
 	if !ok {
@@ -342,8 +342,8 @@ func (s *StaffManagementService) CreateStaffAccount(ctx context.Context, actorID
 	if err != nil {
 		return models.CreatedStaffAccount{}, err
 	}
-	if err := provisioner.SyncStaffAuthorizationProjection(ctx, snapshot.StaffID, snapshot.AuthStatus,
-		snapshot.RoleCodes, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
+	if err := provisioner.SyncStaffAuthorizationProjectionWithPermissions(ctx, snapshot.StaffID, snapshot.AuthStatus,
+		snapshot.RoleCodes, snapshot.Permissions, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
 		return models.CreatedStaffAccount{}, err
 	}
 	if err := provisioner.SetStaffBusinessProvisioningState(ctx, provision.StaffID, "pending", "role_assigned"); err != nil {
@@ -359,8 +359,8 @@ func (s *StaffManagementService) CreateStaffAccount(ctx context.Context, actorID
 	if err != nil {
 		return models.CreatedStaffAccount{}, err
 	}
-	if err := provisioner.SyncStaffAuthorizationProjection(ctx, snapshot.StaffID, snapshot.AuthStatus,
-		snapshot.RoleCodes, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
+	if err := provisioner.SyncStaffAuthorizationProjectionWithPermissions(ctx, snapshot.StaffID, snapshot.AuthStatus,
+		snapshot.RoleCodes, snapshot.Permissions, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
 		return models.CreatedStaffAccount{}, err
 	}
 	if err := provisioner.SetStaffBusinessProvisioningState(ctx, provision.StaffID, "active", "active"); err != nil {
@@ -436,4 +436,118 @@ func (s *StaffManagementService) DashboardIdentityStatistics(ctx context.Context
 		return models.DashboardIdentitySnapshot{}, models.ErrInvalidState
 	}
 	return store.GetDashboardIdentityStatistics(ctx, staffID, timezone, curatorPeriodDays)
+}
+
+
+// staffAuthorizationIdempotentClient sends the exact caller-persisted command
+// identity to Auth. The target revision is supplied from User's durable ledger,
+// not recomputed from a potentially newer snapshot during a retry.
+type staffAuthorizationIdempotentClient interface {
+	GrantStaffRoleWithIdempotencyKey(context.Context, int64, int64, int64, string, string) (authclient.StaffAuthorizationSnapshot, error)
+	RevokeStaffRoleWithIdempotencyKey(context.Context, int64, int64, int64, string, string) (authclient.StaffAuthorizationSnapshot, error)
+}
+
+type staffAuthorizationCommandStore interface {
+	ReserveStaffAuthorizationCommand(context.Context, string, int64, int64, string, string, int64) (int64, error)
+	CompleteStaffAuthorizationCommand(context.Context, string, int64) error
+}
+
+// AssignStaffRoleWithIdempotencyKey processes a role grant as a durable
+// cross-service command. Auth remains the authority for the role mutation;
+// User stores only the retry identity and its original target revision.
+func (s *StaffManagementService) AssignStaffRoleWithIdempotencyKey(
+	ctx context.Context,
+	actorID, targetID int64,
+	roleCode, idempotencyKey string,
+) error {
+	return s.changeStaffRoleWithIdempotencyKey(ctx, actorID, targetID, roleCode, idempotencyKey, "grant")
+}
+
+// RevokeStaffRoleWithIdempotencyKey processes a role revoke with the same
+// restart-safe replay guarantees as a grant.
+func (s *StaffManagementService) RevokeStaffRoleWithIdempotencyKey(
+	ctx context.Context,
+	actorID, targetID int64,
+	roleCode, idempotencyKey string,
+) error {
+	return s.changeStaffRoleWithIdempotencyKey(ctx, actorID, targetID, roleCode, idempotencyKey, "revoke")
+}
+
+func (s *StaffManagementService) changeStaffRoleWithIdempotencyKey(
+	ctx context.Context,
+	actorID, targetID int64,
+	roleCode, idempotencyKey, operation string,
+) error {
+	if s == nil || s.store == nil || s.auth == nil ||
+		actorID <= 0 || targetID <= 0 || actorID == targetID ||
+		(roleCode != "administrator" && roleCode != "curator") ||
+		(operation != "grant" && operation != "revoke") ||
+		len(strings.TrimSpace(idempotencyKey)) != 64 {
+		return models.ErrInvalidInput
+	}
+
+	// Actor authority and target concurrency are separate checks. In
+	// particular, the actor's current revision is never passed as target revision.
+	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator"); err != nil {
+		return err
+	}
+
+	authz, ok := s.auth.(staffAuthorizationReader)
+	if !ok {
+		return models.ErrServiceUnavailable
+	}
+	targetSnapshot, err := authz.GetStaffAuthorizationSnapshot(ctx, targetID)
+	if err != nil {
+		return err
+	}
+	if targetSnapshot.StaffID != targetID || targetSnapshot.AuthorizationRevision <= 0 {
+		return models.ErrServiceUnavailable
+	}
+
+	commands, ok := s.store.(staffAuthorizationCommandStore)
+	if !ok {
+		return models.ErrInvalidState
+	}
+	expectedTargetRevision, err := commands.ReserveStaffAuthorizationCommand(
+		ctx, idempotencyKey, actorID, targetID, operation, roleCode,
+		targetSnapshot.AuthorizationRevision,
+	)
+	if err != nil {
+		return err
+	}
+	idempotentAuth, ok := s.auth.(staffAuthorizationIdempotentClient)
+	if !ok {
+		return models.ErrServiceUnavailable
+	}
+
+	var snapshot authclient.StaffAuthorizationSnapshot
+	if operation == "grant" {
+		snapshot, err = idempotentAuth.GrantStaffRoleWithIdempotencyKey(
+			ctx, actorID, expectedTargetRevision, targetID, roleCode, idempotencyKey,
+		)
+	} else {
+		snapshot, err = idempotentAuth.RevokeStaffRoleWithIdempotencyKey(
+			ctx, actorID, expectedTargetRevision, targetID, roleCode, idempotencyKey,
+		)
+	}
+	if err != nil {
+		// Keep the durable command reservation: the Auth commit may have
+		// succeeded even when its HTTP response was lost. Retry must replay it.
+		return err
+	}
+	if snapshot.StaffID != targetID || snapshot.AuthorizationRevision <= 0 {
+		return models.ErrServiceUnavailable
+	}
+
+	projection, ok := s.store.(staffAuthorizationProjectionWriter)
+	if !ok {
+		return models.ErrInvalidState
+	}
+	if err := projection.SyncStaffAuthorizationProjectionWithPermissions(
+		ctx, snapshot.StaffID, snapshot.AuthStatus, snapshot.RoleCodes, snapshot.Permissions,
+		snapshot.AuthorizationRevision, snapshot.LoginEmail,
+	); err != nil {
+		return err
+	}
+	return commands.CompleteStaffAuthorizationCommand(ctx, idempotencyKey, snapshot.AuthorizationRevision)
 }

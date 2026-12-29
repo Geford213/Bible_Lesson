@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Quantum103/Tele_arch/auth-service/internal/domain"
@@ -265,5 +266,28 @@ func TestUserServiceAuthorizationSnapshotReturnsNotFoundForUnknownStaff(t *testi
 	if recorder.Code != http.StatusNotFound || !api.called {
 		t.Fatalf("unknown staff snapshot: status=%d called=%t body=%s",
 			recorder.Code, api.called, recorder.Body.String())
+	}
+}
+
+
+func TestUserServiceAuthorizationSnapshotRejectsWrongInternalServiceCredential(t *testing.T) {
+	api := &staffAuthorizationContractTestAPI{}
+	request := httptest.NewRequest(http.MethodGet,
+		"/internal/v1/auth/staff/accounts/42/authorization", nil)
+	request.Header.Set("X-Internal-Service-Token", "wrong-service-token")
+	request.Header.Set("X-Contract-Version", "1")
+	request.Header.Set("X-Request-ID", "request-123")
+	request.Header.Set("X-Correlation-ID", "correlation-123")
+	recorder := httptest.NewRecorder()
+
+	newStaffAuthorizationContractHandler(api).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized && recorder.Code != http.StatusForbidden {
+		t.Fatalf("wrong internal credential status = %d, want 401/403", recorder.Code)
+	}
+	if api.called {
+		t.Fatal("request with wrong service credential reached the Auth API")
+	}
+	if strings.Contains(recorder.Body.String(), "wrong-service-token") {
+		t.Fatal("internal credential was reflected in the HTTP response")
 	}
 }

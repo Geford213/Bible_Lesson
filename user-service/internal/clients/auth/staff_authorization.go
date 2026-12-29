@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,11 +17,14 @@ import (
 )
 
 const staffAuthorizationContractVersion = "1"
+const maxStaffAuthorizationSnapshotBytes = 64 << 10
 
 type StaffAuthorizationSnapshot struct {
+	APIVersion             int      `json:"api_version"`
 	StaffID                int64    `json:"staff_id"`
 	AuthStatus             string   `json:"auth_status"`
 	RoleCodes              []string `json:"role_codes"`
+	Permissions            []string `json:"permissions"`
 	AuthorizationRevision int64    `json:"authorization_revision"`
 	LoginEmail             string   `json:"login_email"`
 }
@@ -81,17 +86,8 @@ func (c *Client) GetStaffAuthorizationSnapshot(ctx context.Context, staffID int6
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return snapshot, mapStaffAuthorizationHTTPError(resp.StatusCode)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&snapshot); err != nil {
-		return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: invalid Auth authorization snapshot response", ErrUnavailable)
-	}
-	if snapshot.StaffID != staffID || snapshot.AuthorizationRevision <= 0 ||
-		(snapshot.AuthStatus != "active" && snapshot.AuthStatus != "inactive" && snapshot.AuthStatus != "disabled") {
-		return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: invalid Auth authorization snapshot claims", ErrUnavailable)
-	}
-	for _, role := range snapshot.RoleCodes {
-		if role != "administrator" && role != "curator" {
-			return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: unknown Auth role code", ErrUnavailable)
-		}
+	if err := decodeAndValidateStaffAuthorizationSnapshot(resp, staffID, &snapshot); err != nil {
+		return StaffAuthorizationSnapshot{}, err
 	}
 	return snapshot, nil
 }
@@ -101,7 +97,7 @@ func (c *Client) GrantStaffRole(
 	actorID, expectedRevision, targetID int64,
 	roleCode string,
 ) (StaffAuthorizationSnapshot, error) {
-	return c.changeStaffRole(ctx, "grant", actorID, expectedRevision, targetID, roleCode)
+	return c.changeStaffRole(ctx, "grant", actorID, expectedRevision, targetID, roleCode, "")
 }
 
 func (c *Client) RevokeStaffRole(
@@ -109,7 +105,28 @@ func (c *Client) RevokeStaffRole(
 	actorID, expectedRevision, targetID int64,
 	roleCode string,
 ) (StaffAuthorizationSnapshot, error) {
-	return c.changeStaffRole(ctx, "revoke", actorID, expectedRevision, targetID, roleCode)
+	return c.changeStaffRole(ctx, "revoke", actorID, expectedRevision, targetID, roleCode, "")
+}
+
+
+// GrantStaffRoleWithIdempotencyKey reuses a caller-persisted command key across
+// timeouts, process restarts, and retries, independent of a newly read target revision.
+func (c *Client) GrantStaffRoleWithIdempotencyKey(
+	ctx context.Context,
+	actorID, expectedRevision, targetID int64,
+	roleCode, idempotencyKey string,
+) (StaffAuthorizationSnapshot, error) {
+	return c.changeStaffRole(ctx, "grant", actorID, expectedRevision, targetID, roleCode, idempotencyKey)
+}
+
+// RevokeStaffRoleWithIdempotencyKey reuses a caller-persisted command key across
+// timeouts, process restarts, and retries, independent of a newly read target revision.
+func (c *Client) RevokeStaffRoleWithIdempotencyKey(
+	ctx context.Context,
+	actorID, expectedRevision, targetID int64,
+	roleCode, idempotencyKey string,
+) (StaffAuthorizationSnapshot, error) {
+	return c.changeStaffRole(ctx, "revoke", actorID, expectedRevision, targetID, roleCode, idempotencyKey)
 }
 
 func (c *Client) changeStaffRole(
@@ -117,6 +134,7 @@ func (c *Client) changeStaffRole(
 	operation string,
 	actorID, expectedRevision, targetID int64,
 	roleCode string,
+	providedIdempotencyKey string,
 ) (StaffAuthorizationSnapshot, error) {
 	var snapshot StaffAuthorizationSnapshot
 	if c == nil || c.baseURL == "" || c.token == "" ||
@@ -126,17 +144,25 @@ func (c *Client) changeStaffRole(
 		return snapshot, ErrUnauthorized
 	}
 
-	// Deterministic over the optimistic-concurrency tuple: retries of the same
-	// command reuse the same idempotency key instead of duplicating a role change.
-	material := strings.Join([]string{
-		"auth-staff-role-v1", operation,
-		strconv.FormatInt(actorID, 10),
-		strconv.FormatInt(expectedRevision, 10),
-		strconv.FormatInt(targetID, 10),
-		roleCode,
-	}, "|")
-	sum := sha256.Sum256([]byte(material))
-	idempotencyKey := hex.EncodeToString(sum[:])
+	idempotencyKey := strings.ToLower(strings.TrimSpace(providedIdempotencyKey))
+	if idempotencyKey == "" {
+		// Compatibility path for internal onboarding callers that have not yet
+		// adopted a durable User command record. Public role mutations must use
+		// the explicit, persisted key methods above.
+		material := strings.Join([]string{
+			"auth-staff-role-v1", operation,
+			strconv.FormatInt(actorID, 10),
+			strconv.FormatInt(expectedRevision, 10),
+			strconv.FormatInt(targetID, 10),
+			roleCode,
+		}, "|")
+		sum := sha256.Sum256([]byte(material))
+		idempotencyKey = hex.EncodeToString(sum[:])
+	} else if len(idempotencyKey) != 64 {
+		return snapshot, ErrInvalidInput
+	} else if _, err := hex.DecodeString(idempotencyKey); err != nil {
+		return snapshot, ErrInvalidInput
+	}
 	request := staffRoleCommand{
 		APIVersion: 1,
 		ActorStaffID: actorID,
@@ -172,18 +198,11 @@ func (c *Client) changeStaffRole(
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return snapshot, mapStaffAuthorizationHTTPError(resp.StatusCode)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&snapshot); err != nil {
-		return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: invalid Auth role command response", ErrUnavailable)
-	}
-	if snapshot.StaffID != targetID || snapshot.AuthorizationRevision <= 0 ||
-		(snapshot.AuthStatus != "active" && snapshot.AuthStatus != "inactive" && snapshot.AuthStatus != "disabled") {
-		return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: invalid post-command authorization snapshot", ErrUnavailable)
+	if err := decodeAndValidateStaffAuthorizationSnapshot(resp, targetID, &snapshot); err != nil {
+		return StaffAuthorizationSnapshot{}, err
 	}
 	hasRequestedRole := false
 	for _, role := range snapshot.RoleCodes {
-		if role != "administrator" && role != "curator" {
-			return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: unknown role code in Auth response", ErrUnavailable)
-		}
 		if role == roleCode {
 			hasRequestedRole = true
 		}
@@ -192,4 +211,74 @@ func (c *Client) changeStaffRole(
 		return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: Auth response does not reflect the requested role change", ErrUnavailable)
 	}
 	return snapshot, nil
+}
+
+
+// decodeAndValidateStaffAuthorizationSnapshot rejects incomplete, malformed,
+// oversized, version-mismatched, or ambiguous JSON before any Auth-derived
+// authorization state can be accepted by User.
+func decodeAndValidateStaffAuthorizationSnapshot(
+	resp *http.Response,
+	expectedStaffID int64,
+	snapshot *StaffAuthorizationSnapshot,
+) error {
+	if resp == nil || snapshot == nil {
+		return fmt.Errorf("%w: missing Auth authorization response", ErrUnavailable)
+	}
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return fmt.Errorf("%w: Auth authorization response is not JSON", ErrUnavailable)
+	}
+	decoder := json.NewDecoder(io.LimitReader(resp.Body, maxStaffAuthorizationSnapshotBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(snapshot); err != nil {
+		return fmt.Errorf("%w: malformed Auth authorization snapshot", ErrUnavailable)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return fmt.Errorf("%w: Auth authorization snapshot contains trailing data", ErrUnavailable)
+	}
+	if snapshot.APIVersion != 1 || snapshot.StaffID != expectedStaffID ||
+		snapshot.AuthorizationRevision <= 0 ||
+		(snapshot.AuthStatus != "active" && snapshot.AuthStatus != "inactive" && snapshot.AuthStatus != "disabled") ||
+		len(snapshot.LoginEmail) == 0 || len(snapshot.LoginEmail) > 254 ||
+		strings.TrimSpace(snapshot.LoginEmail) != snapshot.LoginEmail ||
+		snapshot.RoleCodes == nil || snapshot.Permissions == nil ||
+		len(snapshot.RoleCodes) > 16 || len(snapshot.Permissions) > 256 {
+		return fmt.Errorf("%w: incomplete or invalid Auth authorization snapshot claims", ErrUnavailable)
+	}
+	seenRoles := make(map[string]struct{}, len(snapshot.RoleCodes))
+	for _, role := range snapshot.RoleCodes {
+		if role != "administrator" && role != "curator" {
+			return fmt.Errorf("%w: unknown Auth role code", ErrUnavailable)
+		}
+		if _, exists := seenRoles[role]; exists {
+			return fmt.Errorf("%w: duplicate Auth role code", ErrUnavailable)
+		}
+		seenRoles[role] = struct{}{}
+	}
+	seenPermissions := make(map[string]struct{}, len(snapshot.Permissions))
+	for _, permission := range snapshot.Permissions {
+		if !validAuthPermissionCode(permission) {
+			return fmt.Errorf("%w: invalid Auth permission code", ErrUnavailable)
+		}
+		if _, exists := seenPermissions[permission]; exists {
+			return fmt.Errorf("%w: duplicate Auth permission code", ErrUnavailable)
+		}
+		seenPermissions[permission] = struct{}{}
+	}
+	return nil
+}
+
+func validAuthPermissionCode(code string) bool {
+	if len(code) == 0 || len(code) > 128 || code[0] < 'a' || code[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(code); i++ {
+		ch := code[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.') {
+			return false
+		}
+	}
+	return true
 }

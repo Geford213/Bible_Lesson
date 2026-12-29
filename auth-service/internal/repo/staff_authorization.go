@@ -259,24 +259,27 @@ func (r *StaffAuthRepository) changeStaffRole(
 		return *resultingRevision, nil
 	}
 
-	var actorIsAdmin bool
-	if err := tx.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1
-			  FROM auth.staff_auth_accounts actor
-			  JOIN auth.staff_role_assignments assignment
-			    ON assignment.staff_id = actor.staff_id
-			   AND assignment.revoked_at IS NULL
-			  JOIN auth.staff_roles role ON role.id = assignment.role_id
-			 WHERE actor.staff_id = $1
-			   AND actor.auth_status = 'active'
-			   AND role.role_code = 'administrator'
-		)
-	`, actorID).Scan(&actorIsAdmin); err != nil {
-		return 0, mapDatabaseError("authorize staff role mutation", err)
-	}
-	if !actorIsAdmin {
+	// Lock the actor account and the exact active administrator assignment
+	// while authorizing this command. A concurrent account disable or admin-role
+	// revoke must serialize with the mutation, not race after a bare EXISTS read.
+	var authorizedActorID int64
+	actorErr := tx.QueryRow(ctx, `
+		SELECT actor.staff_id
+		  FROM auth.staff_auth_accounts actor
+		  JOIN auth.staff_role_assignments assignment
+		    ON assignment.staff_id = actor.staff_id
+		   AND assignment.revoked_at IS NULL
+		  JOIN auth.staff_roles role ON role.id = assignment.role_id
+		 WHERE actor.staff_id = $1
+		   AND actor.auth_status = 'active'
+		   AND role.role_code = 'administrator'
+		 FOR UPDATE OF actor, assignment
+	`, actorID).Scan(&authorizedActorID)
+	if errors.Is(actorErr, pgx.ErrNoRows) {
 		return 0, domain.ErrForbidden
+	}
+	if actorErr != nil {
+		return 0, mapDatabaseError("lock and authorize staff role mutation actor", actorErr)
 	}
 
 	var targetRevision int64
