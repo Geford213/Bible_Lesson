@@ -194,6 +194,8 @@ func (s *staffAccountAuthStub) GrantStaffRoleWithIdempotencyKey(
 			existing.operation != "grant" {
 			return authclient.StaffAuthorizationSnapshot{}, models.ErrConflict
 		}
+		s.grantExpectedRevisions = append(s.grantExpectedRevisions, expectedRevision)
+		s.grantTargets = append(s.grantTargets, targetID)
 		return s.GetStaffAuthorizationSnapshot(ctx, targetID)
 	}
 	s.grantIdempotencyCommands[key] = staffAuthorizationCommandRecord{
