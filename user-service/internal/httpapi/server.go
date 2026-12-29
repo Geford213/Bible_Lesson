@@ -211,7 +211,7 @@ func(s *Server)routes(){
  s.mux.Handle("/api/v1/staff/telegram/",s.staffSession(s.limit(60,time.Minute,s.auditStaffRequests(requireRoles(telegram,"curator","administrator")))))
 
  internal:=http.NewServeMux()
- internal.HandleFunc("GET /internal/v1/users/students/by-telegram-id/{telegramID}",s.internalStudentByTelegram)
+ internal.HandleFunc("GET /internal/v1/users/telegram/students/{telegramID}",s.internalStudentByTelegram)
  internal.HandleFunc("POST /internal/v1/users/students/ensure",s.internalStudentEnsure)
  internal.HandleFunc("GET /internal/v1/users/students/{studentID}",s.internalStudentByID)
  internal.HandleFunc("POST /internal/v1/users/students/{studentID}/curator/ensure",s.internalStudentEnsureCurator)
@@ -230,7 +230,7 @@ func(s *Server)routes(){
  internal.HandleFunc("POST /internal/v1/users/students/{studentID}/conversations/curator-review",s.internalCuratorReviewFeedback)
  internal.HandleFunc("POST /internal/v1/users/students/referrals/redeem",s.internalReferralRedeem)
  internal.HandleFunc("POST /internal/v1/users/students/referrals/lesson-redeem",s.internalLessonReferralRedeem)
- internal.HandleFunc("GET /internal/v1/users/staff/telegram/{telegramID}",s.internalStaffByTelegram)
+ internal.HandleFunc("GET /internal/v1/users/telegram/staff/{telegramID}",s.internalStaffByTelegram)
  internal.HandleFunc("POST /internal/v1/users/staff/telegram/bind",s.internalStaffTelegramBind)
  internal.HandleFunc("GET /internal/v1/users/staff/{staffID}/notifications/preferences",s.internalStaffPreferences)
  internal.HandleFunc("PUT /internal/v1/users/staff/{staffID}/notifications/preferences",s.internalStaffPreferences)

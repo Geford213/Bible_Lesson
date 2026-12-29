@@ -17,9 +17,9 @@ func userServiceInternalRoutes() []servicehttp.InternalServiceRoute {
 	// Lessons Service: identity lookups and curator authorization/aggregation.
 	for _, p := range []string{
 		"/internal/v1/users/students/{studentID}",
-		"/internal/v1/users/students/by-telegram-id/{telegramID}",
-		"/internal/v1/users/students/{studentID}/learning-context",
+				"/internal/v1/users/students/{studentID}/learning-context",
 	} { add("lessons", http.MethodGet, p) }
+	add("lessons", http.MethodGet, "/internal/v1/users/telegram/students/{telegramID}")
 	add("lessons", http.MethodPost, "/internal/v1/users/students/{studentID}/curator-assignment/ensure")
 	add("lessons", http.MethodGet, "/internal/v1/users/curators/{staffID}/students")
 	add("lessons", http.MethodPost, "/internal/v1/users/curators/{staffID}/students/{studentID}/learning-access/validate")
@@ -31,8 +31,7 @@ func userServiceInternalRoutes() []servicehttp.InternalServiceRoute {
 	// Student-facing Telegram bot: registration, referrals, learning-mode and
 	// conversation delivery. It is intentionally not allowed to use staff APIs.
 	for _, p := range []string{
-		"/internal/v1/users/students/by-telegram-id/{telegramID}",
-	} { add("lessons_bot", http.MethodGet, p) }
+			} { add("lessons_bot", http.MethodGet, p) }
 	add("lessons_bot", http.MethodPost, "/internal/v1/users/students/ensure")
 	add("lessons_bot", http.MethodGet, "/internal/v1/users/students/{studentID}")
 	add("lessons_bot", http.MethodGet, "/internal/v1/users/students/{studentID}/profile")
@@ -57,7 +56,7 @@ func userServiceInternalRoutes() []servicehttp.InternalServiceRoute {
 	}
 
 	// Notifications Bot: staff Telegram/preferences and outbox worker APIs.
-	add("notifications_bot", http.MethodGet, "/internal/v1/users/staff/telegram/{telegramID}")
+	add("notifications_bot", http.MethodGet, "/internal/v1/users/telegram/staff/{telegramID}")
 	add("notifications_bot", http.MethodPost, "/internal/v1/users/staff/telegram/bind")
 	add("notifications_bot", http.MethodGet, "/internal/v1/users/staff/{staffID}/notifications/preferences")
 	add("notifications_bot", http.MethodPut, "/internal/v1/users/staff/{staffID}/notifications/preferences")
