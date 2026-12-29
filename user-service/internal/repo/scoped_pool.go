@@ -80,6 +80,14 @@ func ActorRLSIdentity(ctx context.Context) (staffID, revision int64, ok bool) {
 	return identity.staffID, identity.revision, true
 }
 
+// HasActorRLSContext distinguishes an absent actor scope from a malformed one.
+// Authorization code must reject malformed actor contexts rather than treating
+// them as service/background contexts.
+func HasActorRLSContext(ctx context.Context) bool {
+	_, ok := ctx.Value(actorRLSContextKey{}).(actorRLSIdentity)
+	return ok
+}
+
 // withSystemAccess marks a repository method whose API/service layer has
 // already performed the relevant business authorization. It NEVER selects a
 // BYPASSRLS pool; the operation still uses user_runtime and a signed context.
