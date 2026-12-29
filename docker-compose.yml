@@ -104,6 +104,8 @@ services:
         export PGPASSWORD="$(cat /run/tele-arch-db-secrets/postgres/bootstrap_superuser_password)"
         psql --no-psqlrc --set ON_ERROR_STOP=1 -h postgres -U tele_arch_bootstrap -d tele_arch <<'SQL'
         DO $$lockdown$$
+        DECLARE
+            role_name text;
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'user_system') THEN
                 EXECUTE 'ALTER ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS PASSWORD NULL';
@@ -114,16 +116,21 @@ services:
                 IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'platform') THEN
                     EXECUTE 'REVOKE USAGE ON SCHEMA platform FROM user_system';
                 END IF;
+                FOREACH role_name IN ARRAY ARRAY[
+                    'auth_owner', 'user_owner', 'lessons_owner', 'platform_owner',
+                    'platform_context_verifier', 'platform_audit_writer', 'tele_arch_migrator'
+                ] LOOP
+                    IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = role_name) THEN
+                        EXECUTE pg_catalog.format('REVOKE %I FROM user_system', role_name);
+                    END IF;
+                END LOOP;
             END IF;
         END
-        $lockdown$;
+        $$lockdown$$;
         REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC;
         GRANT CONNECT ON DATABASE tele_arch TO
             auth_runtime, user_runtime, lessons_runtime, lessons_system,
             tele_arch_migrator, platform_key_provisioner, platform_audit_ingestor;
-        REVOKE auth_owner, user_owner, lessons_owner, platform_owner,
-               platform_context_verifier, platform_audit_writer, tele_arch_migrator
-        FROM user_system;
         SQL
 
   platform-key-provisioner:
