@@ -25,7 +25,8 @@ type StaffAuthorizationSnapshot struct {
 	AuthStatus             string   `json:"auth_status"`
 	RoleCodes              []string `json:"role_codes"`
 	Permissions            []string `json:"permissions"`
-	AuthorizationRevision int64    `json:"authorization_revision"`
+	AuthorizationRevision    int64    `json:"authorization_revision"`
+	CommandResultingRevision int64    `json:"command_resulting_revision,omitempty"`
 	LoginEmail             string   `json:"login_email"`
 }
 
@@ -201,15 +202,16 @@ func (c *Client) changeStaffRole(
 	if err := decodeAndValidateStaffAuthorizationSnapshot(resp, targetID, &snapshot); err != nil {
 		return StaffAuthorizationSnapshot{}, err
 	}
-	hasRequestedRole := false
-	for _, role := range snapshot.RoleCodes {
-		if role == roleCode {
-			hasRequestedRole = true
-		}
+	commandRevisionDelta := snapshot.CommandResultingRevision - expectedRevision
+	if snapshot.CommandResultingRevision <= 0 ||
+		commandRevisionDelta < 0 || commandRevisionDelta > 1 ||
+		snapshot.AuthorizationRevision < snapshot.CommandResultingRevision {
+		return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: Auth response has an invalid command result revision", ErrUnavailable)
 	}
-	if (operation == "grant" && !hasRequestedRole) || (operation == "revoke" && hasRequestedRole) {
-		return StaffAuthorizationSnapshot{}, fmt.Errorf("%w: Auth response does not reflect the requested role change", ErrUnavailable)
-	}
+	// RoleCodes and AuthorizationRevision describe the current target snapshot,
+	// which may have advanced after this command. CommandResultingRevision is
+	// the immutable result bound to this idempotency key; do not infer command
+	// success from whether the role is still present in a later snapshot.
 	return snapshot, nil
 }
 

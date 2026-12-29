@@ -57,7 +57,7 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 	}
 	if snapshot.StaffID != targetID || snapshot.LoginEmail != targetEmail ||
 		snapshot.AccountStatus != "inactive" || snapshot.AuthorizationRevision != 2 ||
-		!containsString(snapshot.Roles, "curator") {
+		snapshot.CommandResultingRevision != 2 || !containsString(snapshot.Roles, "curator") {
 		t.Fatalf("unexpected Auth-owned target snapshot: %#v", snapshot)
 	}
 
@@ -81,8 +81,18 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 	replayed, err := repository.GrantStaffRoleWithMetadata(
 		ctx, adminID, targetID, "curator", key, requestID, correlationID, 1,
 	)
-	if err != nil || replayed.AuthorizationRevision != 2 || !containsString(replayed.Roles, "curator") {
+	if err != nil || replayed.AuthorizationRevision != 2 ||
+		replayed.CommandResultingRevision != 2 || !containsString(replayed.Roles, "curator") {
 		t.Fatalf("idempotent grant replay: snapshot=%#v err=%v", replayed, err)
+	}
+
+	noOpGrantKey := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	noOpGrant, err := repository.GrantStaffRoleWithMetadata(
+		ctx, adminID, targetID, "curator", noOpGrantKey,
+		"request-grant-noop", "correlation-grant-noop", 2,
+	)
+	if err != nil || noOpGrant.AuthorizationRevision != 2 || noOpGrant.CommandResultingRevision != 2 {
+		t.Fatalf("no-op grant must preserve expected revision: snapshot=%#v err=%v", noOpGrant, err)
 	}
 
 	revokeKey := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
@@ -91,6 +101,25 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 	)
 	if err != nil || revoked.AuthorizationRevision != 3 || containsString(revoked.Roles, "curator") {
 		t.Fatalf("revoke curator through User Service contract: snapshot=%#v err=%v", revoked, err)
+	}
+
+	noOpRevokeKey := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	noOpRevoke, err := repository.RevokeStaffRoleWithMetadata(
+		ctx, adminID, targetID, "curator", noOpRevokeKey,
+		"request-revoke-noop", "correlation-revoke-noop", 3,
+	)
+	if err != nil || noOpRevoke.AuthorizationRevision != 3 || noOpRevoke.CommandResultingRevision != 3 {
+		t.Fatalf("no-op revoke must preserve expected revision: snapshot=%#v err=%v", noOpRevoke, err)
+	}
+
+	// Replaying the original grant after a later revoke must return the original
+	// command result revision (2) while exposing the current target snapshot (3).
+	lateReplay, err := repository.GrantStaffRoleWithMetadata(
+		ctx, adminID, targetID, "curator", key, requestID, correlationID, 1,
+	)
+	if err != nil || lateReplay.CommandResultingRevision != 2 ||
+		lateReplay.AuthorizationRevision != 3 || containsString(lateReplay.Roles, "curator") {
+		t.Fatalf("late idempotent grant replay mixed command/current revisions: snapshot=%#v err=%v", lateReplay, err)
 	}
 
 	if _, err := repository.RevokeStaffRoleWithMetadata(

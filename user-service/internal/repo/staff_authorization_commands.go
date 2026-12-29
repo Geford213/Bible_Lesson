@@ -3,9 +3,11 @@ package repository
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // ReserveStaffAuthorizationCommand durably binds a public idempotency key to
@@ -96,16 +98,37 @@ func (r *StaffManagementRepository) CompleteStaffAuthorizationCommand(
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	var expectedRevision int64
 	var completed bool
+	var storedResultRevision pgtype.Int8
 	if err := tx.QueryRow(ctx, `
-		SELECT completed_at IS NOT NULL
+		SELECT expected_authorization_revision,
+		       completed_at IS NOT NULL,
+		       resulting_authorization_revision
 		  FROM "user".staff_authorization_commands
 		 WHERE idempotency_key = $1
 		 FOR UPDATE
-	`, key).Scan(&completed); err != nil {
+	`, key).Scan(&expectedRevision, &completed, &storedResultRevision); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
 		return mapDatabaseError("read User authorization command completion", err)
 	}
-	if !completed {
+	resultRevisionDelta := resultingRevision - expectedRevision
+	if resultRevisionDelta < 0 || resultRevisionDelta > 1 {
+		return ErrConflict
+	}
+	if completed {
+		// Idempotent completion is valid only for the exact result already
+		// committed. A different revision for the same key is a conflict,
+		// never a silent no-op.
+		if !storedResultRevision.Valid || storedResultRevision.Int64 != resultingRevision {
+			return ErrConflict
+		}
+	} else {
+		if storedResultRevision.Valid {
+			return ErrConflict
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE "user".staff_authorization_commands
 			   SET resulting_authorization_revision = $2,

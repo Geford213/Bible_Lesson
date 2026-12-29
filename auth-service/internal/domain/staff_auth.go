@@ -84,12 +84,13 @@ type StaffMFADeviceRotation struct {
 }
 
 type StaffAuthorizationSnapshot struct {
-	StaffID                int64    `json:"staff_id"`
-	AccountStatus          string   `json:"account_status"`
-	AuthorizationRevision  int64    `json:"authorization_revision"`
-	Roles                  []string `json:"roles"`
-	Permissions            []string `json:"permissions"`
-	LoginEmail             string   `json:"-"`
+	StaffID                  int64    `json:"staff_id"`
+	AccountStatus            string   `json:"account_status"`
+	AuthorizationRevision    int64    `json:"authorization_revision"`
+	CommandResultingRevision int64    `json:"-"`
+	Roles                    []string `json:"roles"`
+	Permissions              []string `json:"permissions"`
+	LoginEmail               string   `json:"-"`
 }
 
 type StaffRoleDefinition struct {

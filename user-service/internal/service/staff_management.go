@@ -101,16 +101,29 @@ func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Co
 	if !ok {
 		return authclient.StaffAuthorizationSnapshot{}, models.ErrInvalidState
 	}
-	snapshot, err := reader.GetStaffAuthorizationSnapshot(ctx, staffID)
-	if err != nil {
-		return authclient.StaffAuthorizationSnapshot{}, err
-	}
-	if snapshot.StaffID != staffID || snapshot.AuthStatus != "active" || snapshot.AuthorizationRevision <= 0 {
-		return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
-	}
-	if actorID, actorRevision, hasActor := repository.ActorRLSIdentity(ctx); hasActor &&
-		actorID == staffID && actorRevision != snapshot.AuthorizationRevision {
-		return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
+	if repository.HasActorRLSContext(ctx) {
+		actorID, actorRevision, valid := repository.ActorRLSIdentity(ctx)
+		// The method argument is an application-level selector, never an
+		// override for the authenticated principal already bound by middleware.
+		if !valid || actorID != staffID {
+			return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
+		}
+		snapshot, err := reader.GetStaffAuthorizationSnapshot(ctx, staffID)
+		if err != nil {
+			return authclient.StaffAuthorizationSnapshot{}, err
+		}
+		if snapshot.StaffID != staffID || snapshot.AuthStatus != "active" ||
+			snapshot.AuthorizationRevision <= 0 || actorRevision != snapshot.AuthorizationRevision {
+			return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
+		}
+	} else {
+		snapshot, err := reader.GetStaffAuthorizationSnapshot(ctx, staffID)
+		if err != nil {
+			return authclient.StaffAuthorizationSnapshot{}, err
+		}
+		if snapshot.StaffID != staffID || snapshot.AuthStatus != "active" || snapshot.AuthorizationRevision <= 0 {
+			return authclient.StaffAuthorizationSnapshot{}, models.ErrUnauthorized
+		}
 	}
 	if len(roles) > 0 {
 		allowed := false
@@ -187,10 +200,25 @@ func (s *StaffManagementService) EndCuratorAssignment(ctx context.Context, actor
 	return s.store.EndStudentCuratorAssignment(ctx, actorID, studentID)
 }
 
+
+func requireValidatedStaffActorContext(ctx context.Context, actorID int64) error {
+	if !repository.HasActorRLSContext(ctx) {
+		return models.ErrUnauthorized
+	}
+	validatedActorID, _, ok := repository.ActorRLSIdentity(ctx)
+	if !ok || validatedActorID != actorID {
+		return models.ErrUnauthorized
+	}
+	return nil
+}
+
 func (s *StaffManagementService) AssignStaffRole(ctx context.Context, actorID, targetID int64, role string) error {
 	if s == nil || s.store == nil || s.auth == nil || actorID <= 0 || targetID <= 0 || actorID == targetID ||
 		(role != "administrator" && role != "curator") {
 		return models.ErrInvalidInput
+	}
+	if err := requireValidatedStaffActorContext(ctx, actorID); err != nil {
+		return err
 	}
 	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator"); err != nil {
 		return err
@@ -227,6 +255,9 @@ func (s *StaffManagementService) RevokeStaffRole(ctx context.Context, actorID, t
 	if s == nil || s.store == nil || s.auth == nil || actorID <= 0 || targetID <= 0 || actorID == targetID ||
 		(role != "administrator" && role != "curator") {
 		return models.ErrInvalidInput
+	}
+	if err := requireValidatedStaffActorContext(ctx, actorID); err != nil {
+		return err
 	}
 	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator"); err != nil {
 		return err
@@ -485,6 +516,9 @@ func (s *StaffManagementService) changeStaffRoleWithIdempotencyKey(
 		len(strings.TrimSpace(idempotencyKey)) != 64 {
 		return models.ErrInvalidInput
 	}
+	if err := requireValidatedStaffActorContext(ctx, actorID); err != nil {
+		return err
+	}
 
 	// Actor authority and target concurrency are separate checks. In
 	// particular, the actor's current revision is never passed as target revision.
@@ -535,7 +569,11 @@ func (s *StaffManagementService) changeStaffRoleWithIdempotencyKey(
 		// succeeded even when its HTTP response was lost. Retry must replay it.
 		return err
 	}
-	if snapshot.StaffID != targetID || snapshot.AuthorizationRevision <= 0 {
+	commandRevisionDelta := snapshot.CommandResultingRevision - expectedTargetRevision
+	if snapshot.StaffID != targetID || snapshot.AuthorizationRevision <= 0 ||
+		snapshot.CommandResultingRevision <= 0 ||
+		commandRevisionDelta < 0 || commandRevisionDelta > 1 ||
+		snapshot.AuthorizationRevision < snapshot.CommandResultingRevision {
 		return models.ErrServiceUnavailable
 	}
 
@@ -549,5 +587,5 @@ func (s *StaffManagementService) changeStaffRoleWithIdempotencyKey(
 	); err != nil {
 		return err
 	}
-	return commands.CompleteStaffAuthorizationCommand(ctx, idempotencyKey, snapshot.AuthorizationRevision)
+	return commands.CompleteStaffAuthorizationCommand(ctx, idempotencyKey, snapshot.CommandResultingRevision)
 }

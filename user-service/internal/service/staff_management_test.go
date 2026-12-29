@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	authclient "github.com/Quantum103/Tele_arch/user-service/internal/clients/auth"
+	repository "github.com/Quantum103/Tele_arch/user-service/internal/repo"
 	models "github.com/Quantum103/Tele_arch/user-service/internal/models"
 )
 
@@ -25,6 +26,7 @@ type staffManagementStoreStub struct {
 	revokeRoleCalls int
 	projectionWrites int
 	projectedPermissions []string
+	projectedRevision int64
 	profileWrites int
 	provisioningStates []string
 	businessProfile models.StaffAccountSummary
@@ -41,6 +43,7 @@ type staffAuthorizationCommandRecord struct {
 	operation string
 	roleCode string
 	expectedRevision int64
+	resultingRevision int64
 }
 
 func (s *staffManagementStoreStub) ReserveStaffAuthorizationCommand(
@@ -63,7 +66,22 @@ func (s *staffManagementStoreStub) ReserveStaffAuthorizationCommand(
 }
 
 func (s *staffManagementStoreStub) CompleteStaffAuthorizationCommand(_ context.Context, key string, resultingRevision int64) error {
-	if s.completedCommands == nil { s.completedCommands = map[string]int64{} }
+	if _, ok := s.authorizationCommands[key]; !ok {
+		return models.ErrNotFound
+	}
+	if s.completedCommands == nil {
+		s.completedCommands = map[string]int64{}
+	}
+	if stored, ok := s.completedCommands[key]; ok {
+		if stored != resultingRevision {
+			return models.ErrConflict
+		}
+		return nil
+	}
+	command := s.authorizationCommands[key]
+	if delta := resultingRevision - command.expectedRevision; delta < 0 || delta > 1 {
+		return models.ErrConflict
+	}
 	s.completedCommands[key] = resultingRevision
 	return nil
 }
@@ -115,6 +133,7 @@ func (s *staffManagementStoreStub) SyncStaffAuthorizationProjectionWithPermissio
 	ctx context.Context, staffID int64, status string, roles, permissions []string, revision int64, email string,
 ) error {
 	s.projectedPermissions = append([]string(nil), permissions...)
+	s.projectedRevision = revision
 	return s.SyncStaffAuthorizationProjection(ctx, staffID, status, roles, revision, email)
 }
 
@@ -206,14 +225,20 @@ func (s *staffAccountAuthStub) GrantStaffRoleWithIdempotencyKey(
 		}
 		s.grantExpectedRevisions = append(s.grantExpectedRevisions, expectedRevision)
 		s.grantTargets = append(s.grantTargets, targetID)
-		return s.GetStaffAuthorizationSnapshot(ctx, targetID)
+		snapshot, err := s.GetStaffAuthorizationSnapshot(ctx, targetID)
+		snapshot.CommandResultingRevision = existing.resultingRevision
+		return snapshot, err
 	}
-	s.grantIdempotencyCommands[key] = staffAuthorizationCommandRecord{
+	command := staffAuthorizationCommandRecord{
 		actorID: actorID, targetID: targetID, operation: "grant",
 		roleCode: roleCode, expectedRevision: expectedRevision,
 	}
+	s.grantIdempotencyCommands[key] = command
 	snapshot, err := s.GrantStaffRole(ctx, actorID, expectedRevision, targetID, roleCode)
 	if err != nil { return snapshot, err }
+	command.resultingRevision = snapshot.AuthorizationRevision
+	s.grantIdempotencyCommands[key] = command
+	snapshot.CommandResultingRevision = command.resultingRevision
 	if s.grantLostResponseOnce {
 		s.grantLostResponseOnce = false
 		return authclient.StaffAuthorizationSnapshot{}, authclient.ErrUnavailable
@@ -236,16 +261,22 @@ func (s *staffAccountAuthStub) RevokeStaffRoleWithIdempotencyKey(
 		}
 		s.revokeExpectedRevisions = append(s.revokeExpectedRevisions, expectedRevision)
 		s.revokeTargets = append(s.revokeTargets, targetID)
-		return s.GetStaffAuthorizationSnapshot(ctx, targetID)
+		snapshot, err := s.GetStaffAuthorizationSnapshot(ctx, targetID)
+		snapshot.CommandResultingRevision = existing.resultingRevision
+		return snapshot, err
 	}
-	s.revokeIdempotencyCommands[key] = staffAuthorizationCommandRecord{
+	command := staffAuthorizationCommandRecord{
 		actorID: actorID, targetID: targetID, operation: "revoke",
 		roleCode: roleCode, expectedRevision: expectedRevision,
 	}
+	s.revokeIdempotencyCommands[key] = command
 	snapshot, err := s.RevokeStaffRole(ctx, actorID, expectedRevision, targetID, roleCode)
 	if err != nil {
 		return snapshot, err
 	}
+	command.resultingRevision = snapshot.AuthorizationRevision
+	s.revokeIdempotencyCommands[key] = command
+	snapshot.CommandResultingRevision = command.resultingRevision
 	if s.revokeLostResponseOnce {
 		s.revokeLostResponseOnce = false
 		return authclient.StaffAuthorizationSnapshot{}, authclient.ErrUnavailable
@@ -351,15 +382,16 @@ func TestStaffManagementRoleMutationsUseTargetAuthorizationRevision(t *testing.T
 		authclient.StaffAuthorizationSnapshot{StaffID: 9, AuthStatus: "active", RoleCodes: []string{"curator"}, AuthorizationRevision: 2},
 	)
 	management := NewStaffManagementServiceWithAuth(store, auth)
+	actorCtx := repository.WithActorRLS(context.Background(), 5, 11, "validated-session-for-staff-5")
 
-	if err := management.AssignStaffRole(context.Background(), 5, 9, "administrator"); err != nil {
+	if err := management.AssignStaffRole(actorCtx, 5, 9, "administrator"); err != nil {
 		t.Fatalf("AssignStaffRole() error = %v", err)
 	}
 	if !reflect.DeepEqual(auth.grantExpectedRevisions, []int64{2}) || !reflect.DeepEqual(auth.grantTargets, []int64{9}) {
 		t.Fatalf("grant must use target revision 2, not actor revision 11: %+v", auth)
 	}
 
-	if err := management.RevokeStaffRole(context.Background(), 5, 9, "administrator"); err != nil {
+	if err := management.RevokeStaffRole(actorCtx, 5, 9, "administrator"); err != nil {
 		t.Fatalf("RevokeStaffRole() error = %v", err)
 	}
 	if !reflect.DeepEqual(auth.revokeExpectedRevisions, []int64{3}) || !reflect.DeepEqual(auth.revokeTargets, []int64{9}) {
@@ -468,19 +500,23 @@ func TestStaffRoleCommandReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *te
 	management := NewStaffManagementServiceWithAuth(store, auth)
 	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-	if err := management.AssignStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
+	actorCtx := repository.WithActorRLS(context.Background(), 5, 11, "validated-session-for-staff-5")
+	if err := management.AssignStaffRoleWithIdempotencyKey(actorCtx, 5, 9, "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
 		t.Fatalf("first grant error = %v, want simulated ambiguous HTTP result", err)
 	}
 	if auth.snapshots[9].AuthorizationRevision != 3 || !reflect.DeepEqual(auth.snapshots[9].RoleCodes, []string{"curator"}) {
 		t.Fatalf("Auth mutation did not commit before simulated lost response: %+v", auth.snapshots[9])
 	}
 
-	// The retry sees target revision 3, but must replay the command originally
-	// reserved with revision 2 and the same key.
-	if err := management.AssignStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); err != nil {
+	// A later command revokes the role and advances the current snapshot to 4.
+	// Replaying the original grant still succeeds with command result revision 3,
+	// while User must project the newer current snapshot (revision 4).
+	auth.snapshots[9].AuthorizationRevision = 4
+	auth.snapshots[9].RoleCodes = []string{}
+	if err := management.AssignStaffRoleWithIdempotencyKey(actorCtx, 5, 9, "curator", key); err != nil {
 		t.Fatalf("replayed grant error = %v", err)
 	}
-	if !reflect.DeepEqual(store.reservationRevisions, []int64{2, 3}) {
+	if !reflect.DeepEqual(store.reservationRevisions, []int64{2, 4}) {
 		t.Fatalf("retry should observe newer target revision before reservation lookup: %v", store.reservationRevisions)
 	}
 	if !reflect.DeepEqual(auth.grantIdempotencyKeys, []string{key, key}) ||
@@ -491,8 +527,11 @@ func TestStaffRoleCommandReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *te
 	if got := store.completedCommands[key]; got != 3 {
 		t.Fatalf("durable User command result revision = %d, want 3", got)
 	}
+	if store.projectedRevision != 4 {
+		t.Fatalf("User projection must use the current target revision 4, got %d", store.projectedRevision)
+	}
 
-	if err := management.AssignStaffRoleWithIdempotencyKey(context.Background(), 5, 10, "curator", key); !errors.Is(err, models.ErrConflict) {
+	if err := management.AssignStaffRoleWithIdempotencyKey(actorCtx, 5, 10, "curator", key); !errors.Is(err, models.ErrConflict) {
 		t.Fatalf("reusing idempotency key for a different target error = %v, want conflict", err)
 	}
 }
@@ -508,17 +547,22 @@ func TestStaffRoleRevokeReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *tes
 	management := NewStaffManagementServiceWithAuth(store, auth)
 	key := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
 
-	if err := management.RevokeStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
+	actorCtx := repository.WithActorRLS(context.Background(), 5, 11, "validated-session-for-staff-5")
+	if err := management.RevokeStaffRoleWithIdempotencyKey(actorCtx, 5, 9, "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
 		t.Fatalf("first revoke error = %v, want simulated ambiguous HTTP result", err)
 	}
 	if auth.snapshots[9].AuthorizationRevision != 3 || len(auth.snapshots[9].RoleCodes) != 0 {
 		t.Fatalf("Auth revoke did not commit before simulated lost response: %+v", auth.snapshots[9])
 	}
 
-	if err := management.RevokeStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); err != nil {
+	// A later command grants the role again; the old revoke key must replay
+	// its immutable command result while projection reflects the newer snapshot.
+	auth.snapshots[9].AuthorizationRevision = 4
+	auth.snapshots[9].RoleCodes = []string{"curator"}
+	if err := management.RevokeStaffRoleWithIdempotencyKey(actorCtx, 5, 9, "curator", key); err != nil {
 		t.Fatalf("replayed revoke error = %v", err)
 	}
-	if !reflect.DeepEqual(store.reservationRevisions, []int64{2, 3}) {
+	if !reflect.DeepEqual(store.reservationRevisions, []int64{2, 4}) {
 		t.Fatalf("retry should observe newer target revision before reservation lookup: %v", store.reservationRevisions)
 	}
 	if !reflect.DeepEqual(auth.revokeIdempotencyKeys, []string{key, key}) ||
@@ -528,5 +572,71 @@ func TestStaffRoleRevokeReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *tes
 	}
 	if got := store.completedCommands[key]; got != 3 {
 		t.Fatalf("durable User command result revision = %d, want 3", got)
+	}
+	if store.projectedRevision != 4 {
+		t.Fatalf("User projection must use the current target revision 4, got %d", store.projectedRevision)
+	}
+}
+
+
+
+func TestStaffRoleMutationRequiresValidatedActorContext(t *testing.T) {
+	store := &staffManagementStoreStub{}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 5, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 11},
+		authclient.StaffAuthorizationSnapshot{StaffID: 9, AuthStatus: "active", AuthorizationRevision: 2},
+	)
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	key := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+	if err := management.AssignStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); !errors.Is(err, models.ErrUnauthorized) {
+		t.Fatalf("grant without Auth-validated actor context error = %v, want unauthorized", err)
+	}
+	if err := management.RevokeStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); !errors.Is(err, models.ErrUnauthorized) {
+		t.Fatalf("revoke without Auth-validated actor context error = %v, want unauthorized", err)
+	}
+	if err := management.AssignStaffRole(context.Background(), 5, 9, "curator"); !errors.Is(err, models.ErrUnauthorized) {
+		t.Fatalf("legacy grant without Auth-validated actor context error = %v, want unauthorized", err)
+	}
+	if err := management.RevokeStaffRole(context.Background(), 5, 9, "curator"); !errors.Is(err, models.ErrUnauthorized) {
+		t.Fatalf("legacy revoke without Auth-validated actor context error = %v, want unauthorized", err)
+	}
+	if len(store.reservationRevisions) != 0 || len(store.authorizationCommands) != 0 {
+		t.Fatalf("role mutation reserved a command without actor context: %+v", store)
+	}
+}
+
+func TestStaffManagementRejectsActorArgumentDifferentFromValidatedRLSIdentity(t *testing.T) {
+	store := &staffManagementStoreStub{}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 9, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 4},
+	)
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	ctx := repository.WithActorRLS(context.Background(), 5, 11, "validated-session-for-staff-5")
+	key := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	if err := management.AssignStaffRoleWithIdempotencyKey(ctx, 9, 12, "curator", key); !errors.Is(err, models.ErrUnauthorized) {
+		t.Fatalf("mismatched actor ID error = %v, want unauthorized", err)
+	}
+	if len(store.reservationRevisions) != 0 || len(store.authorizationCommands) != 0 {
+		t.Fatalf("mismatched actor was allowed to reserve a role command: %+v", store)
+	}
+}
+
+
+func TestStaffManagementRejectsMalformedActorRLSContextInsteadOfTreatingItAsService(t *testing.T) {
+	store := &staffManagementStoreStub{}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 9, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 4},
+	)
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	ctx := repository.WithActorRLS(context.Background(), 0, 0)
+	key := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+	if err := management.AssignStaffRoleWithIdempotencyKey(ctx, 9, 12, "curator", key); !errors.Is(err, models.ErrUnauthorized) {
+		t.Fatalf("malformed actor context error = %v, want unauthorized", err)
+	}
+	if len(store.reservationRevisions) != 0 || len(store.authorizationCommands) != 0 {
+		t.Fatalf("malformed actor context was treated as trusted service context: %+v", store)
 	}
 }

@@ -48,7 +48,8 @@ type userServiceStaffAuthorizationSnapshotResponse struct {
 	AuthStatus             string   `json:"auth_status"`
 	RoleCodes              []string `json:"role_codes"`
 	Permissions            []string `json:"permissions"`
-	AuthorizationRevision  int64    `json:"authorization_revision"`
+	AuthorizationRevision    int64    `json:"authorization_revision"`
+	CommandResultingRevision int64    `json:"command_resulting_revision,omitempty"`
 	LoginEmail             string   `json:"login_email"`
 }
 
@@ -203,6 +204,7 @@ func authorizationSnapshotResponse(snapshot domain.StaffAuthorizationSnapshot) u
 		RoleCodes: roles,
 		Permissions: permissions,
 		AuthorizationRevision: snapshot.AuthorizationRevision,
+		CommandResultingRevision: snapshot.CommandResultingRevision,
 		LoginEmail: snapshot.LoginEmail,
 	}
 }

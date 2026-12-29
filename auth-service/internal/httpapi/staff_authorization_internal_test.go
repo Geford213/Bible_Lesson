@@ -130,7 +130,7 @@ func TestUserServiceGrantRoleUsesExpectedCommandContract(t *testing.T) {
 	api := &staffAuthorizationContractTestAPI{
 		snapshot: domain.StaffAuthorizationSnapshot{
 			StaffID: 200, AccountStatus: "active", AuthorizationRevision: 5,
-			Roles: []string{"curator"}, LoginEmail: "target@example.test",
+			CommandResultingRevision: 5, Roles: []string{"curator"}, LoginEmail: "target@example.test",
 		},
 	}
 	input := userServiceStaffRoleCommandRequest{
@@ -166,7 +166,8 @@ func TestUserServiceGrantRoleUsesExpectedCommandContract(t *testing.T) {
 	if err := json.NewDecoder(recorder.Body).Decode(&got); err != nil {
 		t.Fatalf("decode grant response: %v", err)
 	}
-	if got.StaffID != 200 || got.AuthorizationRevision != 5 || got.LoginEmail != "target@example.test" {
+	if got.StaffID != 200 || got.AuthorizationRevision != 5 ||
+		got.CommandResultingRevision != 5 || got.LoginEmail != "target@example.test" {
 		t.Fatalf("unexpected grant snapshot: %#v", got)
 	}
 }
@@ -176,7 +177,7 @@ func TestUserServiceRevokeRoleRoutesToRevokeCommand(t *testing.T) {
 	api := &staffAuthorizationContractTestAPI{
 		snapshot: domain.StaffAuthorizationSnapshot{
 			StaffID: 200, AccountStatus: "active", AuthorizationRevision: 6,
-			Roles: []string{"administrator"}, LoginEmail: "target@example.test",
+			CommandResultingRevision: 6, Roles: []string{"administrator"}, LoginEmail: "target@example.test",
 		},
 	}
 	input := userServiceStaffRoleCommandRequest{

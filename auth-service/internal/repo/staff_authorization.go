@@ -165,11 +165,20 @@ func (r *StaffAuthRepository) changeStaffRoleWithIdempotency(
 		len(requestID) > 128 || len(correlationID) > 128 {
 		return domain.StaffAuthorizationSnapshot{}, ErrInvalidInput
 	}
-	if _, err := r.changeStaffRole(ctx, actorID, targetID, roleCode, commandID,
-		expectedRevision, operation, requestID, correlationID); err != nil {
+	commandResultRevision, err := r.changeStaffRole(ctx, actorID, targetID, roleCode, commandID,
+		expectedRevision, operation, requestID, correlationID)
+	if err != nil {
 		return domain.StaffAuthorizationSnapshot{}, err
 	}
-	return r.GetStaffAuthorizationSnapshot(ctx, targetID)
+	snapshot, err := r.GetStaffAuthorizationSnapshot(ctx, targetID)
+	if err != nil {
+		return domain.StaffAuthorizationSnapshot{}, err
+	}
+	// The snapshot represents current authorization state; the command result
+	// revision represents the immutable result of this idempotency key. They can
+	// differ when a later command changed the target before an old key is replayed.
+	snapshot.CommandResultingRevision = commandResultRevision
+	return snapshot, nil
 }
 
 func authorizationCommandIDForIdempotencyKey(key string) (string, error) {

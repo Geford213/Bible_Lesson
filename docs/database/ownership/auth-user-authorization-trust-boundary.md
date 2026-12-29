@@ -75,6 +75,15 @@ User retains its pending command and safely replays it. If projection refresh
 fails after Auth committed, retry replays the Auth command and refreshes the
 projection again. User and Auth each commit only their own PostgreSQL state.
 
+Auth returns two distinct revision values for an idempotent mutation:
+`command_resulting_revision` is the immutable revision produced by the
+idempotency key (equal to the expected revision for a no-op, or expected + 1
+for a changed assignment), while `authorization_revision` describes the
+current target snapshot returned with the response. A later command may advance
+the current snapshot beyond the original command result. User stores the former
+in its command ledger and projects the latter. It must not infer the result of
+an old grant/revoke from whether the role is still present in a newer snapshot.
+
 ## Projection consistency
 
 The User projection stores Auth status, role codes, effective permission codes,

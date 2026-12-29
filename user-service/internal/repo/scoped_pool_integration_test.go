@@ -100,6 +100,16 @@ func TestSignedRLSContextDoesNotLeakAcrossPooledTransactions(t *testing.T) {
 	if err := managementRepo.CompleteStaffAuthorizationCommand(serviceCtx, commandKey, 3); err != nil {
 		t.Fatalf("complete durable User authorization command: %v", err)
 	}
+	if err := managementRepo.CompleteStaffAuthorizationCommand(serviceCtx, commandKey, 3); err != nil {
+		t.Fatalf("repeat same durable command completion: %v", err)
+	}
+	if err := managementRepo.CompleteStaffAuthorizationCommand(serviceCtx, commandKey, 4); !errors.Is(err, ErrConflict) {
+		t.Fatalf("conflicting completion revision error=%v, want conflict", err)
+	}
+	missingKey := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	if err := managementRepo.CompleteStaffAuthorizationCommand(serviceCtx, missingKey, 3); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("completion of missing command error=%v, want not found", err)
+	}
 	var storedExpectedRevision, storedResultRevision int64
 	var completed bool
 	if err := scoped.QueryRow(serviceCtx, `
@@ -113,6 +123,16 @@ func TestSignedRLSContextDoesNotLeakAcrossPooledTransactions(t *testing.T) {
 	if storedExpectedRevision != 2 || storedResultRevision != 3 || !completed {
 		t.Fatalf("unexpected durable User authorization command state: expected=%d result=%d completed=%t",
 			storedExpectedRevision, storedResultRevision, completed)
+	}
+
+	const noOpCommandKey = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+	if revision, err := managementRepo.ReserveStaffAuthorizationCommand(
+		serviceCtx, noOpCommandKey, 10001, 10003, "revoke", "curator", 5,
+	); err != nil || revision != 5 {
+		t.Fatalf("reserve no-op User command: revision=%d err=%v", revision, err)
+	}
+	if err := managementRepo.CompleteStaffAuthorizationCommand(serviceCtx, noOpCommandKey, 5); err != nil {
+		t.Fatalf("complete no-op command without revision increment: %v", err)
 	}
 	assertCleared("after durable authorization command transactions")
 
