@@ -47,6 +47,7 @@ type StaffIdentity struct {
 	DisplayName string `json:"display_name"`
 	Email string `json:"email"`
 	Roles []string `json:"roles"`
+	Permissions []string `json:"permissions"`
 	ExpiresAt time.Time `json:"expires_at"`
 	MustChangePassword bool `json:"must_change_password"`
 	MFAAuthenticated bool `json:"mfa_authenticated"`
@@ -86,6 +87,7 @@ func(c *Client) ValidateStaff(ctx context.Context,token string)(StaffIdentity,er
 		return StaffIdentity{},ErrUnauthorized
 	}
 	out.Roles=append([]string(nil),snapshot.RoleCodes...)
+	out.Permissions=append([]string(nil),snapshot.Permissions...)
 	out.AuthorizationRevision=snapshot.AuthorizationRevision
 	return out,nil
 }
