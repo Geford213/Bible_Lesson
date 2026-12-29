@@ -74,7 +74,8 @@ func ActorAuthorizationRevision(ctx context.Context, staffID int64) int64 {
 // ActorRLSIdentity returns only the middleware-installed Auth actor identity.
 func ActorRLSIdentity(ctx context.Context) (staffID, revision int64, ok bool) {
 	identity, ok := ctx.Value(actorRLSContextKey{}).(actorRLSIdentity)
-	if !ok || identity.staffID <= 0 || identity.revision <= 0 {
+	if !ok || identity.staffID <= 0 || identity.revision <= 0 ||
+		strings.TrimSpace(identity.sessionToken) == "" {
 		return 0, 0, false
 	}
 	return identity.staffID, identity.revision, true
