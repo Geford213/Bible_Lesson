@@ -210,7 +210,7 @@ func (r *StudentRepository) UpdateProfile(ctx context.Context, params UpdateStud
 // EnsureCuratorAssigned assigns an unassigned active student to the least-loaded
 // active curator, regardless of Telegram linkage.
 func (r *StudentRepository) EnsureCuratorAssigned(ctx context.Context, studentID int64) error {
-	ctx = withSystemAccess(withStudentRLS(ctx, studentID))
+	ctx = withSystemAccess(ctx)
 	if studentID <= 0 {
 		return ErrInvalidInput
 	}
