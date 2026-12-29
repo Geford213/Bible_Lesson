@@ -21,7 +21,7 @@ ALTER TABLE platform.security_context_keys
              OR allowed_context_types = ARRAY['actor']::text[])
     );
 
-CREATE FUNCTION platform.verify_rls_context(
+CREATE OR REPLACE FUNCTION platform.verify_rls_context(
     context_token text,
     expected_audience text,
     expected_schema text,
@@ -243,7 +243,7 @@ CREATE FUNCTION platform.provision_security_context_key(
     requested_key_id text,
     requested_key_material bytea,
     requested_context_types text[],
-    previous_valid_until timestamptz DEFAULT NULL
+    previous_valid_until timestamptz
 )
 RETURNS boolean
 LANGUAGE plpgsql
