@@ -107,9 +107,16 @@ BEGIN
         RAISE EXCEPTION 'RLS context scope mismatch' USING ERRCODE = '28000';
     END IF;
 
-    IF (session_identity = 'auth_runtime' AND fields[4] <> 'auth-service')
-       OR (session_identity = 'user_runtime' AND fields[4] <> 'user-service')
-       OR (session_identity = 'lessons_runtime' AND fields[4] <> 'lessons-service')
+    IF (session_identity = 'auth_runtime'
+            AND (fields[3] <> 'auth' OR fields[4] <> 'auth-service'))
+       OR (session_identity = 'user_runtime'
+            AND NOT (
+                (fields[9] = 'actor' AND fields[3] = 'auth' AND fields[4] = 'auth-service')
+                OR
+                (fields[9] <> 'actor' AND fields[3] = 'user' AND fields[4] = 'user-service')
+            ))
+       OR (session_identity = 'lessons_runtime'
+            AND (fields[3] <> 'lessons' OR fields[4] <> 'lessons-service'))
        OR (session_identity = 'user_system' AND fields[4] <> 'user-system')
        OR (session_identity = 'lessons_system' AND fields[4] <> 'lessons-system')
        OR session_identity NOT IN (
