@@ -104,7 +104,7 @@ services:
       - |
         export PGPASSWORD="$(cat /run/tele-arch-db-secrets/postgres/bootstrap_superuser_password)"
         psql --no-psqlrc --set ON_ERROR_STOP=1 -h postgres -U tele_arch_bootstrap -d tele_arch <<'SQL'
-        DO $lockdown$
+        DO $$lockdown$$
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'user_system') THEN
                 EXECUTE 'ALTER ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS PASSWORD NULL';
@@ -117,7 +117,7 @@ services:
                 END IF;
             END IF;
         END
-        $lockdown$;
+        $$lockdown$$;
         SQL
 
   platform-key-provisioner:
