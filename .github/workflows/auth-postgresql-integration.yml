@@ -70,6 +70,7 @@ jobs:
           CREATE ROLE platform_key_provisioner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'key-provisioner-ci-password';
           CREATE ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'audit-ingestor-ci-password';
 
+          REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC;
           GRANT CONNECT ON DATABASE tele_arch TO
             auth_runtime, user_runtime, lessons_runtime, lessons_system,
             tele_arch_migrator, platform_key_provisioner, platform_audit_ingestor;
