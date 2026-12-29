@@ -11,7 +11,6 @@ read_secret() {
 }
 AUTH_PW=$(read_secret "$SECRET_ROOT/auth/auth_runtime_password")
 USER_PW=$(read_secret "$SECRET_ROOT/user/DATABASE_PASSWORD")
-USER_SYS_PW=$(read_secret "$SECRET_ROOT/user/DATABASE_SYSTEM_PASSWORD")
 LESSONS_PW=$(read_secret "$SECRET_ROOT/lessons/lessons_runtime_password")
 LESSONS_SYS_PW=$(read_secret "$SECRET_ROOT/lessons/lessons_system_password")
 MIGRATOR_PW=$(read_secret "$SECRET_ROOT/migrator/tele_arch_migrator_password")
@@ -31,9 +30,9 @@ BEGIN
         EXECUTE format('ALTER ROLE user_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$USER_PW');
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'user_system') THEN
-        EXECUTE format('CREATE ROLE user_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD %L', '$USER_SYS_PW');
+        CREATE ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS;
     ELSE
-        EXECUTE format('ALTER ROLE user_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD %L', '$USER_SYS_PW');
+        ALTER ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS PASSWORD NULL;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'lessons_runtime') THEN
         EXECUTE format('CREATE ROLE lessons_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L', '$LESSONS_PW');
@@ -65,7 +64,8 @@ END
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT CONNECT, CREATE ON DATABASE tele_arch TO tele_arch_migrator;
 GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
-GRANT CONNECT ON DATABASE tele_arch TO auth_runtime, user_runtime, user_system, lessons_runtime, lessons_system, platform_key_provisioner, platform_audit_ingestor;
+GRANT CONNECT ON DATABASE tele_arch TO auth_runtime, user_runtime, lessons_runtime, lessons_system, platform_key_provisioner, platform_audit_ingestor;
+REVOKE CONNECT ON DATABASE tele_arch FROM user_system;
 SQL
-unset AUTH_PW USER_PW USER_SYS_PW LESSONS_PW LESSONS_SYS_PW MIGRATOR_PW PLATFORM_KEY_PW PLATFORM_AUDIT_PW
+unset AUTH_PW USER_PW LESSONS_PW LESSONS_SYS_PW MIGRATOR_PW PLATFORM_KEY_PW PLATFORM_AUDIT_PW
 printf '%s\n' 'PostgreSQL application and Platform technical roles are provisioned.'
