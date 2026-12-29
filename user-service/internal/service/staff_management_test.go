@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	authclient "github.com/Quantum103/Tele_arch/user-service/internal/clients/auth"
+	repository "github.com/Quantum103/Tele_arch/user-service/internal/repo"
 	models "github.com/Quantum103/Tele_arch/user-service/internal/models"
 )
 
@@ -528,5 +529,23 @@ func TestStaffRoleRevokeReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *tes
 	}
 	if got := store.completedCommands[key]; got != 3 {
 		t.Fatalf("durable User command result revision = %d, want 3", got)
+	}
+}
+
+
+func TestStaffManagementRejectsActorArgumentDifferentFromValidatedRLSIdentity(t *testing.T) {
+	store := &staffManagementStoreStub{}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 9, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 4},
+	)
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	ctx := repository.WithActorRLS(context.Background(), 5, 11, "validated-session-for-staff-5")
+	key := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	if err := management.AssignStaffRoleWithIdempotencyKey(ctx, 9, 12, "curator", key); !errors.Is(err, models.ErrUnauthorized) {
+		t.Fatalf("mismatched actor ID error = %v, want unauthorized", err)
+	}
+	if len(store.reservationRevisions) != 0 || len(store.authorizationCommands) != 0 {
+		t.Fatalf("mismatched actor was allowed to reserve a role command: %+v", store)
 	}
 }
