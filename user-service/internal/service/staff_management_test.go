@@ -564,3 +564,21 @@ func TestStaffManagementRejectsActorArgumentDifferentFromValidatedRLSIdentity(t 
 		t.Fatalf("mismatched actor was allowed to reserve a role command: %+v", store)
 	}
 }
+
+
+func TestStaffManagementRejectsMalformedActorRLSContextInsteadOfTreatingItAsService(t *testing.T) {
+	store := &staffManagementStoreStub{}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 9, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 4},
+	)
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	ctx := repository.WithActorRLS(context.Background(), 0, 0)
+	key := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+	if err := management.AssignStaffRoleWithIdempotencyKey(ctx, 9, 12, "curator", key); !errors.Is(err, models.ErrUnauthorized) {
+		t.Fatalf("malformed actor context error = %v, want unauthorized", err)
+	}
+	if len(store.reservationRevisions) != 0 || len(store.authorizationCommands) != 0 {
+		t.Fatalf("malformed actor context was treated as trusted service context: %+v", store)
+	}
+}
