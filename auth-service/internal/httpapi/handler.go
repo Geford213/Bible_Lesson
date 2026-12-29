@@ -72,6 +72,7 @@ func NewHandler(api AuthAPI, cfg Config) http.Handler {
 	registerMiniAppAuth(mux, h)
 	registerStaffLifecycleInternal(mux, h)
 	registerStaffAuthorizationInternal(mux, h)
+	registerStaffActorRLSContextInternal(mux, h)
 
 	var handler http.Handler = securityHeaders(mux)
 	handler = NewMiniAppRequestRateLimitMiddleware(handler, h.telegramBotToken, h.miniAppRateLimiter)

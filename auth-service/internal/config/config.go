@@ -2,38 +2,68 @@ package config
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/Quantum103/Tele_arch/shared/pkg/rlscontext"
 	"github.com/Quantum103/Tele_arch/shared/pkg/servicehttp"
 )
 
 type Config struct {
-	HTTPAddr             string
-	DatabaseURL          string
-	CookieSecure         bool
+	HTTPAddr              string
+	DatabaseURL           string
+	CookieSecure          bool
 	InternalServiceTokens map[string]string
-	InternalServiceToken string // deprecated; not used for internal authentication
-	MFAEncryptionKey     []byte
-	TelegramBotToken     string
-	RedisAddr            string
-	RedisPassword        string
-	RedisDB              int
-	TrustedProxyCIDRs    []*net.IPNet
+	InternalServiceToken  string // deprecated; not used for internal authentication
+	MFAEncryptionKey      []byte
+	ActorContextKey       []byte
+	ActorContextKeyID     string
+	TelegramBotToken      string
+	RedisAddr             string
+	RedisPassword         string
+	RedisDB               int
+	TrustedProxyCIDRs     []*net.IPNet
 }
+
+var actorContextKeyIDPattern = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 func Load() (Config, error) {
 	databaseURL, err := envValueOrFile("AUTH_DATABASE_URL", "AUTH_DATABASE_URL_FILE")
-	if err != nil { return Config{}, fmt.Errorf("load Auth database credentials: %w", err) }
+	if err != nil {
+		return Config{}, fmt.Errorf("load Auth database credentials: %w", err)
+	}
+
+	actorKeyPath := strings.TrimSpace(os.Getenv("AUTH_ACTOR_CONTEXT_HMAC_KEY_FILE"))
+	if actorKeyPath == "" {
+		return Config{}, fmt.Errorf("AUTH_ACTOR_CONTEXT_HMAC_KEY_FILE is required")
+	}
+	actorKey, err := rlscontext.LoadKeyFile(actorKeyPath)
+	if err != nil {
+		return Config{}, fmt.Errorf("load Auth actor RLS signing key: %w", err)
+	}
+
+	actorKeyIDPath := strings.TrimSpace(os.Getenv("AUTH_ACTOR_CONTEXT_KEY_ID_FILE"))
+	if actorKeyIDPath == "" {
+		return Config{}, fmt.Errorf("AUTH_ACTOR_CONTEXT_KEY_ID_FILE is required")
+	}
+	actorKeyID, err := readActorContextKeyID(actorKeyIDPath)
+	if err != nil {
+		return Config{}, err
+	}
+
 	cfg := Config{
-		HTTPAddr:      env("AUTH_SERVICE_HTTP_ADDR", ":8081"),
-		DatabaseURL:   databaseURL,
-		CookieSecure:  true,
-		RedisAddr:     env("REDIS_ADDR", "redis:6379"),
-		RedisPassword: os.Getenv("REDIS_PASSWORD"),
+		HTTPAddr:          env("AUTH_SERVICE_HTTP_ADDR", ":8081"),
+		DatabaseURL:       databaseURL,
+		ActorContextKey:   actorKey,
+		ActorContextKeyID: actorKeyID,
+		CookieSecure:      true,
+		RedisAddr:         env("REDIS_ADDR", "redis:6379"),
+		RedisPassword:     os.Getenv("REDIS_PASSWORD"),
 	}
 	if raw := strings.TrimSpace(os.Getenv("AUTH_COOKIE_SECURE")); raw != "" {
 		value, err := strconv.ParseBool(raw)
@@ -44,8 +74,8 @@ func Load() (Config, error) {
 	}
 	cfg.InternalServiceTokens = map[string]string{
 		"user-service": strings.TrimSpace(os.Getenv("AUTH_TOKEN_USER_SERVICE")),
-		"lessons": strings.TrimSpace(os.Getenv("AUTH_TOKEN_LESSONS")),
-		"importdocx": strings.TrimSpace(os.Getenv("AUTH_TOKEN_IMPORTDOCX")),
+		"lessons":      strings.TrimSpace(os.Getenv("AUTH_TOKEN_LESSONS")),
+		"importdocx":   strings.TrimSpace(os.Getenv("AUTH_TOKEN_IMPORTDOCX")),
 	}
 	if err := servicehttp.ValidateInternalServiceTokens(cfg.InternalServiceTokens); err != nil {
 		return Config{}, fmt.Errorf("AUTH internal peer credentials: %w", err)
@@ -64,7 +94,7 @@ func Load() (Config, error) {
 	if raw := strings.TrimSpace(os.Getenv("REDIS_DB")); raw != "" {
 		value, err := strconv.Atoi(raw)
 		if err != nil || value < 0 {
-			return Config{}, fmt.Errorf("REDIS_DB must be a non-negative integer")
+			return Config{}, fmt.Errorf("REDIS_DB: expected a non-negative integer")
 		}
 		cfg.RedisDB = value
 	}
@@ -83,16 +113,48 @@ func Load() (Config, error) {
 
 func envValueOrFile(envName, fileEnvName string) (string, error) {
 	path := strings.TrimSpace(os.Getenv(fileEnvName))
-	if path == "" { return strings.TrimSpace(os.Getenv(envName)), nil }
+	if path == "" {
+		return strings.TrimSpace(os.Getenv(envName)), nil
+	}
 	content, err := os.ReadFile(path)
-	if err != nil { return "", fmt.Errorf("%s: cannot read secret file: %w", fileEnvName, err) }
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot read secret file: %w", fileEnvName, err)
+	}
 	value := strings.TrimSpace(string(content))
-	if value == "" { return "", fmt.Errorf("%s points to an empty file", fileEnvName) }
+	if value == "" {
+		return "", fmt.Errorf("%s points to an empty file", fileEnvName)
+	}
 	return value, nil
 }
+
 func env(name, fallback string) string {
 	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
 		return value
 	}
 	return fallback
+}
+
+func readActorContextKeyID(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", fmt.Errorf("inspect Auth actor context key ID file: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("Auth actor context key ID path must be a regular non-symlink file")
+	}
+	if info.Mode().Perm()&0027 != 0 {
+		return "", fmt.Errorf("Auth actor context key ID file permissions are too broad")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read Auth actor context key ID file: %w", err)
+	}
+	value := strings.TrimSpace(string(raw))
+	if !actorContextKeyIDPattern.MatchString(value) {
+		return "", fmt.Errorf("Auth actor context key ID must contain 16 lowercase hexadecimal characters")
+	}
+	if _, err := hex.DecodeString(value); err != nil {
+		return "", fmt.Errorf("Auth actor context key ID contains invalid hexadecimal data: %w", err)
+	}
+	return value, nil
 }

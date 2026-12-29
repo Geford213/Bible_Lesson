@@ -73,6 +73,8 @@ type StaffAuthService struct {
 	passwordVerifier     func(password, encodedHash string) (bool, error)
 	dummyPasswordHash    string
 	dummyPasswordHashErr error
+	actorContextKey      []byte
+	actorContextKeyID    string
 }
 
 func NewStaffAuthService(store StaffAuthStore) *StaffAuthService {

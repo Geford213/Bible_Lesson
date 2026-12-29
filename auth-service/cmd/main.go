@@ -70,11 +70,19 @@ func main() {
 	}
 
 	authStore := repo.NewStaffAuthRepository(databasePool)
-	var authAPI httpapi.AuthAPI = service.NewStaffAuthService(authStore)
+	baseAuthService := service.NewStaffAuthService(authStore)
+	if err := baseAuthService.ConfigureActorContextSigningKey(cfg.ActorContextKey, cfg.ActorContextKeyID); err != nil {
+		logger.Error("cannot configure Auth actor RLS context signer", "error", err)
+		os.Exit(1)
+	}
+	var authAPI httpapi.AuthAPI = baseAuthService
 	if len(cfg.MFAEncryptionKey) == 32 {
 		mfaAPI, mfaErr := service.NewStaffAuthServiceWithMFA(authStore, cfg.MFAEncryptionKey)
 		if mfaErr != nil {
 			logger.Error("cannot initialize MFA-capable staff authentication service", "error", mfaErr)
+		} else if mfaErr = mfaAPI.ConfigureActorContextSigningKey(cfg.ActorContextKey, cfg.ActorContextKeyID); mfaErr != nil {
+			logger.Error("cannot configure MFA Auth actor RLS context signer", "error", mfaErr)
+			os.Exit(1)
 		} else {
 			authAPI = mfaAPI
 		}
