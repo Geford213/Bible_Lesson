@@ -595,6 +595,12 @@ func TestStaffRoleMutationRequiresValidatedActorContext(t *testing.T) {
 	if err := management.RevokeStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); !errors.Is(err, models.ErrUnauthorized) {
 		t.Fatalf("revoke without Auth-validated actor context error = %v, want unauthorized", err)
 	}
+	if err := management.AssignStaffRole(context.Background(), 5, 9, "curator"); !errors.Is(err, models.ErrUnauthorized) {
+		t.Fatalf("legacy grant without Auth-validated actor context error = %v, want unauthorized", err)
+	}
+	if err := management.RevokeStaffRole(context.Background(), 5, 9, "curator"); !errors.Is(err, models.ErrUnauthorized) {
+		t.Fatalf("legacy revoke without Auth-validated actor context error = %v, want unauthorized", err)
+	}
 	if len(store.reservationRevisions) != 0 || len(store.authorizationCommands) != 0 {
 		t.Fatalf("role mutation reserved a command without actor context: %+v", store)
 	}
