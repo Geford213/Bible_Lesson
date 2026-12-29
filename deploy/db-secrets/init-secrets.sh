@@ -3,6 +3,7 @@ set -eu
 umask 077
 SECRETS_ROOT=${SECRETS_ROOT:-/secrets}
 AUTH_DIR="$SECRETS_ROOT/auth"
+AUTH_CONTEXT_DIR="$SECRETS_ROOT/auth-context"
 USER_DIR="$SECRETS_ROOT/user"
 LESSONS_DIR="$SECRETS_ROOT/lessons"
 MIGRATOR_DIR="$SECRETS_ROOT/migrator"
@@ -86,7 +87,7 @@ write_file() {
     chmod 0440 "$file"
 }
 
-for dir in "$AUTH_DIR" "$USER_DIR" "$LESSONS_DIR" "$MIGRATOR_DIR" "$POSTGRES_DIR" "$PLATFORM_DIR"; do
+for dir in "$AUTH_DIR" "$AUTH_CONTEXT_DIR" "$USER_DIR" "$LESSONS_DIR" "$MIGRATOR_DIR" "$POSTGRES_DIR" "$PLATFORM_DIR"; do
     prepare_dir "$dir"
 done
 
@@ -103,6 +104,8 @@ bootstrap=$(ensure_password "$POSTGRES_DIR/bootstrap_superuser_password" "$used"
 
 context_key=$(ensure_hex_secret "$PLATFORM_DIR/PLATFORM_CONTEXT_HMAC_KEY" 64)
 context_key_id=$(ensure_hex_secret "$PLATFORM_DIR/PLATFORM_CONTEXT_KEY_ID" 16)
+auth_actor_context_key=$(ensure_hex_secret "$AUTH_CONTEXT_DIR/AUTH_ACTOR_CONTEXT_HMAC_KEY" 64)
+auth_actor_context_key_id=$(ensure_hex_secret "$AUTH_CONTEXT_DIR/AUTH_ACTOR_CONTEXT_KEY_ID" 16)
 
 write_file "$AUTH_DIR/AUTH_DATABASE_URL" "postgres://auth_runtime:$auth@postgres:5432/tele_arch?sslmode=disable"
 write_file "$LESSONS_DIR/LESSONS_DATABASE_URL" "postgres://lessons_runtime:$lessons@postgres:5432/tele_arch?sslmode=disable"
@@ -111,9 +114,9 @@ write_file "$MIGRATOR_DIR/TELE_ARCH_MIGRATOR_DATABASE_URL" "postgres://tele_arch
 write_file "$PLATFORM_DIR/PLATFORM_KEY_PROVISIONER_DATABASE_URL" "postgres://platform_key_provisioner:$platform_key_password@postgres:5432/tele_arch?sslmode=disable"
 write_file "$PLATFORM_DIR/PLATFORM_AUDIT_INGESTOR_DATABASE_URL" "postgres://platform_audit_ingestor:$platform_audit_password@postgres:5432/tele_arch?sslmode=disable"
 
-for dir in "$AUTH_DIR" "$USER_DIR" "$LESSONS_DIR" "$MIGRATOR_DIR" "$POSTGRES_DIR" "$PLATFORM_DIR"; do
+for dir in "$AUTH_DIR" "$AUTH_CONTEXT_DIR" "$USER_DIR" "$LESSONS_DIR" "$MIGRATOR_DIR" "$POSTGRES_DIR" "$PLATFORM_DIR"; do
     chmod 0550 "$dir"
 done
 
 printf '%s\n' 'PostgreSQL credentials and Platform context secrets are present with restricted permissions.'
-unset auth user user_system lessons lessons_system migrator platform_key_password platform_audit_password bootstrap used context_key context_key_id
+unset auth user user_system lessons lessons_system migrator platform_key_password platform_audit_password bootstrap used context_key context_key_id auth_actor_context_key auth_actor_context_key_id
