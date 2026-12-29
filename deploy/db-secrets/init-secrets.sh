@@ -53,6 +53,10 @@ ensure_hex_secret() {
     value=''
     if [ -e "$file" ] || [ -L "$file" ]; then
         [ -f "$file" ] && [ ! -L "$file" ] || fail "invalid existing Platform secret file"
+        # Existing Platform keys are mode 0400 and owned by UID 65532.
+        # The initializer has CAP_CHOWN, so temporarily take ownership before
+        # reading the key, then restore UID 65532 and mode 0400 below.
+        chown 0:65532 "$file" || fail "cannot access existing Platform secret file"
         value=$(cat "$file") || fail "cannot read existing Platform secret file"
         case "$value" in ''|*[!0-9a-f]*) fail "existing Platform secret is invalid";; esac
         [ "${#value}" -eq "$hex_length" ] || fail "existing Platform secret has invalid length"
