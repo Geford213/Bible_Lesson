@@ -17,6 +17,8 @@ import (
 type Config struct {
 	HTTPAddr              string
 	DatabaseURL           string
+	InitialAdminEmail     string
+	InitialAdminPassword  string
 	CookieSecure          bool
 	InternalServiceTokens map[string]string
 	InternalServiceToken  string // deprecated; not used for internal authentication
@@ -59,11 +61,16 @@ func Load() (Config, error) {
 	cfg := Config{
 		HTTPAddr:          env("AUTH_SERVICE_HTTP_ADDR", ":8081"),
 		DatabaseURL:       databaseURL,
+		InitialAdminEmail: strings.ToLower(strings.TrimSpace(os.Getenv("INITIAL_ADMIN_EMAIL"))),
+		InitialAdminPassword: os.Getenv("INITIAL_ADMIN_PASSWORD"),
 		ActorContextKey:   actorKey,
 		ActorContextKeyID: actorKeyID,
 		CookieSecure:      true,
 		RedisAddr:         env("REDIS_ADDR", "redis:6379"),
 		RedisPassword:     os.Getenv("REDIS_PASSWORD"),
+	}
+	if (cfg.InitialAdminEmail == "") != (cfg.InitialAdminPassword == "") {
+		return Config{}, fmt.Errorf("INITIAL_ADMIN_EMAIL and INITIAL_ADMIN_PASSWORD must be configured together")
 	}
 	if raw := strings.TrimSpace(os.Getenv("AUTH_COOKIE_SECURE")); raw != "" {
 		value, err := strconv.ParseBool(raw)
