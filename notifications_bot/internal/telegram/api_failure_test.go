@@ -32,17 +32,14 @@ func TestTelegramAPIServerFailureIsReturnedWithoutLeakingBotToken(t *testing.T) 
 }
 
 func TestTelegramAPIHonorsCallerDeadline(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Simulate a Telegram endpoint that does not answer before the caller's
+		// deadline. The bounded response also guarantees httptest cleanup if
+		// the transport leaves the server-side handler running after cancel.
+		time.Sleep(200 * time.Millisecond)
+		w.WriteHeader(http.StatusGatewayTimeout)
 	}))
-	defer func() {
-		// Server.Close waits for active handlers but does not forcibly close
-		// their connections. Explicitly close the client connection so the
-		// handler's request context is cancelled even on runners where the
-		// transport keeps the timed-out connection alive briefly.
-		server.CloseClientConnections()
-		server.Close()
-	}()
+	defer server.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
