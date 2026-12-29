@@ -235,6 +235,7 @@ func TestStaffAuthorizationSnapshotRejectsMalformedOrIncompleteContract(t *testi
 		{"unknown role", `{"api_version":1,"staff_id":77,"auth_status":"active","role_codes":["root"],"permissions":[],"authorization_revision":9,"login_email":"staff@example.invalid"}`},
 		{"invalid permission", `{"api_version":1,"staff_id":77,"auth_status":"active","role_codes":[],"permissions":[" Staff.Read"],"authorization_revision":9,"login_email":"staff@example.invalid"}`},
 		{"trailing JSON", valid + ` {}`},
+		{"oversized response", valid + strings.Repeat(" ", maxStaffAuthorizationSnapshotBytes)},
 		{"unknown field", `{"api_version":1,"staff_id":77,"auth_status":"active","role_codes":[],"permissions":[],"authorization_revision":9,"login_email":"staff@example.invalid","is_admin":true}`},
 	}
 	for _, tc := range cases {
