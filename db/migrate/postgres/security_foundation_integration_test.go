@@ -37,7 +37,7 @@ func TestPostgreSQLSecurityFoundation(t *testing.T) {
    migrations=append(migrations,migration)
   }
  }
- if len(migrations)!=2 || migrations[0].Version!=1 || migrations[0].Name!="platform_security_foundation" || migrations[1].Version!=3 || migrations[1].Name!="platform_context_key_scoping" { t.Fatalf("unexpected Platform migration catalog: %#v",migrations) }
+ if len(migrations)!=2 || migrations[0].Version!=1 || migrations[0].Name!="platform_security_foundation" || migrations[1].Version!=3 || migrations[1].Name!="platform_context_key_type_scoping" { t.Fatalf("unexpected Platform migration catalog: %#v",migrations) }
  if err:=env.newRunner(t).Up(ctx,migrations); err!=nil { t.Fatalf("apply security foundation migration: %v",err) }
 
  key:=make([]byte,32); for i:=range key { key[i]=byte(i+1) }
@@ -90,7 +90,8 @@ func createSecurityRoles(t *testing.T,ctx context.Context,admin *pgx.Conn) {
   "CREATE ROLE platform_audit_writer NOLOGIN NOSUPERUSER NOBYPASSRLS",
   "CREATE ROLE platform_key_provisioner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '"+sfKeyPassword+"'",
   "CREATE ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '"+sfAuditPassword+"'",
-  "GRANT CONNECT ON DATABASE tele_arch TO auth_runtime,user_runtime,lessons_runtime,lessons_system,platform_key_provisioner,platform_audit_ingestor",
+  "REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC",
+  "GRANT CONNECT ON DATABASE tele_arch TO auth_runtime,user_runtime,lessons_runtime,lessons_system,tele_arch_migrator,platform_key_provisioner,platform_audit_ingestor",
   "GRANT CREATE ON DATABASE tele_arch TO tele_arch_migrator",
   "GRANT USAGE,CREATE ON SCHEMA public TO tele_arch_migrator",
   "GRANT auth_owner,user_owner,lessons_owner,platform_owner,platform_context_verifier,platform_audit_writer TO tele_arch_migrator WITH INHERIT FALSE, SET TRUE",
