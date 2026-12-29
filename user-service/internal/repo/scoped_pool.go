@@ -84,6 +84,16 @@ func ActorRLSIdentity(ctx context.Context) (staffID, revision int64, ok bool) {
 // already performed the relevant business authorization. It NEVER selects a
 // BYPASSRLS pool; the operation still uses user_runtime and a signed context.
 func withSystemAccess(ctx context.Context) context.Context {
+	// Never replace an already authenticated actor or student scope with the
+	// broader User service context. A service scope is selected only for
+	// repository work that has no request identity attached (e.g. trusted
+	// background delivery processing).
+	if _, ok := ctx.Value(actorRLSContextKey{}).(actorRLSIdentity); ok {
+		return ctx
+	}
+	if _, ok := ctx.Value(studentRLSContextKey{}).(studentRLSIdentity); ok {
+		return ctx
+	}
 	return context.WithValue(ctx, systemRLSContextKey{}, true)
 }
 
