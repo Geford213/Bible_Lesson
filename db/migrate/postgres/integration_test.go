@@ -160,6 +160,49 @@ func TestPostgreSQLIntegration(t *testing.T) {
 		}
 	})
 
+
+	t.Run("transaction-local owner role is restored before history write", func(t *testing.T) {
+		env.clearHistory(t)
+		if _, err := env.admin.Exec(context.Background(), "CREATE ROLE user_owner NOLOGIN NOSUPERUSER NOBYPASSRLS"); err != nil {
+			t.Fatalf("create transaction-local owner test role: %v", err)
+		}
+		if _, err := env.admin.Exec(context.Background(), "GRANT user_owner TO tele_arch_migrator WITH INHERIT FALSE, SET TRUE"); err != nil {
+			t.Fatalf("grant transaction-local owner role to migrator: %v", err)
+		}
+		if _, err := env.admin.Exec(context.Background(), "GRANT USAGE, CREATE ON SCHEMA public TO user_owner"); err != nil {
+			t.Fatalf("grant test schema privileges: %v", err)
+		}
+
+		runner := env.newRunner(t)
+		migration := integrationMigration(1, "local_owner_role",
+			"SET LOCAL ROLE user_owner;\n"+
+			"CREATE TABLE public.b2_local_role_probe (id integer PRIMARY KEY);")
+		if err := runner.Up(context.Background(), []catalog.Migration{migration}); err != nil {
+			t.Fatalf("Up with transaction-local owner role: %v", err)
+		}
+
+		var currentUser, tableOwner string
+		if err := runner.conn.QueryRow(context.Background(), "SELECT current_user").Scan(&currentUser); err != nil {
+			t.Fatalf("read restored migration role: %v", err)
+		}
+		if currentUser != testMigratorRole {
+			t.Fatalf("current_user after migration = %q, want %q", currentUser, testMigratorRole)
+		}
+		if err := env.admin.QueryRow(context.Background(), "SELECT pg_catalog.pg_get_userbyid(rel.relowner) FROM pg_catalog.pg_class AS rel WHERE rel.oid = 'public.b2_local_role_probe'::regclass").Scan(&tableOwner); err != nil {
+			t.Fatalf("read migration-created table owner: %v", err)
+		}
+		if tableOwner != "user_owner" {
+			t.Fatalf("migration-created table owner = %q, want user_owner", tableOwner)
+		}
+		var historyCount int
+		if err := env.admin.QueryRow(context.Background(), "SELECT count(*) FROM public.tele_arch_schema_migrations WHERE version = 1").Scan(&historyCount); err != nil {
+			t.Fatalf("read migration history after role switch: %v", err)
+		}
+		if historyCount != 1 {
+			t.Fatalf("history rows after transaction-local role switch = %d, want 1", historyCount)
+		}
+	})
+
 	t.Run("initial application repeat history timestamp and duration", func(t *testing.T) {
 		env.clearHistory(t)
 		runner := env.newRunner(t)
