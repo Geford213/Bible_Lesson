@@ -54,14 +54,14 @@ jobs:
           psql --no-psqlrc --set ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d tele_arch <<'SQL'
           CREATE ROLE auth_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'auth_ci_runtime_password';
           CREATE ROLE user_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'user_ci_runtime_password';
-          CREATE ROLE user_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'user_ci_system_password';
+          CREATE ROLE user_system NOLOGIN NOSUPERUSER NOBYPASSRLS;
           CREATE ROLE lessons_runtime LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'lessons_ci_runtime_password';
           CREATE ROLE lessons_system LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'lessons_ci_system_password';
           CREATE ROLE tele_arch_migrator LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'migrator_ci_password';
           CREATE ROLE platform_key_provisioner LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'platform_key_ci_password';
           CREATE ROLE platform_audit_ingestor LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'platform_audit_ci_password';
           GRANT CONNECT ON DATABASE tele_arch TO
-              auth_runtime, user_runtime, user_system, lessons_runtime,
+              auth_runtime, user_runtime, lessons_runtime,
               lessons_system, tele_arch_migrator,
               platform_key_provisioner, platform_audit_ingestor;
           GRANT CREATE ON DATABASE tele_arch TO tele_arch_migrator;
