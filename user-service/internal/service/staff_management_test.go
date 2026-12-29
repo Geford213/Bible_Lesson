@@ -79,7 +79,7 @@ func (s *staffManagementStoreStub) CompleteStaffAuthorizationCommand(_ context.C
 		return nil
 	}
 	command := s.authorizationCommands[key]
-	if resultingRevision < command.expectedRevision {
+	if delta := resultingRevision - command.expectedRevision; delta < 0 || delta > 1 {
 		return models.ErrConflict
 	}
 	s.completedCommands[key] = resultingRevision
@@ -508,12 +508,15 @@ func TestStaffRoleCommandReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *te
 		t.Fatalf("Auth mutation did not commit before simulated lost response: %+v", auth.snapshots[9])
 	}
 
-	// The retry sees target revision 3, but must replay the command originally
-	// reserved with revision 2 and the same key.
-	if err := management.AssignStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); err != nil {
+	// A later command revokes the role and advances the current snapshot to 4.
+	// Replaying the original grant still succeeds with command result revision 3,
+	// while User must project the newer current snapshot (revision 4).
+	auth.snapshots[9].AuthorizationRevision = 4
+	auth.snapshots[9].RoleCodes = []string{}
+	if err := management.AssignStaffRoleWithIdempotencyKey(actorCtx, 5, 9, "curator", key); err != nil {
 		t.Fatalf("replayed grant error = %v", err)
 	}
-	if !reflect.DeepEqual(store.reservationRevisions, []int64{2, 3}) {
+	if !reflect.DeepEqual(store.reservationRevisions, []int64{2, 4}) {
 		t.Fatalf("retry should observe newer target revision before reservation lookup: %v", store.reservationRevisions)
 	}
 	if !reflect.DeepEqual(auth.grantIdempotencyKeys, []string{key, key}) ||
@@ -524,8 +527,11 @@ func TestStaffRoleCommandReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *te
 	if got := store.completedCommands[key]; got != 3 {
 		t.Fatalf("durable User command result revision = %d, want 3", got)
 	}
+	if store.projectedRevision != 4 {
+		t.Fatalf("User projection must use the current target revision 4, got %d", store.projectedRevision)
+	}
 
-	if err := management.AssignStaffRoleWithIdempotencyKey(context.Background(), 5, 10, "curator", key); !errors.Is(err, models.ErrConflict) {
+	if err := management.AssignStaffRoleWithIdempotencyKey(actorCtx, 5, 10, "curator", key); !errors.Is(err, models.ErrConflict) {
 		t.Fatalf("reusing idempotency key for a different target error = %v, want conflict", err)
 	}
 }
@@ -549,10 +555,14 @@ func TestStaffRoleRevokeReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *tes
 		t.Fatalf("Auth revoke did not commit before simulated lost response: %+v", auth.snapshots[9])
 	}
 
-	if err := management.RevokeStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); err != nil {
+	// A later command grants the role again; the old revoke key must replay
+	// its immutable command result while projection reflects the newer snapshot.
+	auth.snapshots[9].AuthorizationRevision = 4
+	auth.snapshots[9].RoleCodes = []string{"curator"}
+	if err := management.RevokeStaffRoleWithIdempotencyKey(actorCtx, 5, 9, "curator", key); err != nil {
 		t.Fatalf("replayed revoke error = %v", err)
 	}
-	if !reflect.DeepEqual(store.reservationRevisions, []int64{2, 3}) {
+	if !reflect.DeepEqual(store.reservationRevisions, []int64{2, 4}) {
 		t.Fatalf("retry should observe newer target revision before reservation lookup: %v", store.reservationRevisions)
 	}
 	if !reflect.DeepEqual(auth.revokeIdempotencyKeys, []string{key, key}) ||
@@ -562,6 +572,9 @@ func TestStaffRoleRevokeReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *tes
 	}
 	if got := store.completedCommands[key]; got != 3 {
 		t.Fatalf("durable User command result revision = %d, want 3", got)
+	}
+	if store.projectedRevision != 4 {
+		t.Fatalf("User projection must use the current target revision 4, got %d", store.projectedRevision)
 	}
 }
 
