@@ -11,7 +11,7 @@ import (
 )
 
 func (r *ConversationRepository) CreateStudentMessage(ctx context.Context, params domain.CreateStudentConversationMessageParams) (domain.ConversationMessage, error) {
-	ctx = withStudentRLS(ctx, params.StudentID)
+	ctx = withSystemAccess(withStudentRLS(ctx, params.StudentID))
 	body := strings.TrimSpace(params.BodyText)
 	if params.StudentID <= 0 || params.TelegramChatID <= 0 || params.TelegramMessageID <= 0 || body == "" {
 		return domain.ConversationMessage{}, ErrInvalidInput
@@ -28,7 +28,7 @@ func (r *ConversationRepository) CreateStudentMessage(ctx context.Context, param
 	if telegramID != params.TelegramChatID {
 		return domain.ConversationMessage{}, ErrInvalidState
 	}
-	if err := assignSupportCoordinatorTx(ctx, tx, r.pool.systemPool, params.StudentID); err != nil {
+	if err := assignSupportCoordinatorTx(ctx, tx, params.StudentID); err != nil {
 		return domain.ConversationMessage{}, err
 	}
 	conversation, studentParticipantID, _, err := getOrCreateConversationTx(ctx, tx, params.StudentID)
@@ -38,7 +38,7 @@ func (r *ConversationRepository) CreateStudentMessage(ctx context.Context, param
 	var message domain.ConversationMessage
 	message.SenderType, message.MessageType, message.BodyText = "student", "text", &body
 	err = tx.QueryRow(ctx, `
-		INSERT INTO conversation_messages
+		INSERT INTO "user".conversation_messages
 			(conversation_id, sender_participant_id, message_type, body_text, telegram_chat_id, telegram_message_id)
 		VALUES ($1, $2, 'text', $3, $4, $5)
 		ON CONFLICT (telegram_chat_id, telegram_message_id)
@@ -50,7 +50,7 @@ func (r *ConversationRepository) CreateStudentMessage(ctx context.Context, param
 		var existingConversationID, existingSenderID int64
 		err = tx.QueryRow(ctx, `
 			SELECT id, conversation_id, sender_participant_id, created_at
-			FROM conversation_messages
+			FROM "user".conversation_messages
 			WHERE telegram_chat_id = $1 AND telegram_message_id = $2
 		`, params.TelegramChatID, params.TelegramMessageID).Scan(&message.ID, &existingConversationID, &existingSenderID, &message.CreatedAt)
 		if err != nil {
@@ -63,12 +63,12 @@ func (r *ConversationRepository) CreateStudentMessage(ctx context.Context, param
 	} else if err != nil {
 		return domain.ConversationMessage{}, mapDatabaseError("сохранить сообщение ученика", err)
 	} else {
-		if _, err := tx.Exec(ctx, "UPDATE conversations SET updated_at = now() WHERE id = $1", conversation.ID); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE \"user\".conversations SET updated_at = now() WHERE id = $1", conversation.ID); err != nil {
 			return domain.ConversationMessage{}, mapDatabaseError("обновить активность диалога", err)
 		}
 		// Сообщение и намерение уведомить назначенного куратора фиксируются атомарно.
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO conversation_message_deliveries
+			INSERT INTO "user".conversation_message_deliveries
 				(message_id, channel, recipient_staff_id, delivery_status, next_attempt_at)
 			VALUES ($1, 'curator_telegram', NULLIF($2, 0), 'pending', now())
 			ON CONFLICT (message_id, channel) DO NOTHING
@@ -96,7 +96,7 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 	ctx context.Context,
 	params domain.CreateStudentMiniAppConversationMessageParams,
 ) (domain.ConversationMessage, error) {
-	ctx = withStudentRLS(ctx, params.StudentID)
+	ctx = withSystemAccess(withStudentRLS(ctx, params.StudentID))
 	body := strings.TrimSpace(params.BodyText)
 	clientMessageID := strings.TrimSpace(params.ClientMessageID)
 	if params.StudentID <= 0 || params.ConversationID <= 0 ||
@@ -111,7 +111,7 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 	if _, err := lockActiveStudent(ctx, tx, params.StudentID); err != nil {
 		return domain.ConversationMessage{}, err
 	}
-	if err := assignSupportCoordinatorTx(ctx, tx, r.pool.systemPool, params.StudentID); err != nil {
+	if err := assignSupportCoordinatorTx(ctx, tx, params.StudentID); err != nil {
 		return domain.ConversationMessage{}, err
 	}
 	conversation, studentParticipantID, _, err := getOrCreateConversationTx(ctx, tx, params.StudentID)
@@ -125,7 +125,7 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 	var message domain.ConversationMessage
 	message.SenderType, message.MessageType, message.BodyText = "student", "text", &body
 	err = tx.QueryRow(ctx, `
-		INSERT INTO conversation_messages
+		INSERT INTO "user".conversation_messages
 			(conversation_id, sender_participant_id, message_type, body_text, client_message_id)
 		VALUES ($1, $2, 'text', $3, $4)
 		ON CONFLICT (conversation_id, sender_participant_id, client_message_id)
@@ -138,7 +138,7 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 		var existingBody string
 		err = tx.QueryRow(ctx, `
 			SELECT id, conversation_id, sender_participant_id, body_text, created_at
-			FROM conversation_messages
+			FROM "user".conversation_messages
 			WHERE conversation_id = $1 AND sender_participant_id = $2 AND client_message_id = $3
 		`, conversation.ID, studentParticipantID, clientMessageID).Scan(
 			&message.ID, &existingConversationID, &existingSenderID, &existingBody, &message.CreatedAt,
@@ -153,11 +153,11 @@ func (r *ConversationRepository) CreateStudentMiniAppMessage(
 	} else if err != nil {
 		return domain.ConversationMessage{}, mapDatabaseError("сохранить сообщение Mini App", err)
 	} else {
-		if _, err := tx.Exec(ctx, "UPDATE conversations SET updated_at = now() WHERE id = $1", conversation.ID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE "user".conversations SET updated_at = now() WHERE id = $1`, conversation.ID); err != nil {
 			return domain.ConversationMessage{}, mapDatabaseError("обновить активность диалога", err)
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO conversation_message_deliveries
+			INSERT INTO "user".conversation_message_deliveries
 				(message_id, channel, recipient_staff_id, delivery_status, next_attempt_at)
 			VALUES ($1, 'curator_telegram', NULLIF($2, 0), 'pending', now())
 			ON CONFLICT (message_id, channel) DO NOTHING
@@ -187,18 +187,18 @@ func enqueueAdminStudentMessageNotificationDeliveriesTx(
 	studentID, conversationID, messageID int64,
 ) error {
 	_, err := tx.Exec(ctx, `
-		INSERT INTO staff_event_notification_deliveries
+		INSERT INTO "user".staff_event_notification_deliveries
 			(event_type, student_id, conversation_id, message_id, recipient_staff_id)
 		SELECT 'student_message_received', $1, $2, $3, staff.id
-		FROM staff_accounts staff
-		JOIN staff_role_assignments role_assignment
+		FROM "user".staff_accounts staff
+		JOIN "user".staff_role_assignments role_assignment
 		  ON role_assignment.staff_id = staff.id AND role_assignment.revoked_at IS NULL
-		JOIN staff_roles role
+		JOIN "user".staff_roles role
 		  ON role.id = role_assignment.role_id AND role.role_code = 'administrator'
 		WHERE staff.account_status = 'active'
 		  AND staff.id <> COALESCE((
 		      SELECT conversation.assigned_curator_staff_id
-		      FROM conversations conversation
+		      FROM "user".conversations conversation
 		      WHERE conversation.id = $2
 		  ), 0)
 		ON CONFLICT DO NOTHING
@@ -226,7 +226,7 @@ func scheduleResponseWaitTasksTx(
 	var waitID int64
 	var generation int
 	err := tx.QueryRow(ctx, `
-		INSERT INTO conversation_response_waits (
+		INSERT INTO "user".conversation_response_waits (
 			conversation_id, student_message_id, curator_staff_id, generation,
 			opened_at, first_reminder_at, second_reminder_at, escalation_at
 		)
@@ -255,22 +255,34 @@ func scheduleResponseWaitTasksTx(
 	}
 
 	if _, err := tx.Exec(ctx, `
-		UPDATE conversation_message_deliveries
-		SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now()
+		UPDATE "user".conversation_message_deliveries
+		SET delivery_status = CASE
+		        WHEN channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation')
+		         AND delivery_status IN ('pending', 'processing', 'retry', 'failed')
+		        THEN 'cancelled'
+		        ELSE delivery_status
+		    END,
+		    locked_at = CASE
+		        WHEN channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation')
+		         AND delivery_status IN ('pending', 'processing', 'retry', 'failed')
+		        THEN NULL
+		        ELSE locked_at
+		    END,
+		    response_wait_id = NULL,
+		    response_wait_generation = NULL,
+		    updated_at = now()
 		WHERE response_wait_id = $1 AND response_wait_generation <> $2
-		  AND channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation')
-		  AND delivery_status IN ('pending', 'processing', 'retry', 'failed')
 		`, waitID, generation); err != nil {
 		return mapDatabaseError("отменить старое поколение напоминаний", err)
 	}
 
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO conversation_message_deliveries
+		INSERT INTO "user".conversation_message_deliveries
 			(message_id, channel, recipient_staff_id, delivery_status, next_attempt_at,
 			 response_wait_id, response_wait_generation)
 		SELECT wait.student_message_id, task.channel, wait.curator_staff_id, 'pending', task.due_at,
 		       wait.id, wait.generation
-		FROM conversation_response_waits wait
+		FROM "user".conversation_response_waits wait
 		CROSS JOIN LATERAL (VALUES
 			('curator_reminder_4h'::text, wait.first_reminder_at),
 			('curator_reminder_24h'::text, wait.second_reminder_at)
@@ -281,17 +293,17 @@ func scheduleResponseWaitTasksTx(
 		return mapDatabaseError("запланировать напоминания куратора", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO conversation_message_deliveries
+		INSERT INTO "user".conversation_message_deliveries
 			(message_id, channel, recipient_staff_id, delivery_status, next_attempt_at,
 			 response_wait_id, response_wait_generation)
 		SELECT wait.student_message_id, 'admin_escalation', admin.staff_id, 'pending',
 		       wait.escalation_at, wait.id, wait.generation
-		FROM conversation_response_waits wait
+		FROM "user".conversation_response_waits wait
 		LEFT JOIN LATERAL (
 			SELECT staff.id AS staff_id
-			FROM staff_accounts staff
-			JOIN staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
-			JOIN staff_roles role ON role.id = assignment.role_id AND role.role_code = 'administrator'
+			FROM "user".staff_accounts staff
+			JOIN "user".staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
+			JOIN "user".staff_roles role ON role.id = assignment.role_id AND role.role_code = 'administrator'
 			WHERE staff.account_status = 'active' AND staff.telegram_id IS NOT NULL
 			ORDER BY staff.created_at ASC, staff.id ASC
 			LIMIT 1
@@ -332,7 +344,7 @@ func (r *ConversationRepository) createCuratorMessageTx(
 	var message domain.ConversationMessage
 	if clientMessageID != "" {
 		err = tx.QueryRow(ctx, `
-			INSERT INTO conversation_messages
+			INSERT INTO "user".conversation_messages
 				(conversation_id, sender_participant_id, message_type, body_text, client_message_id)
 			VALUES ($1, $2, 'text', $3, $4)
 			ON CONFLICT (conversation_id, sender_participant_id, client_message_id)
@@ -344,7 +356,7 @@ func (r *ConversationRepository) createCuratorMessageTx(
 			var existingBody string
 			err = tx.QueryRow(ctx, `
 				SELECT id, body_text, created_at
-				FROM conversation_messages
+				FROM "user".conversation_messages
 				WHERE conversation_id = $1 AND sender_participant_id = $2 AND client_message_id = $3
 			`, conversationID, participantID, clientMessageID).Scan(&message.ID, &existingBody, &message.CreatedAt)
 			if err != nil {
@@ -359,7 +371,7 @@ func (r *ConversationRepository) createCuratorMessageTx(
 		}
 	} else {
 		err = tx.QueryRow(ctx, `
-			INSERT INTO conversation_messages (conversation_id, sender_participant_id, message_type, body_text)
+			INSERT INTO "user".conversation_messages (conversation_id, sender_participant_id, message_type, body_text)
 			VALUES ($1, $2, 'text', $3)
 			RETURNING id, created_at
 		`, conversationID, participantID, body).Scan(&message.ID, &message.CreatedAt)
@@ -368,20 +380,20 @@ func (r *ConversationRepository) createCuratorMessageTx(
 		}
 	}
 	if !message.Replayed {
-		if _, err := tx.Exec(ctx, "UPDATE conversations SET updated_at = now() WHERE id = $1", conversationID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE "user".conversations SET updated_at = now() WHERE id = $1`, conversationID); err != nil {
 			return domain.ConversationMessage{}, mapDatabaseError("update conversation activity", err)
 		}
 		var recipientChatID int64
 		if err := tx.QueryRow(ctx, `
 			SELECT student.telegram_id
-			FROM conversations conversation
-			JOIN students student ON student.id = conversation.student_id
+			FROM "user".conversations conversation
+			JOIN "user".students student ON student.id = conversation.student_id
 			WHERE conversation.id = $1
 		`, conversationID).Scan(&recipientChatID); err != nil {
 			return domain.ConversationMessage{}, mapDatabaseError("get Telegram chat ID for curator reply", err)
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO conversation_message_deliveries
+			INSERT INTO "user".conversation_message_deliveries
 				(message_id, channel, recipient_chat_id, delivery_status, next_attempt_at)
 			VALUES ($1, 'telegram', $2, 'pending', now())
 			ON CONFLICT (message_id, channel) DO NOTHING
@@ -396,7 +408,7 @@ func (r *ConversationRepository) createCuratorMessageTx(
 	} else {
 		_ = tx.QueryRow(ctx, `
 			SELECT delivery_status
-			FROM conversation_message_deliveries
+			FROM "user".conversation_message_deliveries
 			WHERE message_id = $1 AND channel = 'telegram'
 		`, message.ID).Scan(&message.DeliveryStatus)
 	}
@@ -424,16 +436,16 @@ func (r *ConversationRepository) SendCuratorMessageIdempotent(ctx context.Contex
 	}
 	if !message.Replayed {
 		if _, err := tx.Exec(ctx, `
-			UPDATE conversation_response_waits
+			UPDATE "user".conversation_response_waits
 			SET responded_at = now(), updated_at = now()
 			WHERE conversation_id = $1 AND responded_at IS NULL
 		`, conversationID); err != nil {
 			return domain.ConversationMessage{}, mapDatabaseError("close student response wait", err)
 		}
 		if _, err := tx.Exec(ctx, `
-			UPDATE conversation_message_deliveries delivery
+			UPDATE "user".conversation_message_deliveries delivery
 			SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now()
-			FROM conversation_response_waits wait
+			FROM "user".conversation_response_waits wait
 			WHERE wait.conversation_id = $1 AND delivery.response_wait_id = wait.id
 			  AND delivery.response_wait_generation = wait.generation
 			  AND delivery.channel IN ('curator_transfer', 'curator_reminder_4h', 'curator_reminder_24h', 'admin_escalation')

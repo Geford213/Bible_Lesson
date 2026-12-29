@@ -11,8 +11,30 @@ import (
 	"time"
 )
 
-var ErrUnauthorized=errors.New("auth service rejected session")
-var ErrUnavailable=errors.New("auth service unavailable")
+var ErrUnauthorized = errors.New("auth service rejected session")
+var ErrForbidden = errors.New("auth service denied the operation")
+var ErrNotFound = errors.New("auth service resource not found")
+var ErrInvalidInput = errors.New("auth service rejected the request")
+var ErrConflict = errors.New("auth service conflict")
+var ErrUnavailable = errors.New("auth service unavailable")
+var ErrAuthorizationRevisionConflict = errors.New("auth staff authorization revision conflict")
+
+func mapAuthHTTPError(status int) error {
+	switch status {
+	case http.StatusUnauthorized:
+		return ErrUnauthorized
+	case http.StatusForbidden:
+		return ErrForbidden
+	case http.StatusNotFound:
+		return ErrNotFound
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return ErrInvalidInput
+	case http.StatusConflict, http.StatusPreconditionFailed:
+		return ErrConflict
+	default:
+		return fmt.Errorf("%w: auth endpoint returned HTTP %d", ErrUnavailable, status)
+	}
+}
 
 type Client struct { baseURL,token string; http *http.Client }
 func New(baseURL,token string)*Client{
@@ -28,6 +50,7 @@ type StaffIdentity struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	MustChangePassword bool `json:"must_change_password"`
 	MFAAuthenticated bool `json:"mfa_authenticated"`
+	AuthorizationRevision int64 `json:"authorization_revision"`
 }
 type MiniAppIdentity struct {
 	TelegramID int64 `json:"telegram_id"`
@@ -49,8 +72,27 @@ func(c *Client) post(ctx context.Context,path string,input,output any)error{
 func(c *Client) ValidateStaff(ctx context.Context,token string)(StaffIdentity,error){
 	var out StaffIdentity
 	err:=c.post(ctx,"/internal/v1/auth/session/validate",map[string]string{"session_token":token},&out)
-	if err!=nil{return out,err};if out.StaffID<=0||out.Email==""||!out.MFAAuthenticated||out.ExpiresAt.IsZero()||!out.ExpiresAt.After(time.Now()){return out,ErrUnauthorized}
+	if err!=nil{return out,err}
+	if out.StaffID<=0||out.Email==""||!out.MFAAuthenticated||out.ExpiresAt.IsZero()||!out.ExpiresAt.After(time.Now()){
+		return out,ErrUnauthorized
+	}
+
+	// Roles/revision are fetched from Auth's authoritative versioned snapshot
+	// contract, not trusted from a potentially stale session projection.
+	snapshot,err:=c.GetStaffAuthorizationSnapshot(ctx,out.StaffID)
+	if err!=nil{return out,err}
+	if snapshot.AuthStatus!="active"||snapshot.AuthorizationRevision<=0||
+		(!containsRole(snapshot.RoleCodes,"administrator")&&!containsRole(snapshot.RoleCodes,"curator")){
+		return StaffIdentity{},ErrUnauthorized
+	}
+	out.Roles=append([]string(nil),snapshot.RoleCodes...)
+	out.AuthorizationRevision=snapshot.AuthorizationRevision
 	return out,nil
+}
+
+func containsRole(roles []string,want string)bool{
+	for _,role:=range roles{if role==want{return true}}
+	return false
 }
 func(c *Client) ValidateMiniApp(ctx context.Context,sessionToken,initData string)(MiniAppIdentity,error){
 	var out MiniAppIdentity

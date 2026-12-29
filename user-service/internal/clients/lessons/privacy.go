@@ -44,3 +44,23 @@ func(c *Client) StudentCabinet(ctx context.Context,studentID int64)(models.Stude
  err:=c.request(ctx,http.MethodGet,fmt.Sprintf("/internal/v1/lessons/students/%d/cabinet",studentID),nil,&out)
  return out,err
 }
+
+// CheckReady verifies Lessons Service readiness without accessing its database.
+func (c *Client) CheckReady(ctx context.Context) error {
+	if c == nil || c.baseURL == "" {
+		return fmt.Errorf("Lessons Service URL is not configured")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/health/ready", nil)
+	if err != nil {
+		return fmt.Errorf("create Lessons readiness request: %w", err)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("Lessons Service unavailable: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("Lessons readiness returned HTTP %d", resp.StatusCode)
+	}
+	return nil
+}

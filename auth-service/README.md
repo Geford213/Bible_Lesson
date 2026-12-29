@@ -80,6 +80,26 @@ non-secret identity projections and never expose session tokens or CSRF hashes. 
 must overwrite the internal token header and must not expose the `/internal/` namespace
 to external clients.
 
+### Staff authorization API used by User Service
+
+- `GET /internal/v1/auth/staff/accounts/{staffID}/authorization`
+- `POST /internal/v1/auth/staff/authorization/roles/grant`
+- `POST /internal/v1/auth/staff/authorization/roles/revoke`
+
+The versioned API requires `X-Contract-Version: 1`. Snapshot reads carry request and
+correlation IDs. Grant/revoke requests include `api_version`, actor and target staff IDs,
+expected authorization revision, role code, a 64-character hexadecimal idempotency key,
+request ID and correlation ID. The idempotency key is deterministically mapped to the
+UUID command key in `auth.authorization_commands`; reusing a key for another command
+returns 409. Request/correlation metadata is stored in `auth.security_events` and copied
+to the transactional audit outbox. Successful reads and commands return the same snapshot:
+`staff_id`, `auth_status`, `role_codes`, `permissions`,
+`authorization_revision`, `login_email` and `api_version`.
+
+Auth verifies that the asserted actor is an active administrator. User Service must fail
+closed if Auth is unavailable, returns a non-success status, or returns an invalid snapshot.
+The earlier PUT/DELETE role routes remain only for staged compatibility.
+
 ## Configuration
 
 - `AUTH_SERVICE_HTTP_ADDR` (default `:8081`)
@@ -99,10 +119,11 @@ digests, password changes, session revocation, and staff audit events are persis
 the production PostgreSQL repository adapter in `internal/repo`. The HTTP layer is wired
 to a concrete `StaffAuthService` at process startup; it does not receive a nil AuthAPI.
 
-Configure `AUTH_DATABASE_URL` with the least-privilege `bible_runtime` database role.
-The connection is rejected by readiness unless its PostgreSQL role is exactly
-`bible_runtime`, with both `NOSUPERUSER` and `NOBYPASSRLS`. Auth Service does not use
-`bible_system`, a migration role, a superuser, or custom GUCs to bypass row security.
+Configure `AUTH_DATABASE_URL` for the `tele_arch` database with the least-privilege
+`auth_runtime` database role. Readiness requires `current_user = session_user = auth_runtime`,
+`NOSUPERUSER`, `NOBYPASSRLS`, the fixed Auth search path and only the documented Auth-owned
+table/sequence grants. Auth Service does not use a superuser, migration identity, User/Lessons
+schema access or custom GUCs to bypass row security.
 
 Readiness checks PostgreSQL connectivity, all required staff-auth tables, and the table
 privileges needed for staff authentication and auditing. A missing database URL, stopped

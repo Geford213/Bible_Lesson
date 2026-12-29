@@ -25,7 +25,7 @@ func (r *StaffAuthRepository) CreateMFAChallenge(
 		return ErrInvalidInput
 	}
 	if _, err := r.pool.Exec(ctx, `
-		DELETE FROM staff_mfa_challenges
+		DELETE FROM auth.staff_mfa_challenges
 		WHERE consumed_at IS NOT NULL OR expires_at <= now()
 	`); err != nil {
 		return mapDatabaseError("очистить старые MFA challenges", err)
@@ -36,10 +36,10 @@ func (r *StaffAuthRepository) CreateMFAChallenge(
 	}
 	result, err := r.pool.Exec(ctx, `
 		WITH eligible_staff AS (
-			UPDATE staff_accounts
+			UPDATE auth.staff_auth_accounts
 			SET mfa_challenge_last_issued_at = now()
 			WHERE id = $2
-				AND account_status = 'active'
+				AND auth_status = 'active'
 				AND auth_version = $6
 				AND (
 					mfa_challenge_last_issued_at IS NULL
@@ -47,7 +47,7 @@ func (r *StaffAuthRepository) CreateMFAChallenge(
 				)
 			RETURNING id, auth_version
 		)
-		INSERT INTO staff_mfa_challenges
+		INSERT INTO auth.staff_mfa_challenges
 			(token_hash, staff_id, auth_version, challenge_type, pending_secret_ciphertext, expires_at)
 		SELECT $1, eligible_staff.id, eligible_staff.auth_version, $3, $4, $5
 		FROM eligible_staff
@@ -65,15 +65,15 @@ func (r *StaffAuthRepository) CreateMFAChallenge(
 func (r *StaffAuthRepository) GetMFAChallenge(ctx context.Context, tokenHash [32]byte) (domain.StaffMFAChallenge, error) {
 	var challenge domain.StaffMFAChallenge
 	err := r.pool.QueryRow(ctx, `
-		UPDATE staff_mfa_challenges AS challenge
+		UPDATE auth.staff_mfa_challenges AS challenge
 		SET attempts = challenge.attempts + 1
-		FROM staff_accounts AS account
+		FROM auth.staff_auth_accounts AS account
 		WHERE challenge.token_hash = $1
 			AND challenge.consumed_at IS NULL
 			AND challenge.expires_at > now()
 			AND challenge.attempts < 5
 			AND account.id = challenge.staff_id
-			AND account.account_status = 'active'
+			AND account.auth_status = 'active'
 			AND account.auth_version = challenge.auth_version
 		RETURNING challenge.staff_id, challenge.challenge_type,
 			COALESCE(challenge.pending_secret_ciphertext, ''::bytea),
@@ -97,10 +97,10 @@ func (r *StaffAuthRepository) GetMFAChallengeStaffID(ctx context.Context, tokenH
 	var staffID int64
 	err := r.pool.QueryRow(ctx, `
 		SELECT challenge.staff_id
-		FROM staff_mfa_challenges AS challenge
-		JOIN staff_accounts AS account
+		FROM auth.staff_mfa_challenges AS challenge
+		JOIN auth.staff_auth_accounts AS account
 		  ON account.id = challenge.staff_id
-		 AND account.account_status = 'active'
+		 AND account.auth_status = 'active'
 		 AND account.auth_version = challenge.auth_version
 		WHERE challenge.token_hash = $1
 			AND challenge.consumed_at IS NULL
@@ -123,8 +123,8 @@ func (r *StaffAuthRepository) GetMFASecretCiphertext(ctx context.Context, staffI
 	var ciphertext []byte
 	err := r.pool.QueryRow(ctx, `
 		SELECT mfa_secret_ciphertext
-		FROM staff_accounts
-		WHERE id = $1 AND account_status = 'active' AND mfa_enabled = TRUE
+		FROM auth.staff_auth_accounts
+		WHERE id = $1 AND auth_status = 'active' AND mfa_enabled = TRUE
 	`, staffID).Scan(&ciphertext)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -158,8 +158,8 @@ func (r *StaffAuthRepository) CompleteMFAEnrollment(
 	// account deactivation so a pending enrollment cannot commit after them.
 	var lockedStaffID, authVersion int64
 	if err := tx.QueryRow(ctx, `
-		SELECT id, auth_version FROM staff_accounts
-		WHERE id = $1 AND account_status = 'active' AND mfa_enabled = FALSE
+		SELECT id, auth_version FROM auth.staff_auth_accounts
+		WHERE id = $1 AND auth_status = 'active' AND mfa_enabled = FALSE
 		FOR UPDATE
 	`, staffID).Scan(&lockedStaffID, &authVersion); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -169,7 +169,7 @@ func (r *StaffAuthRepository) CompleteMFAEnrollment(
 	}
 
 	tag, err := tx.Exec(ctx, `
-		UPDATE staff_mfa_challenges
+		UPDATE auth.staff_mfa_challenges
 		SET consumed_at = now()
 		WHERE token_hash = $1 AND staff_id = $2 AND challenge_type = 'enroll'
 			AND consumed_at IS NULL AND expires_at > now() AND attempts <= 5 AND auth_version = $3
@@ -182,11 +182,11 @@ func (r *StaffAuthRepository) CompleteMFAEnrollment(
 	}
 
 	tag, err = tx.Exec(ctx, `
-		UPDATE staff_accounts
+		UPDATE auth.staff_auth_accounts
 		SET mfa_enabled = TRUE, mfa_secret_ciphertext = $2,
 			mfa_last_counter = $3, mfa_enabled_at = now(),
 			mfa_recovery_codes_rotated_at = now(), updated_at = now()
-		WHERE id = $1 AND account_status = 'active' AND mfa_enabled = FALSE
+		WHERE id = $1 AND auth_status = 'active' AND mfa_enabled = FALSE
 	`, staffID, secretCiphertext, counter)
 	if err != nil {
 		return mapDatabaseError("включить MFA сотрудника", err)
@@ -197,7 +197,7 @@ func (r *StaffAuthRepository) CompleteMFAEnrollment(
 
 	for _, digest := range recoveryHashes {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO staff_mfa_recovery_codes (staff_id, code_hash) VALUES ($1, $2)
+			INSERT INTO auth.staff_mfa_recovery_codes (staff_id, code_hash) VALUES ($1, $2)
 		`, staffID, digest[:]); err != nil {
 			return mapDatabaseError("сохранить резервный код MFA", err)
 		}
@@ -206,7 +206,7 @@ func (r *StaffAuthRepository) CompleteMFAEnrollment(
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO audit_events (actor_staff_id, action, entity_type, entity_id, details)
+		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
 		VALUES ($1, 'staff.mfa.enable', 'staff_account', $1,
 			jsonb_build_object('recovery_codes_issued', $2::integer))
 	`, staffID, len(recoveryHashes)); err != nil {
@@ -242,8 +242,8 @@ func (r *StaffAuthRepository) CompleteMFALogin(
 	// credential change and leave a newly-created session active.
 	var lockedStaffID, authVersion int64
 	if err := tx.QueryRow(ctx, `
-		SELECT id, auth_version FROM staff_accounts
-		WHERE id = $1 AND account_status = 'active' AND mfa_enabled = TRUE
+		SELECT id, auth_version FROM auth.staff_auth_accounts
+		WHERE id = $1 AND auth_status = 'active' AND mfa_enabled = TRUE
 		FOR UPDATE
 	`, staffID).Scan(&lockedStaffID, &authVersion); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -253,7 +253,7 @@ func (r *StaffAuthRepository) CompleteMFALogin(
 	}
 
 	tag, err := tx.Exec(ctx, `
-		UPDATE staff_mfa_challenges
+		UPDATE auth.staff_mfa_challenges
 		SET consumed_at = now()
 		WHERE token_hash = $1 AND staff_id = $2 AND challenge_type = 'login'
 			AND consumed_at IS NULL AND expires_at > now() AND attempts <= 5 AND auth_version = $3
@@ -267,7 +267,7 @@ func (r *StaffAuthRepository) CompleteMFALogin(
 
 	if recoveryHash != nil {
 		tag, err = tx.Exec(ctx, `
-			DELETE FROM staff_mfa_recovery_codes
+			DELETE FROM auth.staff_mfa_recovery_codes
 			WHERE staff_id = $1 AND code_hash = $2
 		`, staffID, recoveryHash[:])
 		if err != nil {
@@ -278,9 +278,9 @@ func (r *StaffAuthRepository) CompleteMFALogin(
 		}
 	} else {
 		tag, err = tx.Exec(ctx, `
-			UPDATE staff_accounts
+			UPDATE auth.staff_auth_accounts
 			SET mfa_last_counter = $2
-			WHERE id = $1 AND account_status = 'active'
+			WHERE id = $1 AND auth_status = 'active'
 				AND mfa_enabled = TRUE AND mfa_last_counter < $2
 		`, staffID, *counter)
 		if err != nil {
@@ -305,11 +305,11 @@ func insertStaffSession(ctx context.Context, tx pgx.Tx, session domain.StaffSess
 		return ErrInvalidInput
 	}
 	tag, err := tx.Exec(ctx, `
-		INSERT INTO staff_sessions
+		INSERT INTO auth.staff_sessions
 			(staff_id, token_hash, csrf_token_hash, expires_at, mfa_verified_at, user_agent, ip_address)
 		SELECT id, $2, $3, $4, now(), $5, NULLIF($6, '')::inet
-		FROM staff_accounts
-		WHERE id = $1 AND account_status = 'active'
+		FROM auth.staff_auth_accounts
+		WHERE id = $1 AND auth_status = 'active'
 	`, session.StaffID, session.TokenHash[:], session.CSRFTokenHash[:], session.ExpiresAt,
 		session.UserAgent, session.IPAddress)
 	if err != nil {

@@ -17,9 +17,9 @@ func (r *StaffTelegramRepository) ListNotifications(ctx context.Context, staffID
 	var authorized bool
 	if err := r.pool.QueryRow(ctx, `
 		SELECT EXISTS (
-			SELECT 1 FROM staff_accounts staff
-			JOIN staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
-			JOIN staff_roles role ON role.id = assignment.role_id AND role.role_code IN ('curator', 'administrator')
+			SELECT 1 FROM "user".staff_accounts staff
+			JOIN "user".staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
+			JOIN "user".staff_roles role ON role.id = assignment.role_id AND role.role_code IN ('curator', 'administrator')
 			WHERE staff.id = $1 AND staff.account_status = 'active'
 		)
 	`, staffID).Scan(&authorized); err != nil {
@@ -40,18 +40,18 @@ func (r *StaffTelegramRepository) ListNotifications(ctx context.Context, staffID
 			       delivery.channel,
 			       delivery.delivery_status, delivery.attempt_count, delivery.last_error_code,
 			       delivery.last_error_at, delivery.sent_at, delivery.created_at
-			FROM conversation_message_deliveries delivery
-			JOIN conversation_messages message ON message.id = delivery.message_id
-			JOIN conversations conversation ON conversation.id = message.conversation_id
-			JOIN students student ON student.id = conversation.student_id
+			FROM "user".conversation_message_deliveries delivery
+			JOIN "user".conversation_messages message ON message.id = delivery.message_id
+			JOIN "user".conversations conversation ON conversation.id = message.conversation_id
+			JOIN "user".students student ON student.id = conversation.student_id
 			WHERE delivery.recipient_staff_id = $1
 			  AND (
 				(
 				  delivery.channel IN ('curator_telegram', 'curator_transfer')
 				  AND EXISTS (
 					SELECT 1
-					FROM student_curator_assignments assignment
-					JOIN conversation_participants participant
+					FROM "user".student_curator_assignments assignment
+					JOIN "user".conversation_participants participant
 					  ON participant.conversation_id = conversation.id
 					 AND participant.staff_id = $1 AND participant.left_at IS NULL
 					WHERE assignment.student_id = conversation.student_id
@@ -59,7 +59,7 @@ func (r *StaffTelegramRepository) ListNotifications(ctx context.Context, staffID
 					  AND conversation.assigned_curator_staff_id = $1
 					  AND participant.id <> message.sender_participant_id
 					  AND NOT EXISTS (
-						SELECT 1 FROM conversation_message_reads read_mark
+						SELECT 1 FROM "user".conversation_message_reads read_mark
 						WHERE read_mark.message_id = message.id
 						  AND read_mark.participant_id = participant.id
 						  AND read_mark.conversation_id = conversation.id
@@ -69,15 +69,15 @@ func (r *StaffTelegramRepository) ListNotifications(ctx context.Context, staffID
 				OR (
 				  delivery.channel = 'admin_escalation'
 				  AND EXISTS (
-					SELECT 1 FROM staff_accounts staff
-					JOIN staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
-					JOIN staff_roles role ON role.id = assignment.role_id AND role.role_code = 'administrator'
+					SELECT 1 FROM "user".staff_accounts staff
+					JOIN "user".staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
+					JOIN "user".staff_roles role ON role.id = assignment.role_id AND role.role_code = 'administrator'
 					WHERE staff.id = $1 AND staff.account_status = 'active'
 				  )
 				  AND EXISTS (
 					SELECT 1
-					FROM student_curator_assignments assignment
-					JOIN conversation_participants participant
+					FROM "user".student_curator_assignments assignment
+					JOIN "user".conversation_participants participant
 					  ON participant.conversation_id = conversation.id
 					 AND participant.staff_id = assignment.curator_staff_id
 					 AND participant.left_at IS NULL
@@ -86,7 +86,7 @@ func (r *StaffTelegramRepository) ListNotifications(ctx context.Context, staffID
 					  AND assignment.status = 'active'
 					  AND participant.id <> message.sender_participant_id
 					  AND NOT EXISTS (
-						SELECT 1 FROM conversation_message_reads read_mark
+						SELECT 1 FROM "user".conversation_message_reads read_mark
 						WHERE read_mark.message_id = message.id
 						  AND read_mark.participant_id = participant.id
 						  AND read_mark.conversation_id = conversation.id

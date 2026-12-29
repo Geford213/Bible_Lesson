@@ -27,14 +27,14 @@ func (r *StaffEventNotificationRepository) AuthorizeStaffEventNotification(
 				WHEN delivery.event_type = 'student_message_received' THEN (
 					EXISTS (
 						SELECT 1
-						FROM staff_role_assignments assignment
-						JOIN staff_roles role ON role.id = assignment.role_id
+						FROM "user".staff_role_assignments assignment
+						JOIN "user".staff_roles role ON role.id = assignment.role_id
 						WHERE assignment.staff_id = staff.id
 						  AND assignment.revoked_at IS NULL
 						  AND role.role_code = 'administrator'
 					)
 					AND NOT EXISTS (
-						SELECT 1 FROM public.conversations conversation
+						SELECT 1 FROM "user".conversations conversation
 						WHERE conversation.id = delivery.conversation_id
 						  AND conversation.assigned_curator_staff_id = staff.id
 					)
@@ -42,19 +42,19 @@ func (r *StaffEventNotificationRepository) AuthorizeStaffEventNotification(
 				ELSE (
 					EXISTS (
 						SELECT 1
-						FROM staff_role_assignments assignment
-						JOIN staff_roles role ON role.id = assignment.role_id
+						FROM "user".staff_role_assignments assignment
+						JOIN "user".staff_roles role ON role.id = assignment.role_id
 						WHERE assignment.staff_id = staff.id
 						  AND assignment.revoked_at IS NULL
 						  AND role.role_code = 'administrator'
 					)
 					OR EXISTS (
 						SELECT 1
-						FROM public.student_curator_assignments assignment
-						JOIN staff_role_assignments role_assignment
+						FROM "user".student_curator_assignments assignment
+						JOIN "user".staff_role_assignments role_assignment
 						  ON role_assignment.staff_id = assignment.curator_staff_id
 						 AND role_assignment.revoked_at IS NULL
-						JOIN staff_roles role ON role.id = role_assignment.role_id
+						JOIN "user".staff_roles role ON role.id = role_assignment.role_id
 						WHERE assignment.student_id = delivery.student_id
 						  AND assignment.curator_staff_id = staff.id
 						  AND assignment.status = 'active'
@@ -65,15 +65,15 @@ func (r *StaffEventNotificationRepository) AuthorizeStaffEventNotification(
 			COALESCE(staff.telegram_id, 0)::BIGINT,
 			CASE WHEN delivery.event_type = 'student_message_received' THEN EXISTS (
 				SELECT 1
-				FROM public.conversations conversation
-				JOIN public.conversation_participants participant
+				FROM "user".conversations conversation
+				JOIN "user".conversation_participants participant
 				  ON participant.conversation_id = conversation.id
 				 AND participant.staff_id = conversation.assigned_curator_staff_id
 				 AND participant.left_at IS NULL
 				WHERE conversation.id = delivery.conversation_id
 				  AND NOT EXISTS (
 					  SELECT 1
-					  FROM public.conversation_message_reads read_mark
+					  FROM "user".conversation_message_reads read_mark
 					  WHERE read_mark.message_id = delivery.message_id
 					    AND read_mark.conversation_id = delivery.conversation_id
 					    AND read_mark.participant_id = participant.id
@@ -85,9 +85,9 @@ func (r *StaffEventNotificationRepository) AuthorizeStaffEventNotification(
 			COALESCE(preferences.timezone, 'UTC'),
 			to_char(COALESCE(preferences.quiet_start, TIME '22:00'), 'HH24:MI'),
 			to_char(COALESCE(preferences.quiet_end, TIME '08:00'), 'HH24:MI')
-		FROM public.staff_event_notification_deliveries delivery
-		JOIN public.staff_accounts staff ON staff.id = delivery.recipient_staff_id
-		LEFT JOIN public.staff_notification_preferences preferences ON preferences.staff_id = staff.id
+		FROM "user".staff_event_notification_deliveries delivery
+		JOIN "user".staff_accounts staff ON staff.id = delivery.recipient_staff_id
+		LEFT JOIN "user".staff_notification_preferences preferences ON preferences.staff_id = staff.id
 		WHERE delivery.id = $1
 		  AND delivery.delivery_status = 'processing'
 		  AND delivery.attempt_count = $2

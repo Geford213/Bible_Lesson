@@ -195,7 +195,8 @@ func (s *StaffAuthService) verifyMFA(
 	}
 	result := StaffLoginResult{
 		StaffID: credentials.ID, DisplayName: credentials.DisplayName, Email: credentials.Email,
-		Roles: append([]string(nil), credentials.Roles...), MustChangePassword: credentials.MustChangePassword,
+		Roles: append([]string(nil), credentials.Roles...), Permissions: append([]string(nil), credentials.Permissions...),
+		AuthorizationRevision: credentials.AuthorizationRevision, MustChangePassword: credentials.MustChangePassword,
 		SessionToken: sessionToken, CSRFToken: csrfToken, ExpiresAt: session.ExpiresAt,
 	}
 

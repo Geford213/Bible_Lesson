@@ -4,11 +4,10 @@ import (
  "context"
  "fmt"
  models "github.com/Quantum103/Tele_arch/user-service/internal/models"
- "github.com/jackc/pgx/v5/pgxpool"
 )
-type StaffManagementRepository struct{pool *pgxpool.Pool;referralHMACKey []byte}
-func NewStaffManagementRepository(pool *pgxpool.Pool)*StaffManagementRepository{return &StaffManagementRepository{pool:pool}}
-func NewStaffManagementRepositoryWithReferralHMACKey(pool *pgxpool.Pool,key []byte)(*StaffManagementRepository,error){
+type StaffManagementRepository struct{pool DatabaseExecutor;referralHMACKey []byte}
+func NewStaffManagementRepository(pool DatabaseExecutor)*StaffManagementRepository{return &StaffManagementRepository{pool:pool}}
+func NewStaffManagementRepositoryWithReferralHMACKey(pool DatabaseExecutor,key []byte)(*StaffManagementRepository,error){
  if pool==nil{return nil,fmt.Errorf("staff management PostgreSQL pool is required")}
  if len(key)!=32{return nil,fmt.Errorf("staff referral HMAC key must contain 32 bytes")}
  return &StaffManagementRepository{pool:pool,referralHMACKey:append([]byte(nil),key...)},nil
@@ -16,11 +15,12 @@ func NewStaffManagementRepositoryWithReferralHMACKey(pool *pgxpool.Pool,key []by
 func(r *StaffManagementRepository)ListStaffAccounts(ctx context.Context,actorID int64)([]models.StaffAccountSummary,error){
  if r==nil||r.pool==nil||actorID<=0{return nil,ErrInvalidInput}
  if err:=requireActiveRole(ctx,r.pool,actorID,"administrator");err!=nil{return nil,err}
+ ctx=withSystemAccess(ctx)
  rows,err:=r.pool.Query(ctx,`SELECT account.id,account.display_name,COALESCE(account.email,''),account.account_status,
  account.must_change_password,account.created_at,account.mfa_enabled,
- ARRAY(SELECT role.role_code FROM staff_role_assignments assignment JOIN staff_roles role ON role.id=assignment.role_id
+ ARRAY(SELECT role.role_code FROM "user".staff_role_assignments assignment JOIN "user".staff_roles role ON role.id=assignment.role_id
  WHERE assignment.staff_id=account.id AND assignment.revoked_at IS NULL ORDER BY role.role_code)
- FROM staff_accounts account
+ FROM "user".staff_accounts account
  ORDER BY account.created_at DESC,account.id DESC`)
  if err!=nil{return nil,mapDatabaseError("list staff profiles",err)};defer rows.Close()
  result:=make([]models.StaffAccountSummary,0)

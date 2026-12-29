@@ -21,15 +21,15 @@ func (r *StaffTelegramRepository) GetNotificationPreferences(ctx context.Context
 		       COALESCE(preferences.quiet_hours_enabled, FALSE),
 		       to_char(COALESCE(preferences.quiet_start, TIME '22:00'), 'HH24:MI'),
 		       to_char(COALESCE(preferences.quiet_end, TIME '08:00'), 'HH24:MI')
-		FROM staff_accounts staff
-		LEFT JOIN staff_notification_preferences preferences
+		FROM "user".staff_accounts staff
+		LEFT JOIN "user".staff_notification_preferences preferences
 		  ON preferences.staff_id = staff.id
 		WHERE staff.id = $1
 		  AND staff.account_status = 'active'
 		  AND EXISTS (
 			SELECT 1
-			FROM staff_role_assignments assignment
-			JOIN staff_roles role ON role.id = assignment.role_id
+			FROM "user".staff_role_assignments assignment
+			JOIN "user".staff_roles role ON role.id = assignment.role_id
 			WHERE assignment.staff_id = staff.id
 			  AND assignment.revoked_at IS NULL
 			  AND role.role_code IN ('curator', 'administrator')
@@ -57,9 +57,9 @@ func (r *StaffTelegramRepository) UpdateNotificationPreferences(ctx context.Cont
 	var allowed bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
-			SELECT 1 FROM staff_accounts staff
-			JOIN staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
-			JOIN staff_roles role ON role.id = assignment.role_id
+			SELECT 1 FROM "user".staff_accounts staff
+			JOIN "user".staff_role_assignments assignment ON assignment.staff_id = staff.id AND assignment.revoked_at IS NULL
+			JOIN "user".staff_roles role ON role.id = assignment.role_id
 			WHERE staff.id = $1 AND staff.account_status = 'active'
 			  AND role.role_code IN ('curator', 'administrator')
 		)
@@ -70,7 +70,7 @@ func (r *StaffTelegramRepository) UpdateNotificationPreferences(ctx context.Cont
 		return ErrInvalidState
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO staff_notification_preferences
+		INSERT INTO "user".staff_notification_preferences
 			(staff_id, reminders_enabled, notifications_enabled, timezone, quiet_hours_enabled, quiet_start, quiet_end, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6::time, $7::time, now())
 		ON CONFLICT (staff_id) DO UPDATE SET
@@ -88,7 +88,7 @@ func (r *StaffTelegramRepository) UpdateNotificationPreferences(ctx context.Cont
 		// Wake only ordinary curator tasks that were deferred while notifications were paused.
 		// Future reminder deadlines remain untouched.
 		if _, err := tx.Exec(ctx, `
-			UPDATE conversation_message_deliveries delivery
+			UPDATE "user".conversation_message_deliveries delivery
 			SET next_attempt_at = now(), updated_at = now()
 			WHERE delivery.recipient_staff_id = $1
 			  AND delivery.delivery_status = 'pending'
@@ -97,7 +97,7 @@ func (r *StaffTelegramRepository) UpdateNotificationPreferences(ctx context.Cont
 			    OR (
 			      delivery.channel IN ('curator_reminder_4h', 'curator_reminder_24h')
 			      AND EXISTS (
-			        SELECT 1 FROM conversation_response_waits wait
+			        SELECT 1 FROM "user".conversation_response_waits wait
 			        WHERE wait.id = delivery.response_wait_id
 			          AND wait.generation = delivery.response_wait_generation
 			          AND wait.responded_at IS NULL
@@ -115,7 +115,7 @@ func (r *StaffTelegramRepository) UpdateNotificationPreferences(ctx context.Cont
 	}
 	if !prefs.RemindersEnabled {
 		if _, err := tx.Exec(ctx, `
-			UPDATE conversation_message_deliveries
+			UPDATE "user".conversation_message_deliveries
 			SET delivery_status = 'cancelled', locked_at = NULL, updated_at = now()
 			WHERE channel IN ('curator_reminder_4h', 'curator_reminder_24h')
 			  AND recipient_staff_id = $1 AND delivery_status IN ('pending', 'retry', 'processing')
@@ -124,11 +124,11 @@ func (r *StaffTelegramRepository) UpdateNotificationPreferences(ctx context.Cont
 		}
 	} else {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO conversation_message_deliveries
+			INSERT INTO "user".conversation_message_deliveries
 				(message_id, channel, recipient_staff_id, delivery_status, next_attempt_at, response_wait_id, response_wait_generation)
 			SELECT wait.student_message_id, task.channel, $1, 'pending', GREATEST(task.due_at, now()), wait.id, wait.generation
-			FROM conversation_response_waits wait
-			JOIN conversations conversation ON conversation.id = wait.conversation_id
+			FROM "user".conversation_response_waits wait
+			JOIN "user".conversations conversation ON conversation.id = wait.conversation_id
 			CROSS JOIN LATERAL (VALUES
 				('curator_reminder_4h'::text, wait.first_reminder_at),
 				('curator_reminder_24h'::text, wait.second_reminder_at)

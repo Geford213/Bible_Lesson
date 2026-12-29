@@ -34,11 +34,8 @@ func (c *Client) patch(ctx context.Context, path string, input any) error {
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return ErrUnauthorized
-	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("%w: auth endpoint returned %d", ErrUnavailable, resp.StatusCode)
+		return mapAuthHTTPError(resp.StatusCode)
 	}
 	return nil
 }
@@ -101,3 +98,4 @@ func (c *Client) ResetStaffMFAByAdmin(
 		"reason": reason,
 	}, nil)
 }
+

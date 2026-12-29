@@ -17,15 +17,15 @@ func (r *ConversationRepository) SetStudentChatMode(ctx context.Context, student
 	err := r.pool.QueryRow(ctx, `
 		WITH eligible_student AS MATERIALIZED (
 			SELECT id
-			FROM students
+			FROM "user".students
 			WHERE id = $1 AND account_status = 'active'
 		),
 		mode_upsert AS (
-			INSERT INTO student_chat_modes (student_id, chat_mode_enabled, lesson_mode_enabled)
+			INSERT INTO "user".student_chat_modes (student_id, chat_mode_enabled, lesson_mode_enabled)
 			SELECT id, $2, FALSE
 			FROM eligible_student
 			WHERE $2 OR EXISTS (
-				SELECT 1 FROM student_chat_modes WHERE student_id = eligible_student.id
+				SELECT 1 FROM "user".student_chat_modes WHERE student_id = eligible_student.id
 			)
 			ON CONFLICT (student_id) DO UPDATE
 			SET chat_mode_enabled = EXCLUDED.chat_mode_enabled,
@@ -77,15 +77,15 @@ func (r *ConversationRepository) SetStudentLessonMode(ctx context.Context, stude
 	err := r.pool.QueryRow(ctx, `
 		WITH eligible_student AS MATERIALIZED (
 			SELECT id
-			FROM students
+			FROM "user".students
 			WHERE id = $1 AND account_status = 'active'
 		),
 		mode_upsert AS (
-			INSERT INTO student_chat_modes (student_id, chat_mode_enabled, lesson_mode_enabled)
+			INSERT INTO "user".student_chat_modes (student_id, chat_mode_enabled, lesson_mode_enabled)
 			SELECT id, FALSE, $2
 			FROM eligible_student
 			WHERE $2 OR EXISTS (
-				SELECT 1 FROM student_chat_modes WHERE student_id = eligible_student.id
+				SELECT 1 FROM "user".student_chat_modes WHERE student_id = eligible_student.id
 			)
 			ON CONFLICT (student_id) DO UPDATE
 			SET lesson_mode_enabled = EXCLUDED.lesson_mode_enabled,
@@ -137,11 +137,11 @@ func (r *ConversationRepository) LeaveStudentInteraction(ctx context.Context, st
 	err := r.pool.QueryRow(ctx, `
 		WITH active_student AS MATERIALIZED (
 			SELECT id
-			FROM students
+			FROM "user".students
 			WHERE id = $1 AND account_status = 'active'
 		),
 		updated_modes AS (
-			UPDATE student_chat_modes modes
+			UPDATE "user".student_chat_modes modes
 			SET chat_mode_enabled = FALSE,
 			    lesson_mode_enabled = FALSE,
 			    updated_at = now()
@@ -151,11 +151,11 @@ func (r *ConversationRepository) LeaveStudentInteraction(ctx context.Context, st
 			RETURNING modes.student_id
 		),
 		woken_deliveries AS (
-			UPDATE conversation_message_deliveries delivery
+			UPDATE "user".conversation_message_deliveries delivery
 			SET next_attempt_at = now(),
 			    updated_at = now()
-			FROM conversation_messages message
-			JOIN conversations conversation ON conversation.id = message.conversation_id
+			FROM "user".conversation_messages message
+			JOIN "user".conversations conversation ON conversation.id = message.conversation_id
 			JOIN active_student student ON student.id = conversation.student_id
 			WHERE delivery.message_id = message.id
 			  AND delivery.channel = 'telegram'
@@ -179,10 +179,10 @@ func (r *ConversationRepository) LeaveStudentInteraction(ctx context.Context, st
 func (r *ConversationRepository) wakeStudentCuratorReplies(ctx context.Context, studentID int64) error {
 	ctx = withStudentRLS(ctx, studentID)
 	_, err := r.pool.Exec(ctx, `
-		UPDATE conversation_message_deliveries delivery
+		UPDATE "user".conversation_message_deliveries delivery
 		SET next_attempt_at = now(), updated_at = now()
-		FROM conversation_messages message
-		JOIN conversations conversation ON conversation.id = message.conversation_id
+		FROM "user".conversation_messages message
+		JOIN "user".conversations conversation ON conversation.id = message.conversation_id
 		WHERE delivery.message_id = message.id
 		  AND conversation.student_id = $1
 		  AND delivery.channel = 'telegram'
@@ -203,10 +203,10 @@ func (r *ConversationRepository) IsStudentChatMode(ctx context.Context, studentI
 	var enabled bool
 	err := r.pool.QueryRow(ctx, `
 		SELECT COALESCE(
-			(SELECT chat_mode_enabled FROM student_chat_modes WHERE student_id = $1),
+			(SELECT chat_mode_enabled FROM "user".student_chat_modes WHERE student_id = $1),
 			FALSE
 		)
-		FROM students WHERE id = $1 AND account_status = 'active'
+		FROM "user".students WHERE id = $1 AND account_status = 'active'
 	`, studentID).Scan(&enabled)
 	if err != nil {
 		if err == pgx.ErrNoRows {
