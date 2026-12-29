@@ -1,6 +1,13 @@
 -- 000003: restrict each Platform HMAC key to explicit RLS context types.
 -- The legacy User key can no longer mint Auth actor contexts. Auth receives a
 -- separately provisioned actor-only key; the database enforces this boundary.
+-- platform_context_verifier owns the key table and SECURITY DEFINER
+-- verification/provisioning functions. Grant its DDL privilege only for this
+-- migration, then restore the least-privilege schema ACL before commit.
+SET LOCAL ROLE platform_owner;
+GRANT CREATE ON SCHEMA platform TO platform_context_verifier;
+RESET ROLE;
+SET LOCAL ROLE platform_context_verifier;
 ALTER TABLE platform.security_context_keys
     ADD COLUMN allowed_context_types text[] NOT NULL
     DEFAULT ARRAY['student', 'service', 'system_operation']::text[];
@@ -325,3 +332,8 @@ $function$;
 REVOKE ALL ON FUNCTION platform.provision_security_context_key(text, bytea, text[], timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform.provision_security_context_key(text, bytea, text[], timestamptz)
     TO platform_key_provisioner;
+
+RESET ROLE;
+SET LOCAL ROLE platform_owner;
+REVOKE CREATE ON SCHEMA platform FROM platform_context_verifier;
+RESET ROLE;
