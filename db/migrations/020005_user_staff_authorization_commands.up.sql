@@ -2,6 +2,15 @@ BEGIN;
 
 SET LOCAL ROLE user_owner;
 
+-- Keep effective permissions alongside roles so the projection is a
+-- faithful, versioned read model of the complete Auth snapshot.
+ALTER TABLE "user".staff_authorization_projection
+    ADD COLUMN permission_codes text[] NOT NULL DEFAULT ARRAY[]::text[];
+ALTER TABLE "user".staff_authorization_projection
+    ADD CONSTRAINT user_staff_auth_permission_codes_count
+    CHECK (pg_catalog.cardinality(permission_codes) <= 256);
+
+
 -- Durable User-side intent record. The original Auth target revision is fixed
 -- before the first Auth call so an ambiguous response can be replayed after a
 -- process restart without deriving a new Auth command from a newer revision.
