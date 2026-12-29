@@ -60,12 +60,12 @@ ensure_hex_secret() {
         value=$(openssl rand -hex "$byte_length") || fail "cryptographic random generation failed"
         tmp="$file.tmp.$$"
         (umask 077; printf '%s' "$value" > "$tmp") || fail "cannot write Platform secret"
-        chown 0:65532 "$tmp"
-        chmod 0440 "$tmp"
+        chown 65532:65532 "$tmp"
+        chmod 0400 "$tmp"
         mv "$tmp" "$file"
     fi
-    chown 0:65532 "$file"
-    chmod 0440 "$file"
+    chown 65532:65532 "$file"
+    chmod 0400 "$file"
     printf '%s' "$value"
 }
 
