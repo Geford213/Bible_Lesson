@@ -56,8 +56,8 @@ jobs:
                   raise SystemExit(f"missing Compose validation variable: {key}")
           path.write_text("\n".join(values) + "\n", encoding="utf-8")
           PY
-          docker compose config --quiet
-          docker compose config --format json > /tmp/compose.json
+          docker compose --profile security-provisioning config --quiet
+          docker compose --profile security-provisioning config --format json > /tmp/compose.json
           python3 - <<'PY'
           import json
           from pathlib import Path
