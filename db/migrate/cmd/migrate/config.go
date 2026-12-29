@@ -66,7 +66,7 @@ func validateDatabaseURL(databaseURL string) error {
 	if parsed.User == nil {
 		return fmt.Errorf("migration database URL must authenticate as %s", migrationRole)
 	}
-	username, _ := parsed.User.Username()
+	username := parsed.User.Username()
 	if username != migrationRole {
 		return fmt.Errorf("migration database URL must authenticate as %s", migrationRole)
 	}
