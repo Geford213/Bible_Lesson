@@ -27,8 +27,9 @@ func TestValidateStaffLoadsAuthoritativeAuthorizationSnapshot(t *testing.T) {
 			if r.Header.Get("X-Contract-Version") != staffAuthorizationContractVersion {
 				t.Errorf("contract version header = %q", r.Header.Get("X-Contract-Version"))
 			}
+			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(StaffAuthorizationSnapshot{
-				StaffID: 77, AuthStatus: "active", RoleCodes: []string{"curator"},
+				APIVersion: 1, Permissions: []string{}, StaffID: 77, AuthStatus: "active", RoleCodes: []string{"curator"},
 				AuthorizationRevision: 19, LoginEmail: "curator@example.invalid",
 			})
 		default:
@@ -67,7 +68,7 @@ func TestAuthRoleCommandsUseStableIdempotencyKeyAndRevision(t *testing.T) {
 		calls++
 		if calls == 1 { firstKey = r.Header.Get("Idempotency-Key") } else { secondKey = r.Header.Get("Idempotency-Key") }
 		_ = json.NewEncoder(w).Encode(StaffAuthorizationSnapshot{
-			StaffID: 9, AuthStatus: "active", RoleCodes: []string{"curator"},
+			APIVersion: 1, Permissions: []string{}, StaffID: 9, AuthStatus: "active", RoleCodes: []string{"curator"},
 			AuthorizationRevision: 2, LoginEmail: "target@example.invalid",
 		})
 	}))
