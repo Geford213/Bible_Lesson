@@ -147,6 +147,8 @@ type staffAccountAuthStub struct {
 	revokeIdempotencyKeys []string
 	grantIdempotencyCommands map[string]staffAuthorizationCommandRecord
 	grantLostResponseOnce bool
+	revokeIdempotencyCommands map[string]staffAuthorizationCommandRecord
+	revokeLostResponseOnce bool
 	statusActor int64
 	statusTarget int64
 	status string
@@ -223,7 +225,32 @@ func (s *staffAccountAuthStub) RevokeStaffRoleWithIdempotencyKey(
 	ctx context.Context, actorID, expectedRevision, targetID int64, roleCode, key string,
 ) (authclient.StaffAuthorizationSnapshot, error) {
 	s.revokeIdempotencyKeys = append(s.revokeIdempotencyKeys, key)
-	return s.RevokeStaffRole(ctx, actorID, expectedRevision, targetID, roleCode)
+	if s.revokeIdempotencyCommands == nil {
+		s.revokeIdempotencyCommands = map[string]staffAuthorizationCommandRecord{}
+	}
+	if existing, ok := s.revokeIdempotencyCommands[key]; ok {
+		if existing.actorID != actorID || existing.targetID != targetID ||
+			existing.expectedRevision != expectedRevision || existing.roleCode != roleCode ||
+			existing.operation != "revoke" {
+			return authclient.StaffAuthorizationSnapshot{}, models.ErrConflict
+		}
+		s.revokeExpectedRevisions = append(s.revokeExpectedRevisions, expectedRevision)
+		s.revokeTargets = append(s.revokeTargets, targetID)
+		return s.GetStaffAuthorizationSnapshot(ctx, targetID)
+	}
+	s.revokeIdempotencyCommands[key] = staffAuthorizationCommandRecord{
+		actorID: actorID, targetID: targetID, operation: "revoke",
+		roleCode: roleCode, expectedRevision: expectedRevision,
+	}
+	snapshot, err := s.RevokeStaffRole(ctx, actorID, expectedRevision, targetID, roleCode)
+	if err != nil {
+		return snapshot, err
+	}
+	if s.revokeLostResponseOnce {
+		s.revokeLostResponseOnce = false
+		return authclient.StaffAuthorizationSnapshot{}, authclient.ErrUnavailable
+	}
+	return snapshot, nil
 }
 
 func (s *staffAccountAuthStub) RevokeStaffRole(_ context.Context, _ int64, expectedRevision, targetID int64, roleCode string) (authclient.StaffAuthorizationSnapshot, error) {
@@ -467,5 +494,39 @@ func TestStaffRoleCommandReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *te
 
 	if err := management.AssignStaffRoleWithIdempotencyKey(context.Background(), 5, 10, "curator", key); !errors.Is(err, models.ErrConflict) {
 		t.Fatalf("reusing idempotency key for a different target error = %v, want conflict", err)
+	}
+}
+
+
+func TestStaffRoleRevokeReplaysSameTargetRevisionAfterAmbiguousAuthCommit(t *testing.T) {
+	store := &staffManagementStoreStub{}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 5, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 11},
+		authclient.StaffAuthorizationSnapshot{StaffID: 9, AuthStatus: "active", RoleCodes: []string{"curator"}, AuthorizationRevision: 2},
+	)
+	auth.revokeLostResponseOnce = true
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	key := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+
+	if err := management.RevokeStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
+		t.Fatalf("first revoke error = %v, want simulated ambiguous HTTP result", err)
+	}
+	if auth.snapshots[9].AuthorizationRevision != 3 || len(auth.snapshots[9].RoleCodes) != 0 {
+		t.Fatalf("Auth revoke did not commit before simulated lost response: %+v", auth.snapshots[9])
+	}
+
+	if err := management.RevokeStaffRoleWithIdempotencyKey(context.Background(), 5, 9, "curator", key); err != nil {
+		t.Fatalf("replayed revoke error = %v", err)
+	}
+	if !reflect.DeepEqual(store.reservationRevisions, []int64{2, 3}) {
+		t.Fatalf("retry should observe newer target revision before reservation lookup: %v", store.reservationRevisions)
+	}
+	if !reflect.DeepEqual(auth.revokeIdempotencyKeys, []string{key, key}) ||
+		!reflect.DeepEqual(auth.revokeExpectedRevisions, []int64{2, 2}) {
+		t.Fatalf("Auth retry did not reuse stable command identity and original target revision: keys=%v revisions=%v",
+			auth.revokeIdempotencyKeys, auth.revokeExpectedRevisions)
+	}
+	if got := store.completedCommands[key]; got != 3 {
+		t.Fatalf("durable User command result revision = %d, want 3", got)
 	}
 }
