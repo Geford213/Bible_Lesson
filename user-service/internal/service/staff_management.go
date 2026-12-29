@@ -48,7 +48,7 @@ type staffAuthorizationReader interface {
 }
 
 type staffAuthorizationProjectionWriter interface {
-	SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
+	SyncStaffAuthorizationProjectionWithPermissions(context.Context, int64, string, []string, []string, int64, string) error
 }
 
 type staffBusinessProfileProjectionWriter interface {
@@ -137,8 +137,8 @@ func (s *StaffManagementService) requireCurrentStaffAuthorization(ctx context.Co
 	if err := profileWriter.EnsureStaffBusinessProfileProjection(ctx, snapshot.StaffID, displayName); err != nil {
 		return authclient.StaffAuthorizationSnapshot{}, err
 	}
-	if err := projection.SyncStaffAuthorizationProjection(ctx, snapshot.StaffID, snapshot.AuthStatus,
-		snapshot.RoleCodes, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
+	if err := projection.SyncStaffAuthorizationProjectionWithPermissions(ctx, snapshot.StaffID, snapshot.AuthStatus,
+		snapshot.RoleCodes, snapshot.Permissions, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
 		return authclient.StaffAuthorizationSnapshot{}, err
 	}
 	return snapshot, nil
@@ -210,7 +210,7 @@ func (s *StaffManagementService) AssignStaffRole(ctx context.Context, actorID, t
 		return models.ErrServiceUnavailable
 	}
 	projection, ok := s.store.(interface {
-		SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
+		SyncStaffAuthorizationProjectionWithPermissions(context.Context, int64, string, []string, []string, int64, string) error
 	})
 	if !ok {
 		return models.ErrInvalidState
@@ -219,8 +219,8 @@ func (s *StaffManagementService) AssignStaffRole(ctx context.Context, actorID, t
 	if err != nil {
 		return err
 	}
-	return projection.SyncStaffAuthorizationProjection(ctx, snapshot.StaffID, snapshot.AuthStatus,
-		snapshot.RoleCodes, snapshot.AuthorizationRevision, snapshot.LoginEmail)
+	return projection.SyncStaffAuthorizationProjectionWithPermissions(ctx, snapshot.StaffID, snapshot.AuthStatus,
+		snapshot.RoleCodes, snapshot.Permissions, snapshot.AuthorizationRevision, snapshot.LoginEmail)
 }
 
 func (s *StaffManagementService) RevokeStaffRole(ctx context.Context, actorID, targetID int64, role string) error {
@@ -246,7 +246,7 @@ func (s *StaffManagementService) RevokeStaffRole(ctx context.Context, actorID, t
 		return models.ErrServiceUnavailable
 	}
 	projection, ok := s.store.(interface {
-		SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
+		SyncStaffAuthorizationProjectionWithPermissions(context.Context, int64, string, []string, []string, int64, string) error
 	})
 	if !ok {
 		return models.ErrInvalidState
@@ -255,8 +255,8 @@ func (s *StaffManagementService) RevokeStaffRole(ctx context.Context, actorID, t
 	if err != nil {
 		return err
 	}
-	return projection.SyncStaffAuthorizationProjection(ctx, snapshot.StaffID, snapshot.AuthStatus,
-		snapshot.RoleCodes, snapshot.AuthorizationRevision, snapshot.LoginEmail)
+	return projection.SyncStaffAuthorizationProjectionWithPermissions(ctx, snapshot.StaffID, snapshot.AuthStatus,
+		snapshot.RoleCodes, snapshot.Permissions, snapshot.AuthorizationRevision, snapshot.LoginEmail)
 }
 
 func (s *StaffManagementService) ListStaffAccounts(ctx context.Context, actorID int64) ([]models.StaffAccountSummary, error) {
@@ -306,7 +306,7 @@ func (s *StaffManagementService) CreateStaffAccount(ctx context.Context, actorID
 	}
 	provisioner, ok := s.store.(interface {
 		CreateStaffBusinessProfile(context.Context, int64, int64, string) (models.StaffAccountSummary, error)
-		SyncStaffAuthorizationProjection(context.Context, int64, string, []string, int64, string) error
+		SyncStaffAuthorizationProjectionWithPermissions(context.Context, int64, string, []string, []string, int64, string) error
 		SetStaffBusinessProvisioningState(context.Context, int64, string, string) error
 	})
 	if !ok {
@@ -342,8 +342,8 @@ func (s *StaffManagementService) CreateStaffAccount(ctx context.Context, actorID
 	if err != nil {
 		return models.CreatedStaffAccount{}, err
 	}
-	if err := provisioner.SyncStaffAuthorizationProjection(ctx, snapshot.StaffID, snapshot.AuthStatus,
-		snapshot.RoleCodes, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
+	if err := provisioner.SyncStaffAuthorizationProjectionWithPermissions(ctx, snapshot.StaffID, snapshot.AuthStatus,
+		snapshot.RoleCodes, snapshot.Permissions, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
 		return models.CreatedStaffAccount{}, err
 	}
 	if err := provisioner.SetStaffBusinessProvisioningState(ctx, provision.StaffID, "pending", "role_assigned"); err != nil {
@@ -359,8 +359,8 @@ func (s *StaffManagementService) CreateStaffAccount(ctx context.Context, actorID
 	if err != nil {
 		return models.CreatedStaffAccount{}, err
 	}
-	if err := provisioner.SyncStaffAuthorizationProjection(ctx, snapshot.StaffID, snapshot.AuthStatus,
-		snapshot.RoleCodes, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
+	if err := provisioner.SyncStaffAuthorizationProjectionWithPermissions(ctx, snapshot.StaffID, snapshot.AuthStatus,
+		snapshot.RoleCodes, snapshot.Permissions, snapshot.AuthorizationRevision, snapshot.LoginEmail); err != nil {
 		return models.CreatedStaffAccount{}, err
 	}
 	if err := provisioner.SetStaffBusinessProvisioningState(ctx, provision.StaffID, "active", "active"); err != nil {
