@@ -26,6 +26,7 @@ type staffManagementStoreStub struct {
 	revokeRoleCalls int
 	projectionWrites int
 	projectedPermissions []string
+	projectedRevision int64
 	profileWrites int
 	provisioningStates []string
 	businessProfile models.StaffAccountSummary
@@ -42,6 +43,7 @@ type staffAuthorizationCommandRecord struct {
 	operation string
 	roleCode string
 	expectedRevision int64
+	resultingRevision int64
 }
 
 func (s *staffManagementStoreStub) ReserveStaffAuthorizationCommand(
@@ -131,6 +133,7 @@ func (s *staffManagementStoreStub) SyncStaffAuthorizationProjectionWithPermissio
 	ctx context.Context, staffID int64, status string, roles, permissions []string, revision int64, email string,
 ) error {
 	s.projectedPermissions = append([]string(nil), permissions...)
+	s.projectedRevision = revision
 	return s.SyncStaffAuthorizationProjection(ctx, staffID, status, roles, revision, email)
 }
 
@@ -222,14 +225,20 @@ func (s *staffAccountAuthStub) GrantStaffRoleWithIdempotencyKey(
 		}
 		s.grantExpectedRevisions = append(s.grantExpectedRevisions, expectedRevision)
 		s.grantTargets = append(s.grantTargets, targetID)
-		return s.GetStaffAuthorizationSnapshot(ctx, targetID)
+		snapshot, err := s.GetStaffAuthorizationSnapshot(ctx, targetID)
+		snapshot.CommandResultingRevision = existing.resultingRevision
+		return snapshot, err
 	}
-	s.grantIdempotencyCommands[key] = staffAuthorizationCommandRecord{
+	command := staffAuthorizationCommandRecord{
 		actorID: actorID, targetID: targetID, operation: "grant",
 		roleCode: roleCode, expectedRevision: expectedRevision,
 	}
+	s.grantIdempotencyCommands[key] = command
 	snapshot, err := s.GrantStaffRole(ctx, actorID, expectedRevision, targetID, roleCode)
 	if err != nil { return snapshot, err }
+	command.resultingRevision = snapshot.AuthorizationRevision
+	s.grantIdempotencyCommands[key] = command
+	snapshot.CommandResultingRevision = command.resultingRevision
 	if s.grantLostResponseOnce {
 		s.grantLostResponseOnce = false
 		return authclient.StaffAuthorizationSnapshot{}, authclient.ErrUnavailable
@@ -252,16 +261,22 @@ func (s *staffAccountAuthStub) RevokeStaffRoleWithIdempotencyKey(
 		}
 		s.revokeExpectedRevisions = append(s.revokeExpectedRevisions, expectedRevision)
 		s.revokeTargets = append(s.revokeTargets, targetID)
-		return s.GetStaffAuthorizationSnapshot(ctx, targetID)
+		snapshot, err := s.GetStaffAuthorizationSnapshot(ctx, targetID)
+		snapshot.CommandResultingRevision = existing.resultingRevision
+		return snapshot, err
 	}
-	s.revokeIdempotencyCommands[key] = staffAuthorizationCommandRecord{
+	command := staffAuthorizationCommandRecord{
 		actorID: actorID, targetID: targetID, operation: "revoke",
 		roleCode: roleCode, expectedRevision: expectedRevision,
 	}
+	s.revokeIdempotencyCommands[key] = command
 	snapshot, err := s.RevokeStaffRole(ctx, actorID, expectedRevision, targetID, roleCode)
 	if err != nil {
 		return snapshot, err
 	}
+	command.resultingRevision = snapshot.AuthorizationRevision
+	s.revokeIdempotencyCommands[key] = command
+	snapshot.CommandResultingRevision = command.resultingRevision
 	if s.revokeLostResponseOnce {
 		s.revokeLostResponseOnce = false
 		return authclient.StaffAuthorizationSnapshot{}, authclient.ErrUnavailable
