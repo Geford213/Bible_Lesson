@@ -9,6 +9,7 @@ Engine history table is authoritative for applied versions.
 | Version | Owner | Filename | Purpose | Dependency | Status |
 |---:|---|---|---|---|---|
 | 000001 | Platform | `000001_platform_security_foundation.up.sql` | Create service schemas and owner roles, protected HMAC key storage/verifier, registered system-operation table, Platform audit ledger and controlled function grants | C0 PostgreSQL bootstrap and Migration Engine | Reserved for C2; not verified as applied |
+| 000003 | Platform | `000003_platform_context_key_type_scoping.up.sql` | Restrict HMAC key IDs to explicit context types; legacy User key excludes `actor`, while a separate Auth key may sign only Auth actor contexts | Platform 000001 | Reserved for TASK 2 security hardening; PostgreSQL 18 execution pending |
 
 ## Allocation rules
 
