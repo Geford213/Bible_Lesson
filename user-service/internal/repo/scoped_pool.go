@@ -113,6 +113,13 @@ func withUserServiceRLSContext(ctx context.Context) context.Context {
 }
 
 
+// WithUserServiceRLSContext selects the signed least-privilege User service
+// context for startup maintenance operations and narrowly scoped internal work.
+// Callers must authenticate and authorize any request-scoped actor before using it.
+func WithUserServiceRLSContext(ctx context.Context) context.Context {
+	return withUserServiceRLSContext(ctx)
+}
+
 func withStudentRLS(ctx context.Context, studentID int64) context.Context {
 	if studentID <= 0 {
 		// Retain the requested student scope so the executor fails closed.

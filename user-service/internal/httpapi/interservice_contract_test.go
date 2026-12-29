@@ -78,7 +78,9 @@ func postInternalContract(t *testing.T, handler http.Handler, path, body string)
 
 func TestNotificationsBotOutboxClaimContractsAcceptWorkerIdentity(t *testing.T) {
 	handler := New(Dependencies{
-		InternalServiceToken: "contract-secret",
+		InternalServiceTokens: map[string]string{
+			"notifications_bot": "contract-secret",
+		},
 		NotificationEvents: contractNotificationEvents{},
 		ConversationDeliveries: contractConversationDeliveries{},
 	})
