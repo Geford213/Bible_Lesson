@@ -62,6 +62,8 @@ func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
 	assertAdministratorRLSAccess(t, ctx, runtime, actorKey, actorKeyID, actorID+1, studentA, studentB)
 	assertUserKeyCannotSignActorContext(t, ctx, runtime, key, keyID, actorID)
 	assertActorContextAccess(t, ctx, runtime, actorKey, actorKeyID, actorID, studentA, studentB)
+	assertActorContextInvalidation(t, ctx, admin, runtime, actorKey, actorKeyID, actorID, studentA)
+	assertUserSystemRoleRetired(t, ctx, admin)
 	assertConversationForeignKeyConsistency(t, ctx, admin, studentA, studentB)
 	assertTelegramReceiptIdempotency(t, ctx, admin)
 }
@@ -728,6 +730,115 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 	}
 	if err := serviceTx.Commit(ctx); err != nil {
 		t.Fatalf("commit signed service context transaction: %v", err)
+	}
+}
+
+func assertActorContextInvalidation(t *testing.T, ctx context.Context, admin, runtime *pgx.Conn, actorKey []byte, actorKeyID string, actorID, studentID int64) {
+	t.Helper()
+	assertActorRows := func(name string, revision int64, want int) {
+		t.Helper()
+		tx, err := runtime.Begin(ctx)
+		if err != nil {
+			t.Fatalf("%s: begin actor invalidation test: %v", name, err)
+		}
+		token := signAuthActorTestContext(t, ctx, tx, actorKey, actorKeyID, fmt.Sprint(actorID), revision)
+		if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("%s: set actor context: %v", name, err)
+		}
+		var visible int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".students WHERE id = $1`, studentID).Scan(&visible); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("%s: query protected student: %v", name, err)
+		}
+		if visible != want {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("%s: actor saw %d student rows, want %d", name, visible, want)
+		}
+		_ = tx.Rollback(ctx)
+	}
+
+	// A signed token carrying an older Auth authorization revision must not
+	// continue to expose rows after the local projection has advanced.
+	if _, err := admin.Exec(ctx, `
+		UPDATE "user".staff_authorization_projection
+		SET authorization_revision = 2
+		WHERE staff_id = $1
+	`, actorID); err != nil {
+		t.Fatalf("advance authorization projection revision: %v", err)
+	}
+	assertActorRows("stale authorization revision", 1, 0)
+
+	// A matching revision is still insufficient after the curator role is
+	// revoked in the authorization projection.
+	if _, err := admin.Exec(ctx, `
+		UPDATE "user".staff_authorization_projection
+		SET authorization_revision = 3, role_codes = ARRAY[]::text[]
+		WHERE staff_id = $1
+	`, actorID); err != nil {
+		t.Fatalf("revoke curator role in authorization projection: %v", err)
+	}
+	assertActorRows("revoked curator role", 3, 0)
+
+	// A current, correctly signed actor token is denied when the User staff
+	// profile is suspended, even when the Auth projection still lists curator.
+	if _, err := admin.Exec(ctx, `
+		UPDATE "user".staff_authorization_projection
+		SET authorization_revision = 4, role_codes = ARRAY['curator']::text[]
+		WHERE staff_id = $1
+	`, actorID); err != nil {
+		t.Fatalf("restore curator role in projection: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `
+		UPDATE "user".staff_profiles SET business_status = 'suspended' WHERE staff_id = $1
+	`, actorID); err != nil {
+		t.Fatalf("suspend curator profile: %v", err)
+	}
+	assertActorRows("inactive staff profile", 4, 0)
+
+	// Restore fixture state for any remaining test cases.
+	if _, err := admin.Exec(ctx, `
+		UPDATE "user".staff_profiles SET business_status = 'active' WHERE staff_id = $1;
+		UPDATE "user".staff_authorization_projection
+		SET authorization_revision = 5, role_codes = ARRAY['curator']::text[]
+		WHERE staff_id = $1
+	`, actorID); err != nil {
+		t.Fatalf("restore actor fixture state: %v", err)
+	}
+}
+
+func assertUserSystemRoleRetired(t *testing.T, ctx context.Context, admin *pgx.Conn) {
+	t.Helper()
+	var systemLogin, systemSuperuser, systemBypass, systemConnect, userSchemaUsage, platformSchemaUsage bool
+	if err := admin.QueryRow(ctx, `
+		SELECT role.rolcanlogin,
+		       role.rolsuper,
+		       role.rolbypassrls,
+		       pg_catalog.has_database_privilege('user_system', current_database(), 'CONNECT'),
+		       pg_catalog.has_schema_privilege('user_system', 'user', 'USAGE'),
+		       pg_catalog.has_schema_privilege('user_system', 'platform', 'USAGE')
+		FROM pg_catalog.pg_roles role
+		WHERE role.rolname = 'user_system'
+	`).Scan(&systemLogin, &systemSuperuser, &systemBypass, &systemConnect, &userSchemaUsage, &platformSchemaUsage); err != nil {
+		t.Fatalf("inspect retired User system role: %v", err)
+	}
+	if systemLogin || systemSuperuser || systemBypass || systemConnect || userSchemaUsage || platformSchemaUsage {
+		t.Fatalf("User system role remains privileged: login=%t superuser=%t bypass=%t connect=%t user_schema=%t platform_schema=%t",
+			systemLogin, systemSuperuser, systemBypass, systemConnect, userSchemaUsage, platformSchemaUsage)
+	}
+	var lessonsLogin, lessonsBypass, lessonsSchemaUsage bool
+	if err := admin.QueryRow(ctx, `
+		SELECT role.rolcanlogin,
+		       role.rolbypassrls,
+		       pg_catalog.has_schema_privilege('lessons_system', 'lessons', 'USAGE')
+		FROM pg_catalog.pg_roles role
+		WHERE role.rolname = 'lessons_system'
+	`).Scan(&lessonsLogin, &lessonsBypass, &lessonsSchemaUsage); err != nil {
+		t.Fatalf("inspect active Lessons system role: %v", err)
+	}
+	if !lessonsLogin || !lessonsBypass || !lessonsSchemaUsage {
+		t.Fatalf("Lessons system role was incorrectly removed: login=%t bypass=%t lessons_schema=%t",
+			lessonsLogin, lessonsBypass, lessonsSchemaUsage)
 	}
 }
 
