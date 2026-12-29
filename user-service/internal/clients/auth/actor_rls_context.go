@@ -27,15 +27,30 @@ type actorRLSContextResponse struct {
 // SignActorRLSContext delegates actor signing to Auth. User never receives the
 // Auth signing key; Auth derives identity from the opaque staff session token
 // and checks the requested revision against its authoritative database.
-func (c *Client) SignActorRLSContext(ctx context.Context, input ActorRLSContextRequest) (string, error) {
+func (c *Client) SignActorRLSContext(
+	ctx context.Context,
+	sessionToken string,
+	staffID, authorizationRevision, transactionID int64,
+	backendPID int32,
+	nonce, requestID, correlationID string,
+) (string, error) {
 	if c == nil || c.baseURL == "" || c.token == "" ||
-		len(input.SessionToken) != 43 || input.StaffID <= 0 ||
-		input.AuthorizationRevision <= 0 || input.TransactionID <= 0 ||
-		input.BackendPID <= 0 || input.Nonce == "" ||
-		input.RequestID == "" || input.CorrelationID == "" {
+		len(sessionToken) != 43 || staffID <= 0 ||
+		authorizationRevision <= 0 || transactionID <= 0 ||
+		backendPID <= 0 || nonce == "" ||
+		requestID == "" || correlationID == "" {
 		return "", ErrInvalidInput
 	}
-
+	input := ActorRLSContextRequest{
+		SessionToken: sessionToken,
+		StaffID: staffID,
+		AuthorizationRevision: authorizationRevision,
+		TransactionID: transactionID,
+		BackendPID: backendPID,
+		Nonce: nonce,
+		RequestID: requestID,
+		CorrelationID: correlationID,
+	}
 	body, err := json.Marshal(input)
 	if err != nil {
 		return "", fmt.Errorf("%w: encode Auth actor context request: %v", ErrUnavailable, err)
