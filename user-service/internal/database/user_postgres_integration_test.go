@@ -18,8 +18,11 @@ func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
 	runtimeURL := strings.TrimSpace(os.Getenv("USER_POSTGRES_TEST_RUNTIME_DATABASE_URL"))
 	keyPath := strings.TrimSpace(os.Getenv("USER_POSTGRES_TEST_CONTEXT_KEY_FILE"))
 	keyID := strings.TrimSpace(os.Getenv("USER_POSTGRES_TEST_CONTEXT_KEY_ID"))
-	if adminURL == "" || runtimeURL == "" || keyPath == "" || keyID == "" {
-		t.Skip("set USER_POSTGRES_TEST_ADMIN_DATABASE_URL, USER_POSTGRES_TEST_RUNTIME_DATABASE_URL, USER_POSTGRES_TEST_CONTEXT_KEY_FILE and USER_POSTGRES_TEST_CONTEXT_KEY_ID to run User PostgreSQL integration tests")
+	actorKeyPath := strings.TrimSpace(os.Getenv("USER_POSTGRES_TEST_ACTOR_CONTEXT_KEY_FILE"))
+	actorKeyID := strings.TrimSpace(os.Getenv("USER_POSTGRES_TEST_ACTOR_CONTEXT_KEY_ID"))
+	if adminURL == "" || runtimeURL == "" || keyPath == "" || keyID == "" ||
+		actorKeyPath == "" || actorKeyID == "" {
+		t.Skip("set User PostgreSQL admin/runtime DSNs and separate User and Auth actor test key files/IDs")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -41,8 +44,12 @@ func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load test-only Platform RLS key: %v", err)
 	}
-	if len(keyID) != 16 {
-		t.Fatalf("test Platform key ID must contain 16 lowercase hex characters")
+	if len(keyID) != 16 || len(actorKeyID) != 16 {
+		t.Fatalf("test User and Auth actor key IDs must contain 16 lowercase hex characters")
+	}
+	actorKey, err := rlscontext.LoadKeyFile(actorKeyPath)
+	if err != nil {
+		t.Fatalf("load test-only Auth actor RLS key: %v", err)
 	}
 
 	assertUserSchemaCatalog(t, ctx, admin)
@@ -50,7 +57,8 @@ func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
 	studentA, studentB, actorID := seedUserRLSFixtures(t, ctx, admin)
 	assertStudentContextIsolation(t, ctx, runtime, key, keyID, studentA, studentB)
 	assertUnsignedAndForgedContextDenied(t, ctx, runtime, studentA)
-	assertActorContextAccess(t, ctx, runtime, key, keyID, actorID, studentA, studentB)
+	assertUserKeyCannotSignActorContext(t, ctx, runtime, key, keyID, actorID)
+	assertActorContextAccess(t, ctx, runtime, actorKey, actorKeyID, actorID, studentA, studentB)
 	assertConversationForeignKeyConsistency(t, ctx, admin, studentA, studentB)
 	assertTelegramReceiptIdempotency(t, ctx, admin)
 }
@@ -250,6 +258,68 @@ func seedUserRLSFixtures(t *testing.T, ctx context.Context, admin *pgx.Conn) (st
 	return studentA, studentB, actorID
 }
 
+func signAuthActorTestContext(t *testing.T, ctx context.Context, tx pgx.Tx, key []byte, keyID string, actorID string, revision int64) string {
+	t.Helper()
+	var transactionID int64
+	var backendPID int32
+	if err := tx.QueryRow(ctx, "SELECT pg_catalog.txid_current(), pg_catalog.pg_backend_pid()").Scan(&transactionID, &backendPID); err != nil {
+		t.Fatalf("read actor transaction identity: %v", err)
+	}
+	nonce, err := rlscontext.NewNonce()
+	if err != nil {
+		t.Fatalf("create Auth actor test nonce: %v", err)
+	}
+	now := time.Now().UTC()
+	token, err := rlscontext.Sign(rlscontext.Claims{
+		KeyID: keyID,
+		Issuer: "auth",
+		Caller: "auth-service",
+		Audience: "user",
+		Schema: "user",
+		Resource: "user_data",
+		Action: "access",
+		Type: rlscontext.ActorContext,
+		ActorStaffID: actorID,
+		AuthorizationRevision: revision,
+		RequestID: "auth-postgres-integration",
+		CorrelationID: "auth-postgres-integration",
+		TransactionID: transactionID,
+		BackendPID: backendPID,
+		Nonce: nonce,
+		IssuedAt: now,
+		ExpiresAt: now.Add(60 * time.Second),
+	}, key)
+	if err != nil {
+		t.Fatalf("sign Auth actor test context: %v", err)
+	}
+	return token
+}
+
+func assertUserKeyCannotSignActorContext(t *testing.T, ctx context.Context, runtime *pgx.Conn, userKey []byte, userKeyID string, actorID int64) {
+	t.Helper()
+	tx, err := runtime.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin User-key actor forgery test: %v", err)
+	}
+	token := signUserTestContext(t, ctx, tx, userKey, userKeyID, rlscontext.ActorContext, "", fmt.Sprint(actorID), 1)
+	if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("install User-key forged actor context: %v", err)
+	}
+	var visible int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_profiles WHERE staff_id = $1`, actorID).Scan(&visible); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("read protected staff profile with User-signed actor: %v", err)
+	}
+	if visible != 0 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("User context key exposed %d Auth actor profile rows; expected fail-closed", visible)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit User-key actor forgery test: %v", err)
+	}
+}
+
 func signUserTestContext(t *testing.T, ctx context.Context, tx pgx.Tx, key []byte, keyID string, contextType rlscontext.ContextType, subjectID, actorID string, revision int64) string {
 	t.Helper()
 	var transactionID int64
@@ -385,7 +455,7 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 	if err != nil {
 		t.Fatalf("begin actor context transaction: %v", err)
 	}
-	token := signUserTestContext(t, ctx, tx, key, keyID, rlscontext.ActorContext, "", fmt.Sprint(actorID), 1)
+	token := signAuthActorTestContext(t, ctx, tx, key, keyID, fmt.Sprint(actorID), 1)
 	if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
 		_ = tx.Rollback(ctx)
 		t.Fatalf("set signed Auth actor context: %v", err)
