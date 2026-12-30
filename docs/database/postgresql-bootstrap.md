@@ -2,20 +2,34 @@
 
 ## Scope
 
-The Compose stack now provisions one PostgreSQL database named `tele_arch`.
-This is an infrastructure bootstrap, not the application's completed database
-schema. No Auth, User, Lessons, or other domain tables are included. The
-versioned migration directory currently contains only `.gitkeep`.
+The Compose stack provisions a PostgreSQL database named `tele_arch`, applies
+the checked-in versioned migrations, and provisions the persistent Platform
+and Auth signed-context keys before dependent services start. The current
+migration set includes Platform security foundations, Auth domain tables, and
+User domain tables. A Lessons-owned domain schema migration is not present in
+this repository revision; the `lessons` PostgreSQL schema exists, but this
+bootstrap must not be interpreted as proof that all Lessons application tables
+have been provisioned.
 
 ## Start and persistence
 
-Start the database (the secret initializer is run first through
-`depends_on: service_completed_successfully`):
+Start the database and Redis for infrastructure-only diagnostics:
 
 ```sh
-docker compose up -d postgres
-docker compose ps postgres
+docker compose up -d postgres redis
+docker compose ps postgres redis
 ```
+
+For the full stack, plain `docker compose up -d` runs the following dependency
+chain before database-backed application services are started:
+
+1. `db-secret-init` creates/reuses persisted credentials and signing keys.
+2. PostgreSQL initializes its bootstrap database and roles.
+3. `postgres-role-hardening` idempotently reapplies the role/password bootstrap
+   and restrictive grants using the persisted files.
+4. `db-migrate` applies pending SQL migrations.
+5. `platform-key-provisioner` inserts the persisted User and Auth signing keys.
+6. Auth, User and Lessons may start after the one-shot jobs report success.
 
 The PostgreSQL service uses the persistent `postgres_data` named volume and
 has no published host port. It is reachable by the service name `postgres`
@@ -98,7 +112,6 @@ The Compose service environment and Go configuration use matching paths:
 | --- | --- | --- |
 | Auth | `AUTH_DATABASE_URL_FILE` | `/run/tele-arch-db-secrets/auth/AUTH_DATABASE_URL` |
 | User runtime | `DATABASE_PASSWORD_FILE` | `/run/tele-arch-db-secrets/user/DATABASE_PASSWORD` |
-| User system | `DATABASE_SYSTEM_PASSWORD_FILE` | `/run/tele-arch-db-secrets/user/DATABASE_SYSTEM_PASSWORD` |
 | Lessons runtime | `LESSONS_DATABASE_URL_FILE` | `/run/tele-arch-db-secrets/lessons/LESSONS_DATABASE_URL` |
 | Lessons system | `LESSONS_SYSTEM_DATABASE_URL_FILE` | `/run/tele-arch-db-secrets/lessons/LESSONS_SYSTEM_DATABASE_URL` |
 | Migration CLI | `TELE_ARCH_MIGRATOR_DATABASE_URL_FILE` | `/run/tele-arch-db-secrets/migrator/TELE_ARCH_MIGRATOR_DATABASE_URL` |
@@ -117,18 +130,18 @@ database variable.
 
 ## Migration CLI operation
 
-The migration engine is intentionally not added as a mandatory Compose
-dependency and does not run automatically during application startup. Build
-its standalone image from the repository root:
+The migration engine is packaged as the `db-migrate` Compose one-shot job and
+runs automatically during a full stack startup. Build its standalone image
+from the repository root to run it independently:
 
 ```sh
 docker build -f deploy/docker/db-migrate.Dockerfile -t tele-arch-db-migrate .
 ```
 
-After `docker compose up -d postgres` reports the database healthy, a
-one-off migration container can use the default Compose project network and
-the migrator secret volume (the names below assume the project name
-`tele-arch`; adjust them when overriding the Compose project name):
+After the migration job has completed, a one-off status container can use the
+default Compose project network and the migrator secret volume (the names
+below assume the project name `tele-arch`; adjust them when overriding the
+Compose project name):
 
 ```sh
 docker run --rm \
@@ -144,25 +157,19 @@ docker run --rm \
   tele-arch-db-migrate version
 ```
 
-The first reviewed migration, `000001_platform_security_foundation`, creates
-the owner schemas and shared signed-context/audit primitives. After applying
-it, provision the persistent HMAC key once:
+The first migration, `000001_platform_security_foundation`, creates the owner
+schemas and shared signed-context/audit primitives. The key-provisioner job
+runs after all pending migrations and before dependent application services.
+It connects only as `platform_key_provisioner` and does not expose key
+material in logs. The User service receives the same persisted key through a
+read-only Platform secret mount for signed context construction.
 
-```sh
-docker compose --profile security-provisioning build platform-key-provisioner
-docker compose --profile security-provisioning run --rm platform-key-provisioner
-```
-
-The provisioner connects only as `platform_key_provisioner` and does not expose
-the key in logs. The User service receives the same key through the read-only
-Platform secret volume for signed context construction.
-
-Running `up` against a directory with no pending domain migrations creates
-only the migration history table (if it does not exist); it does not create
-service domain tables. The image/CLI is not wired into Compose, and no application
-service currently depends on migration completion. Once domain migrations
-exist, a later deployment task can add a one-shot migration job and make only
-the dependent applications wait for that job to complete successfully.
+The migration engine applies only SQL files actually present under
+`db/migrations/`. In this repository revision, Auth and User migrations are
+included, but a Lessons domain migration remains outstanding. Do not assume
+that the presence of the Platform `lessons` schema means the Lessons domain
+tables exist; add and validate the Lessons-owned migration before relying on
+Lessons database operations in a fresh environment.
 
 ## Local checks
 
