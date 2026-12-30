@@ -17,7 +17,7 @@ const courseEnrollmentSelect = `
 `
 
 type CourseEnrollmentRepository struct {
-	pool *scopedPool
+	pool DatabaseExecutor
 	users CourseEnrollmentUserService
 }
 
@@ -29,6 +29,10 @@ func NewCourseEnrollmentRepository(pool *pgxpool.Pool) *CourseEnrollmentReposito
 // unmarked operations remain on the deny-by-default runtime pool.
 func NewCourseEnrollmentRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *CourseEnrollmentRepository {
 	return &CourseEnrollmentRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
+}
+
+func NewCourseEnrollmentRepositoryWithExecutor(pool DatabaseExecutor, users CourseEnrollmentUserService) *CourseEnrollmentRepository {
+	return &CourseEnrollmentRepository{pool: pool, users: users}
 }
 
 // Start возвращает существующий запуск того же курса или создаёт новый.
