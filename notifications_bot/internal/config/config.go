@@ -23,12 +23,16 @@ type Config struct {
 }
 
 func Load() (Config, error) {
+	userServiceToken, err := envValueOrFile("USER_SERVICE_TOKEN", "USER_SERVICE_TOKEN_FILE")
+	if err != nil {
+		return Config{}, fmt.Errorf("load User Service peer credential: %w", err)
+	}
 	cfg := Config{
 		HTTPAddr:               strings.TrimSpace(os.Getenv("NOTIFICATIONS_BOT_HTTP_ADDR")),
 		TelegramBotToken:       strings.TrimSpace(os.Getenv("NOTIFICATION_TELEGRAM_BOT_TOKEN")),
 		UserServiceBaseURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("USER_SERVICE_BASE_URL")), "/"),
 		ConversationServiceURL: strings.TrimRight(strings.TrimSpace(os.Getenv("CONVERSATIONS_SERVICE_BASE_URL")), "/"),
-		UserServiceToken:       strings.TrimSpace(os.Getenv("USER_SERVICE_TOKEN")),
+		UserServiceToken:       strings.TrimSpace(userServiceToken),
 		WorkerID:               strings.TrimSpace(os.Getenv("NOTIFICATIONS_BOT_WORKER_ID")),
 		PanelURL:               strings.TrimSpace(os.Getenv("STAFF_PANEL_URL")),
 		MaxInflight:            1,
@@ -70,6 +74,22 @@ func Load() (Config, error) {
 		cfg.PanelURL = panel.String()
 	}
 	return cfg, nil
+}
+
+func envValueOrFile(envName, fileEnvName string) (string, error) {
+	path := strings.TrimSpace(os.Getenv(fileEnvName))
+	if path == "" {
+		return strings.TrimSpace(os.Getenv(envName)), nil
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot read secret file: %w", fileEnvName, err)
+	}
+	value := strings.TrimSpace(content)
+	if value == "" {
+		return "", fmt.Errorf("%s points to an empty file", fileEnvName)
+	}
+	return value, nil
 }
 
 func validateServiceURL(value, name string) error {
