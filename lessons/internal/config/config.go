@@ -14,7 +14,6 @@ import (
 
 type Config struct {
  DatabaseURL string
- SystemDatabaseURL string
  RLSContextKey []byte
  RLSContextKeyID string
  AuthServiceURL string
@@ -30,8 +29,6 @@ type Config struct {
 func Load()(Config,error){
  databaseURL, err := envValueOrFile("LESSONS_DATABASE_URL","LESSONS_DATABASE_URL_FILE")
  if err != nil { return Config{}, fmt.Errorf("load Lessons runtime database credentials: %w",err) }
- systemDatabaseURL, err := envValueOrFile("LESSONS_SYSTEM_DATABASE_URL","LESSONS_SYSTEM_DATABASE_URL_FILE")
- if err != nil { return Config{}, fmt.Errorf("load Lessons system database credentials: %w",err) }
  tokenUserService, err := envValueOrFile("LESSONS_TOKEN_USER_SERVICE","LESSONS_TOKEN_USER_SERVICE_FILE")
  if err != nil { return Config{}, fmt.Errorf("load Lessons peer credential for User Service: %w",err) }
  tokenLessonsBot, err := envValueOrFile("LESSONS_TOKEN_LESSONS_BOT","LESSONS_TOKEN_LESSONS_BOT_FILE")
@@ -94,7 +91,6 @@ func Load()(Config,error){
  }
  c:=Config{
   DatabaseURL:databaseURL,
-  SystemDatabaseURL:systemDatabaseURL,
   RLSContextKey:contextKey,
   RLSContextKeyID:strings.TrimSpace(contextKeyID),
   AuthServiceURL:getenv("AUTH_SERVICE_URL"),
