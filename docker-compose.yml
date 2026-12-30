@@ -146,11 +146,29 @@ services:
                     END IF;
                 END LOOP;
             END IF;
+            IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'lessons_system') THEN
+                EXECUTE 'ALTER ROLE lessons_system NOLOGIN NOSUPERUSER NOBYPASSRLS PASSWORD NULL';
+                EXECUTE 'REVOKE CONNECT ON DATABASE tele_arch FROM lessons_system';
+                IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'lessons') THEN
+                    EXECUTE 'REVOKE USAGE ON SCHEMA lessons FROM lessons_system';
+                END IF;
+                IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'platform') THEN
+                    EXECUTE 'REVOKE USAGE ON SCHEMA platform FROM lessons_system';
+                END IF;
+                FOREACH role_name IN ARRAY ARRAY[
+                    'auth_owner', 'user_owner', 'lessons_owner', 'platform_owner',
+                    'platform_context_verifier', 'platform_audit_writer', 'tele_arch_migrator'
+                ] LOOP
+                    IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = role_name) THEN
+                        EXECUTE pg_catalog.format('REVOKE %I FROM lessons_system', role_name);
+                    END IF;
+                END LOOP;
+            END IF;
         END
-        $$lockdown$$;
+        $lockdown$;
         REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC;
         GRANT CONNECT ON DATABASE tele_arch TO
-            auth_runtime, user_runtime, lessons_runtime, lessons_system,
+            auth_runtime, user_runtime, lessons_runtime,
             tele_arch_migrator, platform_key_provisioner, platform_audit_ingestor;
         SQL
 
@@ -400,7 +418,6 @@ services:
       PLATFORM_CONTEXT_KEY_ID_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_KEY_ID"
       AUTH_SERVICE_URL: "http://auth-service:8081"
       LESSONS_DATABASE_URL_FILE: "/run/tele-arch-db-secrets/lessons/LESSONS_DATABASE_URL"
-      LESSONS_SYSTEM_DATABASE_URL_FILE: "/run/tele-arch-db-secrets/lessons/LESSONS_SYSTEM_DATABASE_URL"
       USER_SERVICE_URL: "http://user-service:8082"
       NOTIFICATIONS_SERVICE_URL: "http://user-service:8082"
       LESSONS_PUBLIC_ORIGIN: "${LESSONS_PUBLIC_ORIGIN:?LESSONS_PUBLIC_ORIGIN must be explicitly configured}"
