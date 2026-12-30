@@ -50,27 +50,37 @@ GRANT CREATE ON DATABASE tele_arch TO auth_owner, user_owner, lessons_owner, pla
 -- USAGE and migration DDL privileges before transferring schema ownership;
 -- after ALTER SCHEMA OWNER the migration role is not allowed to grant ACLs.
 CREATE SCHEMA auth;
-GRANT USAGE, CREATE ON SCHEMA auth TO tele_arch_migrator;
 GRANT USAGE ON SCHEMA auth TO auth_runtime;
 ALTER SCHEMA auth OWNER TO auth_owner;
+-- Grant migration DDL access as the new owner. A grant made by the previous
+-- owner to itself is only implicit and is lost when schema ownership changes.
+SET LOCAL ROLE auth_owner;
+GRANT USAGE, CREATE ON SCHEMA auth TO tele_arch_migrator;
+RESET ROLE;
 
 CREATE SCHEMA "user";
-GRANT USAGE, CREATE ON SCHEMA "user" TO tele_arch_migrator;
 GRANT USAGE ON SCHEMA "user" TO user_runtime, user_system;
 ALTER SCHEMA "user" OWNER TO user_owner;
+SET LOCAL ROLE user_owner;
+GRANT USAGE, CREATE ON SCHEMA "user" TO tele_arch_migrator;
+RESET ROLE;
 
 CREATE SCHEMA lessons;
-GRANT USAGE, CREATE ON SCHEMA lessons TO tele_arch_migrator;
 GRANT USAGE ON SCHEMA lessons TO lessons_runtime, lessons_system;
 ALTER SCHEMA lessons OWNER TO lessons_owner;
+SET LOCAL ROLE lessons_owner;
+GRANT USAGE, CREATE ON SCHEMA lessons TO tele_arch_migrator;
+RESET ROLE;
 
 CREATE SCHEMA platform;
-GRANT USAGE, CREATE ON SCHEMA platform TO tele_arch_migrator;
 GRANT USAGE ON SCHEMA platform TO
     auth_runtime, user_runtime, user_system, lessons_runtime, lessons_system,
     platform_context_verifier, platform_audit_writer,
     platform_key_provisioner, platform_audit_ingestor;
 ALTER SCHEMA platform OWNER TO platform_owner;
+SET LOCAL ROLE platform_owner;
+GRANT USAGE, CREATE ON SCHEMA platform TO tele_arch_migrator;
+RESET ROLE;
 
 REVOKE CREATE ON DATABASE tele_arch FROM auth_owner, user_owner, lessons_owner, platform_owner;
 
@@ -136,8 +146,6 @@ CREATE TABLE platform.security_context_system_operations (
 CREATE INDEX security_context_system_operations_scope_idx
     ON platform.security_context_system_operations
        (caller, audience, schema_name, resource, action, operation_code);
-
-GRANT INSERT ON platform.security_context_system_operations TO tele_arch_migrator;
 
 CREATE FUNCTION platform.secure_bytea_equal(left_value bytea, right_value bytea)
 RETURNS boolean
@@ -586,7 +594,6 @@ REVOKE ALL ON ALL TABLES IN SCHEMA platform FROM
 
 -- The migration role may only register reviewed system operations; it cannot
 -- inspect the registry or read key material.
-GRANT INSERT ON platform.security_context_system_operations TO tele_arch_migrator;
 
 GRANT EXECUTE ON FUNCTION platform.hmac(bytea, bytea, text)
     TO platform_context_verifier;
@@ -618,3 +625,11 @@ ALTER FUNCTION platform.revoke_security_context_key(text)
 ALTER FUNCTION platform.reject_audit_mutation() OWNER TO platform_audit_writer;
 ALTER FUNCTION platform.append_audit_event(uuid, text, integer, text, text, text, text, text, text, text, jsonb)
     OWNER TO platform_audit_writer;
+
+-- The system-operation registry is owned by the verifier, not by the
+-- migration role. Grant the narrowly scoped INSERT privilege only after the
+-- ownership transfer so it is an explicit ACL rather than the owner's
+-- implicit privilege.
+SET LOCAL ROLE platform_context_verifier;
+GRANT INSERT ON platform.security_context_system_operations TO tele_arch_migrator;
+RESET ROLE;
