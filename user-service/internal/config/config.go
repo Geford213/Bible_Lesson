@@ -51,16 +51,36 @@ func Load() (Config, error) {
 	var err error
 	c.HTTPAddr = env("USER_SERVICE_HTTP_ADDR", ":8082")
 	c.TelegramBotUsername = strings.TrimPrefix(env("TELEGRAM_BOT_USERNAME", ""), "@")
+	userTokenLessons, err := envValueOrFile("USER_TOKEN_LESSONS", "USER_TOKEN_LESSONS_FILE")
+	if err != nil {
+		return c, fmt.Errorf("load User peer credential for Lessons: %w", err)
+	}
+	userTokenLessonsBot, err := envValueOrFile("USER_TOKEN_LESSONS_BOT", "USER_TOKEN_LESSONS_BOT_FILE")
+	if err != nil {
+		return c, fmt.Errorf("load User peer credential for Lessons Bot: %w", err)
+	}
+	userTokenNotificationsBot, err := envValueOrFile("USER_TOKEN_NOTIFICATIONS_BOT", "USER_TOKEN_NOTIFICATIONS_BOT_FILE")
+	if err != nil {
+		return c, fmt.Errorf("load User peer credential for Notifications Bot: %w", err)
+	}
+	authServiceToken, err := envValueOrFile("AUTH_SERVICE_TOKEN", "AUTH_SERVICE_TOKEN_FILE")
+	if err != nil {
+		return c, fmt.Errorf("load Auth Service peer credential: %w", err)
+	}
+	lessonsServiceToken, err := envValueOrFile("LESSONS_SERVICE_TOKEN", "LESSONS_SERVICE_TOKEN_FILE")
+	if err != nil {
+		return c, fmt.Errorf("load Lessons Service peer credential: %w", err)
+	}
 	c.InternalServiceTokens = map[string]string{
-		"lessons": strings.TrimSpace(os.Getenv("USER_TOKEN_LESSONS")),
-		"lessons_bot": strings.TrimSpace(os.Getenv("USER_TOKEN_LESSONS_BOT")),
-		"notifications_bot": strings.TrimSpace(os.Getenv("USER_TOKEN_NOTIFICATIONS_BOT")),
+		"lessons":           strings.TrimSpace(userTokenLessons),
+		"lessons_bot":       strings.TrimSpace(userTokenLessonsBot),
+		"notifications_bot": strings.TrimSpace(userTokenNotificationsBot),
 	}
 	if err := servicehttp.ValidateInternalServiceTokens(c.InternalServiceTokens); err != nil {
 		return c, fmt.Errorf("User Service inbound peer credentials: %w", err)
 	}
-	c.AuthServiceToken = strings.TrimSpace(os.Getenv("AUTH_SERVICE_TOKEN"))
-	c.LessonsServiceToken = strings.TrimSpace(os.Getenv("LESSONS_SERVICE_TOKEN"))
+	c.AuthServiceToken = strings.TrimSpace(authServiceToken)
+	c.LessonsServiceToken = strings.TrimSpace(lessonsServiceToken)
 	allPeerTokens := map[string]string{
 		"inbound:lessons": c.InternalServiceTokens["lessons"],
 		"inbound:lessons_bot": c.InternalServiceTokens["lessons_bot"],
@@ -140,9 +160,12 @@ func Load() (Config, error) {
 		c.Database.MinConns = int32(n)
 	}
 
-	rawReferralKey := strings.TrimSpace(os.Getenv("STAFF_REFERRAL_HMAC_KEY"))
+	rawReferralKey, err := envValueOrFile("STAFF_REFERRAL_HMAC_KEY", "STAFF_REFERRAL_HMAC_KEY_FILE")
+	if err != nil {
+		return c, fmt.Errorf("load STAFF_REFERRAL_HMAC_KEY: %w", err)
+	}
 	if rawReferralKey == "" {
-		return c, fmt.Errorf("STAFF_REFERRAL_HMAC_KEY is required for referral token storage")
+		return c, fmt.Errorf("STAFF_REFERRAL_HMAC_KEY or STAFF_REFERRAL_HMAC_KEY_FILE is required for referral token storage")
 	}
 	decoded, decodeErr := base64.StdEncoding.DecodeString(rawReferralKey)
 	if decodeErr != nil {
