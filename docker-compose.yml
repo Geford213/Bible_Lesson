@@ -27,8 +27,7 @@ services:
         VCS_REF: "${BUILD_VCS_REF:-unknown}"
     restart: "no"
     environment:
-      # Optional bridge for deployments that previously kept this key in .env.
-      # The initializer validates and persists it in db_user_secrets.
+      # Optional compatibility input; when empty the initializer generates a key.
       STAFF_REFERRAL_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/user/STAFF_REFERRAL_HMAC_KEY"
     network_mode: none
     user: "0:65532"
@@ -200,7 +199,6 @@ services:
     volumes:
       - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
       - db_auth_context_secrets:/run/tele-arch-db-secrets/auth-context:ro
-      - service_auth_secrets:/run/tele-arch-service-secrets:ro
     networks: [database_net]
     depends_on:
       db-migrate:
@@ -308,6 +306,7 @@ services:
     volumes:
       - db_auth_secrets:/run/tele-arch-db-secrets/auth:ro
       - db_auth_context_secrets:/run/tele-arch-db-secrets/auth-context:ro
+      - service_auth_secrets:/run/tele-arch-service-secrets:ro
     networks:
       services_net:
         ipv4_address: "${DOCKER_AUTH_SERVICES_IPV4:-172.30.251.3}"
