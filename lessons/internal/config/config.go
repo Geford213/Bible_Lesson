@@ -28,6 +28,16 @@ func Load()(Config,error){
  if err != nil { return Config{}, fmt.Errorf("load Lessons runtime database credentials: %w",err) }
  systemDatabaseURL, err := envValueOrFile("LESSONS_SYSTEM_DATABASE_URL","LESSONS_SYSTEM_DATABASE_URL_FILE")
  if err != nil { return Config{}, fmt.Errorf("load Lessons system database credentials: %w",err) }
+ tokenUserService, err := envValueOrFile("LESSONS_TOKEN_USER_SERVICE","LESSONS_TOKEN_USER_SERVICE_FILE")
+ if err != nil { return Config{}, fmt.Errorf("load Lessons peer credential for User Service: %w",err) }
+ tokenLessonsBot, err := envValueOrFile("LESSONS_TOKEN_LESSONS_BOT","LESSONS_TOKEN_LESSONS_BOT_FILE")
+ if err != nil { return Config{}, fmt.Errorf("load Lessons peer credential for Lessons Bot: %w",err) }
+ tokenImportDOCX, err := envValueOrFile("LESSONS_TOKEN_IMPORTDOCX","LESSONS_TOKEN_IMPORTDOCX_FILE")
+ if err != nil { return Config{}, fmt.Errorf("load Lessons peer credential for importDOCX: %w",err) }
+ authServiceToken, err := envValueOrFile("AUTH_SERVICE_TOKEN","AUTH_SERVICE_TOKEN_FILE")
+ if err != nil { return Config{}, fmt.Errorf("load Auth Service peer credential: %w",err) }
+ userServiceToken, err := envValueOrFile("USER_SERVICE_TOKEN","USER_SERVICE_TOKEN_FILE")
+ if err != nil { return Config{}, fmt.Errorf("load User Service peer credential: %w",err) }
  c:=Config{
   DatabaseURL:databaseURL,
   SystemDatabaseURL:systemDatabaseURL,
@@ -35,12 +45,12 @@ func Load()(Config,error){
   UserServiceURL:getenv("USER_SERVICE_URL"),
   NotificationsServiceURL:getenv("NOTIFICATIONS_SERVICE_URL"),
   InternalServiceTokens:map[string]string{
-   "user-service":getenv("LESSONS_TOKEN_USER_SERVICE"),
-   "lessons_bot":getenv("LESSONS_TOKEN_LESSONS_BOT"),
-   "importdocx":getenv("LESSONS_TOKEN_IMPORTDOCX"),
+   "user-service":strings.TrimSpace(tokenUserService),
+   "lessons_bot":strings.TrimSpace(tokenLessonsBot),
+   "importdocx":strings.TrimSpace(tokenImportDOCX),
   },
-  AuthServiceToken:getenv("AUTH_SERVICE_TOKEN"),
-  UserServiceToken:getenv("USER_SERVICE_TOKEN"),
+  AuthServiceToken:strings.TrimSpace(authServiceToken),
+  UserServiceToken:strings.TrimSpace(userServiceToken),
   PublicOrigin:getenv("LESSONS_PUBLIC_ORIGIN"),
   HTTPAddr:getenv("LESSONS_HTTP_ADDR"),
  }
