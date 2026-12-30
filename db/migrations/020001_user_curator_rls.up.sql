@@ -38,14 +38,14 @@ BEGIN
 
     RETURN EXISTS (
         SELECT 1
-        FROM "user".staff_authorization_projection authorization
+        FROM "user".staff_authorization_projection authz_projection
         JOIN "user".staff_profiles profile
-          ON profile.staff_id = authorization.staff_id
-        WHERE authorization.staff_id = actor_id
-          AND authorization.auth_status = 'active'
-          AND authorization.authorization_revision = actor_revision
+          ON profile.staff_id = authz_projection.staff_id
+        WHERE authz_projection.staff_id = actor_id
+          AND authz_projection.auth_status = 'active'
+          AND authz_projection.authorization_revision = actor_revision
           AND profile.business_status = 'active'
-          AND (required_role IS NULL OR required_role = ANY(authorization.role_codes))
+          AND (required_role IS NULL OR required_role = ANY(authz_projection.role_codes))
     );
 END
 $function$;
