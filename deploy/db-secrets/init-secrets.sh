@@ -9,6 +9,12 @@ LESSONS_DIR="$SECRETS_ROOT/lessons"
 MIGRATOR_DIR="$SECRETS_ROOT/migrator"
 POSTGRES_DIR="$SECRETS_ROOT/postgres"
 PLATFORM_DIR="$SECRETS_ROOT/platform"
+AUTH_SERVICE_DIR="$SECRETS_ROOT/service-auth"
+USER_SERVICE_DIR="$SECRETS_ROOT/service-user"
+LESSONS_SERVICE_DIR="$SECRETS_ROOT/service-lessons"
+IMPORTDOCX_SERVICE_DIR="$SECRETS_ROOT/service-importdocx"
+LESSONS_BOT_SERVICE_DIR="$SECRETS_ROOT/service-lessons-bot"
+NOTIFICATIONS_BOT_SERVICE_DIR="$SECRETS_ROOT/service-notifications-bot"
 
 fail() { printf '%s\n' "database secret initialization failed: $1" >&2; exit 1; }
 prepare_dir() {
@@ -97,6 +103,32 @@ ensure_base64_secret() {
     printf '%s' "$value"
 }
 
+ensure_referral_hmac_secret() {
+    file=$1
+    provided=${STAFF_REFERRAL_HMAC_KEY:-}
+    if [ -n "$provided" ]; then
+        case "$provided" in ''|*[!A-Za-z0-9+/=]*) fail "STAFF_REFERRAL_HMAC_KEY contains invalid Base64 characters";; esac
+        [ "${#provided}" -eq 44 ] || fail "STAFF_REFERRAL_HMAC_KEY must encode 32 bytes"
+        decoded_bytes=$(printf '%s' "$provided" | openssl base64 -d -A 2>/dev/null | wc -c | tr -d '[:space:]')
+        [ "$decoded_bytes" = "32" ] || fail "STAFF_REFERRAL_HMAC_KEY must encode exactly 32 bytes"
+        if [ -e "$file" ] || [ -L "$file" ]; then
+            existing=$(ensure_base64_secret "$file" 32)
+            [ "$existing" = "$provided" ] || fail "STAFF_REFERRAL_HMAC_KEY differs from the persisted referral key"
+            printf '%s' "$existing"
+            return
+        fi
+        tmp="$file.tmp.$"
+        (umask 077; printf '%s' "$provided" > "$tmp") || fail "cannot persist STAFF_REFERRAL_HMAC_KEY"
+        chown 0:65532 "$tmp"
+        chmod 0440 "$tmp"
+        mv "$tmp" "$file"
+        chown 0:65532 "$file"
+        chmod 0440 "$file"
+        printf '%s' "$provided"
+        return
+    fi
+    ensure_base64_secret "$file" 32
+}
 write_file() {
     file=$1
     expected=$2
@@ -115,7 +147,9 @@ write_file() {
     chmod 0440 "$file"
 }
 
-for dir in "$AUTH_DIR" "$AUTH_CONTEXT_DIR" "$USER_DIR" "$LESSONS_DIR" "$MIGRATOR_DIR" "$POSTGRES_DIR" "$PLATFORM_DIR"; do
+for dir in "$AUTH_DIR" "$AUTH_CONTEXT_DIR" "$USER_DIR" "$LESSONS_DIR" "$MIGRATOR_DIR" "$POSTGRES_DIR" "$PLATFORM_DIR" \
+    "$AUTH_SERVICE_DIR" "$USER_SERVICE_DIR" "$LESSONS_SERVICE_DIR" "$IMPORTDOCX_SERVICE_DIR" \
+    "$LESSONS_BOT_SERVICE_DIR" "$NOTIFICATIONS_BOT_SERVICE_DIR"; do
     prepare_dir "$dir"
 done
 
@@ -135,6 +169,31 @@ platform_key_password=$(ensure_password "$PLATFORM_DIR/platform_key_provisioner_
 platform_audit_password=$(ensure_password "$PLATFORM_DIR/platform_audit_ingestor_password" "$used"); used="$used $platform_audit_password"
 bootstrap=$(ensure_password "$POSTGRES_DIR/bootstrap_superuser_password" "$used")
 
+# Generate nine independent 256-bit peer credentials once and persist them in
+# service-scoped volumes. Each consumer receives only the credentials it uses.
+auth_token_user_service=$(ensure_password "$AUTH_SERVICE_DIR/AUTH_TOKEN_USER_SERVICE" "$used"); used="$used $auth_token_user_service"
+auth_token_lessons=$(ensure_password "$AUTH_SERVICE_DIR/AUTH_TOKEN_LESSONS" "$used"); used="$used $auth_token_lessons"
+auth_token_importdocx=$(ensure_password "$AUTH_SERVICE_DIR/AUTH_TOKEN_IMPORTDOCX" "$used"); used="$used $auth_token_importdocx"
+user_token_lessons=$(ensure_password "$USER_SERVICE_DIR/USER_TOKEN_LESSONS" "$used"); used="$used $user_token_lessons"
+user_token_lessons_bot=$(ensure_password "$USER_SERVICE_DIR/USER_TOKEN_LESSONS_BOT" "$used"); used="$used $user_token_lessons_bot"
+user_token_notifications_bot=$(ensure_password "$USER_SERVICE_DIR/USER_TOKEN_NOTIFICATIONS_BOT" "$used"); used="$used $user_token_notifications_bot"
+lessons_token_user_service=$(ensure_password "$LESSONS_SERVICE_DIR/LESSONS_TOKEN_USER_SERVICE" "$used"); used="$used $lessons_token_user_service"
+lessons_token_lessons_bot=$(ensure_password "$LESSONS_SERVICE_DIR/LESSONS_TOKEN_LESSONS_BOT" "$used"); used="$used $lessons_token_lessons_bot"
+lessons_token_importdocx=$(ensure_password "$LESSONS_SERVICE_DIR/LESSONS_TOKEN_IMPORTDOCX" "$used"); used="$used $lessons_token_importdocx"
+
+# Copy only the matching peer credential into each caller's isolated volume.
+write_file "$USER_SERVICE_DIR/AUTH_SERVICE_TOKEN" "$auth_token_user_service"
+write_file "$LESSONS_SERVICE_DIR/AUTH_SERVICE_TOKEN" "$auth_token_lessons"
+write_file "$IMPORTDOCX_SERVICE_DIR/AUTH_SERVICE_TOKEN" "$auth_token_importdocx"
+write_file "$LESSONS_SERVICE_DIR/USER_SERVICE_TOKEN" "$user_token_lessons"
+write_file "$LESSONS_BOT_SERVICE_DIR/USER_SERVICE_TOKEN" "$user_token_lessons_bot"
+write_file "$NOTIFICATIONS_BOT_SERVICE_DIR/USER_SERVICE_TOKEN" "$user_token_notifications_bot"
+write_file "$USER_SERVICE_DIR/LESSONS_SERVICE_TOKEN" "$lessons_token_user_service"
+write_file "$LESSONS_BOT_SERVICE_DIR/LESSONS_SERVICE_TOKEN" "$lessons_token_lessons_bot"
+write_file "$IMPORTDOCX_SERVICE_DIR/LESSONS_SERVICE_TOKEN" "$lessons_token_importdocx"
+
+referral_hmac_key=$(ensure_referral_hmac_secret "$USER_DIR/STAFF_REFERRAL_HMAC_KEY")
+
 context_key=$(ensure_hex_secret "$PLATFORM_DIR/PLATFORM_CONTEXT_HMAC_KEY" 64)
 context_key_id=$(ensure_hex_secret "$PLATFORM_DIR/PLATFORM_CONTEXT_KEY_ID" 16)
 auth_actor_context_key=$(ensure_hex_secret "$AUTH_CONTEXT_DIR/AUTH_ACTOR_CONTEXT_HMAC_KEY" 64)
@@ -148,9 +207,11 @@ write_file "$MIGRATOR_DIR/TELE_ARCH_MIGRATOR_DATABASE_URL" "postgres://tele_arch
 write_file "$PLATFORM_DIR/PLATFORM_KEY_PROVISIONER_DATABASE_URL" "postgres://platform_key_provisioner:$platform_key_password@postgres:5432/tele_arch?sslmode=disable"
 write_file "$PLATFORM_DIR/PLATFORM_AUDIT_INGESTOR_DATABASE_URL" "postgres://platform_audit_ingestor:$platform_audit_password@postgres:5432/tele_arch?sslmode=disable"
 
-for dir in "$AUTH_DIR" "$AUTH_CONTEXT_DIR" "$USER_DIR" "$LESSONS_DIR" "$MIGRATOR_DIR" "$POSTGRES_DIR" "$PLATFORM_DIR"; do
+for dir in "$AUTH_DIR" "$AUTH_CONTEXT_DIR" "$USER_DIR" "$LESSONS_DIR" "$MIGRATOR_DIR" "$POSTGRES_DIR" "$PLATFORM_DIR" \
+    "$AUTH_SERVICE_DIR" "$USER_SERVICE_DIR" "$LESSONS_SERVICE_DIR" "$IMPORTDOCX_SERVICE_DIR" \
+    "$LESSONS_BOT_SERVICE_DIR" "$NOTIFICATIONS_BOT_SERVICE_DIR"; do
     chmod 0550 "$dir"
 done
 
-printf '%s\n' 'PostgreSQL credentials and Platform context secrets are present with restricted permissions.'
-unset auth user lessons lessons_system migrator platform_key_password platform_audit_password bootstrap used context_key context_key_id auth_actor_context_key auth_actor_context_key_id auth_mfa_encryption_key
+printf '%s\n' 'PostgreSQL credentials, referral key, independent peer tokens and Platform context secrets are present with restricted permissions.'
+unset auth user lessons lessons_system migrator platform_key_password platform_audit_password bootstrap used context_key context_key_id auth_actor_context_key auth_actor_context_key_id auth_mfa_encryption_key referral_hmac_key auth_token_user_service auth_token_lessons auth_token_importdocx user_token_lessons user_token_lessons_bot user_token_notifications_bot lessons_token_user_service lessons_token_lessons_bot lessons_token_importdocx
