@@ -33,27 +33,13 @@ jobs:
         run: |
           set -euo pipefail
           cp .env.example .env
-          # Compose requires non-empty per-caller credentials. Use unique,
-          # disposable values for config validation only; never start services
-          # with these values or promote them to a deployment.
+          # Internal peer credentials and the referral HMAC key are generated
+          # by db-secret-init and persisted in isolated Docker volumes.
           python3 - <<'PY'
           from pathlib import Path
 
           path = Path(".env")
           values = path.read_text(encoding="utf-8").splitlines()
-          peer_keys = [
-              "AUTH_TOKEN_USER_SERVICE", "AUTH_TOKEN_LESSONS", "AUTH_TOKEN_IMPORTDOCX",
-              "USER_TOKEN_LESSONS", "USER_TOKEN_LESSONS_BOT", "USER_TOKEN_NOTIFICATIONS_BOT",
-              "LESSONS_TOKEN_USER_SERVICE", "LESSONS_TOKEN_LESSONS_BOT", "LESSONS_TOKEN_IMPORTDOCX",
-          ]
-          for key in peer_keys:
-              prefix = key + "="
-              for index, line in enumerate(values):
-                  if line.startswith(prefix):
-                      values[index] = prefix + "ci-only-validation-" + key.lower() + "-not-a-secret"
-                      break
-              else:
-                  raise SystemExit(f"missing Compose validation variable: {key}")
           for key, value in {
               "REDIS_PASSWORD": "ci-only-redis-password-not-a-secret",
           }.items():
@@ -156,9 +142,13 @@ jobs:
           assert "INTERNAL_SERVICE_TOKEN" not in services["gateway"].get("environment", {})
           for service in services.values():
               assert "INTERNAL_SERVICE_TOKEN" not in service.get("environment", {})
-          assert {"AUTH_TOKEN_USER_SERVICE", "AUTH_TOKEN_LESSONS", "AUTH_TOKEN_IMPORTDOCX"} <= set(services["auth-service"]["environment"])
-          assert {"USER_TOKEN_LESSONS", "USER_TOKEN_LESSONS_BOT", "USER_TOKEN_NOTIFICATIONS_BOT"} <= set(services["user-service"]["environment"])
-          assert {"LESSONS_TOKEN_USER_SERVICE", "LESSONS_TOKEN_LESSONS_BOT", "LESSONS_TOKEN_IMPORTDOCX"} <= set(services["lessons"]["environment"])
+          assert {"AUTH_TOKEN_USER_SERVICE_FILE", "AUTH_TOKEN_LESSONS_FILE", "AUTH_TOKEN_IMPORTDOCX_FILE"} <= set(services["auth-service"]["environment"])
+          assert {"USER_TOKEN_LESSONS_FILE", "USER_TOKEN_LESSONS_BOT_FILE", "USER_TOKEN_NOTIFICATIONS_BOT_FILE"} <= set(services["user-service"]["environment"])
+          assert {"LESSONS_TOKEN_USER_SERVICE_FILE", "LESSONS_TOKEN_LESSONS_BOT_FILE", "LESSONS_TOKEN_IMPORTDOCX_FILE"} <= set(services["lessons"]["environment"])
+          assert services["user-service"]["environment"]["STAFF_REFERRAL_HMAC_KEY_FILE"].endswith("/STAFF_REFERRAL_HMAC_KEY")
+          assert services["db-secret-init"]["environment"]["STAFF_REFERRAL_HMAC_KEY"] == ""
+          assert "STAFF_REFERRAL_HMAC_KEY" not in services["user-service"]["environment"]
+          assert "service_auth_secrets" in services["auth-service"]["volumes"][2]
           assert "egress_net" not in services["gateway"].get("networks", {})
           assert "redis_net" not in services["nginx"].get("networks", {})
           redis_command = " ".join(services["redis"].get("command", []))
