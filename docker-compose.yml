@@ -165,7 +165,7 @@ services:
                 END LOOP;
             END IF;
         END
-        $lockdown$;
+        $$lockdown$$;
         REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC;
         GRANT CONNECT ON DATABASE tele_arch TO
             auth_runtime, user_runtime, lessons_runtime,
