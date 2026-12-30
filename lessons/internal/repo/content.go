@@ -10,11 +10,15 @@ import (
 )
 
 type ContentRepository struct {
-	pool          *pgxpool.Pool
+	pool          DatabaseExecutor
 	questionCache *questionContentCache
 }
 
 func NewContentRepository(pool *pgxpool.Pool) *ContentRepository {
+	return NewContentRepositoryWithExecutor(pool)
+}
+
+func NewContentRepositoryWithExecutor(pool DatabaseExecutor) *ContentRepository {
 	return &ContentRepository{pool: pool, questionCache: newQuestionContentCache()}
 }
 
