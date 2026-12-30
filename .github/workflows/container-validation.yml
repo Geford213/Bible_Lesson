@@ -148,6 +148,7 @@ jobs:
           assert services["user-service"]["environment"]["STAFF_REFERRAL_HMAC_KEY_FILE"].endswith("/STAFF_REFERRAL_HMAC_KEY")
           assert services["db-secret-init"]["environment"]["STAFF_REFERRAL_HMAC_KEY"] == ""
           assert "STAFF_REFERRAL_HMAC_KEY" not in services["user-service"]["environment"]
+          assert "healthcheck" not in services["gateway"], "Gateway must use its distroless /healthcheck binary from the image"
           assert any(volume.get("source") == "service_auth_secrets" for volume in services["auth-service"]["volumes"])
           assert "LESSONS_SYSTEM_DATABASE_URL_FILE" not in services["lessons"]["environment"]
           assert "egress_net" not in services["gateway"].get("networks", {})
