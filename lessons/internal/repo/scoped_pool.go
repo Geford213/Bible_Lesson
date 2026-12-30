@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Quantum103/Tele_arch/shared/pkg/rlscontext"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -43,9 +47,20 @@ func withTelegramRLS(ctx context.Context, telegramID int64) context.Context {
 
 // scopedPool is deny-by-default: calls without a student or explicit trusted
 // context use bible_runtime. Only withSystemAccess selects the BYPASSRLS pool.
+// DatabaseExecutor is the transaction-scoped PostgreSQL surface used by Lessons repositories.
+type DatabaseExecutor interface {
+	Begin(context.Context) (pgx.Tx, error)
+	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
 type scopedPool struct {
 	studentPool *pgxpool.Pool
 	systemPool  *pgxpool.Pool
+	contextKey  []byte
+	contextKeyID string
 }
 
 // newScopedPool keeps the existing one-pool constructor useful for focused tests.
@@ -55,6 +70,27 @@ func newScopedPool(pool *pgxpool.Pool) *scopedPool {
 
 func newScopedPoolWithPools(studentPool, systemPool *pgxpool.Pool) *scopedPool {
 	return &scopedPool{studentPool: studentPool, systemPool: systemPool}
+}
+
+// NewSignedDatabaseExecutor wraps Lessons runtime PostgreSQL access in a
+// transaction-bound HMAC context. Privileged repository paths stay on the
+// non-BYPASSRLS runtime role and receive a signed service context.
+func NewSignedDatabaseExecutor(pool *pgxpool.Pool, key []byte, keyID string) (DatabaseExecutor, error) {
+	if pool == nil {
+		return nil, errors.New("Lessons runtime PostgreSQL pool is required")
+	}
+	if len(key) != rlscontext.KeySize {
+		return nil, fmt.Errorf("Lessons RLS signing key must contain %d bytes", rlscontext.KeySize)
+	}
+	if strings.TrimSpace(keyID) == "" {
+		return nil, errors.New("Lessons RLS signing key ID is required")
+	}
+	return &scopedPool{
+		studentPool: pool,
+		systemPool: pool,
+		contextKey: append([]byte(nil), key...),
+		contextKeyID: strings.TrimSpace(keyID),
+	}, nil
 }
 
 func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, error) {
@@ -70,7 +106,7 @@ func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, 
 	// Unmarked calls deliberately remain on bible_runtime. Only repository
 	// methods that explicitly opt into withSystemAccess can use bible_system.
 	selectedPool := p.studentPool
-	if systemScoped {
+	if len(p.contextKey) == 0 && systemScoped {
 		selectedPool = p.systemPool
 	}
 	if selectedPool == nil {
@@ -81,7 +117,42 @@ func (p *scopedPool) begin(ctx context.Context, options pgx.TxOptions) (pgx.Tx, 
 		return nil, err
 	}
 
-	if studentScoped {
+	if len(p.contextKey) > 0 {
+		if studentScoped && identity.studentID <= 0 {
+			_ = tx.Rollback(ctx)
+			return nil, errors.New("Lessons signed student context requires a canonical positive student ID")
+		}
+		var transactionID int64
+		var backendPID int32
+		if err := tx.QueryRow(ctx, "SELECT pg_catalog.txid_current(), pg_catalog.pg_backend_pid()").Scan(&transactionID, &backendPID); err != nil {
+			_ = tx.Rollback(ctx)
+			return nil, fmt.Errorf("read Lessons RLS transaction binding: %w", err)
+		}
+		nonce, err := rlscontext.NewNonce()
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return nil, fmt.Errorf("create Lessons RLS context nonce: %w", err)
+		}
+		claims := rlscontext.Claims{
+			KeyID: p.contextKeyID, Issuer: "lessons", Caller: "lessons-service",
+			Audience: "lessons", Schema: "lessons", Resource: "lessons_data",
+			Action: "access", Type: rlscontext.ServiceContext,
+			TransactionID: transactionID, BackendPID: backendPID, Nonce: nonce,
+			IssuedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(2 * time.Minute),
+		}
+		if studentScoped {
+			claims.SubjectID = scopeID(identity.studentID)
+		}
+		token, err := rlscontext.Sign(claims, p.contextKey)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return nil, fmt.Errorf("sign Lessons RLS context: %w", err)
+		}
+		if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
+			_ = tx.Rollback(ctx)
+			return nil, fmt.Errorf("install signed Lessons RLS context: %w", err)
+		}
+	} else if studentScoped {
 		_, err = tx.Exec(ctx, `
 			SELECT
 				set_config('app.rls_student_id', $1, true),
