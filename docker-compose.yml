@@ -32,7 +32,8 @@ services:
     cap_drop: [ALL]
     cap_add: [CHOWN]
     security_opt: [no-new-privileges:true]
-    tmpfs: [/tmp:size=8m,noexec,nosuid,nodev]
+    tmpfs:
+      - "/tmp:size=8m,noexec,nosuid,nodev"
     volumes:
       - db_auth_secrets:/secrets/auth
       - db_auth_context_secrets:/secrets/auth-context
