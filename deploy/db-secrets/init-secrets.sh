@@ -166,7 +166,15 @@ lessons=$(ensure_password "$LESSONS_DIR/lessons_runtime_password" "$used"); used
 migrator=$(ensure_password "$MIGRATOR_DIR/tele_arch_migrator_password" "$used"); used="$used $migrator"
 platform_key_password=$(ensure_password "$PLATFORM_DIR/platform_key_provisioner_password" "$used"); used="$used $platform_key_password"
 platform_audit_password=$(ensure_password "$PLATFORM_DIR/platform_audit_ingestor_password" "$used"); used="$used $platform_audit_password"
-bootstrap=$(ensure_password "$POSTGRES_DIR/bootstrap_superuser_password" "$used")
+bootstrap=$(ensure_password "$POSTGRES_DIR/bootstrap_superuser_password" "$used"); used="$used $bootstrap"
+# Retire the old Lessons BYPASSRLS login credential and its DSN from persistent
+# volumes left by deployments of the previous two-pool implementation.
+for legacy_file in "$LESSONS_DIR/lessons_system_password" "$LESSONS_DIR/LESSONS_SYSTEM_DATABASE_URL"; do
+    if [ -e "$legacy_file" ] || [ -L "$legacy_file" ]; then
+        [ -f "$legacy_file" ] && [ ! -L "$legacy_file" ] || fail "invalid retired Lessons system secret file"
+        rm -f "$legacy_file" || fail "cannot remove retired Lessons system credential"
+    fi
+done
 
 # Generate nine independent 256-bit peer credentials once and persist them in
 # service-scoped volumes. Each consumer receives only the credentials it uses.
