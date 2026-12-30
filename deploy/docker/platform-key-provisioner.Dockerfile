@@ -9,7 +9,10 @@ RUN mkdir -p /out
 COPY deploy/postgres/provisioner/go.mod ./
 RUN go mod download
 COPY deploy/postgres/provisioner/ ./
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/platform-key-provisioner .
+# The provisioner module currently has no checked-in go.sum. Resolve the
+# imported package graph after source is present so go build has all checksums.
+RUN go mod tidy && \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/platform-key-provisioner .
 
 FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/platform-key-provisioner /platform-key-provisioner
