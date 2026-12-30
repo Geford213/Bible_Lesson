@@ -21,6 +21,17 @@ type staffAccountProvisionStore interface {
 	ProvisionStaffAccount(context.Context, string, string, string) (int64, error)
 }
 
+type staffBootstrapStore interface {
+	BootstrapAdministrator(context.Context, string, string) (domain.StaffAuthorizationSnapshot, bool, error)
+}
+
+type StaffAdministratorBootstrap struct {
+	Initialized bool
+	Created     bool
+	Snapshot    domain.StaffAuthorizationSnapshot
+}
+
+
 type staffPasswordResetStore interface {
 	ResetStaffPassword(context.Context, int64, int64, string) error
 }
@@ -125,4 +136,54 @@ func (s *StaffAuthService) ResetStaffMFAByAdmin(
 		return err
 	}
 	return store.ResetStaffMFAByAdmin(ctx, actorID, targetID, sessionHash, authVersion, confirmationEmail, reason)
+}
+
+
+// BootstrapAdministrator provisions the first administrator from deployment
+// configuration. Existing accounts are never promoted and their passwords are
+// never replaced; the repository only returns an existing matching admin.
+func (s *StaffAuthService) BootstrapAdministrator(
+	ctx context.Context,
+	email string,
+	password string,
+) (StaffAdministratorBootstrap, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	address, parseErr := mail.ParseAddress(email)
+	if s == nil || s.store == nil || parseErr != nil || address.Address != email || len(email) > 254 {
+		return StaffAdministratorBootstrap{}, domain.ErrInvalidInput
+	}
+
+	store, ok := s.store.(staffBootstrapStore)
+	if !ok {
+		return StaffAdministratorBootstrap{}, domain.ErrInvalidState
+	}
+	passwordHash, err := auth.HashPassword(password)
+	if err != nil {
+		return StaffAdministratorBootstrap{}, domain.ErrInvalidInput
+	}
+	snapshot, created, err := store.BootstrapAdministrator(ctx, email, passwordHash)
+	if err != nil {
+		return StaffAdministratorBootstrap{}, err
+	}
+	if snapshot.StaffID == 0 {
+		return StaffAdministratorBootstrap{Initialized: false}, nil
+	}
+	if snapshot.AccountStatus != "active" || snapshot.AuthorizationRevision <= 0 ||
+		!containsBootstrapRole(snapshot.Roles, "administrator") {
+		return StaffAdministratorBootstrap{}, domain.ErrInvalidState
+	}
+	return StaffAdministratorBootstrap{
+		Initialized: true,
+		Created:     created,
+		Snapshot:    snapshot,
+	}, nil
+}
+
+func containsBootstrapRole(roles []string, want string) bool {
+	for _, role := range roles {
+		if role == want {
+			return true
+		}
+	}
+	return false
 }

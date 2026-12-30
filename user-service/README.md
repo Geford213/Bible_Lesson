@@ -161,3 +161,20 @@ Required database settings: `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER=use
 Optional settings include `USER_SERVICE_HTTP_ADDR` (default `:8082`), `AUTH_SERVICE_URL`, `LESSONS_SERVICE_URL`, `DATABASE_PORT`, `DATABASE_SSLMODE`, pool sizes, `COOKIE_SECURE` and trusted proxy CIDRs. There are deliberately no `DATABASE_SYSTEM_USER` or `DATABASE_SYSTEM_PASSWORD_FILE` settings.
 
 PostgreSQL 18 integration, Go tests, `go vet`, `go build` and Compose validation must be run in the repository CI/deployment environment with Go 1.27, module access, provisioned test roles/secrets and a disposable PostgreSQL 18 instance. A reserved migration is not considered applied based on static inspection alone.
+
+
+## Initial administrator
+
+Set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in the deployment
+`.env` file before the first Compose startup. User Service asks Auth to create
+that account only when `auth.staff_auth_accounts` is empty. Auth stores the
+password using the same PBKDF2-HMAC-SHA256 hash as other staff credentials and
+assigns the `administrator` role. The supplied password remains the initial
+login password.
+
+User Service then creates the User-owned staff profile and authorization
+projection using its signed service RLS context. The bootstrap is idempotent:
+subsequent restarts do not replace the password, promote another account, or
+create another administrator. If Auth already contains staff accounts and the
+configured email is not already an active administrator, bootstrap is skipped.
+Keep these values out of source control and use a strong password in production.

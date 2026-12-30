@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"os/signal"
 	"syscall"
 	"time"
@@ -66,6 +67,51 @@ func main() {
 		logger.Error("legacy staff referral code backfill failed", "error", err)
 		pools.Close()
 		os.Exit(1)
+	}
+
+	if cfg.BootstrapAdminEmail != "" {
+		bootstrapCtx, bootstrapCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		bootstrap, bootstrapErr := authClient.BootstrapAdministrator(
+			bootstrapCtx,
+			cfg.BootstrapAdminEmail,
+			cfg.BootstrapAdminPassword,
+		)
+		if bootstrapErr == nil && bootstrap.Initialized {
+			displayName := strings.SplitN(bootstrap.LoginEmail, "@", 2)[0]
+			if displayName == "" {
+				displayName = "Administrator"
+			}
+			serviceCtx := repo.WithUserServiceRLSContext(bootstrapCtx)
+			bootstrapErr = staffRepo.EnsureStaffBusinessProfileProjection(
+				serviceCtx, bootstrap.StaffID, displayName,
+			)
+			if bootstrapErr == nil {
+				bootstrapErr = staffRepo.SyncStaffAuthorizationProjectionWithPermissions(
+					serviceCtx,
+					bootstrap.StaffID,
+					bootstrap.AuthStatus,
+					bootstrap.RoleCodes,
+					bootstrap.Permissions,
+					bootstrap.AuthorizationRevision,
+					bootstrap.LoginEmail,
+				)
+			}
+			if bootstrapErr == nil {
+				logger.Info(
+					"bootstrap administrator synchronized",
+					"staff_id", bootstrap.StaffID,
+					"created", bootstrap.Created,
+				)
+			}
+		} else if bootstrapErr == nil {
+			logger.Info("bootstrap administrator skipped because Auth already contains staff accounts")
+		}
+		bootstrapCancel()
+		if bootstrapErr != nil {
+			logger.Error("bootstrap administrator initialization failed", "error", bootstrapErr)
+			pools.Close()
+			os.Exit(1)
+		}
 	}
 
 	conversationRepo := repo.NewConversationRepositoryWithExecutor(signedExecutor)

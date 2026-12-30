@@ -42,6 +42,7 @@ type resetStaffMFAByAdminRequest struct {
 }
 
 func registerStaffLifecycleInternal(mux *http.ServeMux, h *Handler) {
+	mux.Handle("POST /internal/v1/auth/staff/bootstrap/administrator", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.bootstrapInternalAdministrator)))
 	mux.Handle("POST /internal/v1/auth/staff/accounts/provision", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.provisionInternalStaffAccount)))
 	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/password/reset", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.resetInternalStaffPassword)))
 	mux.Handle("PATCH /internal/v1/auth/staff/accounts/{staffID}/status", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.setInternalStaffAccountStatus)))
@@ -168,4 +169,51 @@ func (h *Handler) resetInternalStaffMFA(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+
+type staffBootstrapAPI interface {
+	BootstrapAdministrator(context.Context, string, string) (service.StaffAdministratorBootstrap, error)
+}
+
+type bootstrapAdministratorRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+func (h *Handler) bootstrapInternalAdministrator(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	api, ok := h.api.(staffBootstrapAPI)
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "staff_bootstrap_unavailable"})
+		return
+	}
+	if !requireJSON(w, r) {
+		return
+	}
+
+	var input bootstrapAdministratorRequest
+	if err := decodeJSONBody(w, r, &input, maxStaffAdminBodyBytes); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	result, err := api.BootstrapAdministrator(r.Context(), input.Email, input.Password)
+	if err != nil {
+		writeServiceError(w, err, h.logger)
+		return
+	}
+
+	response := map[string]any{
+		"initialized": result.Initialized,
+		"created":     result.Created,
+	}
+	if result.Initialized {
+		response["staff_id"] = result.Snapshot.StaffID
+		response["auth_status"] = result.Snapshot.AccountStatus
+		response["role_codes"] = result.Snapshot.Roles
+		response["permissions"] = result.Snapshot.Permissions
+		response["authorization_revision"] = result.Snapshot.AuthorizationRevision
+		response["login_email"] = result.Snapshot.LoginEmail
+	}
+	writeJSON(w, http.StatusOK, response)
 }
