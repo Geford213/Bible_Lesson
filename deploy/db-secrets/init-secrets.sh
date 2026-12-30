@@ -92,7 +92,7 @@ ensure_base64_secret() {
     else
         value=$(openssl rand -base64 "$byte_length" | tr -d '\r\n') || fail "cannot generate MFA encryption key"
         [ "${#value}" -eq 44 ] || fail "generated MFA encryption key has invalid length"
-        tmp="$file.tmp.$"
+        tmp="$file.tmp.$$"
         (umask 077; printf '%s' "$value" > "$tmp") || fail "cannot write MFA encryption key"
         chown 0:65532 "$tmp"
         chmod 0440 "$tmp"
@@ -117,7 +117,7 @@ ensure_referral_hmac_secret() {
             printf '%s' "$existing"
             return
         fi
-        tmp="$file.tmp.$"
+        tmp="$file.tmp.$$"
         (umask 077; printf '%s' "$provided" > "$tmp") || fail "cannot persist STAFF_REFERRAL_HMAC_KEY"
         chown 0:65532 "$tmp"
         chmod 0440 "$tmp"
