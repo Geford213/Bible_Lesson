@@ -94,6 +94,12 @@ services:
       - /tmp:size=8m,noexec,nosuid,nodev
     volumes:
       - db_postgres_secrets:/run/tele-arch-db-secrets/postgres:ro
+      - db_auth_secrets:/run/tele-arch-db-secrets/auth:ro
+      - db_user_secrets:/run/tele-arch-db-secrets/user:ro
+      - db_lessons_secrets:/run/tele-arch-db-secrets/lessons:ro
+      - db_migrator_secrets:/run/tele-arch-db-secrets/migrator:ro
+      - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
+      - ./deploy/postgres/init/10-create-roles.sh:/bootstrap/10-create-roles.sh:ro
     networks: [database_net]
     depends_on:
       postgres:
@@ -102,6 +108,9 @@ services:
     command:
       - |
         export PGPASSWORD="$(cat /run/tele-arch-db-secrets/postgres/bootstrap_superuser_password)"
+        export POSTGRES_USER=tele_arch_bootstrap
+        export POSTGRES_DB=tele_arch
+        /bin/sh /bootstrap/10-create-roles.sh
         psql --no-psqlrc --set ON_ERROR_STOP=1 -h postgres -U tele_arch_bootstrap -d tele_arch <<'SQL'
         DO $$lockdown$$
         DECLARE
@@ -133,6 +142,30 @@ services:
             tele_arch_migrator, platform_key_provisioner, platform_audit_ingestor;
         SQL
 
+  db-migrate:
+    image: tele-arch/db-migrate:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: deploy/docker/db-migrate.Dockerfile
+      args:
+        VCS_REF: "${BUILD_VCS_REF:-unknown}"
+    restart: "no"
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - db_migrator_secrets:/run/tele-arch-db-secrets/migrator:ro
+    environment:
+      TELE_ARCH_MIGRATOR_DATABASE_URL_FILE: "/run/tele-arch-db-secrets/migrator/TELE_ARCH_MIGRATOR_DATABASE_URL"
+    networks: [database_net]
+    depends_on:
+      postgres-role-hardening:
+        condition: service_completed_successfully
+    command: ["up"]
+    mem_limit: 192m
+    pids_limit: 64
+
   platform-key-provisioner:
     image: tele-arch/platform-key-provisioner:${IMAGE_TAG:-dev}
     build:
@@ -140,7 +173,6 @@ services:
       dockerfile: deploy/docker/platform-key-provisioner.Dockerfile
       args:
         VCS_REF: "${BUILD_VCS_REF:-unknown}"
-    profiles: ["security-provisioning"]
     restart: "no"
     user: "65532:65532"
     read_only: true
@@ -157,8 +189,8 @@ services:
       - db_auth_context_secrets:/run/tele-arch-db-secrets/auth-context:ro
     networks: [database_net]
     depends_on:
-      postgres:
-        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
     logging:
       driver: json-file
       options: {max-size: "2m", max-file: "2"}
@@ -274,8 +306,12 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-
-  user-service:
+      postgres-role-hardening:
+        condition: service_completed_successfully
+      db-migrate:
+        condition: service_completed_successfully
+      platform-key-provisioner:
+        condition: service_completed_successfully
     <<: *go-service
     image: tele-arch/user-service:${IMAGE_TAG:-dev}
     build:
@@ -322,8 +358,10 @@ services:
         condition: service_healthy
       postgres-role-hardening:
         condition: service_completed_successfully
-
-  lessons:
+      db-migrate:
+        condition: service_completed_successfully
+      platform-key-provisioner:
+        condition: service_completed_successfully
     <<: *go-service
     image: tele-arch/lessons:${IMAGE_TAG:-dev}
     build:
@@ -360,8 +398,12 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-
-  importdocx:
+      postgres-role-hardening:
+        condition: service_completed_successfully
+      db-migrate:
+        condition: service_completed_successfully
+      platform-key-provisioner:
+        condition: service_completed_successfully
     <<: *go-service
     image: tele-arch/importdocx:${IMAGE_TAG:-dev}
     build:
