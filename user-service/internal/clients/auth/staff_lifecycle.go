@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 type StaffAccountProvision struct {
@@ -99,3 +100,43 @@ func (c *Client) ResetStaffMFAByAdmin(
 	}, nil)
 }
 
+
+
+type BootstrapAdministratorResult struct {
+	Initialized           bool     `json:"initialized"`
+	Created               bool     `json:"created"`
+	StaffID               int64    `json:"staff_id"`
+	AuthStatus            string   `json:"auth_status"`
+	RoleCodes             []string `json:"role_codes"`
+	Permissions           []string `json:"permissions"`
+	AuthorizationRevision int64    `json:"authorization_revision"`
+	LoginEmail            string   `json:"login_email"`
+}
+
+// BootstrapAdministrator asks Auth to create the first administrator only if
+// its staff account table is empty. The operation never changes an existing
+// account password and is safe to repeat on every User Service restart.
+func (c *Client) BootstrapAdministrator(
+	ctx context.Context,
+	email string,
+	password string,
+) (BootstrapAdministratorResult, error) {
+	var result BootstrapAdministratorResult
+	err := c.post(ctx, "/internal/v1/auth/staff/bootstrap/administrator", map[string]string{
+		"email":    email,
+		"password": password,
+	}, &result)
+	if err != nil {
+		return BootstrapAdministratorResult{}, err
+	}
+	if !result.Initialized {
+		return result, nil
+	}
+	if result.StaffID <= 0 || result.AuthStatus != "active" ||
+		result.AuthorizationRevision <= 0 ||
+		!containsRole(result.RoleCodes, "administrator") ||
+		strings.ToLower(strings.TrimSpace(result.LoginEmail)) != strings.ToLower(strings.TrimSpace(email)) {
+		return BootstrapAdministratorResult{}, ErrUnavailable
+	}
+	return result, nil
+}

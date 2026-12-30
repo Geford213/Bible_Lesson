@@ -360,3 +360,179 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 	if err := tx.Commit(ctx); err != nil { return mapDatabaseError("commit administrative MFA reset", err) }
 	return nil
 }
+
+ 
+// BootstrapAdministrator creates the deployment's first administrator only
+// when Auth has no staff accounts. Existing accounts are never promoted and
+// existing password hashes are never replaced by this operation.
+func (r *StaffAuthRepository) BootstrapAdministrator(
+	ctx context.Context,
+	email string,
+	passwordHash string,
+) (domain.StaffAuthorizationSnapshot, bool, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if r == nil || r.pool == nil || email == "" || len(email) > 254 || passwordHash == "" {
+		return domain.StaffAuthorizationSnapshot{}, false, domain.ErrInvalidInput
+	}
+
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("begin initial administrator bootstrap", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Serialize bootstrap attempts across replicas and with role mutations.
+	if err := lockStaffAuthorizationMutationTx(ctx, tx); err != nil {
+		return domain.StaffAuthorizationSnapshot{}, false, err
+	}
+
+	var accountCount int64
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM auth.staff_auth_accounts").Scan(&accountCount); err != nil {
+		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("check existing Auth staff accounts before bootstrap", err)
+	}
+
+	if accountCount > 0 {
+		snapshot, lookupErr := readBootstrapAdministratorSnapshot(ctx, tx, email)
+		if errors.Is(lookupErr, pgx.ErrNoRows) {
+			if err := tx.Commit(ctx); err != nil {
+				return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("finish skipped administrator bootstrap", err)
+			}
+			return domain.StaffAuthorizationSnapshot{}, false, nil
+		}
+		if lookupErr != nil {
+			return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("read existing bootstrap administrator", lookupErr)
+		}
+		if snapshot.AccountStatus != "active" || !containsBootstrapRole(snapshot.Roles, "administrator") {
+			if err := tx.Commit(ctx); err != nil {
+				return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("finish skipped administrator bootstrap", err)
+			}
+			return domain.StaffAuthorizationSnapshot{}, false, nil
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("finish existing administrator bootstrap", err)
+		}
+		return snapshot, false, nil
+	}
+
+	var administratorRoleID int64
+	if err := tx.QueryRow(ctx,
+		"SELECT id FROM auth.staff_roles WHERE role_code = 'administrator'",
+	).Scan(&administratorRoleID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.StaffAuthorizationSnapshot{}, false, domain.ErrInvalidState
+		}
+		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("find administrator role for bootstrap", err)
+	}
+
+	var staffID int64
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO auth.staff_auth_accounts (
+			login_email, password_hash, auth_status, must_change_password,
+			auth_version, authorization_revision, updated_at
+		)
+		VALUES ($1, $2, 'active', FALSE, 1, 1, clock_timestamp())
+		RETURNING staff_id
+	`, email, passwordHash).Scan(&staffID); err != nil {
+		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("create initial administrator credentials", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO auth.staff_role_assignments (
+			staff_id, role_id, granted_by_staff_id
+		)
+		VALUES ($1, $2, NULL)
+	`, staffID, administratorRoleID); err != nil {
+		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("assign initial administrator role", err)
+	}
+
+	if err := tx.QueryRow(ctx, `
+		UPDATE auth.staff_auth_accounts
+		   SET authorization_revision = authorization_revision + 1,
+		       updated_at = clock_timestamp()
+		 WHERE staff_id = $1
+		RETURNING authorization_revision
+	`, staffID).Scan(new(int64)); err != nil {
+		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("set initial administrator authorization revision", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO auth.security_events (
+			actor_staff_id, action, entity_type, entity_id, details
+		)
+		VALUES (
+			NULL, 'staff.bootstrap.administrator.created', 'staff_account', $1::text,
+			jsonb_build_object('bootstrap', TRUE)
+		)
+	`, staffID); err != nil {
+		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("audit initial administrator bootstrap", err)
+	}
+
+	snapshot, err := readBootstrapAdministratorSnapshot(ctx, tx, email)
+	if err != nil {
+		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("read newly created bootstrap administrator", err)
+	}
+	if snapshot.StaffID != staffID || snapshot.AccountStatus != "active" ||
+		!containsBootstrapRole(snapshot.Roles, "administrator") {
+		return domain.StaffAuthorizationSnapshot{}, false, domain.ErrInvalidState
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("commit initial administrator bootstrap", err)
+	}
+	return snapshot, true, nil
+}
+
+func readBootstrapAdministratorSnapshot(
+	ctx context.Context,
+	tx pgx.Tx,
+	email string,
+) (domain.StaffAuthorizationSnapshot, error) {
+	var snapshot domain.StaffAuthorizationSnapshot
+	err := tx.QueryRow(ctx, `
+		SELECT account.staff_id,
+		       account.auth_status,
+		       account.authorization_revision,
+		       account.login_email,
+		       ARRAY(
+		           SELECT DISTINCT role.role_code
+		             FROM auth.staff_role_assignments assignment
+		             JOIN auth.staff_roles role ON role.id = assignment.role_id
+		            WHERE assignment.staff_id = account.staff_id
+		              AND assignment.revoked_at IS NULL
+		            ORDER BY role.role_code
+		       ),
+		       ARRAY(
+		           SELECT DISTINCT permission.permission_code
+		             FROM auth.staff_role_assignments assignment
+		             JOIN auth.staff_role_permissions role_permission
+		               ON role_permission.role_id = assignment.role_id
+		             JOIN auth.staff_permissions permission
+		               ON permission.id = role_permission.permission_id
+		            WHERE assignment.staff_id = account.staff_id
+		              AND assignment.revoked_at IS NULL
+		            ORDER BY permission.permission_code
+		       )
+		  FROM auth.staff_auth_accounts account
+		 WHERE account.login_email = $1
+	`, email).Scan(
+		&snapshot.StaffID,
+		&snapshot.AccountStatus,
+		&snapshot.AuthorizationRevision,
+		&snapshot.LoginEmail,
+		&snapshot.Roles,
+		&snapshot.Permissions,
+	)
+	if err != nil {
+		return domain.StaffAuthorizationSnapshot{}, err
+	}
+	return snapshot, nil
+}
+
+func containsBootstrapRole(roles []string, want string) bool {
+	for _, role := range roles {
+		if role == want {
+			return true
+		}
+	}
+	return false
+}

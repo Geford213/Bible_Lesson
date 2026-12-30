@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"net/mail"
 	"os"
 	"regexp"
 	"strconv"
@@ -24,6 +25,8 @@ type Config struct {
 	InternalServiceToken string // deprecated; not used for internal authentication
 	AuthServiceURL string
 	LessonsServiceURL string
+	BootstrapAdminEmail string
+	BootstrapAdminPassword string
 	CookieSecure bool
 	TrustedProxyCIDRs []*net.IPNet
 	Database DatabaseConfig
@@ -69,6 +72,13 @@ func Load() (Config, error) {
 	}
 	c.AuthServiceURL = strings.TrimRight(env("AUTH_SERVICE_URL", "http://auth-service:8081"), "/")
 	c.LessonsServiceURL = strings.TrimRight(os.Getenv("LESSONS_SERVICE_URL"), "/")
+	c.BootstrapAdminEmail, c.BootstrapAdminPassword, err = parseBootstrapAdminConfig(
+		os.Getenv("BOOTSTRAP_ADMIN_EMAIL"),
+		os.Getenv("BOOTSTRAP_ADMIN_PASSWORD"),
+	)
+	if err != nil {
+		return c, fmt.Errorf("bootstrap administrator configuration: %w", err)
+	}
 	c.CookieSecure = env("COOKIE_SECURE", "true") == "true"
 	c.ReadTimeout = 15 * time.Second
 	c.ReadHeaderTimeout = 5 * time.Second
@@ -208,4 +218,23 @@ func env(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+
+func parseBootstrapAdminConfig(rawEmail, password string) (string, string, error) {
+	email := strings.ToLower(strings.TrimSpace(rawEmail))
+	if email == "" && password == "" {
+		return "", "", nil
+	}
+	if email == "" || password == "" {
+		return "", "", fmt.Errorf("BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD must be set together")
+	}
+	if len(password) < 8 || len(password) > 1024 || strings.TrimSpace(password) == "" {
+		return "", "", fmt.Errorf("BOOTSTRAP_ADMIN_PASSWORD must contain 8–1024 non-whitespace bytes")
+	}
+	address, err := mail.ParseAddress(email)
+	if err != nil || address.Address != email || len(email) > 254 {
+		return "", "", fmt.Errorf("BOOTSTRAP_ADMIN_EMAIL must be a valid email address")
+	}
+	return email, password, nil
 }
