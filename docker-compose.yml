@@ -28,7 +28,7 @@ services:
     restart: "no"
     environment:
       # Optional compatibility input; when empty the initializer generates a key.
-      STAFF_REFERRAL_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/user/STAFF_REFERRAL_HMAC_KEY"
+      STAFF_REFERRAL_HMAC_KEY: "${STAFF_REFERRAL_HMAC_KEY:-}"
     network_mode: none
     user: "0:65532"
     read_only: true
@@ -374,7 +374,7 @@ services:
       DATABASE_SSLMODE: "${DATABASE_SSLMODE:-disable}"
       DATABASE_MAX_CONNS: "${DATABASE_MAX_CONNS:-10}"
       DATABASE_MIN_CONNS: "${DATABASE_MIN_CONNS:-1}"
-      STAFF_REFERRAL_HMAC_KEY: "${STAFF_REFERRAL_HMAC_KEY:-}"
+      STAFF_REFERRAL_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/user/STAFF_REFERRAL_HMAC_KEY"
       TRUSTED_PROXY_CIDRS: "${DOCKER_GATEWAY_SERVICES_IPV4:-172.30.251.2}/32"
     expose:
       - "8082"
