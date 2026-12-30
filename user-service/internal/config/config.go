@@ -48,6 +48,7 @@ var contextKeyIDPattern = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 func Load() (Config, error) {
 	var c Config
+	var err error
 	c.HTTPAddr = env("USER_SERVICE_HTTP_ADDR", ":8082")
 	c.TelegramBotUsername = strings.TrimPrefix(env("TELEGRAM_BOT_USERNAME", ""), "@")
 	c.InternalServiceTokens = map[string]string{
