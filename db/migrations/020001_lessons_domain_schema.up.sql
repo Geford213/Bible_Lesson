@@ -28,6 +28,12 @@ BEGIN
 END
 $preflight$;
 
+-- Grant only schema visibility to the Lessons owner so its verifier can
+-- reference the Platform signed-context function. It receives no Platform data grant.
+SET LOCAL ROLE platform_owner;
+GRANT USAGE ON SCHEMA platform TO lessons_owner;
+RESET ROLE;
+
 -- Create all application objects as their final NOLOGIN owner. Identity
 -- sequences inherit this owner automatically.
 SET LOCAL ROLE lessons_owner;
