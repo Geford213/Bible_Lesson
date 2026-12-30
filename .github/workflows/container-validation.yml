@@ -228,6 +228,35 @@ jobs:
             psql --no-psqlrc --set ON_ERROR_STOP=1 -h 127.0.0.1 -U tele_arch_bootstrap -d tele_arch -Atqc "SELECT count(*) = 1 FROM public.tele_arch_schema_migrations WHERE version = 20005" | grep -qx t
           '
 
+          # Start every non-Telegram core service with the generated file-based
+          # peer credentials. Bot containers are intentionally excluded: their
+          # Telegram tokens are deployment-specific inputs.
+          wait_healthy() {
+            service="$1"
+            for attempt in $(seq 1 60); do
+              container_id="$(IMAGE_TAG=ci docker compose ps -q "$service")"
+              if [ -n "$container_id" ]; then
+                health="$(docker inspect --format '{{.State.Health.Status}}' "$container_id" 2>/dev/null || true)"
+                if [ "$health" = "healthy" ]; then
+                  printf '%s is healthy.\n' "$service"
+                  return 0
+                fi
+                state="$(docker inspect --format '{{.State.Status}}' "$container_id" 2>/dev/null || true)"
+                if [ "$state" = "exited" ] || [ "$state" = "dead" ]; then
+                  IMAGE_TAG=ci docker compose logs --no-color "$service"
+                  return 1
+                fi
+              fi
+              sleep 2
+            done
+            IMAGE_TAG=ci docker compose logs --no-color "$service"
+            return 1
+          }
+          for service in auth-service user-service lessons importdocx gateway; do
+            IMAGE_TAG=ci docker compose up -d --no-deps "$service"
+            wait_healthy "$service"
+          done
+
       - name: Build frontend image when frontend migration is present
         if: ${{ hashFiles('web/package.json') != '' && hashFiles('web/package-lock.json') != '' }}
         run: |
