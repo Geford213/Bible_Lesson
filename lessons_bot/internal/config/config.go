@@ -81,7 +81,7 @@ func envValueOrFile(envName, fileEnvName string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s: cannot read secret file: %w", fileEnvName, err)
 	}
-	value := strings.TrimSpace(content)
+	value := strings.TrimSpace(string(content))
 	if value == "" {
 		return "", fmt.Errorf("%s points to an empty file", fileEnvName)
 	}
