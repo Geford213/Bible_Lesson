@@ -31,7 +31,9 @@ func run()error{
  ctx,cancel:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer cancel()
 
  runtimePool,err:=database.OpenPool(ctx,cfg.DatabaseURL,20,"lessons_runtime",false);if err!=nil{return fmt.Errorf("connect runtime PostgreSQL: %w",err)};defer runtimePool.Close()
- systemPool,err:=database.OpenPool(ctx,cfg.SystemDatabaseURL,8,"lessons_system",true);if err!=nil{return fmt.Errorf("connect system PostgreSQL: %w",err)};defer systemPool.Close()
+ if err:=database.VerifyLessonsSchema(ctx,runtimePool);err!=nil{return fmt.Errorf("verify Lessons PostgreSQL schema: %w",err)}
+ dbExecutor,err:=repository.NewSignedDatabaseExecutor(runtimePool,cfg.RLSContextKey,cfg.RLSContextKeyID)
+ if err!=nil{return fmt.Errorf("configure signed Lessons database executor: %w",err)}
 
  httpClient:=&http.Client{Timeout:5*time.Second}
  authClient,userClient,err:=clients.New(clients.Config{
@@ -42,15 +44,15 @@ func run()error{
  notificationClient,err:=clients.NewNotificationClient(cfg.NotificationsServiceURL,cfg.UserServiceToken,httpClient)
  if err!=nil{return fmt.Errorf("configure Notifications Service client: %w",err)}
 
- catalogRepo:=repository.NewCatalogRepository(systemPool)
- contentRepo:=repository.NewContentRepository(runtimePool)
- enrollmentRepo:=repository.NewEnrollmentRepositoryWithPools(runtimePool,systemPool)
+ catalogRepo:=repository.NewCatalogRepositoryWithExecutor(dbExecutor)
+ contentRepo:=repository.NewContentRepositoryWithExecutor(dbExecutor)
+ enrollmentRepo:=repository.NewEnrollmentRepositoryWithExecutor(dbExecutor)
  enrollmentRepo.SetCompletionNotifier(notificationClient)
- courseEnrollmentRepo:=repository.NewCourseEnrollmentRepositoryWithUserService(runtimePool,systemPool,userClient)
- answerRepo:=repository.NewAnswerRepositoryWithPools(runtimePool,systemPool)
- curatorRepo:=repository.NewCuratorLearningRepositoryWithUserService(systemPool,userClient)
- bibleRepo:=repository.NewBibleChapterRepository(runtimePool)
- dashboardRepo:=repository.NewDashboardStatisticsRepository(systemPool)
+ courseEnrollmentRepo:=repository.NewCourseEnrollmentRepositoryWithExecutor(dbExecutor,userClient)
+ answerRepo:=repository.NewAnswerRepositoryWithExecutor(dbExecutor)
+ curatorRepo:=repository.NewCuratorLearningRepositoryWithExecutor(dbExecutor,userClient)
+ bibleRepo:=repository.NewBibleChapterRepositoryWithExecutor(dbExecutor)
+ dashboardRepo:=repository.NewDashboardStatisticsRepositoryWithExecutor(dbExecutor)
 
  catalogService:=service.NewCatalogService(catalogRepo,contentRepo)
  authoringService:=service.NewAuthoringService(catalogRepo)
