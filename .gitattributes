@@ -1,0 +1,4 @@
+# Preserve Unix line endings for scripts executed in Linux containers.
+*.sh text eol=lf
+*.Dockerfile text eol=lf
+Dockerfile* text eol=lf
