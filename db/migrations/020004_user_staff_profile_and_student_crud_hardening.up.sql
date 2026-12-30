@@ -15,21 +15,21 @@ CREATE POLICY user_staff_profiles_read_scope
         "user".verified_context('service') IS NOT NULL
         OR EXISTS (
             SELECT 1
-            FROM "user".staff_authorization_projection authorization
-            WHERE authorization.auth_status = 'active'
-              AND authorization.authorization_revision = COALESCE(
+            FROM "user".staff_authorization_projection authz_projection
+            WHERE authz_projection.auth_status = 'active'
+              AND authz_projection.authorization_revision = COALESCE(
                   ("user".verified_context('actor')->>'authorization_revision')::bigint,
                   -1
               )
-              AND authorization.staff_id = COALESCE(
+              AND authz_projection.staff_id = COALESCE(
                   ("user".verified_context('actor')->>'actor_staff_id')::bigint,
                   -1
               )
               AND (
-                  staff_id = authorization.staff_id
-                  OR 'administrator' = ANY(authorization.role_codes)
+                  staff_id = authz_projection.staff_id
+                  OR 'administrator' = ANY(authz_projection.role_codes)
               )
-              AND authorization.role_codes && ARRAY['administrator', 'curator']::text[]
+              AND authz_projection.role_codes && ARRAY['administrator', 'curator']::text[]
         )
         OR (
             business_status = 'active'
@@ -54,17 +54,17 @@ CREATE POLICY user_staff_profiles_insert_scope
         "user".verified_context('service') IS NOT NULL
         OR EXISTS (
             SELECT 1
-            FROM "user".staff_authorization_projection authorization
-            WHERE authorization.staff_id = COALESCE(
+            FROM "user".staff_authorization_projection authz_projection
+            WHERE authz_projection.staff_id = COALESCE(
                 ("user".verified_context('actor')->>'actor_staff_id')::bigint,
                 -1
             )
-              AND authorization.auth_status = 'active'
-              AND authorization.authorization_revision = COALESCE(
+              AND authz_projection.auth_status = 'active'
+              AND authz_projection.authorization_revision = COALESCE(
                   ("user".verified_context('actor')->>'authorization_revision')::bigint,
                   -1
               )
-              AND 'administrator' = ANY(authorization.role_codes)
+              AND 'administrator' = ANY(authz_projection.role_codes)
         )
     );
 
@@ -75,34 +75,34 @@ CREATE POLICY user_staff_profiles_update_scope
         "user".verified_context('service') IS NOT NULL
         OR EXISTS (
             SELECT 1
-            FROM "user".staff_authorization_projection authorization
-            WHERE authorization.staff_id = COALESCE(
+            FROM "user".staff_authorization_projection authz_projection
+            WHERE authz_projection.staff_id = COALESCE(
                 ("user".verified_context('actor')->>'actor_staff_id')::bigint,
                 -1
             )
-              AND authorization.auth_status = 'active'
-              AND authorization.authorization_revision = COALESCE(
+              AND authz_projection.auth_status = 'active'
+              AND authz_projection.authorization_revision = COALESCE(
                   ("user".verified_context('actor')->>'authorization_revision')::bigint,
                   -1
               )
-              AND 'administrator' = ANY(authorization.role_codes)
+              AND 'administrator' = ANY(authz_projection.role_codes)
         )
     )
     WITH CHECK (
         "user".verified_context('service') IS NOT NULL
         OR EXISTS (
             SELECT 1
-            FROM "user".staff_authorization_projection authorization
-            WHERE authorization.staff_id = COALESCE(
+            FROM "user".staff_authorization_projection authz_projection
+            WHERE authz_projection.staff_id = COALESCE(
                 ("user".verified_context('actor')->>'actor_staff_id')::bigint,
                 -1
             )
-              AND authorization.auth_status = 'active'
-              AND authorization.authorization_revision = COALESCE(
+              AND authz_projection.auth_status = 'active'
+              AND authz_projection.authorization_revision = COALESCE(
                   ("user".verified_context('actor')->>'authorization_revision')::bigint,
                   -1
               )
-              AND 'administrator' = ANY(authorization.role_codes)
+              AND 'administrator' = ANY(authz_projection.role_codes)
         )
     );
 
@@ -113,17 +113,17 @@ CREATE POLICY user_staff_profiles_delete_scope
         "user".verified_context('service') IS NOT NULL
         OR EXISTS (
             SELECT 1
-            FROM "user".staff_authorization_projection authorization
-            WHERE authorization.staff_id = COALESCE(
+            FROM "user".staff_authorization_projection authz_projection
+            WHERE authz_projection.staff_id = COALESCE(
                 ("user".verified_context('actor')->>'actor_staff_id')::bigint,
                 -1
             )
-              AND authorization.auth_status = 'active'
-              AND authorization.authorization_revision = COALESCE(
+              AND authz_projection.auth_status = 'active'
+              AND authz_projection.authorization_revision = COALESCE(
                   ("user".verified_context('actor')->>'authorization_revision')::bigint,
                   -1
               )
-              AND 'administrator' = ANY(authorization.role_codes)
+              AND 'administrator' = ANY(authz_projection.role_codes)
         )
     );
 
@@ -163,17 +163,17 @@ CREATE POLICY user_students_insert_scope
         OR "user".verified_context('system_operation') IS NOT NULL
         OR EXISTS (
             SELECT 1
-            FROM "user".staff_authorization_projection authorization
-            WHERE authorization.staff_id = COALESCE(
+            FROM "user".staff_authorization_projection authz_projection
+            WHERE authz_projection.staff_id = COALESCE(
                 ("user".verified_context('actor')->>'actor_staff_id')::bigint,
                 -1
             )
-              AND authorization.auth_status = 'active'
-              AND authorization.authorization_revision = COALESCE(
+              AND authz_projection.auth_status = 'active'
+              AND authz_projection.authorization_revision = COALESCE(
                   ("user".verified_context('actor')->>'authorization_revision')::bigint,
                   -1
               )
-              AND 'administrator' = ANY(authorization.role_codes)
+              AND 'administrator' = ANY(authz_projection.role_codes)
         )
     );
 
@@ -185,17 +185,17 @@ CREATE POLICY user_students_delete_scope
         OR "user".verified_context('system_operation') IS NOT NULL
         OR EXISTS (
             SELECT 1
-            FROM "user".staff_authorization_projection authorization
-            WHERE authorization.staff_id = COALESCE(
+            FROM "user".staff_authorization_projection authz_projection
+            WHERE authz_projection.staff_id = COALESCE(
                 ("user".verified_context('actor')->>'actor_staff_id')::bigint,
                 -1
             )
-              AND authorization.auth_status = 'active'
-              AND authorization.authorization_revision = COALESCE(
+              AND authz_projection.auth_status = 'active'
+              AND authz_projection.authorization_revision = COALESCE(
                   ("user".verified_context('actor')->>'authorization_revision')::bigint,
                   -1
               )
-              AND 'administrator' = ANY(authorization.role_codes)
+              AND 'administrator' = ANY(authz_projection.role_codes)
         )
     );
 
