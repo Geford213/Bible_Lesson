@@ -312,6 +312,8 @@ services:
         condition: service_completed_successfully
       platform-key-provisioner:
         condition: service_completed_successfully
+
+  user-service:
     <<: *go-service
     image: tele-arch/user-service:${IMAGE_TAG:-dev}
     build:
@@ -362,6 +364,8 @@ services:
         condition: service_completed_successfully
       platform-key-provisioner:
         condition: service_completed_successfully
+
+  lessons:
     <<: *go-service
     image: tele-arch/lessons:${IMAGE_TAG:-dev}
     build:
@@ -404,6 +408,8 @@ services:
         condition: service_completed_successfully
       platform-key-provisioner:
         condition: service_completed_successfully
+
+  importdocx:
     <<: *go-service
     image: tele-arch/importdocx:${IMAGE_TAG:-dev}
     build:
