@@ -54,10 +54,20 @@ jobs:
                       break
               else:
                   raise SystemExit(f"missing Compose validation variable: {key}")
+          for key, value in {
+              "REDIS_PASSWORD": "ci-only-redis-password-not-a-secret",
+          }.items():
+              prefix = key + "="
+              for index, line in enumerate(values):
+                  if line.startswith(prefix):
+                      values[index] = prefix + value
+                      break
+              else:
+                  raise SystemExit(f"missing Compose validation variable: {key}")
           path.write_text("\n".join(values) + "\n", encoding="utf-8")
           PY
-          docker compose --profile security-provisioning config --quiet
-          docker compose --profile security-provisioning config --format json > /tmp/compose.json
+          docker compose config --quiet
+          docker compose config --format json > /tmp/compose.json
           python3 - <<'PY'
           import json
           from pathlib import Path
@@ -65,7 +75,7 @@ jobs:
           config = json.loads(Path("/tmp/compose.json").read_text(encoding="utf-8"))
           services = config["services"]
           expected = {
-              "db-secret-init", "postgres", "postgres-role-hardening", "platform-key-provisioner",
+              "db-secret-init", "postgres", "postgres-role-hardening", "db-migrate", "platform-key-provisioner",
               "nginx", "gateway", "auth-service", "user-service", "lessons",
               "importdocx", "lessons-bot", "notifications-bot", "redis",
           }
@@ -76,8 +86,11 @@ jobs:
           assert "postgres_data" in config.get("volumes", {})
           assert "redis_data" in config.get("volumes", {})
           assert services["db-secret-init"].get("network_mode") == "none"
-          assert services["platform-key-provisioner"].get("profiles") == ["security-provisioning"]
-          for name in ("postgres", "postgres-role-hardening", "platform-key-provisioner"):
+          assert "profiles" not in services["platform-key-provisioner"]
+          assert set(services["db-migrate"].get("networks", {})) == {"database_net"}
+          assert "ports" not in services["db-migrate"]
+          assert services["db-migrate"]["depends_on"]["postgres-role-hardening"]["condition"] == "service_completed_successfully"
+          for name in ("postgres", "postgres-role-hardening", "db-migrate", "platform-key-provisioner"):
               assert set(services[name].get("networks", {})) == {"database_net"}
           assert "ports" not in services["postgres"], "PostgreSQL must not publish a host port"
           assert "ports" not in services["postgres-role-hardening"]
@@ -183,6 +196,42 @@ jobs:
               --file "deploy/docker/$image.Dockerfile" \
               --tag "tele-arch/$image:ci" .
           done
+
+      - name: Build database initializer, migrator and key provisioner images
+        run: |
+          set -euo pipefail
+          docker compose build db-secret-init db-migrate platform-key-provisioner
+
+      - name: Smoke-test PostgreSQL, Redis, migrations and signed-context keys
+        run: |
+          set -euo pipefail
+          trap 'docker compose down -v || true' EXIT
+          docker compose up -d postgres redis
+          postgres_health=""
+          redis_health=""
+          for attempt in $(seq 1 60); do
+            postgres_id="$(docker compose ps -q postgres)"
+            redis_id="$(docker compose ps -q redis)"
+            if [ -n "$postgres_id" ]; then postgres_health="$(docker inspect --format '{{.State.Health.Status}}' "$postgres_id")"; fi
+            if [ -n "$redis_id" ]; then redis_health="$(docker inspect --format '{{.State.Health.Status}}' "$redis_id")"; fi
+            if [ "$postgres_health" = "healthy" ] && [ "$redis_health" = "healthy" ]; then
+              break
+            fi
+            sleep 2
+          done
+          if [ "$postgres_health" != "healthy" ] || [ "$redis_health" != "healthy" ]; then
+            docker compose logs postgres redis db-secret-init
+            exit 1
+          fi
+          docker compose run --rm postgres-role-hardening
+          docker compose run --rm db-migrate up
+          docker compose run --rm platform-key-provisioner
+          docker compose exec -T redis sh -ec 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG'
+          docker compose exec -T postgres sh -ec '
+            export PGPASSWORD="$(cat /run/tele-arch-db-secrets/postgres/bootstrap_superuser_password)"
+            psql --no-psqlrc --set ON_ERROR_STOP=1 -h 127.0.0.1 -U tele_arch_bootstrap -d tele_arch -Atqc "SELECT count(*) = 2 FROM platform.security_context_keys" | grep -qx t
+            psql --no-psqlrc --set ON_ERROR_STOP=1 -h 127.0.0.1 -U tele_arch_bootstrap -d tele_arch -Atqc "SELECT count(*) = 1 FROM public.tele_arch_schema_migrations WHERE version = 20005" | grep -qx t
+          '
 
       - name: Build frontend image when frontend migration is present
         if: ${{ hashFiles('web/package.json') != '' && hashFiles('web/package-lock.json') != '' }}
