@@ -34,6 +34,15 @@ func run()error{
  if err:=database.VerifyLessonsSchema(ctx,runtimePool);err!=nil{return fmt.Errorf("verify Lessons PostgreSQL schema: %w",err)}
  dbExecutor,err:=repository.NewSignedDatabaseExecutor(runtimePool,cfg.RLSContextKey,cfg.RLSContextKeyID)
  if err!=nil{return fmt.Errorf("configure signed Lessons database executor: %w",err)}
+ // Probe through the real signed executor so startup cannot pass with a
+ // missing verifier, inactive Platform key, or broken Lessons RLS policy.
+ var defaultCategoryCount int64
+ if err:=dbExecutor.QueryRow(ctx,`SELECT count(*) FROM course_categories WHERE is_default`).Scan(&defaultCategoryCount);err!=nil{
+  return fmt.Errorf("verify signed Lessons RLS access: %w",err)
+ }
+ if defaultCategoryCount!=1{
+  return fmt.Errorf("verify Lessons default category: expected exactly one, got %d",defaultCategoryCount)
+ }
 
  httpClient:=&http.Client{Timeout:5*time.Second}
  authClient,userClient,err:=clients.New(clients.Config{
