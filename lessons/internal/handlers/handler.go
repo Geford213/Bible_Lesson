@@ -92,7 +92,9 @@ func NewHandler(d Dependencies)(http.Handler,error) {
  if err!=nil||origin==nil||(origin.Scheme!="https"&&origin.Scheme!="http")||origin.Host==""||origin.User!=nil||origin.Path!="" {
   return nil,errors.New("LESSONS_PUBLIC_ORIGIN must be an absolute origin")
  }
- if strings.TrimSpace(d.InternalToken)=="" {return nil,errors.New("INTERNAL_SERVICE_TOKEN is required")}
+ if err := servicehttp.ValidateInternalServiceTokens(d.InternalServiceTokens); err != nil {
+  return nil, fmt.Errorf("Lessons inbound peer credentials: %w", err)
+ }
  if d.Logger==nil {d.Logger=slog.Default()}
  h:=&handlers{auth:d.Auth,users:d.Users,catalog:d.Catalog,authoring:d.Authoring,courseLearning:d.CourseLearning,management:d.Dashboard,bible:d.Bible,
   origin:origin.Scheme+"://"+origin.Host,internalTokens:d.InternalServiceTokens,logger:d.Logger,database:d.Database,notifications:d.Notifications,limiter:newRequestLimiter()}
