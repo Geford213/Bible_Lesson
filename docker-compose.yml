@@ -108,6 +108,8 @@ services:
     command:
       - |
         export PGPASSWORD="$(cat /run/tele-arch-db-secrets/postgres/bootstrap_superuser_password)"
+        export PGHOST=postgres
+        export PGPORT=5432
         export POSTGRES_USER=tele_arch_bootstrap
         export POSTGRES_DB=tele_arch
         /bin/sh /bootstrap/10-create-roles.sh
