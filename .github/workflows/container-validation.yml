@@ -75,7 +75,7 @@ jobs:
           config = json.loads(Path("/tmp/compose.json").read_text(encoding="utf-8"))
           services = config["services"]
           expected = {
-              "db-secret-init", "postgres", "postgres-role-hardening", "db-migrate", "platform-key-provisioner",
+              "db-secret-init", "postgres", "postgres-role-hardening", "db-migrate", "platform-key-provisioner", "redis-data-init",
               "nginx", "gateway", "auth-service", "user-service", "lessons",
               "importdocx", "lessons-bot", "notifications-bot", "redis",
           }
@@ -124,6 +124,10 @@ jobs:
           assert nginx_networks == {"edge_net"}
           assert nginx_networks.issubset(gateway_networks)
           assert "redis_net" not in gateway_networks
+          assert services["redis-data-init"].get("network_mode") == "none"
+          assert "redis-data-init" not in services["redis-data-init"].get("depends_on", {})
+          assert services["redis"].get("user") == "redis:redis"
+          assert services["redis"]["depends_on"]["redis-data-init"]["condition"] == "service_completed_successfully"
           assert set(services["redis"].get("networks", {})) == {"redis_net"}
           assert set(services["auth-service"].get("networks", {})) == {
               "services_net", "redis_net", "database_net", "egress_net"
