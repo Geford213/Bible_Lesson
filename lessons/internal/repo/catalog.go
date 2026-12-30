@@ -11,10 +11,14 @@ import (
 )
 
 type CatalogRepository struct {
-	pool *pgxpool.Pool
+	pool DatabaseExecutor
 }
 
 func NewCatalogRepository(pool *pgxpool.Pool) *CatalogRepository {
+	return NewCatalogRepositoryWithExecutor(pool)
+}
+
+func NewCatalogRepositoryWithExecutor(pool DatabaseExecutor) *CatalogRepository {
 	return &CatalogRepository{pool: pool}
 }
 
