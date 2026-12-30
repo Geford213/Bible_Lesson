@@ -174,8 +174,10 @@ docker run --rm --read-only \
 ~~~
 
 The image entrypoint points the CLI at /migrations. It does not require a
-writable filesystem or temporary files. Compose integration is intentionally
-outside this task.
+writable filesystem or temporary files. Compose runs this image as the
+`db-migrate` one-shot job after PostgreSQL role bootstrap and before the
+Platform key provisioner and database-backed application services. A migration
+failure blocks those dependencies from starting.
 
 ## Testing
 
