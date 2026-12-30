@@ -163,7 +163,6 @@ if [ -e "$USER_DIR/DATABASE_SYSTEM_PASSWORD" ] || [ -L "$USER_DIR/DATABASE_SYSTE
     rm -f "$USER_DIR/DATABASE_SYSTEM_PASSWORD" || fail "cannot remove retired User system credential"
 fi
 lessons=$(ensure_password "$LESSONS_DIR/lessons_runtime_password" "$used"); used="$used $lessons"
-lessons_system=$(ensure_password "$LESSONS_DIR/lessons_system_password" "$used"); used="$used $lessons_system"
 migrator=$(ensure_password "$MIGRATOR_DIR/tele_arch_migrator_password" "$used"); used="$used $migrator"
 platform_key_password=$(ensure_password "$PLATFORM_DIR/platform_key_provisioner_password" "$used"); used="$used $platform_key_password"
 platform_audit_password=$(ensure_password "$PLATFORM_DIR/platform_audit_ingestor_password" "$used"); used="$used $platform_audit_password"
@@ -202,7 +201,6 @@ auth_mfa_encryption_key=$(ensure_base64_secret "$AUTH_DIR/AUTH_MFA_ENCRYPTION_KE
 
 write_file "$AUTH_DIR/AUTH_DATABASE_URL" "postgres://auth_runtime:$auth@postgres:5432/tele_arch?sslmode=disable"
 write_file "$LESSONS_DIR/LESSONS_DATABASE_URL" "postgres://lessons_runtime:$lessons@postgres:5432/tele_arch?sslmode=disable"
-write_file "$LESSONS_DIR/LESSONS_SYSTEM_DATABASE_URL" "postgres://lessons_system:$lessons_system@postgres:5432/tele_arch?sslmode=disable"
 write_file "$MIGRATOR_DIR/TELE_ARCH_MIGRATOR_DATABASE_URL" "postgres://tele_arch_migrator:$migrator@postgres:5432/tele_arch?sslmode=disable"
 write_file "$PLATFORM_DIR/PLATFORM_KEY_PROVISIONER_DATABASE_URL" "postgres://platform_key_provisioner:$platform_key_password@postgres:5432/tele_arch?sslmode=disable"
 write_file "$PLATFORM_DIR/PLATFORM_AUDIT_INGESTOR_DATABASE_URL" "postgres://platform_audit_ingestor:$platform_audit_password@postgres:5432/tele_arch?sslmode=disable"
