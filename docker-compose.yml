@@ -495,9 +495,28 @@ services:
       user-service:
         condition: service_healthy
 
+  redis-data-init:
+    image: redis:8.12.0-alpine@sha256:ff55e25203f915f2fe9cc1428e6da969fec257dd6e6feb71a34fd0cf3a86b289
+    restart: "no"
+    network_mode: none
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE]
+    security_opt: [no-new-privileges:true]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        chown -R redis:redis /data
+    volumes:
+      - redis_data:/data
+    mem_limit: 64m
+    pids_limit: 16
+
   redis:
     image: redis:8.12.0-alpine@sha256:ff55e25203f915f2fe9cc1428e6da969fec257dd6e6feb71a34fd0cf3a86b289
     restart: unless-stopped
+    user: "redis:redis"
     read_only: true
     cap_drop:
       - ALL
@@ -521,6 +540,9 @@ services:
     networks:
       redis_net:
         ipv4_address: "${DOCKER_REDIS_IPV4:-172.30.252.2}"
+    depends_on:
+      redis-data-init:
+        condition: service_completed_successfully
     mem_limit: 384m
     healthcheck:
       test:
