@@ -63,7 +63,7 @@ rotated automatically. Files are owned by root, group-readable only by GID
 | --- | --- |
 | `postgres_data` | PostgreSQL data directory |
 | `db_auth_secrets` | Auth runtime password and `AUTH_DATABASE_URL` |
-| `db_user_secrets` | User runtime/system passwords |
+| `db_user_secrets` | User runtime password |
 | `db_lessons_secrets` | Lessons runtime/system URLs and passwords |
 | `db_migrator_secrets` | Dedicated migration password and `TELE_ARCH_MIGRATOR_DATABASE_URL` |
 | `db_postgres_secrets` | Internal `tele_arch_bootstrap` superuser password |
@@ -82,7 +82,7 @@ The bootstrap creates these LOGIN roles:
 | --- | --- | --- | --- |
 | `auth_runtime` | NO | NO | Auth Service runtime |
 | `user_runtime` | NO | NO | User Service ordinary database access |
-| `user_system` | NO | YES | User Service system/RLS-bypass operations |
+| `user_system` | NO | NO | Retired User Service role retained as NOLOGIN/NOBYPASSRLS for compatibility |
 | `lessons_runtime` | NO | NO | Lessons Service ordinary database access |
 | `lessons_system` | NO | YES | Lessons Service system/RLS-bypass operations |
 | `tele_arch_migrator` | NO | NO | Dedicated schema migration process |
@@ -90,7 +90,7 @@ The bootstrap creates these LOGIN roles:
 | `platform_audit_ingestor` | NO | NO | Idempotent Platform audit append function only |
 
 No runtime or Platform technical LOGIN role is a superuser or has `BYPASSRLS`.
-Only the two explicitly named transitional system roles have `BYPASSRLS`. The migration role remains
+Only `lessons_system` has `BYPASSRLS`; `user_system` is NOLOGIN and NOBYPASSRLS. The migration role remains
 `NOSUPERUSER NOBYPASSRLS`; it is not a runtime role and its credential volume
 is not mounted into application containers.
 
@@ -121,9 +121,9 @@ The Compose service environment and Go configuration use matching paths:
 The URLs consistently use database `tele_arch`, host `postgres`, port
 `5432`, and their corresponding role. The Platform secret volume also contains
 the audit-ingestor URL and the HMAC signing material; only the one-shot
-provisioner and services that sign RLS contexts receive that volume. The User Service uses the same host,
-port, and database with the distinct `user_runtime` and `user_system`
-password files. The migration CLI reads only
+provisioner and services that sign RLS contexts receive that volume. The User Service uses the same host, port, and database with its single
+`user_runtime` password file; it no longer has a system/BYPASSRLS connection
+pool. The migration CLI reads only
 `TELE_ARCH_MIGRATOR_DATABASE_URL` or
 `TELE_ARCH_MIGRATOR_DATABASE_URL_FILE`; it never reads an application's
 database variable.
