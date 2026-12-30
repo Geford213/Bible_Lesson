@@ -34,7 +34,7 @@ The edge proxy must set `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto`. Ngin
    docker compose ps
    ```
 
-The service modules use Go 1.27.x. Individual images are built from the repository root so each module can resolve the local `../shared` module replacement. Images run as non-root with read-only root filesystems and dropped Linux capabilities.
+The service modules use Go 1.27.x. Individual images are built from the repository root so each module can resolve the local `../shared` module replacement. The migration runner and Platform key provisioner are also built from the repository root. Images run as non-root with read-only root filesystems and dropped Linux capabilities.
 
 ## PostgreSQL, Redis and readiness
 
@@ -72,7 +72,7 @@ The service-to-service network is Docker-internal. Components that call Telegram
 
 Nginx accepts forwarded scheme information only from `TRUSTED_UPSTREAM_PROXY_CIDR`, then overwrites forwarding headers before proxying. Compose passes `TRUSTED_PROXY_CIDRS=${DOCKER_NGINX_IPV4}/32` to Gateway, matching the Nginx container's static edge-network address. Gateway accepts `X-Forwarded-Proto` and `X-Forwarded-For` only from that peer; requests from other peers do not inherit client-supplied forwarding headers. Keep `DOCKER_NGINX_IPV4` and the Compose trust CIDR synchronized when changing network addresses. The HTTPS Origin/CSRF flow must still be exercised through the real host TLS proxy before production.
 
-CI validates Compose, Dockerfiles and Nginx syntax without starting application containers, provisioning PostgreSQL, or requiring production secrets. The frontend build job skips itself until the frontend migration supplies `web/package.json` and `web/package-lock.json`.
+CI validates Compose, Dockerfiles and Nginx syntax, then starts disposable PostgreSQL and Redis containers, runs the role bootstrap, applies the checked-in migrations and provisions both signed-context keys. This verifies the actual database startup path without requiring production secrets. The frontend build job skips itself until the frontend migration supplies `web/package.json` and `web/package-lock.json`.
 
 
 ## HTTP streaming and shutdown
