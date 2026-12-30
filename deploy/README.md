@@ -36,13 +36,37 @@ The edge proxy must set `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto`. Ngin
 
 The service modules use Go 1.27.x. Individual images are built from the repository root so each module can resolve the local `../shared` module replacement. Images run as non-root with read-only root filesystems and dropped Linux capabilities.
 
-## Database boundary and readiness
+## PostgreSQL, Redis and readiness
 
-This stack deliberately does not define a PostgreSQL container, PostgreSQL volume, SQL schema, role bootstrap, migration runner, or migration command. PostgreSQL must be provided separately and configured with the service-specific variables: `AUTH_DATABASE_URL` must authenticate as `auth_runtime`; User Service uses distinct `user_runtime` and `user_system` credentials (`DATABASE_USER`, `DATABASE_SYSTEM_USER`, `DATABASE_PASSWORD`, `DATABASE_SYSTEM_PASSWORD`); Lessons uses `lessons_runtime` and `lessons_system` in its two DSNs. Runtime roles must be `NOSUPERUSER NOBYPASSRLS`; system roles must be `NOSUPERUSER BYPASSRLS`. Configure database grants so each service can access only its owned tables and explicitly required shared contracts. Provision databases, roles, grants, schema and migrations before starting DB-backed services. An empty or unavailable database is not replaced with an in-memory or fake store.
+PostgreSQL and Redis are part of this Compose stack. PostgreSQL is private to `database_net`, Redis is private to `redis_net`, and neither publishes a host port. Auth, User and Lessons receive only their own generated database credentials. Redis is used by Auth and importDOCX and persists its AOF in the `redis_data` named volume.
 
-The applications expose `/health/live` separately from `/health/ready`. Container liveness checks use only `/health/live`; a process can therefore stay running while a database-dependent readiness check correctly reports HTTP 503 with status `not_ready`. Do not change those checks to report ready merely because the HTTP process is alive.
+On first startup, `db-secret-init` creates independent credentials and signed-context keys in persistent named volumes. PostgreSQL initializes its bootstrap superuser and performs an initial role bootstrap. The `postgres-role-hardening` one-shot job then re-applies the idempotent role bootstrap from persisted secret files when the Compose project is initialized/recreated, synchronizing database role passwords if application credential volumes were intentionally regenerated while the database volume was retained. It also reapplies restricted grants. Keep the PostgreSQL and credential volumes together; do not delete a credential volume independently.
 
-The service-to-service network is Docker-internal and provides DNS-based communication between modules. Components that must reach an external PostgreSQL endpoint or Telegram's Bot API are additionally attached to a separate egress network; Gateway and Nginx do not receive that egress attachment. Redis is provided internally only for Auth Service rate limiting and Mini App sessions. It is not published to a host port and is attached to a dedicated internal Docker network.
+The `db-migrate` one-shot job applies all pending files in `db/migrations/` after role bootstrap. The `platform-key-provisioner` job then installs the persisted Platform and Auth signing keys. Auth, User and Lessons wait for these jobs to complete successfully before starting. Migration failure or key provisioning failure therefore blocks dependent services rather than leaving a partially initialized stack running.
+
+Start and inspect the stack:
+
+```sh
+docker compose config --quiet
+docker compose build
+docker compose up -d
+docker compose ps
+docker compose logs postgres postgres-role-hardening db-migrate platform-key-provisioner redis
+```
+
+For infrastructure-only diagnostics, start just PostgreSQL and Redis:
+
+```sh
+docker compose up -d postgres redis
+docker compose ps postgres redis
+docker compose logs db-secret-init postgres redis
+```
+
+A normal `docker compose down` preserves data and secret volumes. `docker compose down -v` removes the database and all generated credentials and is a destructive full reset. Use it only when intentionally starting from an empty database.
+
+The applications expose `/health/live` separately from `/health/ready`. Container health checks use readiness, so Compose waits until required dependencies are reachable. A process can be running but remain unhealthy while a database, Redis, a required Telegram integration, or a downstream service is unavailable. Do not weaken readiness checks to report ready merely because the HTTP process is alive.
+
+The service-to-service network is Docker-internal. Components that call Telegram's Bot API are additionally attached to a separate egress network; Gateway and Nginx do not receive that egress attachment. Redis is reachable only by the services attached to its dedicated internal Docker network.
 
 ## Trusted Gateway forwarding boundary
 
