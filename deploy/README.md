@@ -38,7 +38,7 @@ The service modules use Go 1.27.x. Individual images are built from the reposito
 
 ## PostgreSQL, Redis and readiness
 
-PostgreSQL and Redis are part of this Compose stack. PostgreSQL is private to `database_net`, Redis is private to `redis_net`, and neither publishes a host port. Auth, User and Lessons receive only their own generated database credentials. Redis is used by Auth and importDOCX and persists its AOF in the `redis_data` named volume.
+PostgreSQL and Redis are part of this Compose stack. PostgreSQL is private to `database_net`, Redis is private to `redis_net`, and neither publishes a host port. Auth, User and Lessons receive only their own generated database credentials. Redis is used by Auth and importDOCX and persists its AOF in the `redis_data` named volume. Before Redis starts, the isolated `redis-data-init` one-shot job repairs volume ownership to the image's `redis` account; the Redis server itself runs as that non-root account. This also handles older named volumes left with root-owned files.
 
 On first startup, `db-secret-init` creates independent credentials and signed-context keys in persistent named volumes. PostgreSQL initializes its bootstrap superuser and performs an initial role bootstrap. The `postgres-role-hardening` one-shot job then re-applies the idempotent role bootstrap from persisted secret files when the Compose project is initialized/recreated, synchronizing database role passwords if application credential volumes were intentionally regenerated while the database volume was retained. It also reapplies restricted grants. Keep the PostgreSQL and credential volumes together; do not delete a credential volume independently.
 
