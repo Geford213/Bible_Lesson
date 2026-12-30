@@ -131,6 +131,14 @@ func assertSecurityGrants(t *testing.T,ctx context.Context,admin *pgx.Conn) {
  }
  checks:=[]struct{query string;want bool}{
   {"SELECT has_schema_privilege('auth_runtime','auth','USAGE')",true},
+  {"SELECT has_schema_privilege('tele_arch_migrator','auth','USAGE')",true},
+  {"SELECT has_schema_privilege('tele_arch_migrator','auth','CREATE')",true},
+  {"SELECT has_schema_privilege('tele_arch_migrator','user','USAGE')",true},
+  {"SELECT has_schema_privilege('tele_arch_migrator','user','CREATE')",true},
+  {"SELECT has_schema_privilege('tele_arch_migrator','lessons','USAGE')",true},
+  {"SELECT has_schema_privilege('tele_arch_migrator','lessons','CREATE')",true},
+  {"SELECT has_schema_privilege('tele_arch_migrator','platform','USAGE')",true},
+  {"SELECT has_schema_privilege('tele_arch_migrator','platform','CREATE')",true},
   {"SELECT has_schema_privilege('auth_runtime','user','USAGE')",false},
   {"SELECT has_schema_privilege('user_runtime','user','USAGE')",true},
   {"SELECT has_schema_privilege('user_runtime','lessons','USAGE')",false},
@@ -140,6 +148,7 @@ func assertSecurityGrants(t *testing.T,ctx context.Context,admin *pgx.Conn) {
   {"SELECT has_schema_privilege('user_runtime','public','CREATE')",false},
   {"SELECT has_table_privilege('user_runtime','platform.security_context_keys','SELECT')",false},
   {"SELECT has_table_privilege('tele_arch_migrator','platform.security_context_keys','SELECT')",false},
+  {"SELECT has_table_privilege('tele_arch_migrator','platform.security_context_system_operations','INSERT')",true},
   {"SELECT has_table_privilege('tele_arch_migrator','platform.security_context_system_operations','INSERT')",true},
   {"SELECT pg_catalog.pg_has_role('tele_arch_migrator','platform_context_verifier','SET')",true},
   {"SELECT pg_catalog.pg_has_role('tele_arch_migrator','platform_context_verifier','USAGE')",false},
