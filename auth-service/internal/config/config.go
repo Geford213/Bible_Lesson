@@ -56,11 +56,21 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	mfaKeyValue, err := envValueOrFile("AUTH_MFA_ENCRYPTION_KEY", "AUTH_MFA_ENCRYPTION_KEY_FILE")
+	if err != nil {
+		return Config{}, fmt.Errorf("load Auth MFA encryption key: %w", err)
+	}
+	mfaKey, err := decodeMFAEncryptionKey(mfaKeyValue)
+	if err != nil {
+		return Config{}, err
+	}
+
 	cfg := Config{
 		HTTPAddr:          env("AUTH_SERVICE_HTTP_ADDR", ":8081"),
 		DatabaseURL:       databaseURL,
 		ActorContextKey:   actorKey,
 		ActorContextKeyID: actorKeyID,
+		MFAEncryptionKey:  mfaKey,
 		CookieSecure:      true,
 		RedisAddr:         env("REDIS_ADDR", "redis:6379"),
 		RedisPassword:     os.Getenv("REDIS_PASSWORD"),
@@ -81,16 +91,6 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("AUTH internal peer credentials: %w", err)
 	}
 	cfg.TelegramBotToken = strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN"))
-	if raw := strings.TrimSpace(os.Getenv("AUTH_MFA_ENCRYPTION_KEY")); raw != "" {
-		key, err := base64.RawStdEncoding.DecodeString(raw)
-		if err != nil {
-			key, err = base64.StdEncoding.DecodeString(raw)
-		}
-		if err != nil || len(key) != 32 {
-			return Config{}, fmt.Errorf("AUTH_MFA_ENCRYPTION_KEY must be a base64-encoded 32-byte key")
-		}
-		cfg.MFAEncryptionKey = key
-	}
 	if raw := strings.TrimSpace(os.Getenv("REDIS_DB")); raw != "" {
 		value, err := strconv.Atoi(raw)
 		if err != nil || value < 0 {
@@ -125,6 +125,21 @@ func envValueOrFile(envName, fileEnvName string) (string, error) {
 		return "", fmt.Errorf("%s points to an empty file", fileEnvName)
 	}
 	return value, nil
+}
+
+func decodeMFAEncryptionKey(raw string) ([]byte, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, fmt.Errorf("AUTH_MFA_ENCRYPTION_KEY or AUTH_MFA_ENCRYPTION_KEY_FILE is required")
+	}
+	key, err := base64.RawStdEncoding.DecodeString(raw)
+	if err != nil {
+		key, err = base64.StdEncoding.DecodeString(raw)
+	}
+	if err != nil || len(key) != 32 {
+		return nil, fmt.Errorf("AUTH_MFA_ENCRYPTION_KEY must be a base64-encoded 32-byte key")
+	}
+	return key, nil
 }
 
 func env(name, fallback string) string {

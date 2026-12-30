@@ -139,6 +139,8 @@ func assertSecurityGrants(t *testing.T,ctx context.Context,admin *pgx.Conn) {
   {"SELECT has_schema_privilege('tele_arch_migrator','lessons','CREATE')",true},
   {"SELECT has_schema_privilege('tele_arch_migrator','platform','USAGE')",true},
   {"SELECT has_schema_privilege('tele_arch_migrator','platform','CREATE')",true},
+  {"SELECT has_schema_privilege('platform_context_verifier','platform','CREATE')",false},
+  {"SELECT has_schema_privilege('platform_audit_writer','platform','CREATE')",false},
   {"SELECT has_schema_privilege('auth_runtime','user','USAGE')",false},
   {"SELECT has_schema_privilege('user_runtime','user','USAGE')",true},
   {"SELECT has_schema_privilege('user_runtime','lessons','USAGE')",false},
@@ -156,6 +158,12 @@ func assertSecurityGrants(t *testing.T,ctx context.Context,admin *pgx.Conn) {
   {"SELECT has_function_privilege('user_runtime','platform.verify_rls_context(text,text,text,text,text,text)','EXECUTE')",true},
  }
  for _,check:=range checks { var got bool; if err:=admin.QueryRow(ctx,check.query).Scan(&got); err!=nil { t.Fatal(err) }; if got!=check.want { t.Errorf("%s = %t want %t",check.query,got,check.want) } }
+ owners:=[]struct{query,want string}{
+  {"SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid='platform.security_context_keys'::regclass","platform_context_verifier"},
+  {"SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid='platform.security_context_system_operations'::regclass","platform_context_verifier"},
+  {"SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid='platform.audit_events'::regclass","platform_audit_writer"},
+ }
+ for _,check:=range owners { var got string; if err:=admin.QueryRow(ctx,check.query).Scan(&got); err!=nil { t.Fatal(err) }; if got!=check.want { t.Errorf("%s owner = %s want %s",check.query,got,check.want) } }
  for _,role:=range []string{"user_system","lessons_system"} {
   var login,bypass bool
   if err:=admin.QueryRow(ctx,"SELECT rolcanlogin,rolbypassrls FROM pg_catalog.pg_roles WHERE rolname=$1",role).Scan(&login,&bypass); err!=nil { t.Fatal(err) }

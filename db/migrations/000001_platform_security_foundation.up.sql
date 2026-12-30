@@ -610,6 +610,12 @@ GRANT EXECUTE ON FUNCTION platform.append_audit_event(uuid, text, integer, text,
 
 -- Finalize ownership only after all tables, indexes, functions, triggers,
 -- grants and revocations have been created by the migration identity.
+-- PostgreSQL requires each target owner to have CREATE on the containing
+-- schema during ALTER ... OWNER. Keep this privilege temporary.
+SET LOCAL ROLE platform_owner;
+GRANT CREATE ON SCHEMA platform TO platform_context_verifier, platform_audit_writer;
+RESET ROLE;
+
 ALTER TABLE platform.security_context_keys OWNER TO platform_context_verifier;
 ALTER TABLE platform.security_context_system_operations OWNER TO platform_context_verifier;
 ALTER TABLE platform.audit_events OWNER TO platform_audit_writer;
@@ -632,4 +638,9 @@ ALTER FUNCTION platform.append_audit_event(uuid, text, integer, text, text, text
 -- implicit privilege.
 SET LOCAL ROLE platform_context_verifier;
 GRANT INSERT ON platform.security_context_system_operations TO tele_arch_migrator;
+RESET ROLE;
+
+-- Neither technical object owner keeps schema DDL privileges after transfer.
+SET LOCAL ROLE platform_owner;
+REVOKE CREATE ON SCHEMA platform FROM platform_context_verifier, platform_audit_writer;
 RESET ROLE;

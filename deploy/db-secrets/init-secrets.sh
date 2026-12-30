@@ -72,6 +72,31 @@ ensure_hex_secret() {
     printf '%s' "$value"
 }
 
+ensure_base64_secret() {
+    file=$1
+    byte_length=$2
+    value=''
+    if [ -e "$file" ] || [ -L "$file" ]; then
+        [ -f "$file" ] && [ ! -L "$file" ] || fail "invalid existing MFA encryption key file"
+        value=$(cat "$file" | tr -d '\r\n') || fail "cannot read existing MFA encryption key"
+        case "$value" in ''|*[!A-Za-z0-9+/=]*) fail "existing MFA encryption key is invalid";; esac
+        [ "${#value}" -eq 44 ] || fail "existing MFA encryption key has invalid length"
+        decoded_bytes=$(printf '%s' "$value" | openssl base64 -d -A 2>/dev/null | wc -c | tr -d '[:space:]')
+        [ "$decoded_bytes" = "$byte_length" ] || fail "existing MFA encryption key does not decode to 32 bytes"
+    else
+        value=$(openssl rand -base64 "$byte_length" | tr -d '\r\n') || fail "cannot generate MFA encryption key"
+        [ "${#value}" -eq 44 ] || fail "generated MFA encryption key has invalid length"
+        tmp="$file.tmp.$"
+        (umask 077; printf '%s' "$value" > "$tmp") || fail "cannot write MFA encryption key"
+        chown 0:65532 "$tmp"
+        chmod 0440 "$tmp"
+        mv "$tmp" "$file"
+    fi
+    chown 0:65532 "$file"
+    chmod 0440 "$file"
+    printf '%s' "$value"
+}
+
 write_file() {
     file=$1
     expected=$2
@@ -114,6 +139,7 @@ context_key=$(ensure_hex_secret "$PLATFORM_DIR/PLATFORM_CONTEXT_HMAC_KEY" 64)
 context_key_id=$(ensure_hex_secret "$PLATFORM_DIR/PLATFORM_CONTEXT_KEY_ID" 16)
 auth_actor_context_key=$(ensure_hex_secret "$AUTH_CONTEXT_DIR/AUTH_ACTOR_CONTEXT_HMAC_KEY" 64)
 auth_actor_context_key_id=$(ensure_hex_secret "$AUTH_CONTEXT_DIR/AUTH_ACTOR_CONTEXT_KEY_ID" 16)
+auth_mfa_encryption_key=$(ensure_base64_secret "$AUTH_DIR/AUTH_MFA_ENCRYPTION_KEY" 32)
 
 write_file "$AUTH_DIR/AUTH_DATABASE_URL" "postgres://auth_runtime:$auth@postgres:5432/tele_arch?sslmode=disable"
 write_file "$LESSONS_DIR/LESSONS_DATABASE_URL" "postgres://lessons_runtime:$lessons@postgres:5432/tele_arch?sslmode=disable"
@@ -127,4 +153,4 @@ for dir in "$AUTH_DIR" "$AUTH_CONTEXT_DIR" "$USER_DIR" "$LESSONS_DIR" "$MIGRATOR
 done
 
 printf '%s\n' 'PostgreSQL credentials and Platform context secrets are present with restricted permissions.'
-unset auth user lessons lessons_system migrator platform_key_password platform_audit_password bootstrap used context_key context_key_id auth_actor_context_key auth_actor_context_key_id
+unset auth user lessons lessons_system migrator platform_key_password platform_audit_password bootstrap used context_key context_key_id auth_actor_context_key auth_actor_context_key_id auth_mfa_encryption_key

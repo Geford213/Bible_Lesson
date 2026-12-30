@@ -110,9 +110,6 @@ func main() {
 		if len(cfg.MFAEncryptionKey) != 32 {
 			return errors.New("AUTH_MFA_ENCRYPTION_KEY is not configured")
 		}
-		if cfg.TelegramBotToken == "" {
-			return errors.New("TELEGRAM_BOT_TOKEN is not configured")
-		}
 		if cfg.DatabaseURL == "" {
 			return errors.New("AUTH_DATABASE_URL is not configured")
 		}
