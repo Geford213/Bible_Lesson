@@ -58,7 +58,6 @@ func Load() (Config, error) {
 		}
 		cfg.HTTPTimeout = value
 	}
-	var err error
 	if cfg.UpdateWorkers, err = intEnv("TELEGRAM_UPDATE_WORKERS", cfg.UpdateWorkers); err != nil { return Config{}, err }
 	if cfg.UpdateWorkers < 1 || cfg.UpdateWorkers > 32 { return Config{}, fmt.Errorf("TELEGRAM_UPDATE_WORKERS must be between 1 and 32") }
 	if cfg.UpdateQueueCapacity, err = intEnv("TELEGRAM_UPDATE_QUEUE_CAPACITY", cfg.UpdateQueueCapacity); err != nil { return Config{}, err }
