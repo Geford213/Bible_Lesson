@@ -468,7 +468,17 @@ func (s *StaffManagementService) DashboardIdentityStatistics(ctx context.Context
 	if !ok {
 		return models.DashboardIdentitySnapshot{}, models.ErrInvalidState
 	}
-	return store.GetDashboardIdentityStatistics(ctx, staffID, timezone, curatorPeriodDays)
+
+	// Lessons calls this endpoint through the authenticated internal service
+	// contract and does not forward the browser's opaque staff-session token.
+	// Once Auth has confirmed the current role above, use User's signed
+	// least-privilege service context for the aggregate read. Preserve a
+	// validated actor context when this method is called from a staff request.
+	dashboardCtx := ctx
+	if !repository.HasActorRLSContext(ctx) {
+		dashboardCtx = repository.WithUserServiceRLSContext(ctx)
+	}
+	return store.GetDashboardIdentityStatistics(dashboardCtx, staffID, timezone, curatorPeriodDays)
 }
 
 
