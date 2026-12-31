@@ -73,12 +73,16 @@ func(r *DashboardStatisticsRepository)AddLearningAnalytics(ctx context.Context,s
  stats.CourseProgress=domain.DashboardCourseProgress{Participants:totalP,Courses:int64(len(items)),TotalLessons:totalL,CompletedLessons:totalC,Percentage:percent(totalC,totalL),ByCourse:items}
 
  series,err:=r.pool.Query(ctx,`
- SELECT to_char(day,'YYYY-MM-DD'),to_char(day,'DD.MM'),to_char(day,'DD.MM.YYYY'),count(le.id)::bigint
- FROM generate_series((now() AT TIME ZONE $2)::date-13,(now() AT TIME ZONE $2)::date,interval '1 day') day
- LEFT JOIN lesson_enrollments le ON le.completed_at >= (day AT TIME ZONE $2)
-  AND le.completed_at < ((day+interval '1 day') AT TIME ZONE $2)
+ SELECT to_char(calendar.day,'YYYY-MM-DD'),to_char(calendar.day,'DD.MM'),to_char(calendar.day,'DD.MM.YYYY'),count(le.id)::bigint
+ FROM generate_series(
+  (now() AT TIME ZONE $2)::date-13,
+  (now() AT TIME ZONE $2)::date,
+  interval '1 day'
+ ) AS calendar(day)
+ LEFT JOIN lesson_enrollments le ON le.completed_at >= (calendar.day AT TIME ZONE $2)
+  AND le.completed_at < ((calendar.day+interval '1 day') AT TIME ZONE $2)
   AND le.student_id=ANY($1::bigint[]) AND le.status='completed'
- GROUP BY day ORDER BY day
+ GROUP BY calendar.day ORDER BY calendar.day
  `,studentIDs,timezone)
  if err!=nil{return mapDatabaseError("получить динамику завершения уроков",err)}
  stats.LessonCompletionSeries=make([]domain.DashboardLessonCompletionBucket,0,14)

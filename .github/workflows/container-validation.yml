@@ -227,6 +227,8 @@ jobs:
             export PGPASSWORD="$(cat /run/tele-arch-db-secrets/postgres/bootstrap_superuser_password)"
             psql --no-psqlrc --set ON_ERROR_STOP=1 -h 127.0.0.1 -U tele_arch_bootstrap -d tele_arch -Atqc "SELECT count(*) = 2 FROM platform.security_context_keys" | grep -qx t
             psql --no-psqlrc --set ON_ERROR_STOP=1 -h 127.0.0.1 -U tele_arch_bootstrap -d tele_arch -Atqc "SELECT count(*) = 1 FROM public.tele_arch_schema_migrations WHERE version = 20006" | grep -qx t
+            # Exercise the exact calendar-series shape used by the dashboard repository.
+            psql --no-psqlrc --set ON_ERROR_STOP=1 -h 127.0.0.1 -U tele_arch_bootstrap -d tele_arch -Atqc "SELECT count(*) = 14 FROM (SELECT to_char(calendar.day, 'YYYY-MM-DD'), to_char(calendar.day, 'DD.MM'), to_char(calendar.day, 'DD.MM.YYYY'), count(le.id)::bigint FROM generate_series((now() AT TIME ZONE 'UTC')::date - 13, (now() AT TIME ZONE 'UTC')::date, interval '1 day') AS calendar(day) LEFT JOIN lessons.lesson_enrollments le ON le.completed_at >= (calendar.day AT TIME ZONE 'UTC') AND le.completed_at < ((calendar.day + interval '1 day') AT TIME ZONE 'UTC') AND le.student_id = ANY(ARRAY[]::bigint[]) AND le.status = 'completed' GROUP BY calendar.day) AS dashboard_days" | grep -qx t
           '
 
           # Start every non-Telegram core service with the generated file-based
