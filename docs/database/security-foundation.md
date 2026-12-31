@@ -4,6 +4,8 @@
 **Architecture contract:** [PostgreSQL ownership model and service contracts](./architecture/ownership-and-service-contracts.md)  
 **Base:** `integration/postgresql-foundation` at `f58ecf7cdd3f846212ef0b827b6fb56e6a8ee4f7`
 
+> **Historical snapshot:** this document describes the earlier C2 implementation state, not the current `main` branch. Since then, Auth/User/Lessons domain migrations and RLS policies have been added, and the legacy `user_system` / `lessons_system` credentials and login roles have been retired. For the current bootstrap and migration chain, use [PostgreSQL bootstrap](./postgresql-bootstrap.md) and the checked-in files under `db/migrations/`. Do not use the historical role table or follow-up list below as the current operational contract.
+
 ## 1. Scope
 
 C2 introduces shared database security primitives only. It does not create Auth, User, or Lessons domain tables, move existing data, create domain RLS policies, modify repositories, or change business/API behavior.
