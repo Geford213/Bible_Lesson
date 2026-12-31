@@ -12,7 +12,8 @@ import (
 
 // CreateStaffBusinessProfile persists only User-owned business data. The Auth
 // account is still inactive and remains owned by Auth while the provisioning
-// saga assigns its first role through the Autfunc (r *StaffManagementRepository) CreateStaffBusinessProfile(
+// saga assigns its first role through the Auth internal API.
+func (r *StaffManagementRepository) CreateStaffBusinessProfile(
 	ctx context.Context, actorID, targetID int64, displayName, idempotencyKey string,
 ) (models.StaffAccountSummary, error) {
 	displayName = strings.TrimSpace(displayName)
