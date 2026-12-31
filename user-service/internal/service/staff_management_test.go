@@ -130,11 +130,9 @@ func (s *staffManagementStoreStub) RevokeStaffRole(_ context.Context, actorID, t
 	return nil
 }
 
-func (s *staffManagementStoreStub) EnsureStaffBusinessProfileProjection(_ context.Context, staffID int64, displayName string) error {
-	s.profileWrites++
-	if s.businessProfile.ID == 0 {
-		s.businessProfile = models.StaffAccountSummary{ID: staffID, DisplayName: displayName}
-	}
+func (s *staffManagementStoreStub) EnsureStaffBusinessProfileProjection(_ context.Context, _ int64, _ string) error {
+	// Actor projection and newly provisioned target profiles are distinct rows.
+	// businessProfile below intentionally tracks only the target of this saga.
 	return nil
 }
 
