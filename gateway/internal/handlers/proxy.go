@@ -180,6 +180,9 @@ func newReverseProxy(target *url.URL, trustedProxyCIDRs ...*net.IPNet) *httputil
 			// Unlike Director mode, ReverseProxy will not append the peer address
 			// again after this function returns.
 			proxyRequest.SetURL(target)
+			// Preserve the browser-visible authority for upstream same-origin checks.
+			// SetURL changes Out.Host to the internal service host by default.
+			outgoing.Host = publicHost
 			outgoing.Header.Set("X-Forwarded-Host", publicHost)
 			outgoing.Header.Set("X-Forwarded-Proto", forwardedProto)
 			if forwardedFor != "" {

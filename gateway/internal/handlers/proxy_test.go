@@ -375,6 +375,9 @@ func TestReverseProxyTrustsForwardedHeadersOnlyFromConfiguredPeer(t *testing.T) 
 		if got := r.Header.Get("X-Forwarded-For"); got != "203.0.113.7" {
 			t.Errorf("X-Forwarded-For = %q, want 203.0.113.7", got)
 		}
+		if got := r.Host; got != "learning.example" {
+			t.Errorf("Host = %q, want original public host learning.example", got)
+		}
 		if got := r.Header.Get("X-Forwarded-Host"); got != "learning.example" {
 			t.Errorf("X-Forwarded-Host = %q, want learning.example", got)
 		}
