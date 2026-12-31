@@ -26,6 +26,9 @@ services:
       args:
         VCS_REF: "${BUILD_VCS_REF:-unknown}"
     restart: "no"
+    environment:
+      # Optional compatibility input; when empty the initializer generates a key.
+      STAFF_REFERRAL_HMAC_KEY: "${STAFF_REFERRAL_HMAC_KEY:-}"
     network_mode: none
     user: "0:65532"
     read_only: true
@@ -42,6 +45,12 @@ services:
       - db_migrator_secrets:/secrets/migrator
       - db_postgres_secrets:/secrets/postgres
       - db_platform_secrets:/secrets/platform
+      - service_auth_secrets:/secrets/service-auth
+      - service_user_secrets:/secrets/service-user
+      - service_lessons_secrets:/secrets/service-lessons
+      - service_importdocx_secrets:/secrets/service-importdocx
+      - service_lessons_bot_secrets:/secrets/service-lessons-bot
+      - service_notifications_bot_secrets:/secrets/service-notifications-bot
     mem_limit: 64m
     pids_limit: 32
     logging:
@@ -137,11 +146,29 @@ services:
                     END IF;
                 END LOOP;
             END IF;
+            IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'lessons_system') THEN
+                EXECUTE 'ALTER ROLE lessons_system NOLOGIN NOSUPERUSER NOBYPASSRLS PASSWORD NULL';
+                EXECUTE 'REVOKE CONNECT ON DATABASE tele_arch FROM lessons_system';
+                IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'lessons') THEN
+                    EXECUTE 'REVOKE USAGE ON SCHEMA lessons FROM lessons_system';
+                END IF;
+                IF EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = 'platform') THEN
+                    EXECUTE 'REVOKE USAGE ON SCHEMA platform FROM lessons_system';
+                END IF;
+                FOREACH role_name IN ARRAY ARRAY[
+                    'auth_owner', 'user_owner', 'lessons_owner', 'platform_owner',
+                    'platform_context_verifier', 'platform_audit_writer', 'tele_arch_migrator'
+                ] LOOP
+                    IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = role_name) THEN
+                        EXECUTE pg_catalog.format('REVOKE %I FROM lessons_system', role_name);
+                    END IF;
+                END LOOP;
+            END IF;
         END
         $$lockdown$$;
         REVOKE CONNECT ON DATABASE tele_arch FROM PUBLIC;
         GRANT CONNECT ON DATABASE tele_arch TO
-            auth_runtime, user_runtime, lessons_runtime, lessons_system,
+            auth_runtime, user_runtime, lessons_runtime,
             tele_arch_migrator, platform_key_provisioner, platform_audit_ingestor;
         SQL
 
@@ -231,12 +258,6 @@ services:
     depends_on:
       gateway:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/live"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 15s
 
   gateway:
     <<: *go-service
@@ -279,9 +300,9 @@ services:
         VCS_REF: "${BUILD_VCS_REF:-unknown}"
     environment:
       AUTH_SERVICE_HTTP_ADDR: ":8081"
-      AUTH_TOKEN_USER_SERVICE: "${AUTH_TOKEN_USER_SERVICE:?AUTH_TOKEN_USER_SERVICE is required}"
-      AUTH_TOKEN_LESSONS: "${AUTH_TOKEN_LESSONS:?AUTH_TOKEN_LESSONS is required}"
-      AUTH_TOKEN_IMPORTDOCX: "${AUTH_TOKEN_IMPORTDOCX:?AUTH_TOKEN_IMPORTDOCX is required}"
+      AUTH_TOKEN_USER_SERVICE_FILE: "/run/tele-arch-service-secrets/AUTH_TOKEN_USER_SERVICE"
+      AUTH_TOKEN_LESSONS_FILE: "/run/tele-arch-service-secrets/AUTH_TOKEN_LESSONS"
+      AUTH_TOKEN_IMPORTDOCX_FILE: "/run/tele-arch-service-secrets/AUTH_TOKEN_IMPORTDOCX"
       AUTH_MFA_ENCRYPTION_KEY_FILE: "/run/tele-arch-db-secrets/auth/AUTH_MFA_ENCRYPTION_KEY"
       AUTH_COOKIE_SECURE: "true"
       TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
@@ -297,6 +318,7 @@ services:
     volumes:
       - db_auth_secrets:/run/tele-arch-db-secrets/auth:ro
       - db_auth_context_secrets:/run/tele-arch-db-secrets/auth-context:ro
+      - service_auth_secrets:/run/tele-arch-service-secrets:ro
     networks:
       services_net:
         ipv4_address: "${DOCKER_AUTH_SERVICES_IPV4:-172.30.251.3}"
@@ -326,11 +348,11 @@ services:
         VCS_REF: "${BUILD_VCS_REF:-unknown}"
     environment:
       USER_SERVICE_HTTP_ADDR: ":8082"
-      USER_TOKEN_LESSONS: "${USER_TOKEN_LESSONS:?USER_TOKEN_LESSONS is required}"
-      USER_TOKEN_LESSONS_BOT: "${USER_TOKEN_LESSONS_BOT:?USER_TOKEN_LESSONS_BOT is required}"
-      USER_TOKEN_NOTIFICATIONS_BOT: "${USER_TOKEN_NOTIFICATIONS_BOT:?USER_TOKEN_NOTIFICATIONS_BOT is required}"
-      AUTH_SERVICE_TOKEN: "${AUTH_TOKEN_USER_SERVICE:?AUTH_TOKEN_USER_SERVICE is required}"
-      LESSONS_SERVICE_TOKEN: "${LESSONS_TOKEN_USER_SERVICE:?LESSONS_TOKEN_USER_SERVICE is required}"
+      USER_TOKEN_LESSONS_FILE: "/run/tele-arch-service-secrets/USER_TOKEN_LESSONS"
+      USER_TOKEN_LESSONS_BOT_FILE: "/run/tele-arch-service-secrets/USER_TOKEN_LESSONS_BOT"
+      USER_TOKEN_NOTIFICATIONS_BOT_FILE: "/run/tele-arch-service-secrets/USER_TOKEN_NOTIFICATIONS_BOT"
+      AUTH_SERVICE_TOKEN_FILE: "/run/tele-arch-service-secrets/AUTH_SERVICE_TOKEN"
+      LESSONS_SERVICE_TOKEN_FILE: "/run/tele-arch-service-secrets/LESSONS_SERVICE_TOKEN"
       AUTH_SERVICE_URL: "http://auth-service:8081"
       LESSONS_SERVICE_URL: "http://lessons:8083"
       BOOTSTRAP_ADMIN_EMAIL: "${BOOTSTRAP_ADMIN_EMAIL:-}"
@@ -346,13 +368,14 @@ services:
       DATABASE_SSLMODE: "${DATABASE_SSLMODE:-disable}"
       DATABASE_MAX_CONNS: "${DATABASE_MAX_CONNS:-10}"
       DATABASE_MIN_CONNS: "${DATABASE_MIN_CONNS:-1}"
-      STAFF_REFERRAL_HMAC_KEY: "${STAFF_REFERRAL_HMAC_KEY:-}"
+      STAFF_REFERRAL_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/user/STAFF_REFERRAL_HMAC_KEY"
       TRUSTED_PROXY_CIDRS: "${DOCKER_GATEWAY_SERVICES_IPV4:-172.30.251.2}/32"
     expose:
       - "8082"
     volumes:
       - db_user_secrets:/run/tele-arch-db-secrets/user:ro
       - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
+      - service_user_secrets:/run/tele-arch-service-secrets:ro
     networks:
       services_net:
         ipv4_address: "${DOCKER_USER_SERVICES_IPV4:-172.30.251.4}"
@@ -380,14 +403,15 @@ services:
         VCS_REF: "${BUILD_VCS_REF:-unknown}"
     environment:
       LESSONS_HTTP_ADDR: ":8083"
-      LESSONS_TOKEN_USER_SERVICE: "${LESSONS_TOKEN_USER_SERVICE:?LESSONS_TOKEN_USER_SERVICE is required}"
-      LESSONS_TOKEN_LESSONS_BOT: "${LESSONS_TOKEN_LESSONS_BOT:?LESSONS_TOKEN_LESSONS_BOT is required}"
-      LESSONS_TOKEN_IMPORTDOCX: "${LESSONS_TOKEN_IMPORTDOCX:?LESSONS_TOKEN_IMPORTDOCX is required}"
-      AUTH_SERVICE_TOKEN: "${AUTH_TOKEN_LESSONS:?AUTH_TOKEN_LESSONS is required}"
-      USER_SERVICE_TOKEN: "${USER_TOKEN_LESSONS:?USER_TOKEN_LESSONS is required}"
+      LESSONS_TOKEN_USER_SERVICE_FILE: "/run/tele-arch-service-secrets/LESSONS_TOKEN_USER_SERVICE"
+      LESSONS_TOKEN_LESSONS_BOT_FILE: "/run/tele-arch-service-secrets/LESSONS_TOKEN_LESSONS_BOT"
+      LESSONS_TOKEN_IMPORTDOCX_FILE: "/run/tele-arch-service-secrets/LESSONS_TOKEN_IMPORTDOCX"
+      AUTH_SERVICE_TOKEN_FILE: "/run/tele-arch-service-secrets/AUTH_SERVICE_TOKEN"
+      USER_SERVICE_TOKEN_FILE: "/run/tele-arch-service-secrets/USER_SERVICE_TOKEN"
+      PLATFORM_CONTEXT_HMAC_KEY_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_HMAC_KEY"
+      PLATFORM_CONTEXT_KEY_ID_FILE: "/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_KEY_ID"
       AUTH_SERVICE_URL: "http://auth-service:8081"
       LESSONS_DATABASE_URL_FILE: "/run/tele-arch-db-secrets/lessons/LESSONS_DATABASE_URL"
-      LESSONS_SYSTEM_DATABASE_URL_FILE: "/run/tele-arch-db-secrets/lessons/LESSONS_SYSTEM_DATABASE_URL"
       USER_SERVICE_URL: "http://user-service:8082"
       NOTIFICATIONS_SERVICE_URL: "http://user-service:8082"
       LESSONS_PUBLIC_ORIGIN: "${LESSONS_PUBLIC_ORIGIN:?LESSONS_PUBLIC_ORIGIN must be explicitly configured}"
@@ -395,6 +419,8 @@ services:
       - "8083"
     volumes:
       - db_lessons_secrets:/run/tele-arch-db-secrets/lessons:ro
+      - db_platform_secrets:/run/tele-arch-db-secrets/platform:ro
+      - service_lessons_secrets:/run/tele-arch-service-secrets:ro
     networks:
       services_net:
         ipv4_address: "${DOCKER_LESSONS_SERVICES_IPV4:-172.30.251.5}"
@@ -424,8 +450,8 @@ services:
         VCS_REF: "${BUILD_VCS_REF:-unknown}"
     environment:
       IMPORTDOCX_HTTP_ADDR: ":8084"
-      AUTH_SERVICE_TOKEN: "${AUTH_TOKEN_IMPORTDOCX:?AUTH_TOKEN_IMPORTDOCX is required}"
-      LESSONS_SERVICE_TOKEN: "${LESSONS_TOKEN_IMPORTDOCX:?LESSONS_TOKEN_IMPORTDOCX is required}"
+      AUTH_SERVICE_TOKEN_FILE: "/run/tele-arch-service-secrets/AUTH_SERVICE_TOKEN"
+      LESSONS_SERVICE_TOKEN_FILE: "/run/tele-arch-service-secrets/LESSONS_SERVICE_TOKEN"
       AUTH_SERVICE_URL: "http://auth-service:8081"
       LESSONS_SERVICE_URL: "http://lessons:8083"
       REDIS_ADDR: "redis:6379"
@@ -434,6 +460,8 @@ services:
       TRUSTED_UPSTREAM_PROXY_CIDR: "${DOCKER_GATEWAY_SERVICES_IPV4:-172.30.251.2}/32"
     expose:
       - "8084"
+    volumes:
+      - service_importdocx_secrets:/run/tele-arch-service-secrets:ro
     depends_on:
       redis:
         condition: service_healthy
@@ -458,14 +486,16 @@ services:
         VCS_REF: "${BUILD_VCS_REF:-unknown}"
     environment:
       LESSONS_BOT_HTTP_ADDR: ":8085"
-      USER_SERVICE_TOKEN: "${USER_TOKEN_LESSONS_BOT:?USER_TOKEN_LESSONS_BOT is required}"
-      LESSONS_SERVICE_TOKEN: "${LESSONS_TOKEN_LESSONS_BOT:?LESSONS_TOKEN_LESSONS_BOT is required}"
+      USER_SERVICE_TOKEN_FILE: "/run/tele-arch-service-secrets/USER_SERVICE_TOKEN"
+      LESSONS_SERVICE_TOKEN_FILE: "/run/tele-arch-service-secrets/LESSONS_SERVICE_TOKEN"
       TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
       TELEGRAM_WEBAPP_URL: "${TELEGRAM_WEBAPP_URL:-}"
       USER_SERVICE_URL: "http://user-service:8082"
       LESSONS_SERVICE_URL: "http://lessons:8083"
     expose:
       - "8085"
+    volumes:
+      - service_lessons_bot_secrets:/run/tele-arch-service-secrets:ro
     networks:
       services_net:
         ipv4_address: "${DOCKER_LESSONS_BOT_SERVICES_IPV4:-172.30.251.7}"
@@ -486,12 +516,14 @@ services:
         VCS_REF: "${BUILD_VCS_REF:-unknown}"
     environment:
       NOTIFICATIONS_BOT_HTTP_ADDR: ":8086"
-      USER_SERVICE_TOKEN: "${USER_TOKEN_NOTIFICATIONS_BOT:?USER_TOKEN_NOTIFICATIONS_BOT is required}"
+      USER_SERVICE_TOKEN_FILE: "/run/tele-arch-service-secrets/USER_SERVICE_TOKEN"
       NOTIFICATION_TELEGRAM_BOT_TOKEN: "${NOTIFICATION_TELEGRAM_BOT_TOKEN:-}"
       USER_SERVICE_BASE_URL: "http://user-service:8082"
       CONVERSATIONS_SERVICE_BASE_URL: "http://user-service:8082"
     expose:
       - "8086"
+    volumes:
+      - service_notifications_bot_secrets:/run/tele-arch-service-secrets:ro
     networks:
       services_net:
         ipv4_address: "${DOCKER_NOTIFICATIONS_BOT_SERVICES_IPV4:-172.30.251.8}"
@@ -573,6 +605,12 @@ volumes:
   db_migrator_secrets:
   db_postgres_secrets:
   db_platform_secrets:
+  service_auth_secrets:
+  service_user_secrets:
+  service_lessons_secrets:
+  service_importdocx_secrets:
+  service_lessons_bot_secrets:
+  service_notifications_bot_secrets:
 
 networks:
   edge_net:

@@ -25,10 +25,18 @@ type Config struct {
 }
 
 func Load() (Config, error) {
+	authServiceToken, err := envValueOrFile("AUTH_SERVICE_TOKEN", "AUTH_SERVICE_TOKEN_FILE")
+	if err != nil {
+		return Config{}, fmt.Errorf("load Auth Service peer credential: %w", err)
+	}
+	lessonsServiceToken, err := envValueOrFile("LESSONS_SERVICE_TOKEN", "LESSONS_SERVICE_TOKEN_FILE")
+	if err != nil {
+		return Config{}, fmt.Errorf("load Lessons Service peer credential: %w", err)
+	}
 	cfg := Config{
 		HTTPAddr:             env("IMPORTDOCX_HTTP_ADDR", ":8084"),
-		AuthServiceToken: strings.TrimSpace(os.Getenv("AUTH_SERVICE_TOKEN")),
-		LessonsServiceToken: strings.TrimSpace(os.Getenv("LESSONS_SERVICE_TOKEN")),
+		AuthServiceToken: strings.TrimSpace(authServiceToken),
+		LessonsServiceToken: strings.TrimSpace(lessonsServiceToken),
 		AuthServiceURL:       env("AUTH_SERVICE_URL", "http://auth-service:8081"),
 		LessonsServiceURL:    env("LESSONS_SERVICE_URL", "http://lessons:8083"),
 		RedisAddr:            env("REDIS_ADDR", "redis:6379"),
@@ -61,6 +69,22 @@ func Load() (Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func envValueOrFile(envName, fileEnvName string) (string, error) {
+	path := strings.TrimSpace(os.Getenv(fileEnvName))
+	if path == "" {
+		return strings.TrimSpace(os.Getenv(envName)), nil
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot read secret file: %w", fileEnvName, err)
+	}
+	value := strings.TrimSpace(string(content))
+	if value == "" {
+		return "", fmt.Errorf("%s points to an empty file", fileEnvName)
+	}
+	return value, nil
 }
 
 func env(key, fallback string) string {

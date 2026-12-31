@@ -14,7 +14,7 @@ func (r *CatalogRepository) ListQuestionsForStaffVersion(ctx context.Context, le
 	if lessonVersionID <= 0 {
 		return nil, ErrInvalidInput
 	}
-	return NewContentRepository(r.pool).ListQuestionsForStaffVersion(ctx, lessonVersionID)
+	return NewContentRepositoryWithExecutor(r.pool).ListQuestionsForStaffVersion(ctx, lessonVersionID)
 }
 
 func (r *CatalogRepository) CreateQuestionWithMaterials(ctx context.Context, params domain.CreateQuestionParams) (domain.LessonQuestion, error) {

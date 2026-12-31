@@ -330,6 +330,14 @@ BEGIN
 END
 $function$;
 
+-- Keep the SECURITY DEFINER boundary explicit: only the non-login
+-- verifier owns and accesses key material. The provisioner role can execute
+-- the narrowly scoped API but never reads or mutates the registry directly.
+ALTER TABLE platform.security_context_keys OWNER TO platform_context_verifier;
+ALTER FUNCTION platform.provision_security_context_key(text, bytea, text[], timestamptz)
+    OWNER TO platform_context_verifier;
+GRANT SELECT, INSERT, UPDATE ON TABLE platform.security_context_keys
+    TO platform_context_verifier;
 REVOKE ALL ON FUNCTION platform.provision_security_context_key(text, bytea, text[], timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform.provision_security_context_key(text, bytea, text[], timestamptz)
     TO platform_key_provisioner;

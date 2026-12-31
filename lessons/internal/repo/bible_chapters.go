@@ -27,10 +27,14 @@ type bibleChapterDB interface {
 
 type BibleChapterRepository struct {
 	db   bibleChapterDB
-	pool *pgxpool.Pool
+	pool DatabaseExecutor
 }
 
 func NewBibleChapterRepository(pool *pgxpool.Pool) *BibleChapterRepository {
+	return NewBibleChapterRepositoryWithExecutor(pool)
+}
+
+func NewBibleChapterRepositoryWithExecutor(pool DatabaseExecutor) *BibleChapterRepository {
 	return &BibleChapterRepository{db: pool, pool: pool}
 }
 

@@ -11,7 +11,7 @@ import (
 )
 
 type EnrollmentRepository struct {
-	pool *scopedPool
+	pool DatabaseExecutor
 	notifier LessonCompletionNotifier
 }
 
@@ -23,6 +23,10 @@ func NewEnrollmentRepository(pool *pgxpool.Pool) *EnrollmentRepository {
 // unmarked operations remain on the deny-by-default runtime pool.
 func NewEnrollmentRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *EnrollmentRepository {
 	return &EnrollmentRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
+}
+
+func NewEnrollmentRepositoryWithExecutor(pool DatabaseExecutor) *EnrollmentRepository {
+	return &EnrollmentRepository{pool: pool}
 }
 func (r *EnrollmentRepository) SetCompletionNotifier(notifier LessonCompletionNotifier) { r.notifier = notifier }
 func (r *EnrollmentRepository) notifyLessonCompleted(ctx context.Context, studentID, enrollmentID int64) error {

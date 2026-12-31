@@ -7,8 +7,9 @@ import (
  "github.com/jackc/pgx/v5/pgxpool"
 )
 
-type DashboardStatisticsRepository struct{pool *pgxpool.Pool}
-func NewDashboardStatisticsRepository(pool *pgxpool.Pool)*DashboardStatisticsRepository{return &DashboardStatisticsRepository{pool:pool}}
+type DashboardStatisticsRepository struct{pool DatabaseExecutor}
+func NewDashboardStatisticsRepository(pool *pgxpool.Pool)*DashboardStatisticsRepository{return NewDashboardStatisticsRepositoryWithExecutor(pool)}
+func NewDashboardStatisticsRepositoryWithExecutor(pool DatabaseExecutor)*DashboardStatisticsRepository{return &DashboardStatisticsRepository{pool:pool}}
 func(r *DashboardStatisticsRepository)AddLearningAnalytics(ctx context.Context,studentIDs []int64,timezone string,stats *domain.DashboardStatistics)error{
  if stats==nil{return domain.ErrInvalidInput}
  if len(studentIDs)==0{

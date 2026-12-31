@@ -65,6 +65,19 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	authTokenUserService, err := envValueOrFile("AUTH_TOKEN_USER_SERVICE", "AUTH_TOKEN_USER_SERVICE_FILE")
+	if err != nil {
+		return Config{}, fmt.Errorf("load Auth peer credential for User Service: %w", err)
+	}
+	authTokenLessons, err := envValueOrFile("AUTH_TOKEN_LESSONS", "AUTH_TOKEN_LESSONS_FILE")
+	if err != nil {
+		return Config{}, fmt.Errorf("load Auth peer credential for Lessons: %w", err)
+	}
+	authTokenImportDOCX, err := envValueOrFile("AUTH_TOKEN_IMPORTDOCX", "AUTH_TOKEN_IMPORTDOCX_FILE")
+	if err != nil {
+		return Config{}, fmt.Errorf("load Auth peer credential for importDOCX: %w", err)
+	}
+
 	cfg := Config{
 		HTTPAddr:          env("AUTH_SERVICE_HTTP_ADDR", ":8081"),
 		DatabaseURL:       databaseURL,
@@ -83,9 +96,9 @@ func Load() (Config, error) {
 		cfg.CookieSecure = value
 	}
 	cfg.InternalServiceTokens = map[string]string{
-		"user-service": strings.TrimSpace(os.Getenv("AUTH_TOKEN_USER_SERVICE")),
-		"lessons":      strings.TrimSpace(os.Getenv("AUTH_TOKEN_LESSONS")),
-		"importdocx":   strings.TrimSpace(os.Getenv("AUTH_TOKEN_IMPORTDOCX")),
+		"user-service": strings.TrimSpace(authTokenUserService),
+		"lessons":      strings.TrimSpace(authTokenLessons),
+		"importdocx":   strings.TrimSpace(authTokenImportDOCX),
 	}
 	if err := servicehttp.ValidateInternalServiceTokens(cfg.InternalServiceTokens); err != nil {
 		return Config{}, fmt.Errorf("AUTH internal peer credentials: %w", err)

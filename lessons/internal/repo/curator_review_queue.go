@@ -13,7 +13,7 @@ import (
 // CuratorLearningRepository owns educational review state only. The User Service
 // supplies current assignments and performs authoritative access validation.
 type CuratorLearningRepository struct {
- pool *pgxpool.Pool
+ pool DatabaseExecutor
  users CuratorLearningUserService
 }
 
@@ -21,6 +21,9 @@ func NewCuratorLearningRepository(pool *pgxpool.Pool) *CuratorLearningRepository
  return &CuratorLearningRepository{pool:pool}
 }
 func NewCuratorLearningRepositoryWithUserService(pool *pgxpool.Pool, users CuratorLearningUserService) *CuratorLearningRepository {
+ return &CuratorLearningRepository{pool:pool,users:users}
+}
+func NewCuratorLearningRepositoryWithExecutor(pool DatabaseExecutor, users CuratorLearningUserService) *CuratorLearningRepository {
  return &CuratorLearningRepository{pool:pool,users:users}
 }
 

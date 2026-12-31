@@ -26,13 +26,21 @@ type Config struct {
 }
 
 func Load() (Config, error) {
+	userServiceToken, err := envValueOrFile("USER_SERVICE_TOKEN", "USER_SERVICE_TOKEN_FILE")
+	if err != nil {
+		return Config{}, fmt.Errorf("load User Service peer credential: %w", err)
+	}
+	lessonsServiceToken, err := envValueOrFile("LESSONS_SERVICE_TOKEN", "LESSONS_SERVICE_TOKEN_FILE")
+	if err != nil {
+		return Config{}, fmt.Errorf("load Lessons Service peer credential: %w", err)
+	}
 	cfg := Config{
 		TelegramBotToken: strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN")),
 		TelegramWebAppURL: strings.TrimSpace(os.Getenv("TELEGRAM_WEBAPP_URL")),
 		UserServiceURL: strings.TrimSpace(os.Getenv("USER_SERVICE_URL")),
 		LessonsServiceURL: strings.TrimSpace(os.Getenv("LESSONS_SERVICE_URL")),
-		UserServiceToken: strings.TrimSpace(os.Getenv("USER_SERVICE_TOKEN")),
-		LessonsServiceToken: strings.TrimSpace(os.Getenv("LESSONS_SERVICE_TOKEN")),
+		UserServiceToken: strings.TrimSpace(userServiceToken),
+		LessonsServiceToken: strings.TrimSpace(lessonsServiceToken),
 		HTTPAddr: strings.TrimSpace(os.Getenv("LESSONS_BOT_HTTP_ADDR")),
 		HTTPTimeout: 10 * time.Second,
 		UpdateWorkers: 4,
@@ -50,7 +58,6 @@ func Load() (Config, error) {
 		}
 		cfg.HTTPTimeout = value
 	}
-	var err error
 	if cfg.UpdateWorkers, err = intEnv("TELEGRAM_UPDATE_WORKERS", cfg.UpdateWorkers); err != nil { return Config{}, err }
 	if cfg.UpdateWorkers < 1 || cfg.UpdateWorkers > 32 { return Config{}, fmt.Errorf("TELEGRAM_UPDATE_WORKERS must be between 1 and 32") }
 	if cfg.UpdateQueueCapacity, err = intEnv("TELEGRAM_UPDATE_QUEUE_CAPACITY", cfg.UpdateQueueCapacity); err != nil { return Config{}, err }
@@ -62,6 +69,22 @@ func Load() (Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+func envValueOrFile(envName, fileEnvName string) (string, error) {
+	path := strings.TrimSpace(os.Getenv(fileEnvName))
+	if path == "" {
+		return strings.TrimSpace(os.Getenv(envName)), nil
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot read secret file: %w", fileEnvName, err)
+	}
+	value := strings.TrimSpace(string(content))
+	if value == "" {
+		return "", fmt.Errorf("%s points to an empty file", fileEnvName)
+	}
+	return value, nil
 }
 
 func validateServiceURL(name, raw string) error {

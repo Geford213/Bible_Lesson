@@ -13,7 +13,7 @@ import (
 )
 
 type AnswerRepository struct {
-	pool *scopedPool
+	pool DatabaseExecutor
 }
 
 func NewAnswerRepository(pool *pgxpool.Pool) *AnswerRepository {
@@ -24,6 +24,10 @@ func NewAnswerRepository(pool *pgxpool.Pool) *AnswerRepository {
 // into the trusted system role explicitly after entering the internal worker path.
 func NewAnswerRepositoryWithPools(studentPool, systemPool *pgxpool.Pool) *AnswerRepository {
 	return &AnswerRepository{pool: newScopedPoolWithPools(studentPool, systemPool)}
+}
+
+func NewAnswerRepositoryWithExecutor(pool DatabaseExecutor) *AnswerRepository {
+	return &AnswerRepository{pool: pool}
 }
 
 type SaveTextAnswerParams = domain.SaveTextAnswerParams
