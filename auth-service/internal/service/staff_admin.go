@@ -2,8 +2,12 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/mail"
 	"strings"
@@ -50,6 +54,76 @@ func temporaryStaffPassword() (string, error) {
 		return "", fmt.Errorf("generate temporary staff password: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+
+// ProvisionStaffAccountWithIdempotencyKey is the replay-safe onboarding command.
+// The temporary password is deterministically derived from a server secret and
+// the caller's idempotency key; only its salted password hash is persisted.
+func (s *StaffAuthService) ProvisionStaffAccountWithIdempotencyKey(
+	ctx context.Context,
+	actorID int64,
+	displayName, email, roleCode, idempotencyKey string,
+) (StaffAccountProvision, error) {
+	displayName = strings.TrimSpace(displayName)
+	email = strings.ToLower(strings.TrimSpace(email))
+	roleCode = strings.TrimSpace(roleCode)
+	idempotencyKey = strings.ToLower(strings.TrimSpace(idempotencyKey))
+	address, parseErr := mail.ParseAddress(email)
+	if s == nil || s.store == nil || actorID <= 0 ||
+		displayName == "" || len(displayName) > 200 ||
+		parseErr != nil || address.Address != email || len(email) > 254 ||
+		(roleCode != "administrator" && roleCode != "curator") ||
+		len(idempotencyKey) != 64 {
+		return StaffAccountProvision{}, domain.ErrInvalidInput
+	}
+	keyBytes, err := hex.DecodeString(idempotencyKey)
+	if err != nil || len(keyBytes) != 32 {
+		return StaffAccountProvision{}, domain.ErrInvalidInput
+	}
+	if len(s.mfaEncryptionKey) != 32 {
+		return StaffAccountProvision{}, domain.ErrInvalidState
+	}
+	store, ok := s.store.(interface {
+		ProvisionStaffAccountWithIdempotencyKey(
+			context.Context, int64, string, string, string, []byte, []byte, string, []byte, []byte,
+		) (int64, error)
+	})
+	if !ok {
+		return StaffAccountProvision{}, domain.ErrInvalidState
+	}
+
+	fingerprintInput, err := json.Marshal(struct {
+		Version     int    `json:"version"`
+		ActorID     int64  `json:"actor_id"`
+		DisplayName string `json:"display_name"`
+		Email       string `json:"email"`
+		RoleCode    string `json:"role_code"`
+	}{1, actorID, displayName, email, roleCode})
+	if err != nil {
+		return StaffAccountProvision{}, fmt.Errorf("encode staff provisioning request fingerprint: %w", err)
+	}
+	fingerprint := sha256.Sum256(fingerprintInput)
+	keyHash := sha256.Sum256(append([]byte("tele-arch/auth/staff-provision-key/v1:"), keyBytes...))
+
+	mac := hmac.New(sha256.New, s.mfaEncryptionKey)
+	_, _ = mac.Write([]byte("tele-arch/auth/staff-provision-password/v1\x00"))
+	_, _ = mac.Write(keyBytes)
+	_, _ = mac.Write(fingerprint[:])
+	temporary := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	passwordHash, err := auth.HashPassword(temporary)
+	if err != nil {
+		return StaffAccountProvision{}, fmt.Errorf("hash initial staff password: %w", err)
+	}
+	credentialHash := sha256.Sum256([]byte(passwordHash))
+	temporaryPasswordDigest := sha256.Sum256([]byte(temporary))
+	staffID, err := store.ProvisionStaffAccountWithIdempotencyKey(
+		ctx, actorID, displayName, email, roleCode, keyHash[:], fingerprint[:], passwordHash, credentialHash[:], temporaryPasswordDigest[:],
+	)
+	if err != nil {
+		return StaffAccountProvision{}, err
+	}
+	return StaffAccountProvision{StaffID: staffID, TemporaryPassword: temporary}, nil
 }
 
 // ProvisionStaffAccount is the Auth-owned portion of staff onboarding. The new
@@ -186,4 +260,31 @@ func containsBootstrapRole(roles []string, want string) bool {
 		}
 	}
 	return false
+}
+
+
+// ActivateStaffAccountForProvisioning records the create saga's activation
+// atomically with Auth status. A replay after a later deactivation is a no-op.
+func (s *StaffAuthService) ActivateStaffAccountForProvisioning(
+	ctx context.Context,
+	actorID, targetID int64,
+	idempotencyKey string,
+) (bool, error) {
+	idempotencyKey = strings.ToLower(strings.TrimSpace(idempotencyKey))
+	if s == nil || s.store == nil || actorID <= 0 || targetID <= 0 ||
+		actorID == targetID || len(idempotencyKey) != 64 {
+		return false, domain.ErrInvalidInput
+	}
+	keyBytes, err := hex.DecodeString(idempotencyKey)
+	if err != nil || len(keyBytes) != 32 {
+		return false, domain.ErrInvalidInput
+	}
+	store, ok := s.store.(interface {
+		ActivateStaffAccountForProvisioning(context.Context, int64, int64, []byte) (bool, error)
+	})
+	if !ok {
+		return false, domain.ErrInvalidState
+	}
+	keyHash := sha256.Sum256(append([]byte("tele-arch/auth/staff-provision-key/v1:"), keyBytes...))
+	return store.ActivateStaffAccountForProvisioning(ctx, actorID, targetID, keyHash[:])
 }

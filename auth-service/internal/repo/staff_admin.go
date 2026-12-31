@@ -2,6 +2,8 @@ package repo
 
 import (
 	"context"
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"strings"
 
@@ -31,6 +33,118 @@ func (r *StaffAuthRepository) ProvisionStaffAccount(ctx context.Context, display
 	`, email, passwordHash).Scan(&staffID)
 	if err != nil {
 		return 0, mapDatabaseError("provision inactive staff credentials", err)
+	}
+	return staffID, nil
+}
+
+
+// ProvisionStaffAccountWithIdempotencyKey reserves and completes the Auth
+// identity in one transaction. The stable request key is stored only as a hash;
+// replay is allowed only while the original temporary credential hash is intact.
+func (r *StaffAuthRepository) ProvisionStaffAccountWithIdempotencyKey(
+	ctx context.Context,
+	actorID int64,
+	displayName, email, roleCode string,
+	idempotencyKeyHash, requestFingerprint []byte,
+	passwordHash string,
+	credentialHash, temporaryPasswordDigest []byte,
+) (int64, error) {
+	_ = displayName // Display name is User-owned; it is included only in the request fingerprint.
+	email = strings.ToLower(strings.TrimSpace(email))
+	if r == nil || r.pool == nil || actorID <= 0 ||
+		email == "" || len(email) > 254 || passwordHash == "" ||
+		(roleCode != "administrator" && roleCode != "curator") ||
+		len(idempotencyKeyHash) != 32 || len(requestFingerprint) != 32 || len(credentialHash) != 32 || len(temporaryPasswordDigest) != 32 {
+		return 0, domain.ErrInvalidInput
+	}
+
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return 0, mapDatabaseError("begin idempotent staff provisioning", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockStaffAuthorizationMutationTx(ctx, tx); err != nil {
+		return 0, err
+	}
+
+	// Auth independently checks the acting administrator. User Service is a
+	// trusted peer, but its actor ID is never accepted without an Auth-side check.
+	var authorizedActorID int64
+	actorErr := tx.QueryRow(ctx, `
+		SELECT actor.staff_id
+		  FROM auth.staff_auth_accounts actor
+		  JOIN auth.staff_role_assignments assignment
+		    ON assignment.staff_id = actor.staff_id AND assignment.revoked_at IS NULL
+		  JOIN auth.staff_roles role ON role.id = assignment.role_id
+		 WHERE actor.staff_id = $1 AND actor.auth_status = 'active'
+		   AND role.role_code = 'administrator'
+		 FOR UPDATE OF actor, assignment
+	`, actorID).Scan(&authorizedActorID)
+	if errors.Is(actorErr, pgx.ErrNoRows) {
+		return 0, domain.ErrForbidden
+	}
+	if actorErr != nil {
+		return 0, mapDatabaseError("authorize staff provisioning actor", actorErr)
+	}
+
+	var storedFingerprint, storedCredentialHash, storedTemporaryPasswordDigest []byte
+	var storedActorID, staffID int64
+	lookupErr := tx.QueryRow(ctx, `
+		SELECT request_fingerprint, credential_hash_digest, temporary_password_digest, actor_staff_id, staff_id
+		  FROM auth.staff_provisioning_commands
+		 WHERE idempotency_key_hash = $1
+		 FOR UPDATE
+	`, idempotencyKeyHash).Scan(
+		&storedFingerprint, &storedCredentialHash, &storedTemporaryPasswordDigest, &storedActorID, &staffID,
+	)
+	if lookupErr == nil {
+		if storedActorID != actorID ||
+			!bytes.Equal(storedFingerprint, requestFingerprint) ||
+			!bytes.Equal(storedTemporaryPasswordDigest, temporaryPasswordDigest) {
+			return 0, domain.ErrConflict
+		}
+		var currentPasswordHash string
+		if err := tx.QueryRow(ctx, `
+			SELECT password_hash
+			  FROM auth.staff_auth_accounts
+			 WHERE staff_id = $1
+			 FOR UPDATE
+		`, staffID).Scan(&currentPasswordHash); err != nil {
+			return 0, mapDatabaseError("verify replayed staff credential", err)
+		}
+		currentCredentialHash := sha256.Sum256([]byte(currentPasswordHash))
+		if !bytes.Equal(storedCredentialHash, currentCredentialHash[:]) {
+			return 0, domain.ErrConflict
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return 0, mapDatabaseError("commit replayed staff provisioning", err)
+		}
+		return staffID, nil
+	}
+	if !errors.Is(lookupErr, pgx.ErrNoRows) {
+		return 0, mapDatabaseError("lookup staff provisioning idempotency key", lookupErr)
+	}
+
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO auth.staff_auth_accounts (
+			login_email, password_hash, auth_status, must_change_password,
+			auth_version, authorization_revision, updated_at
+		)
+		VALUES ($1, $2, 'inactive', TRUE, 1, 1, clock_timestamp())
+		RETURNING staff_id
+	`, email, passwordHash).Scan(&staffID); err != nil {
+		return 0, mapDatabaseError("create idempotent inactive staff credentials", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO auth.staff_provisioning_commands (
+			idempotency_key_hash, request_fingerprint, actor_staff_id,
+			staff_id, credential_hash_digest, temporary_password_digest
+		) VALUES ($1, $2, $3, $4, $5, $6)
+	`, idempotencyKeyHash, requestFingerprint, actorID, staffID, credentialHash, temporaryPasswordDigest); err != nil {
+		return 0, mapDatabaseError("persist staff provisioning idempotency record", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, mapDatabaseError("commit idempotent staff provisioning", err)
 	}
 	return staffID, nil
 }

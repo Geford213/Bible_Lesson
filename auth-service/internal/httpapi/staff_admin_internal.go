@@ -19,8 +19,17 @@ type staffLifecycleAPI interface {
 }
 
 type provisionStaffAccountRequest struct {
-	DisplayName string `json:"display_name"`
-	Email string `json:"email"`
+	ActorStaffID  int64  `json:"actor_staff_id"`
+	DisplayName   string `json:"display_name"`
+	Email         string `json:"email"`
+	RoleCode      string `json:"role_code"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+
+type staffProvisioningActivationRequest struct {
+	ActorStaffID int64 `json:"actor_staff_id"`
+	IdempotencyKey string `json:"idempotency_key"`
 }
 
 type staffLifecycleActorRequest struct {
@@ -44,8 +53,10 @@ type resetStaffMFAByAdminRequest struct {
 func registerStaffLifecycleInternal(mux *http.ServeMux, h *Handler) {
 	mux.Handle("POST /internal/v1/auth/staff/bootstrap/administrator", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.bootstrapInternalAdministrator)))
 	mux.Handle("POST /internal/v1/auth/staff/accounts/provision", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.provisionInternalStaffAccount)))
+	mux.Handle("POST /internal/v1/auth/staff/accounts/provision-idempotent", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.provisionInternalStaffAccount)))
 	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/password/reset", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.resetInternalStaffPassword)))
 	mux.Handle("PATCH /internal/v1/auth/staff/accounts/{staffID}/status", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.setInternalStaffAccountStatus)))
+	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/provisioning/activate", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.activateInternalStaffProvisioning)))
 	mux.Handle("POST /internal/v1/auth/staff/accounts/{staffID}/mfa/reset", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.resetInternalStaffMFA)))
 }
 
@@ -55,11 +66,7 @@ func (h *Handler) staffLifecycle() (staffLifecycleAPI, bool) {
 }
 
 func (h *Handler) provisionInternalStaffAccount(w http.ResponseWriter, r *http.Request) {
-	api, ok := h.staffLifecycle()
-	if !ok {
-		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "staff_lifecycle_unavailable"})
-		return
-	}
+	setNoStoreHeaders(w)
 	if !requireJSON(w, r) {
 		return
 	}
@@ -68,7 +75,44 @@ func (h *Handler) provisionInternalStaffAccount(w http.ResponseWriter, r *http.R
 		writeDecodeError(w, err)
 		return
 	}
-	result, err := api.ProvisionStaffAccount(r.Context(), input.DisplayName, input.Email)
+
+	// Preserve the previous User->Auth internal contract during rolling
+	// deployments. New User Service versions always supply all idempotency
+	// fields and use the durable path below.
+	if input.ActorStaffID == 0 && input.RoleCode == "" && input.IdempotencyKey == "" {
+		legacyAPI, ok := h.staffLifecycle()
+		if !ok {
+			writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "staff_lifecycle_unavailable"})
+			return
+		}
+		result, err := legacyAPI.ProvisionStaffAccount(r.Context(), input.DisplayName, input.Email)
+		if err != nil {
+			writeServiceError(w, err, h.logger)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"staff_id": result.StaffID,
+			"temporary_password": result.TemporaryPassword,
+			"account_status": "inactive",
+		})
+		return
+	}
+
+	api, ok := h.api.(interface {
+		ProvisionStaffAccountWithIdempotencyKey(context.Context, int64, string, string, string, string) (service.StaffAccountProvision, error)
+	})
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "staff_lifecycle_unavailable"})
+		return
+	}
+	if input.ActorStaffID <= 0 || (input.RoleCode != "administrator" && input.RoleCode != "curator") ||
+		len(input.IdempotencyKey) != 64 {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_request"})
+		return
+	}
+	result, err := api.ProvisionStaffAccountWithIdempotencyKey(
+		r.Context(), input.ActorStaffID, input.DisplayName, input.Email, input.RoleCode, input.IdempotencyKey,
+	)
 	if err != nil {
 		writeServiceError(w, err, h.logger)
 		return
@@ -217,3 +261,43 @@ func (h *Handler) bootstrapInternalAdministrator(w http.ResponseWriter, r *http.
 	}
 	writeJSON(w, http.StatusOK, response)
 }
+
+
+// activateInternalStaffProvisioning runs the activation marker and account
+// status change as one Auth transaction. Replays never reactivate a disabled account.
+func (h *Handler) activateInternalStaffProvisioning(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	api, ok := h.api.(interface {
+		ActivateStaffAccountForProvisioning(context.Context, int64, int64, string) (bool, error)
+	})
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "staff_lifecycle_unavailable"})
+		return
+	}
+	targetID, ok := parsePositiveID(r.PathValue("staffID"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_staff_id"})
+		return
+	}
+	if !requireJSON(w, r) {
+		return
+	}
+	var input staffProvisioningActivationRequest
+	if err := decodeJSONBody(w, r, &input, 2<<10); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	if input.ActorStaffID <= 0 || len(input.IdempotencyKey) != 64 {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_request"})
+		return
+	}
+	completed, err := api.ActivateStaffAccountForProvisioning(
+		r.Context(), input.ActorStaffID, targetID, input.IdempotencyKey,
+	)
+	if err != nil {
+		writeServiceError(w, err, h.logger)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"activation_completed": completed})
+}
+

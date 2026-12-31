@@ -1,8 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createStaffAccount, listStaffAccounts, resetStaffMFA, resetStaffPassword, setStaffAccountStatus, type StaffAccount, type StaffIdentity } from './api'
 import './management.css'
 
 const messageOf = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback
+
+function newStaffCreateIdempotencyKey(): string {
+  const bytes = new Uint8Array(32)
+  window.crypto.getRandomValues(bytes)
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('')
+}
 
 export default function StaffManagementPage({ staff, onSessionExpired }: { staff: StaffIdentity; onSessionExpired: () => void }) {
   const [accounts, setAccounts] = useState<StaffAccount[]>([])
@@ -22,6 +28,7 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
   const [mfaResetCurrentPassword, setMfaResetCurrentPassword] = useState('')
   const [mfaResetTOTP, setMfaResetTOTP] = useState('')
   const [revision, setRevision] = useState(0)
+  const createRequest = useRef<{ fingerprint: string; key: string } | null>(null)
 
   const resetEmailMatches = passwordResetCandidate !== null &&
     passwordResetEmail.trim().toLowerCase() === passwordResetCandidate.email.trim().toLowerCase()
@@ -52,7 +59,50 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
     setCreatedPassword('')
     setBusy(true)
     try {
-      const created = await createStaffAccount(name, email, role)
+      const fingerprintInput = [name.trim(), email.trim().toLowerCase(), role].join('\n')
+      const fingerprintBytes = await window.crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode(fingerprintInput),
+      )
+      const fingerprint = Array.from(new Uint8Array(fingerprintBytes), (value) => value.toString(16).padStart(2, '0')).join('')
+
+      let pending = createRequest.current
+      let savedRequests: Record<string, string> = {}
+      try {
+        const saved = window.sessionStorage.getItem('staff-create-pending-v1')
+        if (saved) {
+          const parsed = JSON.parse(saved) as Record<string, unknown>
+          for (const [savedFingerprint, savedKey] of Object.entries(parsed)) {
+            if (/^[0-9a-f]{64}$/.test(savedFingerprint) && typeof savedKey === 'string' && /^[0-9a-f]{64}$/.test(savedKey)) {
+              savedRequests[savedFingerprint] = savedKey
+            }
+          }
+        }
+      } catch {
+        // The in-memory key still protects retries when session storage is unavailable.
+      }
+      if (!pending || pending.fingerprint !== fingerprint) {
+        const savedKey = savedRequests[fingerprint]
+        pending = { fingerprint, key: savedKey ?? newStaffCreateIdempotencyKey() }
+      }
+      createRequest.current = pending
+      savedRequests[fingerprint] = pending.key
+      const savedEntries = Object.entries(savedRequests).slice(-20)
+      try {
+        window.sessionStorage.setItem('staff-create-pending-v1', JSON.stringify(Object.fromEntries(savedEntries)))
+      } catch {
+        // Keep the key in memory if this browser disables session storage.
+      }
+
+      const created = await createStaffAccount(name, email, role, pending.key)
+      createRequest.current = null
+      delete savedRequests[fingerprint]
+      try {
+        if (Object.keys(savedRequests).length === 0) window.sessionStorage.removeItem('staff-create-pending-v1')
+        else window.sessionStorage.setItem('staff-create-pending-v1', JSON.stringify(savedRequests))
+      } catch {
+        // A stale saved key is harmless; a different request fingerprint generates a new key.
+      }
       setCreatedPassword(created.temporary_password)
       setNotice(`Учётная запись ${created.account.email} создана. Передайте временный пароль сотруднику лично; он должен сменить его при первом входе.`)
       setName('')

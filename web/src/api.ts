@@ -751,10 +751,11 @@ export async function listStaffAccounts(signal?: AbortSignal): Promise<StaffAcco
   return body.accounts
 }
 
-export async function createStaffAccount(displayName: string, email: string, roleCode: 'administrator' | 'curator'): Promise<CreatedStaffAccount> {
+export async function createStaffAccount(displayName: string, email: string, roleCode: 'administrator' | 'curator', idempotencyKey: string): Promise<CreatedStaffAccount> {
+  if (!/^[0-9a-f]{64}$/i.test(idempotencyKey)) throw new Error('Некорректный ключ идемпотентности создания сотрудника.')
   const response = await fetch('/api/v1/staff/admin/staff', {
     method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...csrfHeaders() },
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey, ...csrfHeaders() },
     cache: 'no-store', credentials: 'same-origin',
     body: JSON.stringify({ display_name: displayName.trim(), email: email.trim(), role_code: roleCode }),
   })

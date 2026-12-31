@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"strings"
 
@@ -11,69 +12,71 @@ import (
 
 // CreateStaffBusinessProfile persists only User-owned business data. The Auth
 // account is still inactive and remains owned by Auth while the provisioning
-// saga assigns its first role through the Auth internal API.
-func (r *StaffManagementRepository) CreateStaffBusinessProfile(
-	ctx context.Context,
-	actorID, targetID int64,
-	displayName string,
+// saga assigns its first role through the Autfunc (r *StaffManagementRepository) CreateStaffBusinessProfile(
+	ctx context.Context, actorID, targetID int64, displayName, idempotencyKey string,
 ) (models.StaffAccountSummary, error) {
 	displayName = strings.TrimSpace(displayName)
-	if r == nil || r.pool == nil || actorID <= 0 || targetID <= 0 || actorID == targetID ||
-		displayName == "" || len(displayName) > 200 {
+	idempotencyKey = strings.ToLower(strings.TrimSpace(idempotencyKey))
+	if r == nil || r.pool == nil || actorID <= 0 || targetID <= 0 || actorID == targetID || displayName == "" || len(displayName) > 200 || len(idempotencyKey) != 64 {
 		return models.StaffAccountSummary{}, ErrInvalidInput
 	}
-
+	if _, err := hex.DecodeString(idempotencyKey); err != nil { return models.StaffAccountSummary{}, ErrInvalidInput }
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return models.StaffAccountSummary{}, mapDatabaseError("begin staff business profile provisioning", err)
-	}
+	if err != nil { return models.StaffAccountSummary{}, mapDatabaseError("begin staff business profile provisioning", err) }
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := requireActiveRoleTx(ctx, tx, actorID, "administrator"); err != nil {
-		return models.StaffAccountSummary{}, err
-	}
+	if err := requireActiveRoleTx(ctx, tx, actorID, "administrator"); err != nil { return models.StaffAccountSummary{}, err }
 
-	if _, err := tx.Exec(ctx, `
+	inserted := false
+	err = tx.QueryRow(ctx, `
 		INSERT INTO "user".staff_profiles (
-			staff_id, display_name, business_status, provisioning_state
-		) VALUES ($1, $2, 'pending', 'pending')
+			staff_id, display_name, business_status, provisioning_state, provisioning_idempotency_key
+		) VALUES ($1, $2, 'pending', 'pending', $3)
 		ON CONFLICT (staff_id) DO NOTHING
-	`, targetID, displayName); err != nil {
+		RETURNING staff_id
+	`, targetID, displayName, idempotencyKey).Scan(new(int64))
+	if err == nil { inserted = true } else if !errors.Is(err, pgx.ErrNoRows) {
 		return models.StaffAccountSummary{}, mapDatabaseError("create User staff business profile", err)
 	}
 
 	var account models.StaffAccountSummary
-	var storedName string
+	var storedName, storedKey string
 	err = tx.QueryRow(ctx, `
-		SELECT staff_id, display_name, created_at
-		FROM "user".staff_profiles
-		WHERE staff_id = $1
-		FOR UPDATE
-	`, targetID).Scan(&account.ID, &storedName, &account.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return models.StaffAccountSummary{}, ErrNotFound
-	}
-	if err != nil {
-		return models.StaffAccountSummary{}, mapDatabaseError("read provisioned User staff profile", err)
-	}
-	if storedName != displayName {
-		return models.StaffAccountSummary{}, ErrConflict
-	}
-	account.DisplayName = storedName
-	account.AccountStatus = "pending"
+		SELECT staff_id, display_name, created_at, COALESCE(provisioning_idempotency_key, '')
+		FROM "user".staff_profiles WHERE staff_id = $1 FOR UPDATE
+	`, targetID).Scan(&account.ID, &storedName, &account.CreatedAt, &storedKey)
+	if errors.Is(err, pgx.ErrNoRows) { return models.StaffAccountSummary{}, ErrNotFound }
+	if err != nil { return models.StaffAccountSummary{}, mapDatabaseError("read provisioned User staff profile", err) }
+	if storedName != displayName || storedKey != idempotencyKey { return models.StaffAccountSummary{}, ErrConflict }
+	account.DisplayName, account.AccountStatus = storedName, "pending"
 
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO "user".audit_outbox (
-			actor_type, actor_id, action, entity_type, entity_id, details
-		) VALUES ('staff', $1::text, 'staff.business_profile.provisioned',
-		          'staff_profile', $2::text, jsonb_build_object('business_status', 'pending'))
-	`, actorID, targetID); err != nil {
-		return models.StaffAccountSummary{}, mapDatabaseError("append staff profile provisioning audit event", err)
+	// Audit the creation once. Replaying this command must not append a second event.
+	if inserted {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO "user".audit_outbox (actor_type, actor_id, action, entity_type, entity_id, details)
+			VALUES ('staff', $1::text, 'staff.business_profile.provisioned', 'staff_profile', $2::text,
+			        jsonb_build_object('business_status', 'pending'))
+		`, actorID, targetID); err != nil {
+			return models.StaffAccountSummary{}, mapDatabaseError("append staff profile provisioning audit event", err)
+		}
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return models.StaffAccountSummary{}, mapDatabaseError("commit User staff business profile", err)
-	}
+	if err := tx.Commit(ctx); err != nil { return models.StaffAccountSummary{}, mapDatabaseError("commit User staff business profile", err) }
 	return account, nil
+}
+
+// GetStaffBusinessProvisioningState reads the saga state only for the exact command that created the profile.
+func (r *StaffManagementRepository) GetStaffBusinessProvisioningState(ctx context.Context, staffID int64, idempotencyKey string) (string, error) {
+	idempotencyKey = strings.ToLower(strings.TrimSpace(idempotencyKey))
+	if r == nil || r.pool == nil || staffID <= 0 || len(idempotencyKey) != 64 { return "", ErrInvalidInput }
+	if _, err := hex.DecodeString(idempotencyKey); err != nil { return "", ErrInvalidInput }
+	ctx = withUserServiceRLSContext(ctx)
+	var state string
+	err := r.pool.QueryRow(ctx, `
+		SELECT provisioning_state FROM "user".staff_profiles
+		WHERE staff_id = $1 AND provisioning_idempotency_key = $2
+	`, staffID, idempotencyKey).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) { return "", ErrConflict }
+	if err != nil { return "", mapDatabaseError("read User staff provisioning state", err) }
+	return state, nil
 }
 
 // SyncStaffAuthorizationProjection is retained for compatibility with callers
@@ -174,16 +177,24 @@ func (r *StaffManagementRepository) SetStaffBusinessProvisioningState(
 	}
 	tag, err := r.pool.Exec(ctx, `
 		UPDATE "user".staff_profiles
-		SET business_status = $2,
+		SET business_status = CASE WHEN business_status = 'pending' THEN $2 ELSE business_status END,
 		    provisioning_state = $3,
 		    provisioned_at = CASE WHEN $3 = 'active' THEN COALESCE(provisioned_at, clock_timestamp()) ELSE provisioned_at END,
 		    updated_at = clock_timestamp()
 		WHERE staff_id = $1
+		  AND (provisioning_state <> 'active' OR $3 = 'active')
 	`, staffID, businessStatus, provisioningState)
 	if err != nil {
 		return mapDatabaseError("update User staff business provisioning state", err)
 	}
 	if tag.RowsAffected() != 1 {
+		var exists bool
+		if err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM "user".staff_profiles WHERE staff_id = $1)`, staffID).Scan(&exists); err != nil {
+			return mapDatabaseError("verify User staff business profile after provisioning state update", err)
+		}
+		if exists {
+			return ErrConflict
+		}
 		return ErrNotFound
 	}
 	return nil

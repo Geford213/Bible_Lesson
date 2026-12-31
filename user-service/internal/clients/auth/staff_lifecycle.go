@@ -140,3 +140,49 @@ func (c *Client) BootstrapAdministrator(
 	}
 	return result, nil
 }
+
+// ProvisionStaffAccountWithIdempotencyKey forwards the stable create-operation
+// identity to Auth. The key must be reused by callers when retrying after a timeout.
+func (c *Client) ProvisionStaffAccountWithIdempotencyKey(
+	ctx context.Context, actorID int64, displayName, email, roleCode, idempotencyKey string,
+) (StaffAccountProvision, error) {
+	var result StaffAccountProvision
+	if c == nil || actorID <= 0 || len(idempotencyKey) != 64 { return result, ErrUnavailable }
+	if err := c.post(ctx, "/internal/v1/auth/staff/accounts/provision-idempotent", map[string]any{
+		"actor_staff_id": actorID, "display_name": strings.TrimSpace(displayName),
+		"email": strings.ToLower(strings.TrimSpace(email)), "role_code": roleCode,
+		"idempotency_key": strings.ToLower(strings.TrimSpace(idempotencyKey)),
+	}, &result); err != nil { return StaffAccountProvision{}, err }
+	if result.StaffID <= 0 || len(result.TemporaryPassword) < 32 ||
+		(result.AccountStatus != "" && result.AccountStatus != "inactive") { return StaffAccountProvision{}, ErrUnavailable }
+	result.AccountStatus = "inactive"
+	return result, nil
+}
+
+
+// ActivateStaffAccountForProvisioning replays the exact Auth onboarding
+// activation command. The returned marker is durable even if the account was
+// subsequently deactivated by another administrator.
+func (c *Client) ActivateStaffAccountForProvisioning(
+	ctx context.Context,
+	actorID, targetID int64,
+	idempotencyKey string,
+) (bool, error) {
+	if c == nil || actorID <= 0 || targetID <= 0 || len(idempotencyKey) != 64 {
+		return false, ErrUnauthorized
+	}
+	var result struct {
+		ActivationCompleted bool `json:"activation_completed"`
+	}
+	path := "/internal/v1/auth/staff/accounts/" + strconv.FormatInt(targetID, 10) + "/provisioning/activate"
+	if err := c.post(ctx, path, map[string]any{
+		"actor_staff_id": actorID,
+		"idempotency_key": strings.ToLower(strings.TrimSpace(idempotencyKey)),
+	}, &result); err != nil {
+		return false, err
+	}
+	if !result.ActivationCompleted {
+		return false, ErrUnavailable
+	}
+	return true, nil
+}

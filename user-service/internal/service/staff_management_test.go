@@ -31,6 +31,8 @@ type staffManagementStoreStub struct {
 	provisioningStates []string
 	businessProfile models.StaffAccountSummary
 	provisioningErr error
+	provisioningKey string
+	provisioningState string
 	authorizationCommands map[string]staffAuthorizationCommandRecord
 	reservationRevisions []int64
 	completedCommands map[string]int64
@@ -149,17 +151,36 @@ func (s *staffManagementStoreStub) SyncStaffAuthorizationProjectionWithPermissio
 	return s.SyncStaffAuthorizationProjection(ctx, staffID, status, roles, revision, email)
 }
 
-func (s *staffManagementStoreStub) CreateStaffBusinessProfile(_ context.Context, actorID, staffID int64, displayName string) (models.StaffAccountSummary, error) {
-	s.businessProfile = models.StaffAccountSummary{
-		ID: staffID, DisplayName: displayName, AccountStatus: "inactive",
+func (s *staffManagementStoreStub) CreateStaffBusinessProfile(_ context.Context, actorID, staffID int64, displayName, key string) (models.StaffAccountSummary, error) {
+	s.profileWrites++
+	if s.provisioningKey != "" && s.provisioningKey != key {
+		return models.StaffAccountSummary{}, models.ErrConflict
+	}
+	if s.businessProfile.ID == 0 {
+		s.businessProfile = models.StaffAccountSummary{ID: staffID, DisplayName: displayName, AccountStatus: "pending"}
+		s.provisioningKey = key
+		s.provisioningState = "pending"
+	}
+	if s.businessProfile.ID != staffID || s.businessProfile.DisplayName != displayName {
+		return models.StaffAccountSummary{}, models.ErrConflict
 	}
 	s.actorID = actorID
 	return s.businessProfile, nil
 }
 
+func (s *staffManagementStoreStub) GetStaffBusinessProvisioningState(_ context.Context, staffID int64, key string) (string, error) {
+	if s.businessProfile.ID != staffID || s.provisioningKey != key {
+		return "", models.ErrConflict
+	}
+	return s.provisioningState, nil
+}
+
 func (s *staffManagementStoreStub) SetStaffBusinessProvisioningState(_ context.Context, _ int64, _, state string) error {
 	s.provisioningStates = append(s.provisioningStates, state)
-	return s.provisioningErr
+	if s.provisioningErr != nil { return s.provisioningErr }
+	if s.provisioningState == "active" && state != "active" { return models.ErrConflict }
+	s.provisioningState = state
+	return nil
 }
 
 type staffAccountAuthStub struct {
@@ -170,6 +191,13 @@ type staffAccountAuthStub struct {
 	email string
 	provision authclient.StaffAccountProvision
 	provisionErr error
+	provisionIdempotencyKey string
+	provisionActorID int64
+	provisionRoleCode string
+	provisionIdempotencyKeys []string
+	provisionDisplayName string
+	provisionEmail string
+	provisionLostResponseOnce bool
 	grantExpectedRevisions []int64
 	revokeExpectedRevisions []int64
 	grantTargets []int64
@@ -184,6 +212,13 @@ type staffAccountAuthStub struct {
 	statusTarget int64
 	status string
 	statusErr error
+	statusLostResponseOnce bool
+	statusCalls int
+	activationCalls int
+	activationKey string
+	activationActorID int64
+	activationTargetID int64
+	activationCompleted bool
 	resetPasswordActor int64
 	resetPasswordTarget int64
 	resetPassword string
@@ -320,21 +355,78 @@ func (s *staffAccountAuthStub) RevokeStaffRole(_ context.Context, _ int64, expec
 func (s *staffAccountAuthStub) ProvisionStaffAccount(_ context.Context, displayName, email string) (authclient.StaffAccountProvision, error) {
 	s.provisionCalls++
 	s.displayName, s.email = displayName, email
-	if s.provisionErr != nil {
-		return authclient.StaffAccountProvision{}, s.provisionErr
+	if s.provisionErr != nil { return authclient.StaffAccountProvision{}, s.provisionErr }
+	return s.provision, nil
+}
+
+func (s *staffAccountAuthStub) ProvisionStaffAccountWithIdempotencyKey(
+	_ context.Context, actorID int64, displayName, email, roleCode, key string,
+) (authclient.StaffAccountProvision, error) {
+	s.provisionCalls++
+	s.provisionIdempotencyKeys = append(s.provisionIdempotencyKeys, key)
+	if s.provisionErr != nil { return authclient.StaffAccountProvision{}, s.provisionErr }
+	if s.provisionIdempotencyKey != "" {
+		if s.provisionIdempotencyKey != key || s.provisionActorID != actorID ||
+			s.provisionDisplayName != displayName || s.provisionEmail != email || s.provisionRoleCode != roleCode {
+			return authclient.StaffAccountProvision{}, models.ErrConflict
+		}
+		s.displayName, s.email = displayName, email
+		return s.provision, nil
+	}
+	s.provisionIdempotencyKey = key
+	s.provisionActorID, s.provisionRoleCode = actorID, roleCode
+	s.provisionDisplayName, s.provisionEmail = displayName, email
+	s.displayName, s.email = displayName, email
+	if s.provisionLostResponseOnce {
+		s.provisionLostResponseOnce = false
+		return authclient.StaffAccountProvision{}, authclient.ErrUnavailable
 	}
 	return s.provision, nil
 }
 
-func (s *staffAccountAuthStub) SetStaffAccountStatus(_ context.Context, actorID, targetID int64, status string) error {
-	s.statusActor, s.statusTarget, s.status = actorID, targetID, status
-	if s.statusErr != nil {
-		return s.statusErr
+
+
+func (s *staffAccountAuthStub) ActivateStaffAccountForProvisioning(
+	_ context.Context, actorID, targetID int64, key string,
+) (bool, error) {
+	s.activationCalls++
+	if s.activationKey != "" {
+		if s.activationKey != key || s.activationActorID != actorID || s.activationTargetID != targetID {
+			return false, models.ErrConflict
+		}
+		if s.activationCompleted {
+			return true, nil
+		}
 	}
+	s.activationKey, s.activationActorID, s.activationTargetID = key, actorID, targetID
+	s.statusActor, s.statusTarget, s.status = actorID, targetID, "active"
+	if s.statusErr != nil { return false, s.statusErr }
+	snapshot := s.snapshots[targetID]
+	if snapshot.AuthStatus != "active" {
+		snapshot.AuthStatus = "active"
+		snapshot.AuthorizationRevision++
+		s.snapshots[targetID] = snapshot
+	}
+	s.activationCompleted = true
+	if s.statusLostResponseOnce {
+		s.statusLostResponseOnce = false
+		return false, authclient.ErrUnavailable
+	}
+	return true, nil
+}
+
+func (s *staffAccountAuthStub) SetStaffAccountStatus(_ context.Context, actorID, targetID int64, status string) error {
+	s.statusCalls++
+	s.statusActor, s.statusTarget, s.status = actorID, targetID, status
+	if s.statusErr != nil { return s.statusErr }
 	snapshot := s.snapshots[targetID]
 	snapshot.AuthStatus = status
 	snapshot.AuthorizationRevision++
 	s.snapshots[targetID] = snapshot
+	if s.statusLostResponseOnce {
+		s.statusLostResponseOnce = false
+		return authclient.ErrUnavailable
+	}
 	return nil
 }
 
@@ -422,7 +514,8 @@ func TestCreateStaffAccountUsesProvisionedTargetRevisionAndActivatesAfterGrant(t
 	}
 	management := NewStaffManagementServiceWithAuth(store, auth)
 
-	created, err := management.CreateStaffAccount(context.Background(), 7, " Curator ", " CURATOR@Example.com ", "curator")
+	actorCtx := repository.WithActorRLS(context.Background(), 7, 11, "validated-session-for-staff-7")
+	created, err := management.CreateStaffAccount(actorCtx, 7, " Curator ", " CURATOR@Example.com ", "curator")
 	if err != nil {
 		t.Fatalf("CreateStaffAccount() error = %v", err)
 	}
@@ -457,7 +550,8 @@ func TestCreateStaffAccountDoesNotReturnTemporaryPasswordWhenAuthActivationFails
 	auth.statusErr = activationErr
 	management := NewStaffManagementServiceWithAuth(store, auth)
 
-	created, err := management.CreateStaffAccount(context.Background(), 7, "Curator", "curator@example.com", "curator")
+	actorCtx := repository.WithActorRLS(context.Background(), 7, 11, "validated-session-for-staff-7")
+	created, err := management.CreateStaffAccount(actorCtx, 7, "Curator", "curator@example.com", "curator")
 	if !errors.Is(err, activationErr) {
 		t.Fatalf("CreateStaffAccount() error = %v, want activation error", err)
 	}
@@ -654,5 +748,102 @@ func TestStaffManagementRejectsMalformedActorRLSContextInsteadOfTreatingItAsServ
 	}
 	if len(store.reservationRevisions) != 0 || len(store.authorizationCommands) != 0 {
 		t.Fatalf("malformed actor context was treated as trusted service context: %+v", store)
+	}
+}
+
+
+// A committed but unacknowledged provisioning request must replay the same
+// Auth identity and continue from the existing User saga without duplication.
+func TestCreateStaffAccountResumesAfterLostProvisionAndActivationResponses(t *testing.T) {
+	store := &staffManagementStoreStub{}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 7, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 11},
+		authclient.StaffAuthorizationSnapshot{StaffID: 31, AuthStatus: "inactive", AuthorizationRevision: 1, LoginEmail: "curator@example.com"},
+	)
+	auth.provision = authclient.StaffAccountProvision{StaffID: 31, TemporaryPassword: "same-temporary-password", AccountStatus: "inactive"}
+	auth.provisionLostResponseOnce = true
+	auth.statusLostResponseOnce = true
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	ctx := repository.WithActorRLS(context.Background(), 7, 11, "validated-session-for-staff-7")
+	key := "1111111111111111111111111111111111111111111111111111111111111111"
+
+	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
+		t.Fatalf("first create error = %v, want simulated lost Auth provisioning response", err)
+	}
+	if store.businessProfile.ID != 0 { t.Fatal("User profile must not be created before Auth provisioning is acknowledged") }
+
+	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
+		t.Fatalf("second create error = %v, want simulated lost activation response", err)
+	}
+	if store.businessProfile.ID != 31 || store.provisioningState != "role_assigned" || auth.snapshots[31].AuthStatus != "active" {
+		t.Fatalf("saga did not retain resumable state after activation committed: profile=%+v state=%q auth=%+v",
+			store.businessProfile, store.provisioningState, auth.snapshots[31])
+	}
+
+	// Simulate a later administrative deactivation after Auth committed the
+	// activation marker, but before User finalized its saga state.
+	snapshot := auth.snapshots[31]
+	snapshot.AuthStatus = "inactive"
+	snapshot.AuthorizationRevision++
+	auth.snapshots[31] = snapshot
+
+	created, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key)
+	if err != nil { t.Fatalf("resume create: %v", err) }
+	if created.Account.ID != 31 || created.Account.AccountStatus != "inactive" ||
+		created.TemporaryPassword != "same-temporary-password" ||
+		store.businessProfile.ID != 31 || store.provisioningState != "active" {
+		t.Fatalf("unexpected resumed result/state: result=%+v profile=%+v state=%q", created, store.businessProfile, store.provisioningState)
+	}
+	if auth.provisionCalls != 3 || auth.activationCalls != 2 || store.profileWrites != 2 {
+		t.Fatalf("retries duplicated provisioning or activation: authProvision=%d activationCalls=%d profileCalls=%d",
+			auth.provisionCalls, auth.activationCalls, store.profileWrites)
+	}
+}
+
+// Replaying a completed operation must not reverse a later account deactivation.
+func TestCreateStaffAccountReplayDoesNotReactivateLaterDisabledStaff(t *testing.T) {
+	store := &staffManagementStoreStub{}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 7, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 11},
+		authclient.StaffAuthorizationSnapshot{StaffID: 31, AuthStatus: "inactive", AuthorizationRevision: 1, LoginEmail: "curator@example.com"},
+	)
+	auth.provision = authclient.StaffAccountProvision{StaffID: 31, TemporaryPassword: "same-temporary-password", AccountStatus: "inactive"}
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	ctx := repository.WithActorRLS(context.Background(), 7, 11, "validated-session-for-staff-7")
+	key := "2222222222222222222222222222222222222222222222222222222222222222"
+
+	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key); err != nil {
+		t.Fatalf("initial create: %v", err)
+	}
+	activationCalls := auth.activationCalls
+	snapshot := auth.snapshots[31]
+	snapshot.AuthStatus = "inactive"
+	snapshot.AuthorizationRevision++
+	auth.snapshots[31] = snapshot
+
+	created, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key)
+	if err != nil { t.Fatalf("completed replay: %v", err) }
+	if auth.activationCalls != activationCalls || created.Account.AccountStatus != "inactive" {
+		t.Fatalf("completed replay repeated activation or returned stale status: calls=%d/%d result=%+v",
+			auth.activationCalls, activationCalls, created.Account)
+	}
+}
+
+// Reusing one operation key for a different role/payload is a conflict.
+func TestCreateStaffAccountRejectsIdempotencyKeyReuseWithDifferentPayload(t *testing.T) {
+	store := &staffManagementStoreStub{}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 7, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 11},
+		authclient.StaffAuthorizationSnapshot{StaffID: 31, AuthStatus: "inactive", AuthorizationRevision: 1, LoginEmail: "curator@example.com"},
+	)
+	auth.provision = authclient.StaffAccountProvision{StaffID: 31, TemporaryPassword: "same-temporary-password", AccountStatus: "inactive"}
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	ctx := repository.WithActorRLS(context.Background(), 7, 11, "validated-session-for-staff-7")
+	key := "3333333333333333333333333333333333333333333333333333333333333333"
+	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key); err != nil {
+		t.Fatalf("initial create: %v", err)
+	}
+	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "administrator", key); !errors.Is(err, models.ErrConflict) {
+		t.Fatalf("same key with a different role error = %v, want conflict", err)
 	}
 }

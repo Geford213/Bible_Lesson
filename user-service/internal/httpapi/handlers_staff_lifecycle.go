@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 	"strings"
 
@@ -31,6 +33,20 @@ type staffResetMFARequest struct {
 	Reason string `json:"reason"`
 }
 
+func staffCreateIdempotencyKey(r *http.Request) (string, bool) {
+	values := r.Header.Values("Idempotency-Key")
+	if len(values) == 0 {
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil { return "", false }
+		return hex.EncodeToString(raw), true
+	}
+	if len(values) != 1 { return "", false }
+	key := strings.ToLower(strings.TrimSpace(values[0]))
+	if len(key) != 64 { return "", false }
+	if _, err := hex.DecodeString(key); err != nil { return "", false }
+	return key, true
+}
+
 func staffAdminIdentity(w http.ResponseWriter, r *http.Request) (authclient.StaffIdentity, bool) {
 	identity, ok := middleware.StaffIdentity(r)
 	if !ok || identity.StaffID <= 0 {
@@ -45,6 +61,8 @@ func staffAdminIdentity(w http.ResponseWriter, r *http.Request) (authclient.Staf
 }
 
 func (s *Server) staffCreateAccount(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	identity, ok := staffAdminIdentity(w, r)
 	if !ok {
 		return
@@ -56,11 +74,14 @@ func (s *Server) staffCreateAccount(w http.ResponseWriter, r *http.Request) {
 	input.DisplayName = strings.TrimSpace(input.DisplayName)
 	input.Email = strings.TrimSpace(input.Email)
 	input.RoleCode = strings.TrimSpace(input.RoleCode)
-	created, err := s.deps.Management.CreateStaffAccount(r.Context(), identity.StaffID, input.DisplayName, input.Email, input.RoleCode)
+	idempotencyKey, ok := staffCreateIdempotencyKey(r)
+	if !ok { writeError(w, http.StatusBadRequest, "invalid_idempotency_key"); return }
+	created, err := s.deps.Management.CreateStaffAccountWithIdempotencyKey(r.Context(), identity.StaffID, input.DisplayName, input.Email, input.RoleCode, idempotencyKey)
 	if err != nil {
 		mapError(w, err)
 		return
 	}
+	w.Header().Set("Idempotency-Key", idempotencyKey)
 	writeJSON(w, http.StatusCreated, staffCreateAccountResponse{
 		Account: created.Account,
 		TemporaryPassword: created.TemporaryPassword,
