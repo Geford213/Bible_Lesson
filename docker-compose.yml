@@ -251,7 +251,7 @@ services:
       TRUSTED_UPSTREAM_PROXY_CIDR: "${TRUSTED_UPSTREAM_PROXY_CIDR:-172.30.250.1/32}"
       NGINX_ENVSUBST_FILTER: "^TRUSTED_UPSTREAM_PROXY_CIDR$"
     ports:
-      - "127.0.0.1:${NGINX_PORT:-8080}:8080"
+      - "127.0.0.1:18080:8080"
     networks:
       edge_net:
         ipv4_address: "${DOCKER_NGINX_IPV4:-172.30.250.10}"
@@ -615,7 +615,6 @@ volumes:
 networks:
   edge_net:
     driver: bridge
-    internal: true
     ipam:
       config:
         - subnet: "${DOCKER_EDGE_SUBNET:-172.30.250.0/24}"

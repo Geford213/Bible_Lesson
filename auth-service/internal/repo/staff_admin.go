@@ -131,7 +131,9 @@ func (r *StaffAuthRepository) SetStaffAccountStatus(ctx context.Context, actorID
 	}
 	var adminRoleID int64
 	if err := tx.QueryRow(ctx, "SELECT id FROM auth.staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) { return domain.ErrInvalidState }
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrInvalidState
+		}
 		return mapDatabaseError("lock administrator role for status change", err)
 	}
 	var actorIsAdmin bool
@@ -145,11 +147,15 @@ func (r *StaffAuthRepository) SetStaffAccountStatus(ctx context.Context, actorID
 	`, actorID, adminRoleID).Scan(&actorIsAdmin); err != nil {
 		return mapDatabaseError("verify administrator for status change", err)
 	}
-	if !actorIsAdmin { return domain.ErrInvalidState }
+	if !actorIsAdmin {
+		return domain.ErrInvalidState
+	}
 
 	var oldStatus string
 	if err := tx.QueryRow(ctx, "SELECT auth_status FROM auth.staff_auth_accounts WHERE id = $1 FOR UPDATE", targetID).Scan(&oldStatus); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) { return domain.ErrNotFound }
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrNotFound
+		}
 		return mapDatabaseError("lock target staff account for status change", err)
 	}
 	if oldStatus == status {
@@ -189,7 +195,9 @@ func (r *StaffAuthRepository) SetStaffAccountStatus(ctx context.Context, actorID
 		`, adminRoleID).Scan(&activeAdmins); err != nil {
 			return mapDatabaseError("count active administrators", err)
 		}
-		if activeAdmins <= 1 { return domain.ErrInvalidState }
+		if activeAdmins <= 1 {
+			return domain.ErrInvalidState
+		}
 	}
 	var newAuthorizationRevision int64
 	if err := tx.QueryRow(ctx, `
@@ -210,10 +218,14 @@ func (r *StaffAuthRepository) SetStaffAccountStatus(ctx context.Context, actorID
 			return mapDatabaseError("invalidate staff MFA challenges after deactivation", err)
 		}
 		cancelledRotations, err = cancelPendingStaffMFADeviceRotationsTx(ctx, tx, targetID)
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 	}
 	sessionTag, err := tx.Exec(ctx, "UPDATE auth.staff_sessions SET revoked_at = now() WHERE staff_id = $1 AND revoked_at IS NULL", targetID)
-	if err != nil { return mapDatabaseError("revoke sessions after staff status change", err) }
+	if err != nil {
+		return mapDatabaseError("revoke sessions after staff status change", err)
+	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
 		VALUES ($1, 'staff.account.status_change', 'staff_account', $2,
@@ -233,7 +245,9 @@ func (r *StaffAuthRepository) SetStaffAccountStatus(ctx context.Context, actorID
 	`, actorID, targetID, status, newAuthorizationRevision); err != nil {
 		return mapDatabaseError("publish staff authorization status change", err)
 	}
-	if err := tx.Commit(ctx); err != nil { return mapDatabaseError("commit staff account status change", err) }
+	if err := tx.Commit(ctx); err != nil {
+		return mapDatabaseError("commit staff account status change", err)
+	}
 	return nil
 }
 
@@ -255,14 +269,18 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 		return domain.ErrInvalidInput
 	}
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil { return mapDatabaseError("begin administrative MFA reset", err) }
+	if err != nil {
+		return mapDatabaseError("begin administrative MFA reset", err)
+	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if err := lockStaffAuthorizationMutationTx(ctx, tx); err != nil {
 		return err
 	}
 	var adminRoleID int64
 	if err := tx.QueryRow(ctx, "SELECT id FROM auth.staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) { return domain.ErrInvalidState }
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrInvalidState
+		}
 		return mapDatabaseError("lock administrator role for MFA reset", err)
 	}
 	var actorOK int64
@@ -281,8 +299,12 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 		  AND actor.mfa_secret_ciphertext IS NOT NULL
 		FOR SHARE OF actor, assignment, session
 	`, actorID, adminRoleID, actorSessionHash[:], expectedActorAuthVersion).Scan(&actorOK)
-	if errors.Is(err, pgx.ErrNoRows) { return domain.ErrInvalidState }
-	if err != nil { return mapDatabaseError("verify current administrator MFA session", err) }
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrInvalidState
+	}
+	if err != nil {
+		return mapDatabaseError("verify current administrator MFA session", err)
+	}
 	var recentlyReset bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -293,17 +315,27 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 	`, actorID).Scan(&recentlyReset); err != nil {
 		return mapDatabaseError("check administrative MFA reset cooldown", err)
 	}
-	if recentlyReset { return domain.ErrRateLimited }
+	if recentlyReset {
+		return domain.ErrRateLimited
+	}
 
 	var targetEmail, targetStatus string
 	var targetMFAEnabled bool
 	err = tx.QueryRow(ctx, `
 		SELECT login_email, auth_status, mfa_enabled FROM auth.staff_auth_accounts WHERE id = $1 FOR UPDATE
 	`, targetID).Scan(&targetEmail, &targetStatus, &targetMFAEnabled)
-	if errors.Is(err, pgx.ErrNoRows) { return domain.ErrNotFound }
-	if err != nil { return mapDatabaseError("lock target staff account for MFA reset", err) }
-	if targetStatus != "active" || !targetMFAEnabled { return domain.ErrInvalidState }
-	if targetEmail == "" || !strings.EqualFold(targetEmail, confirmationEmail) { return domain.ErrInvalidInput }
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound
+	}
+	if err != nil {
+		return mapDatabaseError("lock target staff account for MFA reset", err)
+	}
+	if targetStatus != "active" || !targetMFAEnabled {
+		return domain.ErrInvalidState
+	}
+	if targetEmail == "" || !strings.EqualFold(targetEmail, confirmationEmail) {
+		return domain.ErrInvalidInput
+	}
 
 	var targetIsAdmin bool
 	if err := tx.QueryRow(ctx, `
@@ -323,18 +355,26 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 		`, adminRoleID).Scan(&enabledAdmins); err != nil {
 			return mapDatabaseError("count MFA-enabled administrators", err)
 		}
-		if enabledAdmins <= 1 { return domain.ErrInvalidState }
+		if enabledAdmins <= 1 {
+			return domain.ErrInvalidState
+		}
 	}
 	rotationTag, err := tx.Exec(ctx, `
 		UPDATE auth.staff_mfa_device_rotations
 		SET status = 'cancelled', pending_secret_ciphertext = NULL, finished_at = now()
 		WHERE staff_id = $1 AND status = 'pending'
 	`, targetID)
-	if err != nil { return mapDatabaseError("cancel pending target MFA rotations", err) }
+	if err != nil {
+		return mapDatabaseError("cancel pending target MFA rotations", err)
+	}
 	recoveryTag, err := tx.Exec(ctx, "DELETE FROM auth.staff_mfa_recovery_codes WHERE staff_id = $1", targetID)
-	if err != nil { return mapDatabaseError("delete target MFA recovery codes", err) }
+	if err != nil {
+		return mapDatabaseError("delete target MFA recovery codes", err)
+	}
 	challengeTag, err := tx.Exec(ctx, "DELETE FROM auth.staff_mfa_challenges WHERE staff_id = $1", targetID)
-	if err != nil { return mapDatabaseError("delete target MFA challenges", err) }
+	if err != nil {
+		return mapDatabaseError("delete target MFA challenges", err)
+	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE auth.staff_auth_accounts
 		SET mfa_enabled = FALSE, mfa_secret_ciphertext = NULL, mfa_enabled_at = NULL,
@@ -343,10 +383,16 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 		    updated_at = now()
 		WHERE id = $1 AND auth_status = 'active' AND mfa_enabled = TRUE
 	`, targetID)
-	if err != nil { return mapDatabaseError("reset target MFA secret", err) }
-	if tag.RowsAffected() != 1 { return domain.ErrInvalidState }
+	if err != nil {
+		return mapDatabaseError("reset target MFA secret", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrInvalidState
+	}
 	sessionTag, err := tx.Exec(ctx, "UPDATE auth.staff_sessions SET revoked_at = now() WHERE staff_id = $1 AND revoked_at IS NULL", targetID)
-	if err != nil { return mapDatabaseError("revoke target sessions after MFA reset", err) }
+	if err != nil {
+		return mapDatabaseError("revoke target sessions after MFA reset", err)
+	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
 		VALUES ($1, 'staff.mfa.reset', 'staff_account', $2,
@@ -357,11 +403,12 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 	`, actorID, targetID, reason, sessionTag.RowsAffected(), recoveryTag.RowsAffected(), challengeTag.RowsAffected(), rotationTag.RowsAffected()); err != nil {
 		return mapDatabaseError("audit administrative MFA reset", err)
 	}
-	if err := tx.Commit(ctx); err != nil { return mapDatabaseError("commit administrative MFA reset", err) }
+	if err := tx.Commit(ctx); err != nil {
+		return mapDatabaseError("commit administrative MFA reset", err)
+	}
 	return nil
 }
 
- 
 // BootstrapAdministrator creates the deployment's first administrator only
 // when Auth has no staff accounts. Existing accounts are never promoted and
 // existing password hashes are never replaced by this operation.
@@ -460,7 +507,7 @@ func (r *StaffAuthRepository) BootstrapAdministrator(
 			actor_staff_id, action, entity_type, entity_id, details
 		)
 		VALUES (
-			NULL, 'staff.bootstrap.administrator.created', 'staff_account', $1::text,
+			NULL, 'staff.bootstrap.administrator.created', 'staff_account', $1::bigint::text,
 			jsonb_build_object('bootstrap', TRUE)
 		)
 	`, staffID); err != nil {
