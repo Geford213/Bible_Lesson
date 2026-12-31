@@ -18,7 +18,9 @@ var keyIDPattern = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "Platform context-key provisioning failed.")
+		// The wrapped error contains only validation/connection/PostgreSQL
+		// diagnostics. Secret contents and database URLs are never included.
+		fmt.Fprintf(os.Stderr, "Platform context-key provisioning failed: %v\\n", err)
 		os.Exit(1)
 	}
 }
