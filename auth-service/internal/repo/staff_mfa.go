@@ -207,7 +207,7 @@ func (r *StaffAuthRepository) CompleteMFAEnrollment(
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'staff.mfa.enable', 'staff_account', $1,
+		VALUES ($1, 'staff.mfa.enable', 'staff_account', $1::bigint::text,
 			jsonb_build_object('recovery_codes_issued', $2::integer))
 	`, staffID, len(recoveryHashes)); err != nil {
 		return mapDatabaseError("записать включение MFA", err)
