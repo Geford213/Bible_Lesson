@@ -20,7 +20,7 @@ func main() {
 	if err := run(); err != nil {
 		// The wrapped error contains only validation/connection/PostgreSQL
 		// diagnostics. Secret contents and database URLs are never included.
-		fmt.Fprintf(os.Stderr, "Platform context-key provisioning failed: %v\\n", err)
+		fmt.Fprintf(os.Stderr, "Platform context-key provisioning failed: %v\n", err)
 		os.Exit(1)
 	}
 }
