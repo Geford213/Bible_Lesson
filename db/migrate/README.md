@@ -14,8 +14,8 @@ business schema.
   migration atomically.
 - cmd/migrate is the production CLI. It composes Catalog and Runner and owns
   environment-variable, signal, and exit-code handling.
-- db/migrations contains the SQL files. The directory is intentionally empty
-  until business-schema tasks supply actual migrations.
+- db/migrations contains the ordered, up-only SQL migration stream, including
+  Platform security foundations, Auth, User, and Lessons domain migrations.
 
 The dependency direction is one-way: CLI -> Catalog and PostgreSQL Runner;
 PostgreSQL Runner -> Catalog and pgx. Application services and SQL repositories
@@ -68,15 +68,17 @@ migration did not explicitly reset its local role. Session-level role changes
 and session-authorization changes are rejected.
 
 The PostgreSQL Compose bootstrap creates `tele_arch_migrator` as a dedicated
-LOGIN role with `NOSUPERUSER NOBYPASSRLS`. It grants only `CONNECT` and `CREATE`
-on database `tele_arch`, plus `USAGE` and `CREATE` on schema `public` so the
-runner can create and own `public.tele_arch_schema_migrations`. `CREATE` on the
-database allows the migration role to create future schemas; schemas and
-objects created by migrations are owned by the migration role unless a later
-migration explicitly defines a narrower ownership model. No runtime role is
-granted database/schema `CREATE` privileges or migration credentials. The
-bootstrap also revokes `CREATE` on `public` from `PUBLIC` before granting it
-to the migration role.
+LOGIN role with `NOSUPERUSER NOBYPASSRLS`. It receives `CONNECT` and the
+controlled database/schema privileges needed by the migration history table.
+It is granted membership in the approved NOLOGIN owner/verifier roles with
+`INHERIT FALSE` and `SET TRUE`; ordinary sessions do not inherit their data
+privileges. The Runner permits `SET LOCAL ROLE` only for this fixed allowlist,
+then resets the role before writing migration history. Migrations explicitly
+transfer schema/object ownership to the intended NOLOGIN owner roles and grant
+only service-specific runtime privileges. `CREATE` on `public` is revoked from
+`PUBLIC`; runtime roles receive no database/schema DDL privileges and never
+receive migration credentials. See `deploy/postgres/init/10-create-roles.sh`
+and `docs/database/postgresql-bootstrap.md` for the live bootstrap contract.
 
 History is stored in public.tele_arch_schema_migrations:
 
