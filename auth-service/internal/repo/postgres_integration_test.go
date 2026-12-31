@@ -222,6 +222,21 @@ func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 	); err != nil {
 		t.Fatalf("complete MFA enrollment: %v", err)
 	}
+	var sessionCreatedAt, sessionLastSeenAt, sessionMFAVerifiedAt time.Time
+	if err := pool.QueryRow(ctx, `
+		SELECT created_at, last_seen_at, mfa_verified_at
+		FROM auth.staff_sessions
+		WHERE token_hash = $1
+	`, firstSession.TokenHash[:]).Scan(
+		&sessionCreatedAt, &sessionLastSeenAt, &sessionMFAVerifiedAt,
+	); err != nil {
+		t.Fatalf("read MFA enrollment session timestamps: %v", err)
+	}
+	if !sessionCreatedAt.Equal(sessionLastSeenAt) ||
+		!sessionCreatedAt.Equal(sessionMFAVerifiedAt) {
+		t.Fatalf("MFA enrollment session timestamps differ: created_at=%s last_seen_at=%s mfa_verified_at=%s",
+			sessionCreatedAt, sessionLastSeenAt, sessionMFAVerifiedAt)
+	}
 	if ciphertext, err := repository.GetMFASecretCiphertext(ctx, adminID); err != nil ||
 		string(ciphertext) != pendingCiphertext {
 		t.Fatalf("read encrypted MFA secret: len=%d err=%v", len(ciphertext), err)

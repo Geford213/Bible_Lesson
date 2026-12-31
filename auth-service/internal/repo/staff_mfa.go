@@ -305,11 +305,18 @@ func insertStaffSession(ctx context.Context, tx pgx.Tx, session domain.StaffSess
 		return ErrInvalidInput
 	}
 	tag, err := tx.Exec(ctx, `
+		WITH session_time AS MATERIALIZED (
+			SELECT clock_timestamp() AS occurred_at
+		)
 		INSERT INTO auth.staff_sessions
-			(staff_id, token_hash, csrf_token_hash, expires_at, mfa_verified_at, user_agent, ip_address)
-		SELECT id, $2, $3, $4, now(), $5, NULLIF($6, '')::inet
-		FROM auth.staff_auth_accounts
-		WHERE id = $1 AND auth_status = 'active'
+			(staff_id, token_hash, csrf_token_hash, expires_at,
+			 created_at, last_seen_at, mfa_verified_at, user_agent, ip_address)
+		SELECT account.id, $2, $3, $4,
+			session_time.occurred_at, session_time.occurred_at, session_time.occurred_at,
+			$5, NULLIF($6, '')::inet
+		FROM auth.staff_auth_accounts AS account
+		CROSS JOIN session_time
+		WHERE account.id = $1 AND account.auth_status = 'active'
 	`, session.StaffID, session.TokenHash[:], session.CSRFTokenHash[:], session.ExpiresAt,
 		session.UserAgent, session.IPAddress)
 	if err != nil {
