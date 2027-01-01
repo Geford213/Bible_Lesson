@@ -278,6 +278,10 @@ jobs:
           REVOKE CONNECT ON DATABASE tele_arch_bootstrap FROM PUBLIC;
           GRANT CONNECT ON DATABASE tele_arch_bootstrap TO auth_runtime, tele_arch_migrator;
           GRANT CREATE ON DATABASE tele_arch_bootstrap TO tele_arch_migrator WITH GRANT OPTION;
+          -- The shared foundation migration currently names tele_arch explicitly;
+          -- supply the same temporary owner privilege on this isolated test DB.
+          GRANT CREATE ON DATABASE tele_arch_bootstrap TO
+            auth_owner, user_owner, lessons_owner, platform_owner;
           SQL
           psql --no-psqlrc --set ON_ERROR_STOP=1 -d tele_arch_bootstrap <<'SQL'
           REVOKE CREATE ON SCHEMA public FROM PUBLIC;
@@ -291,6 +295,10 @@ jobs:
         run: |
           GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" up
           GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" status
+          psql --no-psqlrc --set ON_ERROR_STOP=1 -d postgres <<'SQL'
+          REVOKE CREATE ON DATABASE tele_arch_bootstrap
+            FROM auth_owner, user_owner, lessons_owner, platform_owner;
+          SQL
 
       - name: Verify first administrator bootstrap with existing non-admin staff
         working-directory: auth-service
