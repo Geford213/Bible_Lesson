@@ -874,11 +874,12 @@ func TestCreateStaffAccountResumesAfterLostResponsesAtEverySagaBoundary(t *testi
 
 	// Attempt 1: Auth committed provisioning, User committed the profile, but
 	// the User response was lost. Retry must reuse both durable identities.
-	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key); err == nil {
+	_, firstErr := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key)
+	if firstErr == nil {
 		t.Fatal("first attempt unexpectedly succeeded after simulated lost profile response")
 	}
 	if store.businessProfile.ID != 31 || store.provisioningState != "pending" {
-		t.Fatalf("profile commit was not retained: profile=%+v state=%q", store.businessProfile, store.provisioningState)
+		t.Fatalf("profile commit was not retained after first error %v: profile=%+v state=%q", firstErr, store.businessProfile, store.provisioningState)
 	}
 	// Recreate the service object to model a User Service process restart.
 	management = NewStaffManagementServiceWithAuth(store, auth)
