@@ -18,7 +18,11 @@ User Service owns student identity, staff business profiles, curator assignments
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/v1/staff/admin/staff` | Read staff business profiles and Auth authorization projection through read-only compatibility views |
+| GET | `/api/v1/staff/admin/staff` | List staff business profiles with Auth-owned lifecycle, roles and MFA state |
+| POST | `/api/v1/staff/admin/staff` | Create administrator/curator through the idempotent Auth↔User onboarding saga |
+| PATCH | `/api/v1/staff/admin/staff/{staffID}/status` | Activate or deactivate Auth-owned staff account |
+| POST | `/api/v1/staff/admin/staff/{staffID}/reset-password` | Reset Auth-owned credentials and revoke sessions |
+| POST | `/api/v1/staff/admin/staff/{staffID}/reset-mfa` | Reset MFA after fresh administrator proof |
 | GET | `/api/v1/staff/admin/students` | Admin student list with Lessons progress enrichment |
 | GET | `/api/v1/staff/admin/audit-events` | Read staff audit metadata with cursor pagination |
 | PUT | `/api/v1/staff/admin/students/{studentID}/curator` | Atomically assign or transfer curator |
@@ -40,7 +44,7 @@ User Service owns student identity, staff business profiles, curator assignments
 | GET | `/api/v1/staff/telegram/notifications` | Notification history |
 | GET/PUT | `/api/v1/staff/telegram/preferences` | Read/update notification preferences |
 
-Staff account creation, deactivation/status changes, password reset and MFA reset still require Auth Service internal management contracts. The original related public paths fail closed with HTTP 503 rather than persisting credentials or MFA/session rows in User Service.
+Staff lifecycle requests enter through User Service but Auth remains the authority for credentials, account status, role assignments, MFA and sessions. Creation is a cross-service onboarding saga: Auth first provisions an inactive credential record with a durable idempotency key; User stores its business profile and role-command reservation; Auth grants the initial role and activates the account with a durable activation marker; User then synchronizes the versioned authorization projection. The temporary password is returned only after the saga completes. Reusing the same key resumes an ambiguous operation; reusing it for different input is rejected. Public create requests require exactly one client-supplied 64-character hexadecimal `Idempotency-Key` header. The frontend persists pending keys in local storage, scoped to the authenticated administrator, so retries survive reloads and tab closure. Password/MFA reset and status changes remain Auth-owned; User never writes credential, MFA or session tables.
 
 ## Public Mini App API
 
@@ -167,14 +171,18 @@ PostgreSQL 18 integration, Go tests, `go vet`, `go build` and Compose validation
 
 Set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in the deployment
 `.env` file before the first Compose startup. User Service asks Auth to create
-that account only when `auth.staff_auth_accounts` is empty. Auth stores the
-password using the same PBKDF2-HMAC-SHA256 hash as other staff credentials and
-assigns the `administrator` role. The supplied password remains the initial
-login password.
+the first administrator only when no administrator-role assignment has ever
+existed in Auth. Existing inactive staff accounts, curators or other non-admin
+staff do not block first-admin setup. Auth never promotes an existing account:
+the configured email must be unused, otherwise bootstrap returns a conflict.
 
-User Service then creates the User-owned staff profile and authorization
-projection using its signed service RLS context. The bootstrap is idempotent:
-subsequent restarts do not replace the password, promote another account, or
-create another administrator. If Auth already contains staff accounts and the
-configured email is not already an active administrator, bootstrap is skipped.
+Auth stores the password using the same PBKDF2-HMAC-SHA256 hash as other staff
+credentials and assigns the `administrator` role in the same transaction. The
+supplied password remains the initial login password. User Service then creates
+the User-owned staff profile and authorization projection using its signed
+service RLS context. The bootstrap is idempotent: subsequent restarts do not
+replace the password or create another administrator. Any historical
+administrator-role assignment permanently closes automatic bootstrap, even if
+the account is later disabled or its role is revoked; recovery must be explicit
+and audited.
 Keep these values out of source control and use a strong password in production.
