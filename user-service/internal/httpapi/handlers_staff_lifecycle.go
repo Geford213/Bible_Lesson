@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -153,10 +154,23 @@ func (s *Server) staffResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_staff_id")
 		return
 	}
-	idempotencyKey, validKey := staffCreateIdempotencyKey(r)
-	if !validKey {
-		writeError(w, http.StatusBadRequest, "invalid_idempotency_key")
-		return
+	var idempotencyKey string
+	if len(r.Header.Values("Idempotency-Key")) == 0 {
+		// Preserve the legacy public API for older clients. Updated clients send
+		// a durable key; legacy requests receive a one-shot key as before.
+		randomKey := make([]byte, 32)
+		if _, err := rand.Read(randomKey); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error")
+			return
+		}
+		idempotencyKey = hex.EncodeToString(randomKey)
+	} else {
+		var validKey bool
+		idempotencyKey, validKey = staffCreateIdempotencyKey(r)
+		if !validKey {
+			writeError(w, http.StatusBadRequest, "invalid_idempotency_key")
+			return
+		}
 	}
 	temporaryPassword, err := s.deps.Management.ResetPassword(r.Context(), identity.StaffID, targetID, idempotencyKey)
 	if err != nil {
