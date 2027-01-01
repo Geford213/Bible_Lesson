@@ -40,7 +40,7 @@ type staffPasswordResetStore interface {
 	ResetStaffPassword(context.Context, int64, int64, string) error
 }
 type staffPasswordResetIdempotencyStore interface {
-	ResetStaffPasswordWithIdempotencyKey(context.Context, int64, int64, string, []byte, []byte, []byte) error
+	ResetStaffPasswordWithIdempotencyKey(context.Context, int64, int64, string, []byte, []byte, []byte, []byte) error
 }
 
 type staffAccountStatusStore interface {
@@ -212,8 +212,9 @@ func (s *StaffAuthService) ResetStaffPasswordWithIdempotencyKey(
 	passwordHash, err := auth.HashPassword(temporary)
 	if err != nil { return "", fmt.Errorf("hash replacement staff password: %w", err) }
 	credentialDigest := sha256.Sum256([]byte(passwordHash))
+	temporaryPasswordDigest := sha256.Sum256([]byte(temporary))
 	if err := store.ResetStaffPasswordWithIdempotencyKey(ctx, actorID, targetID, passwordHash,
-		keyHash[:], fingerprint[:], credentialDigest[:]); err != nil {
+		keyHash[:], fingerprint[:], credentialDigest[:], temporaryPasswordDigest[:]); err != nil {
 		return "", err
 	}
 	return temporary, nil
