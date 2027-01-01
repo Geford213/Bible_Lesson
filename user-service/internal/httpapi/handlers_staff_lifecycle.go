@@ -151,11 +151,17 @@ func (s *Server) staffResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_staff_id")
 		return
 	}
-	temporaryPassword, err := s.deps.Management.ResetPassword(r.Context(), identity.StaffID, targetID)
+	idempotencyKey, validKey := staffCreateIdempotencyKey(r)
+	if !validKey {
+		writeError(w, http.StatusBadRequest, "invalid_idempotency_key")
+		return
+	}
+	temporaryPassword, err := s.deps.Management.ResetPassword(r.Context(), identity.StaffID, targetID, idempotencyKey)
 	if err != nil {
 		mapError(w, err)
 		return
 	}
+	w.Header().Set("Idempotency-Key", idempotencyKey)
 	writeJSON(w, http.StatusOK, map[string]string{"temporary_password": temporaryPassword})
 }
 
