@@ -59,7 +59,9 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
     setCreatedPassword('')
     setBusy(true)
     try {
-      const fingerprintInput = [name.trim(), email.trim().toLowerCase(), role].join('\n')
+      // Bind the browser-side retry identity to the authenticated administrator.
+      // Shared persistent storage must never let a different admin replay this operation.
+      const fingerprintInput = [String(staff.id), name.trim(), email.trim().toLowerCase(), role].join('\n')
       const fingerprintBytes = await window.crypto.subtle.digest(
         'SHA-256',
         new TextEncoder().encode(fingerprintInput),
@@ -68,18 +70,40 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
 
       let pending = createRequest.current
       let savedRequests: Record<string, string> = {}
+      let saved: string | null = null
       try {
-        const saved = window.sessionStorage.getItem('staff-create-pending-v1')
-        if (saved) {
+        saved = window.localStorage.getItem('staff-create-pending-v1')
+      } catch {
+        // Continue with the legacy session store or the in-memory key.
+      }
+      if (!saved) {
+        try {
+          saved = window.sessionStorage.getItem('staff-create-pending-v1')
+          if (saved) {
+            // Migrate pending operations from the old per-tab store so reloads
+            // and browser restarts can still resume an ambiguous request.
+            try {
+              window.localStorage.setItem('staff-create-pending-v1', saved)
+              window.sessionStorage.removeItem('staff-create-pending-v1')
+            } catch {
+              // Keep the legacy session value when persistent storage is blocked.
+            }
+          }
+        } catch {
+          // The in-memory key still protects retries in this tab.
+        }
+      }
+      if (saved) {
+        try {
           const parsed = JSON.parse(saved) as Record<string, unknown>
           for (const [savedFingerprint, savedKey] of Object.entries(parsed)) {
             if (/^[0-9a-f]{64}$/.test(savedFingerprint) && typeof savedKey === 'string' && /^[0-9a-f]{64}$/.test(savedKey)) {
               savedRequests[savedFingerprint] = savedKey
             }
           }
+        } catch {
+          savedRequests = {}
         }
-      } catch {
-        // The in-memory key still protects retries when session storage is unavailable.
       }
       if (!pending || pending.fingerprint !== fingerprint) {
         const savedKey = savedRequests[fingerprint]
@@ -87,21 +111,38 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
       }
       createRequest.current = pending
       savedRequests[fingerprint] = pending.key
-      const savedEntries = Object.entries(savedRequests).slice(-20)
+      const savedEntries = Object.entries(savedRequests)
+        .filter(([savedFingerprint]) => savedFingerprint !== fingerprint)
+      savedEntries.push([fingerprint, pending.key])
+      const boundedSavedRequests = Object.fromEntries(savedEntries.slice(-20))
       try {
-        window.sessionStorage.setItem('staff-create-pending-v1', JSON.stringify(Object.fromEntries(savedEntries)))
+        window.localStorage.setItem('staff-create-pending-v1', JSON.stringify(boundedSavedRequests))
+        window.sessionStorage.removeItem('staff-create-pending-v1')
       } catch {
-        // Keep the key in memory if this browser disables session storage.
+        try {
+          window.sessionStorage.setItem('staff-create-pending-v1', JSON.stringify(boundedSavedRequests))
+        } catch {
+          // Keep the key in memory if both browser storage areas are unavailable.
+        }
       }
 
       const created = await createStaffAccount(name, email, role, pending.key)
       createRequest.current = null
       delete savedRequests[fingerprint]
+      const remainingRequests = Object.fromEntries(
+        Object.entries(savedRequests).filter(([savedFingerprint]) => savedFingerprint !== fingerprint),
+      )
       try {
-        if (Object.keys(savedRequests).length === 0) window.sessionStorage.removeItem('staff-create-pending-v1')
-        else window.sessionStorage.setItem('staff-create-pending-v1', JSON.stringify(savedRequests))
+        if (Object.keys(remainingRequests).length === 0) window.localStorage.removeItem('staff-create-pending-v1')
+        else window.localStorage.setItem('staff-create-pending-v1', JSON.stringify(remainingRequests))
+        window.sessionStorage.removeItem('staff-create-pending-v1')
       } catch {
-        // A stale saved key is harmless; a different request fingerprint generates a new key.
+        try {
+          if (Object.keys(remainingRequests).length === 0) window.sessionStorage.removeItem('staff-create-pending-v1')
+          else window.sessionStorage.setItem('staff-create-pending-v1', JSON.stringify(remainingRequests))
+        } catch {
+          // A stale saved key is harmless; Auth rejects replay after the credential is changed.
+        }
       }
       setCreatedPassword(created.temporary_password)
       setNotice(`Учётная запись ${created.account.email} создана. Передайте временный пароль сотруднику лично; он должен сменить его при первом входе.`)
