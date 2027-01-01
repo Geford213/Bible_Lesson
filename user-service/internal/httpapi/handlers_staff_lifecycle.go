@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -34,9 +36,6 @@ type staffResetMFARequest struct {
 
 func staffCreateIdempotencyKey(r *http.Request) (string, bool) {
 	values := r.Header.Values("Idempotency-Key")
-	// The caller must know and persist the key before the request. A key
-	// generated inside this handler cannot be reused when the response is lost,
-	// leaving an Auth-side inactive account that the client cannot resume.
 	if len(values) != 1 {
 		return "", false
 	}
@@ -48,6 +47,27 @@ func staffCreateIdempotencyKey(r *http.Request) (string, bool) {
 		return "", false
 	}
 	return key, true
+}
+
+// legacyStaffCreateIdempotencyKey preserves the pre-header API contract while
+// making legacy retries deterministic. The authenticated Auth actor and
+// normalized request body are part of the digest, so different administrators
+// or different payloads cannot accidentally share an operation key.
+func legacyStaffCreateIdempotencyKey(actorID int64, input staffCreateAccountRequest) string {
+	payload, _ := json.Marshal(struct {
+		ActorStaffID int64  `json:"actor_staff_id"`
+		DisplayName  string `json:"display_name"`
+		Email        string `json:"email"`
+		RoleCode     string `json:"role_code"`
+	}{
+		ActorStaffID: actorID,
+		DisplayName:  strings.TrimSpace(input.DisplayName),
+		Email:        strings.ToLower(strings.TrimSpace(input.Email)),
+		RoleCode:     strings.TrimSpace(input.RoleCode),
+	})
+	material := append([]byte("staff-create-legacy-v1\n"), payload...)
+	digest := sha256.Sum256(material)
+	return hex.EncodeToString(digest[:])
 }
 
 func staffAdminIdentity(w http.ResponseWriter, r *http.Request) (authclient.StaffIdentity, bool) {
@@ -78,7 +98,16 @@ func (s *Server) staffCreateAccount(w http.ResponseWriter, r *http.Request) {
 	input.Email = strings.TrimSpace(input.Email)
 	input.RoleCode = strings.TrimSpace(input.RoleCode)
 	idempotencyKey, ok := staffCreateIdempotencyKey(r)
-	if !ok { writeError(w, http.StatusBadRequest, "invalid_idempotency_key"); return }
+	if !ok {
+		// Missing headers are accepted for older public API clients, but they
+		// receive a deterministic key so retrying the same request is safe.
+		// An explicitly supplied malformed/duplicate header remains a 400.
+		if len(r.Header.Values("Idempotency-Key")) > 0 {
+			writeError(w, http.StatusBadRequest, "invalid_idempotency_key")
+			return
+		}
+		idempotencyKey = legacyStaffCreateIdempotencyKey(identity.StaffID, input)
+	}
 	created, err := s.deps.Management.CreateStaffAccountWithIdempotencyKey(r.Context(), identity.StaffID, input.DisplayName, input.Email, input.RoleCode, idempotencyKey)
 	if err != nil {
 		mapError(w, err)
