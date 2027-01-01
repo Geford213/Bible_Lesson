@@ -37,6 +37,7 @@ type staffManagementStoreStub struct {
 	businessProfile models.StaffAccountSummary
 	provisioningErr error
 	provisioningLostResponseOnce bool
+	provisioningCompleteRaceBeforeRoleAssignedOnce bool
 	provisioningKey string
 	provisioningState string
 	authorizationCommands map[string]staffAuthorizationCommandRecord
@@ -202,6 +203,13 @@ func (s *staffManagementStoreStub) SetStaffBusinessProvisioningState(_ context.C
 	s.provisioningStates = append(s.provisioningStates, state)
 	if s.provisioningErr != nil { return s.provisioningErr }
 	if s.provisioningState == "active" && state != "active" { return models.ErrConflict }
+	if state == "role_assigned" && s.provisioningCompleteRaceBeforeRoleAssignedOnce {
+		s.provisioningCompleteRaceBeforeRoleAssignedOnce = false
+		// Simulate another request with the same operation key completing the saga
+		// after this request's earlier state read but before its intermediate write.
+		s.provisioningState = "active"
+		return models.ErrConflict
+	}
 	s.provisioningState = state
 	if state == "active" && s.provisioningLostResponseOnce {
 		s.provisioningLostResponseOnce = false
@@ -919,27 +927,21 @@ func TestCreateStaffAccountResumesAfterLostResponsesAtEverySagaBoundary(t *testi
 	management = NewStaffManagementServiceWithAuth(store, auth)
 
 	// Attempt 5: The Auth activation marker is replayed without reactivation;
-	// User commits its final active state but loses the response.
-	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key); err == nil {
-		t.Fatal("fifth attempt unexpectedly succeeded after simulated lost final-state response")
+	// User commits its final active state but loses the response. The service
+	// re-reads the durable state and reconciles the ambiguous commit immediately.
+	created, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key)
+	if err != nil {
+		t.Fatalf("fifth attempt did not reconcile the committed final state: %v", err)
 	}
 	if store.provisioningState != "active" {
 		t.Fatalf("final User state commit was not retained: %q", store.provisioningState)
-	}
-	management = NewStaffManagementServiceWithAuth(store, auth)
-
-	// Attempt 6: User sees its durable active marker and performs a read-only
-	// recovery path. It must return the original credential and same staff ID.
-	created, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key)
-	if err != nil {
-		t.Fatalf("sixth attempt did not resume completed saga: %v", err)
 	}
 	if created.Account.ID != 31 || created.Account.AccountStatus != "active" ||
 		created.TemporaryPassword != "same-temporary-password" ||
 		store.businessProfile.ID != 31 || store.provisioningState != "active" {
 		t.Fatalf("unexpected recovered result/state: result=%+v profile=%+v state=%q", created, store.businessProfile, store.provisioningState)
 	}
-	if auth.provisionCalls != 6 || auth.activationCalls != 2 || store.profileWrites != 6 {
+	if auth.provisionCalls != 5 || auth.activationCalls != 2 || store.profileWrites != 5 {
 		t.Fatalf("retries duplicated or skipped durable stages: provisions=%d activations=%d profileCalls=%d",
 			auth.provisionCalls, auth.activationCalls, store.profileWrites)
 	}
@@ -958,6 +960,33 @@ func TestCreateStaffAccountResumesAfterLostResponsesAtEverySagaBoundary(t *testi
 	if !store.projectionLostResponseOnce && store.projectedRevision != auth.snapshots[31].AuthorizationRevision {
 		t.Fatalf("User projection did not converge to Auth revision: projected=%d auth=%d",
 			store.projectedRevision, auth.snapshots[31].AuthorizationRevision)
+	}
+}
+
+func TestCreateStaffAccountReconcilesConcurrentCompletedStateInsteadOfReturningConflict(t *testing.T) {
+	store := &staffManagementStoreStub{provisioningCompleteRaceBeforeRoleAssignedOnce: true}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 7, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 11},
+		// A second request with the same operation key has already granted the
+		// curator role and activated this account before our intermediate User write.
+		authclient.StaffAuthorizationSnapshot{StaffID: 31, AuthStatus: "active", RoleCodes: []string{"curator"}, AuthorizationRevision: 3, LoginEmail: "curator@example.com"},
+	)
+	auth.provision = authclient.StaffAccountProvision{
+		StaffID: 31, TemporaryPassword: "same-temporary-password", AccountStatus: "inactive",
+	}
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	ctx := repository.WithActorRLS(context.Background(), 7, 11, "validated-session-for-staff-7")
+	key := "5555555555555555555555555555555555555555555555555555555555555555"
+
+	created, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key)
+	if err != nil {
+		t.Fatalf("concurrent completed operation was not reconciled: %v", err)
+	}
+	if created.Account.ID != 31 || created.Account.AccountStatus != "active" ||
+		created.TemporaryPassword != "same-temporary-password" ||
+		store.provisioningState != "active" || auth.activationCalls != 0 {
+		t.Fatalf("concurrent completion was not treated as an idempotent success: result=%+v state=%q activationCalls=%d",
+			created, store.provisioningState, auth.activationCalls)
 	}
 }
 
