@@ -39,6 +39,9 @@ type StaffAdministratorBootstrap struct {
 type staffPasswordResetStore interface {
 	ResetStaffPassword(context.Context, int64, int64, string) error
 }
+type staffPasswordResetIdempotencyStore interface {
+	ResetStaffPasswordWithIdempotencyKey(context.Context, int64, int64, string, []byte, []byte, []byte) error
+}
 
 type staffAccountStatusStore interface {
 	SetStaffAccountStatus(context.Context, int64, int64, string) error
@@ -173,6 +176,44 @@ func (s *StaffAuthService) ResetStaffPassword(ctx context.Context, actorID, targ
 		return "", fmt.Errorf("hash replacement staff password: %w", err)
 	}
 	if err := store.ResetStaffPassword(ctx, actorID, targetID, passwordHash); err != nil {
+		return "", err
+	}
+	return temporary, nil
+}
+
+// ResetStaffPasswordWithIdempotencyKey derives the same one-time password
+// for the same administrator/target/key tuple. Auth persists only digests.
+func (s *StaffAuthService) ResetStaffPasswordWithIdempotencyKey(
+	ctx context.Context, actorID, targetID int64, idempotencyKey string,
+) (string, error) {
+	idempotencyKey = strings.ToLower(strings.TrimSpace(idempotencyKey))
+	if s == nil || s.store == nil || actorID <= 0 || targetID <= 0 || actorID == targetID || len(idempotencyKey) != 64 {
+		return "", domain.ErrInvalidInput
+	}
+	keyBytes, err := hex.DecodeString(idempotencyKey)
+	if err != nil || len(keyBytes) != 32 || len(s.mfaEncryptionKey) != 32 {
+		return "", domain.ErrInvalidInput
+	}
+	store, ok := s.store.(staffPasswordResetIdempotencyStore)
+	if !ok { return "", domain.ErrInvalidState }
+	fingerprintInput, err := json.Marshal(struct {
+		Version int `json:"version"`
+		ActorID int64 `json:"actor_id"`
+		TargetID int64 `json:"target_id"`
+	}{1, actorID, targetID})
+	if err != nil { return "", fmt.Errorf("encode password reset fingerprint: %w", err) }
+	fingerprint := sha256.Sum256(fingerprintInput)
+	keyHash := sha256.Sum256(append([]byte("tele-arch/auth/staff-password-reset-key/v1:"), keyBytes...))
+	mac := hmac.New(sha256.New, s.mfaEncryptionKey)
+	_, _ = mac.Write([]byte("tele-arch/auth/staff-password-reset-password/v1\\x00"))
+	_, _ = mac.Write(keyBytes)
+	_, _ = mac.Write(fingerprint[:])
+	temporary := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	passwordHash, err := auth.HashPassword(temporary)
+	if err != nil { return "", fmt.Errorf("hash replacement staff password: %w", err) }
+	credentialDigest := sha256.Sum256([]byte(passwordHash))
+	if err := store.ResetStaffPasswordWithIdempotencyKey(ctx, actorID, targetID, passwordHash,
+		keyHash[:], fingerprint[:], credentialDigest[:]); err != nil {
 		return "", err
 	}
 	return temporary, nil
