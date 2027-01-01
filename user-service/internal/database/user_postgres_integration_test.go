@@ -51,6 +51,18 @@ func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
 		t.Fatalf("load test-only Auth actor RLS key: %v", err)
 	}
 
+	// Inspect the non-secret scope metadata from the isolated CI key registry.
+	// This makes provisioning/scope mismatches visible before policy evaluation.
+	var userKeyContextTypes []string
+	if err := admin.QueryRow(ctx, `
+		SELECT allowed_context_types
+		FROM platform.security_context_keys
+		WHERE key_id = $1
+	`, keyID).Scan(&userKeyContextTypes); err != nil {
+		t.Fatalf("read isolated User test key context scope: %v", err)
+	}
+	t.Logf("User test HMAC key %q allows context types: %v", keyID, userKeyContextTypes)
+
 	assertUserSchemaCatalog(t, ctx, admin)
 	assertUserRuntimePrivileges(t, ctx, runtime)
 	studentA, studentB, actorID := seedUserRLSFixtures(t, ctx, admin)
