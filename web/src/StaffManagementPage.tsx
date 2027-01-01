@@ -20,6 +20,7 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [createdPassword, setCreatedPassword] = useState('')
+  const [createdPasswordFingerprint, setCreatedPasswordFingerprint] = useState<string | null>(null)
   const [passwordResetCandidate, setPasswordResetCandidate] = useState<StaffAccount | null>(null)
   const [passwordResetEmail, setPasswordResetEmail] = useState('')
   const [mfaResetCandidate, setMfaResetCandidate] = useState<StaffAccount | null>(null)
@@ -57,6 +58,7 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
     setError('')
     setNotice('')
     setCreatedPassword('')
+    setCreatedPasswordFingerprint(null)
     setBusy(true)
     try {
       // Bind the browser-side retry identity to the authenticated administrator.
@@ -127,24 +129,12 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
       }
 
       const created = await createStaffAccount(name, email, role, pending.key)
-      createRequest.current = null
-      delete savedRequests[fingerprint]
-      const remainingRequests = Object.fromEntries(
-        Object.entries(savedRequests).filter(([savedFingerprint]) => savedFingerprint !== fingerprint),
-      )
-      try {
-        if (Object.keys(remainingRequests).length === 0) window.localStorage.removeItem('staff-create-pending-v1')
-        else window.localStorage.setItem('staff-create-pending-v1', JSON.stringify(remainingRequests))
-        window.sessionStorage.removeItem('staff-create-pending-v1')
-      } catch {
-        try {
-          if (Object.keys(remainingRequests).length === 0) window.sessionStorage.removeItem('staff-create-pending-v1')
-          else window.sessionStorage.setItem('staff-create-pending-v1', JSON.stringify(remainingRequests))
-        } catch {
-          // A stale saved key is harmless; Auth rejects replay after the credential is changed.
-        }
-      }
+      // Keep the durable key until the administrator explicitly confirms that
+      // the temporary password was safely handed over. If the tab closes after
+      // the 201 response but before the password is retained, the same request
+      // can be replayed and Auth will return the original credential.
       setCreatedPassword(created.temporary_password)
+      setCreatedPasswordFingerprint(fingerprint)
       setNotice(`Учётная запись ${created.account.email} создана. Передайте временный пароль сотруднику лично; он должен сменить его при первом входе.`)
       setName('')
       setEmail('')
@@ -188,6 +178,7 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
       setPasswordResetCandidate(null)
       setPasswordResetEmail('')
       setCreatedPassword(temporaryPassword)
+      setCreatedPasswordFingerprint(null)
       setNotice(`Пароль для ${account.email} сброшен. Передайте новый временный пароль лично; при следующем входе его нужно сменить.`)
       setRevision((value) => value + 1)
     } catch (reason: unknown) {
@@ -270,10 +261,56 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
     }
   }
 
+  function finishStaffCreateOperation(fingerprint: string) {
+    let saved: string | null = null
+    try {
+      saved = window.localStorage.getItem('staff-create-pending-v1')
+    } catch {
+      // Continue with the legacy session store.
+    }
+    if (!saved) {
+      try {
+        saved = window.sessionStorage.getItem('staff-create-pending-v1')
+      } catch {
+        // There may be no persistent storage available.
+      }
+    }
+
+    let savedRequests: Record<string, string> = {}
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved) as Record<string, unknown>
+        for (const [savedFingerprint, savedKey] of Object.entries(parsed)) {
+          if (/^[0-9a-f]{64}$/.test(savedFingerprint) && typeof savedKey === 'string' && /^[0-9a-f]{64}$/.test(savedKey)) {
+            savedRequests[savedFingerprint] = savedKey
+          }
+        }
+      } catch {
+        savedRequests = {}
+      }
+    }
+    delete savedRequests[fingerprint]
+    const remaining = JSON.stringify(savedRequests)
+    try {
+      if (Object.keys(savedRequests).length === 0) window.localStorage.removeItem('staff-create-pending-v1')
+      else window.localStorage.setItem('staff-create-pending-v1', remaining)
+      window.sessionStorage.removeItem('staff-create-pending-v1')
+    } catch {
+      try {
+        if (Object.keys(savedRequests).length === 0) window.sessionStorage.removeItem('staff-create-pending-v1')
+        else window.sessionStorage.setItem('staff-create-pending-v1', remaining)
+      } catch {
+        // The operation has been explicitly acknowledged; stale entries are harmless.
+      }
+    }
+    if (createRequest.current?.fingerprint === fingerprint) createRequest.current = null
+    setCreatedPasswordFingerprint(null)
+  }
+
   async function copyPassword() {
     try {
       await navigator.clipboard.writeText(createdPassword)
-      setNotice('Временный пароль скопирован. Передайте его сотруднику безопасным способом.')
+      setNotice('Временный пароль скопирован. После безопасной передачи сотруднику нажмите «Скрыть и завершить выдачу».')
     } catch {
       setError('Автоматическое копирование не поддерживается. Выделите пароль и скопируйте вручную.')
     }
@@ -411,7 +448,10 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
     {createdPassword && <div className="panel management-password">
       <div><h2>Временный пароль</h2><p>Он показывается только в этом окне после создания. Скопируйте и передайте сотруднику лично. Не отправляйте его в общие чаты.</p></div>
       <code>{createdPassword}</code>
-      <div className="management-actions"><button className="primary-button" type="button" onClick={() => void copyPassword()}>Скопировать пароль</button><button className="text-button" type="button" onClick={() => setCreatedPassword('')}>Скрыть пароль</button></div>
+      <div className="management-actions"><button className="primary-button" type="button" onClick={() => void copyPassword()}>Скопировать пароль</button><button className="text-button" type="button" onClick={() => {
+        if (createdPasswordFingerprint) finishStaffCreateOperation(createdPasswordFingerprint)
+        setCreatedPassword('')
+      }}>{createdPasswordFingerprint ? 'Скрыть и завершить выдачу' : 'Скрыть пароль'}</button></div>
     </div>}
     <div className="panel management-create-panel">
       <div className="panel-heading"><div><h2>Новый сотрудник</h2><p>Пароль генерируется случайно, хранится в БД только в виде хеша и меняется при первом входе.</p></div></div>
