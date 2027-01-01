@@ -116,15 +116,19 @@ Implemented session operations:
 - `POST /internal/v1/auth/miniapp/session/validate` with `{"session_token":"...","init_data":"..."}`
 - `POST /internal/v1/auth/miniapp/sessions/revoke-user` with `{"telegram_id":123}`
 
-The following authorization endpoints are the User Client's version-1 contract but are **not registered in the current Auth Service yet**. They are an explicit dependency for the next Auth implementation stage; User Service fails closed while they are unavailable and does not emulate Auth or write Auth-owned authorization tables.
+The following Auth-owned staff-management contracts are registered and consumed by User Service. Every route requires `X-Internal-Service-Token` from the `user-service` caller; no public request is proxied directly to these handlers.
 
-- `GET /internal/v1/auth/staff/accounts/{staffID}/authorization` returns the direct snapshot DTO `staff_id`, `auth_status`, `role_codes`, `authorization_revision`, `login_email`.
-- `POST /internal/v1/auth/staff/authorization/roles/grant`
-- `POST /internal/v1/auth/staff/authorization/roles/revoke`
+- `GET /internal/v1/auth/staff/management-directory?actor_staff_id={id}` returns credential/account status, roles, password-change and MFA state from Auth.
+- `POST /internal/v1/auth/staff/bootstrap/administrator` creates the first administrator only before any administrator-role assignment has existed; it never promotes an existing account.
+- `POST /internal/v1/auth/staff/accounts/provision-idempotent` creates an inactive credential record bound to a stable idempotency key and request fingerprint.
+- `POST /internal/v1/auth/staff/accounts/{staffID}/provisioning/activate` atomically activates the account and completes the durable onboarding marker.
+- `PATCH /internal/v1/auth/staff/accounts/{staffID}/status`, `POST .../{staffID}/password/reset` and `POST .../{staffID}/mfa/reset` perform Auth-owned lifecycle operations.
+- `GET /internal/v1/auth/staff/accounts/{staffID}/authorization` returns the versioned snapshot DTO `staff_id`, `auth_status`, `role_codes`, `permissions`, `authorization_revision` and `login_email`.
+- `POST /internal/v1/auth/staff/authorization/roles/grant` and `POST /internal/v1/auth/staff/authorization/roles/revoke` perform revision-checked, idempotent role commands.
 
 Role-command JSON uses `api_version=1`, `actor_staff_id`, `expected_authorization_revision`, `target_staff_id`, `role_code`, `idempotency_key`, `request_id` and `correlation_id`. Requests also carry `X-Contract-Version: 1`, `X-Internal-Service-Token`, `Idempotency-Key`, `X-Request-ID` and `X-Correlation-ID`. HTTP 409/412 map to the typed authorization-revision conflict; 401/403 deny; unavailable or invalid Auth responses fail closed.
 
-The Auth stage must implement these exact endpoints and DTO/header semantics. Do not copy authoritative roles into User tables or allow User to write the Auth projection. Auth staff account lifecycle and session-bound CSRF additions remain separate contract dependencies.
+Auth independently checks active administrator authority before sensitive mutations and remains the only writer of credentials, authoritative roles, account status, MFA and sessions. User stores only its business profile and a non-authoritative projection of Auth-issued authorization state. Session-bound CSRF proof remains a separate security improvement; do not solve it by sharing Auth session internals or trusting caller-supplied actor IDs.
 
 ### Lessons Service (dependency; not yet implemented in the target service)
 
