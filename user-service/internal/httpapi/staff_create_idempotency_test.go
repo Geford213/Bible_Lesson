@@ -1,9 +1,15 @@
 package httpapi
 
 import (
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	authclient "github.com/Quantum103/Tele_arch/user-service/internal/clients/auth"
+	"github.com/Quantum103/Tele_arch/user-service/internal/middleware"
 )
 
 func TestStaffCreateIdempotencyKeyRequiresStableClientSuppliedHeader(t *testing.T) {
@@ -35,3 +41,55 @@ func TestStaffCreateIdempotencyKeyRequiresStableClientSuppliedHeader(t *testing.
 		})
 	}
 }
+
+func TestStaffCreateHandlerRejectsMissingIdempotencyKeyBeforeOnboarding(t *testing.T) {
+	expires := time.Now().Add(time.Hour).UTC()
+	authServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/internal/v1/auth/session/validate":
+			_ = json.NewEncoder(w).Encode(authclient.StaffIdentity{
+				StaffID: 5, Email: "admin@example.invalid", DisplayName: "Admin",
+				MFAAuthenticated: true, ExpiresAt: expires,
+			})
+		case "/internal/v1/auth/staff/accounts/5/authorization":
+			_ = json.NewEncoder(w).Encode(authclient.StaffAuthorizationSnapshot{
+				APIVersion: 1, StaffID: 5, AuthStatus: "active",
+				RoleCodes: []string{"administrator"}, Permissions: []string{"staff.manage"},
+				AuthorizationRevision: 11, LoginEmail: "admin@example.invalid",
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer authServer.Close()
+
+	client := authclient.New(authServer.URL, "user-service-test-token")
+	// Management is deliberately nil: a missing key must be rejected before
+	// any User/Auth onboarding dependency can be called.
+	handler := middleware.StaffSession(client, http.HandlerFunc((&Server{}).staffCreateAccount))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/staff/admin/staff",
+		strings.NewReader(`{"display_name":"New curator","email":"curator@example.invalid","role_code":"curator"}`))
+	request.Host = "example.com"
+	request.RemoteAddr = "192.0.2.10:12345"
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", "http://example.com")
+	request.Header.Set("X-CSRF-Token", "csrf-value")
+	request.AddCookie(&http.Cookie{Name: "staff_session", Value: "opaque-auth-session"})
+	request.AddCookie(&http.Cookie{Name: "staff_csrf", Value: "csrf-value"})
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("staff create without Idempotency-Key returned %d, want 400; body=%s",
+			response.Code, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), "invalid_idempotency_key") {
+		t.Fatalf("missing-key error response = %q, want invalid_idempotency_key", response.Body.String())
+	}
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+}
+
