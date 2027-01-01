@@ -229,3 +229,14 @@ func(s *Server)staffAuditEvents(w http.ResponseWriter,r *http.Request){
  page,err:=s.deps.Management.ListStaffAuditEvents(r.Context(),actor,limit,before);if err!=nil{mapError(w,err);return}
  writeJSON(w,http.StatusOK,page)
 }
+
+
+// adminNoStore prevents browser and intermediary caches from retaining staff
+// credentials, lifecycle state, MFA metadata, reset responses or audit data.
+func adminNoStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Pragma", "no-cache")
+		next.ServeHTTP(w, r)
+	})
+}

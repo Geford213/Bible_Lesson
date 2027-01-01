@@ -176,7 +176,7 @@ func(s *Server)routes(){
  admin.HandleFunc("PATCH /api/v1/staff/admin/staff/{staffID}/status",s.staffSetAccountStatus)
  admin.HandleFunc("POST /api/v1/staff/admin/staff/{staffID}/reset-password",s.staffResetPassword)
  admin.HandleFunc("POST /api/v1/staff/admin/staff/{staffID}/reset-mfa",s.staffResetMFA)
- s.mux.Handle("/api/v1/staff/admin/",s.staffSession(s.limit(30,time.Minute,s.auditStaffRequests(requireRoles(admin,"administrator")))))
+ s.mux.Handle("/api/v1/staff/admin/",adminNoStore(s.staffSession(s.limit(30,time.Minute,s.auditStaffRequests(requireRoles(admin,"administrator"))))))
 
  studentStaff:=http.NewServeMux()
  studentStaff.HandleFunc("GET /api/v1/staff/students",s.staffStudentsList)
