@@ -256,7 +256,7 @@ jobs:
             --entrypoint /bin/sh \
             alpine:3.24 -ec '
               export AUTH_TEST_DATABASE_URL="$(cat /run/tele-arch-db-secrets/auth/AUTH_DATABASE_URL)"
-              exec /auth-repo-postgres-tests -test.v -test.timeout=5m -test.run "^TestPostgreSQL(AuthSchemaAndRepositoryLifecycle|UserServiceStaffAuthorizationCommandContract|StaffProvisioningIdempotencyAndCredentialReplay)$"
+              exec /auth-repo-postgres-tests -test.v -test.timeout=5m -test.run "^TestPostgreSQL(AuthSchemaAndRepositoryLifecycle|UserServiceStaffAuthorizationCommandContract|StaffProvisioningIdempotencyAndCredentialReplay|StaffManagementDirectoryRequiresActiveAdministratorAndReturnsAuthOwnedState)$"
             '
           docker compose exec -T redis sh -ec 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG'
           postgres_password="$(docker compose exec -T postgres cat /run/tele-arch-db-secrets/postgres/bootstrap_superuser_password)"

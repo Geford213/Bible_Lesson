@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	authclient "github.com/Quantum103/Tele_arch/user-service/internal/clients/auth"
 	repository "github.com/Quantum103/Tele_arch/user-service/internal/repo"
@@ -13,6 +14,7 @@ import (
 
 type staffManagementStoreStub struct {
 	StaffManagementStore
+	staffProfiles []models.StaffAccountSummary
 	actorID int64
 	studentID int64
 	curatorID int64
@@ -98,6 +100,11 @@ func (s *staffManagementStoreStub) CompleteStaffAuthorizationCommand(_ context.C
 	}
 	s.completedCommands[key] = resultingRevision
 	return nil
+}
+
+func (s *staffManagementStoreStub) ListStaffAccounts(_ context.Context, actorID int64) ([]models.StaffAccountSummary, error) {
+	s.actorID = actorID
+	return append([]models.StaffAccountSummary(nil), s.staffProfiles...), nil
 }
 
 func (s *staffManagementStoreStub) AssignStudentCurator(_ context.Context, actorID, studentID, curatorID int64) error {
@@ -212,6 +219,9 @@ type staffAccountAuthStub struct {
 	statusErr error
 	statusLostResponseOnce bool
 	statusCalls int
+	directoryAccounts []authclient.StaffManagementAccount
+	directoryActorID int64
+	directoryErr error
 	activationCalls int
 	activationKey string
 	activationActorID int64
@@ -227,6 +237,14 @@ type staffAccountAuthStub struct {
 	mfaCode string
 	mfaEmail string
 	mfaReason string
+}
+
+func (s *staffAccountAuthStub) ListStaffManagementAccounts(_ context.Context, actorID int64) ([]authclient.StaffManagementAccount, error) {
+	s.directoryActorID = actorID
+	if s.directoryErr != nil {
+		return nil, s.directoryErr
+	}
+	return append([]authclient.StaffManagementAccount(nil), s.directoryAccounts...), nil
 }
 
 func (s *staffAccountAuthStub) GetStaffAuthorizationSnapshot(_ context.Context, staffID int64) (authclient.StaffAuthorizationSnapshot, error) {
@@ -843,5 +861,62 @@ func TestCreateStaffAccountRejectsIdempotencyKeyReuseWithDifferentPayload(t *tes
 	}
 	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "administrator", key); !errors.Is(err, models.ErrConflict) {
 		t.Fatalf("same key with a different role error = %v, want conflict", err)
+	}
+}
+
+func TestListStaffAccountsUsesAuthOwnedLifecycleAndMFAState(t *testing.T) {
+	createdAt := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	lastReset := createdAt.Add(24 * time.Hour)
+	store := &staffManagementStoreStub{
+		staffProfiles: []models.StaffAccountSummary{
+			{ID: 31, DisplayName: "Curator Profile"},
+		},
+	}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{
+			StaffID: 7, AuthStatus: "active", RoleCodes: []string{"administrator"},
+			AuthorizationRevision: 11,
+		},
+	)
+	auth.directoryAccounts = []authclient.StaffManagementAccount{
+		{
+			StaffID: 31, Email: "curator@example.invalid", AccountStatus: "active",
+			MustChangePassword: true, MFAEnabled: true,
+			MFALastResetAt: &lastReset, MFALastResetBy: "admin@example.invalid",
+			Roles: []string{"curator"}, CreatedAt: createdAt,
+		},
+		{
+			StaffID: 42, Email: "legacy@example.invalid", AccountStatus: "inactive",
+			MustChangePassword: false, MFAEnabled: false,
+			Roles: []string{"administrator"}, CreatedAt: createdAt.Add(time.Hour),
+		},
+	}
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	actorCtx := repository.WithActorRLS(context.Background(), 7, 11, "validated-session-for-staff-7")
+
+	accounts, err := management.ListStaffAccounts(actorCtx, 7)
+	if err != nil {
+		t.Fatalf("ListStaffAccounts() error = %v", err)
+	}
+	if auth.directoryActorID != 7 {
+		t.Fatalf("Auth directory actor = %d, want 7", auth.directoryActorID)
+	}
+	if len(accounts) != 2 {
+		t.Fatalf("ListStaffAccounts() returned %d accounts, want all 2 Auth accounts: %#v", len(accounts), accounts)
+	}
+	first := accounts[0]
+	if first.ID != 31 || first.DisplayName != "Curator Profile" ||
+		first.Email != "curator@example.invalid" || first.AccountStatus != "active" ||
+		!first.MustChangePassword || !first.MFAEnabled ||
+		first.MFALastResetAt == nil || !first.MFALastResetAt.Equal(lastReset) ||
+		first.MFALastResetBy != "admin@example.invalid" ||
+		len(first.Roles) != 1 || first.Roles[0] != "curator" || !first.CreatedAt.Equal(createdAt) {
+		t.Fatalf("Auth-owned fields were not merged into the User profile: %#v", first)
+	}
+	second := accounts[1]
+	if second.ID != 42 || second.DisplayName != "Staff 42" ||
+		second.AccountStatus != "inactive" || second.MustChangePassword ||
+		second.MFAEnabled || len(second.Roles) != 1 || second.Roles[0] != "administrator" {
+		t.Fatalf("legacy Auth account without User profile was lost or misrepresented: %#v", second)
 	}
 }
