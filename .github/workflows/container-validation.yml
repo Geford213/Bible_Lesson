@@ -29,6 +29,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Go for PostgreSQL Auth integration tests
+        uses: actions/setup-go@d8cbb... # v7
+        with:
+          go-version-file: auth-service/go.mod
+          cache: false
+
       - name: Validate Compose without production secrets
         run: |
           set -euo pipefail
@@ -198,6 +204,15 @@ jobs:
           set -euo pipefail
           docker compose build db-secret-init db-migrate platform-key-provisioner
 
+      - name: Compile Auth PostgreSQL integration test executable
+        working-directory: auth-service
+        env:
+          GOWORK: off
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          go test -c -o "$RUNNER_TEMP/auth-repo-postgres-tests" ./internal/repo
+
       - name: Smoke-test PostgreSQL, Redis, migrations and signed-context keys
         run: |
           set -euo pipefail
@@ -222,6 +237,27 @@ jobs:
           docker compose run --rm postgres-role-hardening
           docker compose run --rm db-migrate up
           docker compose run --rm platform-key-provisioner
+
+          # Run the real Auth repository lifecycle/provisioning integration tests
+          # against the freshly migrated database as auth_runtime (never as an
+          # owner, superuser or BYPASSRLS role).
+          postgres_container="$(docker compose ps -q postgres)"
+          secret_init_container="$(docker compose ps --all --quiet db-secret-init | head -n1)"
+          test -n "$postgres_container"
+          test -n "$secret_init_container"
+          database_network="$(docker inspect --format '{{json .NetworkSettings.Networks}}' "$postgres_container" | python3 -c 'import json,sys; networks=json.load(sys.stdin); matches=[name for name in networks if name.endswith("_database_net")]; assert len(matches) == 1, matches; print(matches[0])')"
+          auth_secrets_volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/secrets/auth"}}{{.Name}}{{end}}{{end}}' "$secret_init_container")"
+          test -n "$database_network"
+          test -n "$auth_secrets_volume"
+          docker run --rm \
+            --network "$database_network" \
+            --volume "$auth_secrets_volume:/run/tele-arch-db-secrets/auth:ro" \
+            --volume "$RUNNER_TEMP/auth-repo-postgres-tests:/auth-repo-postgres-tests:ro" \
+            --entrypoint /bin/sh \
+            alpine:3.24 -ec '
+              export AUTH_TEST_DATABASE_URL="$(cat /run/tele-arch-db-secrets/auth/AUTH_DATABASE_URL)"
+              exec /auth-repo-postgres-tests -test.v -test.timeout=5m -test.run "^TestPostgreSQL(AuthSchemaAndRepositoryLifecycle|UserServiceStaffAuthorizationCommandContract|StaffProvisioningIdempotencyAndCredentialReplay)$"
+            '
           docker compose exec -T redis sh -ec 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG'
           postgres_password="$(docker compose exec -T postgres cat /run/tele-arch-db-secrets/postgres/bootstrap_superuser_password)"
           docker compose exec -T -e PGPASSWORD="$postgres_password" postgres \
