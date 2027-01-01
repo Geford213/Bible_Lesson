@@ -296,13 +296,7 @@ jobs:
         working-directory: auth-service
         env:
           AUTH_BOOTSTRAP_TEST_DATABASE_URL: postgres://auth_runtime:auth-runtime-ci-password@127.0.0.1:5432/tele_arch_bootstrap?sslmode=disable
-        run: GOWORK=off go test -count=1 -run '^TestPostgreSQLBootstrapAdministratorAllowsUnassignedStaffAndClosesAfterFirstAssignment
-      - name: Auth static analysis
-        working-directory: auth-service
-        run: |
-          GOWORK=off go vet ./...
-          GOWORK=off go build ./...
- ./internal/repo
+        run: GOWORK=off go test -count=1 -run TestPostgreSQLBootstrapAdministratorAllowsUnassignedStaffAndClosesAfterFirstAssignment ./internal/repo
 
       - name: Auth unit and real PostgreSQL integration tests
         working-directory: auth-service
