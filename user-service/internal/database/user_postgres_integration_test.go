@@ -1090,6 +1090,23 @@ func assertConversationForeignKeyConsistency(t *testing.T, ctx context.Context, 
 	`, conversationB, messageB).Scan(&waitB); err != nil {
 		t.Fatalf("create response wait B: %v", err)
 	}
+	var waitAGeneration int
+	if err := admin.QueryRow(ctx, `
+		SELECT generation FROM "user".conversation_response_waits WHERE id = $1
+	`, waitA).Scan(&waitAGeneration); err != nil {
+		t.Fatalf("read response wait A generation: %v", err)
+	}
+	// Seed the pending delivery that the generation-refresh operation must
+	// retire. Without this fixture, the later assertion queried a row that
+	// had never been inserted and failed with pgx.ErrNoRows.
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO "user".conversation_message_deliveries (
+			message_id, channel, response_wait_id, response_wait_generation
+		)
+		VALUES ($1, 'curator_reminder_4h', $2, $3)
+	`, messageA, waitA, waitAGeneration); err != nil {
+		t.Fatalf("create stale generation delivery fixture: %v", err)
+	}
 	var waitBGeneration int
 	if err := admin.QueryRow(ctx, `
 		SELECT generation FROM "user".conversation_response_waits WHERE id = $1
