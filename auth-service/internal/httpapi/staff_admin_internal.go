@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
@@ -13,7 +14,7 @@ import (
 
 type staffLifecycleAPI interface {
 	ProvisionStaffAccount(context.Context, string, string) (service.StaffAccountProvision, error)
-	ResetStaffPassword(context.Context, int64, int64) (string, error)
+	ResetStaffPasswordWithIdempotencyKey(context.Context, int64, int64, string) (string, error)
 	SetStaffAccountStatus(context.Context, int64, int64, string) error
 	ResetStaffMFAByAdmin(context.Context, int64, int64, string, string, string, string, string) error
 }
@@ -34,6 +35,7 @@ type staffProvisioningActivationRequest struct {
 
 type staffLifecycleActorRequest struct {
 	ActorStaffID int64 `json:"actor_staff_id"`
+	IdempotencyKey string `json:"idempotency_key"`
 }
 
 type staffLifecycleStatusRequest struct {
@@ -144,7 +146,15 @@ func (h *Handler) resetInternalStaffPassword(w http.ResponseWriter, r *http.Requ
 		writeDecodeError(w, err)
 		return
 	}
-	temporary, err := api.ResetStaffPassword(r.Context(), input.ActorStaffID, targetID)
+	if input.ActorStaffID <= 0 || len(input.IdempotencyKey) != 64 {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_idempotency_key"})
+		return
+	}
+	if _, err := hex.DecodeString(input.IdempotencyKey); err != nil {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_idempotency_key"})
+		return
+	}
+	temporary, err := api.ResetStaffPasswordWithIdempotencyKey(r.Context(), input.ActorStaffID, targetID, input.IdempotencyKey)
 	if err != nil {
 		writeServiceError(w, err, h.logger)
 		return
