@@ -149,10 +149,32 @@ func (r *StaffAuthRepository) ProvisionStaffAccountWithIdempotencyKey(
 	return staffID, nil
 }
 
-// ResetStaffPassword is the Auth-owned credential reset operation. User Service
-// has already authenticated and authorized the administrator before calling it.
+// ResetStaffPassword remains for legacy callers. New callers must use the
+// idempotent variant so a lost response cannot strand the generated credential.
 func (r *StaffAuthRepository) ResetStaffPassword(ctx context.Context, actorID, targetID int64, passwordHash string) error {
-	if actorID <= 0 || targetID <= 0 || actorID == targetID || passwordHash == "" {
+	return r.resetStaffPassword(ctx, actorID, targetID, passwordHash, nil, nil, nil)
+}
+
+// ResetStaffPasswordWithIdempotencyKey commits the credential mutation and its
+// replay record atomically. Replays return success only while the exact
+// credential produced by the original command remains installed.
+func (r *StaffAuthRepository) ResetStaffPasswordWithIdempotencyKey(
+	ctx context.Context,
+	actorID, targetID int64,
+	passwordHash string,
+	keyHash, fingerprint, credentialDigest []byte,
+) error {
+	if len(keyHash) != 32 || len(fingerprint) != 32 || len(credentialDigest) != 32 {
+		return domain.ErrInvalidInput
+	}
+	return r.resetStaffPassword(ctx, actorID, targetID, passwordHash, keyHash, fingerprint, credentialDigest)
+}
+
+func (r *StaffAuthRepository) resetStaffPassword(
+	ctx context.Context, actorID, targetID int64, passwordHash string,
+	keyHash, fingerprint, credentialDigest []byte,
+) error {
+	if r == nil || r.pool == nil || actorID <= 0 || targetID <= 0 || actorID == targetID || passwordHash == "" {
 		return domain.ErrInvalidInput
 	}
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -166,16 +188,13 @@ func (r *StaffAuthRepository) ResetStaffPassword(ctx context.Context, actorID, t
 
 	var adminRoleID int64
 	if err := tx.QueryRow(ctx, "SELECT id FROM auth.staff_roles WHERE role_code = 'administrator'").Scan(&adminRoleID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.ErrInvalidState
-		}
+		if errors.Is(err, pgx.ErrNoRows) { return domain.ErrInvalidState }
 		return mapDatabaseError("lock administrator role for password reset", err)
 	}
 	var actorIsAdmin bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
-			SELECT 1
-			FROM auth.staff_role_assignments assignment
+			SELECT 1 FROM auth.staff_role_assignments assignment
 			JOIN auth.staff_auth_accounts actor ON actor.id = assignment.staff_id
 			WHERE assignment.staff_id = $1 AND assignment.role_id = $2
 			  AND assignment.revoked_at IS NULL AND actor.auth_status = 'active'
@@ -183,19 +202,47 @@ func (r *StaffAuthRepository) ResetStaffPassword(ctx context.Context, actorID, t
 	`, actorID, adminRoleID).Scan(&actorIsAdmin); err != nil {
 		return mapDatabaseError("verify administrator for password reset", err)
 	}
-	if !actorIsAdmin {
-		return domain.ErrInvalidState
+	if !actorIsAdmin { return domain.ErrForbidden }
+
+	if len(keyHash) != 0 {
+		var storedFingerprint, storedCredentialDigest []byte
+		var storedActorID, storedTargetID int64
+		err := tx.QueryRow(ctx, `
+			SELECT request_fingerprint, credential_hash_digest, actor_staff_id, target_staff_id
+			  FROM auth.staff_password_reset_commands
+			 WHERE idempotency_key_hash = $1
+			 FOR UPDATE
+		`, keyHash).Scan(&storedFingerprint, &storedCredentialDigest, &storedActorID, &storedTargetID)
+		if err == nil {
+			if storedActorID != actorID || storedTargetID != targetID ||
+				!bytes.Equal(storedFingerprint, fingerprint) ||
+				!bytes.Equal(storedCredentialDigest, credentialDigest) {
+				return domain.ErrConflict
+			}
+			var currentPasswordHash string
+			if err := tx.QueryRow(ctx, "SELECT password_hash FROM auth.staff_auth_accounts WHERE staff_id = $1 FOR UPDATE", targetID).Scan(&currentPasswordHash); err != nil {
+				return mapDatabaseError("verify replayed staff password reset", err)
+			}
+			currentDigest := sha256.Sum256([]byte(currentPasswordHash))
+			if !bytes.Equal(storedCredentialDigest, currentDigest[:]) {
+				return domain.ErrConflict
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return mapDatabaseError("commit replayed staff password reset", err)
+			}
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return mapDatabaseError("lookup staff password reset idempotency key", err)
+		}
 	}
+
 	var targetStatus string
 	if err := tx.QueryRow(ctx, "SELECT auth_status FROM auth.staff_auth_accounts WHERE id = $1 FOR UPDATE", targetID).Scan(&targetStatus); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.ErrNotFound
-		}
+		if errors.Is(err, pgx.ErrNoRows) { return domain.ErrNotFound }
 		return mapDatabaseError("lock password reset target", err)
 	}
-	if targetStatus != "active" {
-		return domain.ErrInvalidState
-	}
+	if targetStatus != "active" { return domain.ErrInvalidState }
 	if _, err := tx.Exec(ctx, `
 		UPDATE auth.staff_auth_accounts
 		SET password_hash = $2, must_change_password = TRUE,
@@ -208,13 +255,9 @@ func (r *StaffAuthRepository) ResetStaffPassword(ctx context.Context, actorID, t
 		return mapDatabaseError("invalidate staff MFA challenges after password reset", err)
 	}
 	cancelledRotations, err := cancelPendingStaffMFADeviceRotationsTx(ctx, tx, targetID)
-	if err != nil {
-		return err
-	}
+	if err != nil { return err }
 	sessionTag, err := tx.Exec(ctx, "UPDATE auth.staff_sessions SET revoked_at = now() WHERE staff_id = $1 AND revoked_at IS NULL", targetID)
-	if err != nil {
-		return mapDatabaseError("revoke target sessions after password reset", err)
-	}
+	if err != nil { return mapDatabaseError("revoke target sessions after password reset", err) }
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
 		VALUES ($1, 'staff.password.reset', 'staff_account', $2::bigint::text,
@@ -222,6 +265,15 @@ func (r *StaffAuthRepository) ResetStaffPassword(ctx context.Context, actorID, t
 		                           'pending_mfa_rotations_cancelled', $4::bigint))
 	`, actorID, targetID, sessionTag.RowsAffected(), cancelledRotations); err != nil {
 		return mapDatabaseError("audit staff password reset", err)
+	}
+	if len(keyHash) != 0 {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO auth.staff_password_reset_commands
+				(idempotency_key_hash, request_fingerprint, actor_staff_id, target_staff_id, credential_hash_digest)
+			VALUES ($1, $2, $3, $4, $5)
+		`, keyHash, fingerprint, actorID, targetID, credentialDigest); err != nil {
+			return mapDatabaseError("persist staff password reset idempotency record", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return mapDatabaseError("commit staff password reset", err)
