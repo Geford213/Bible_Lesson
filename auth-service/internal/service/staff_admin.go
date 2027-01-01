@@ -205,7 +205,7 @@ func (s *StaffAuthService) ResetStaffPasswordWithIdempotencyKey(
 	fingerprint := sha256.Sum256(fingerprintInput)
 	keyHash := sha256.Sum256(append([]byte("tele-arch/auth/staff-password-reset-key/v1:"), keyBytes...))
 	mac := hmac.New(sha256.New, s.mfaEncryptionKey)
-	_, _ = mac.Write([]byte("tele-arch/auth/staff-password-reset-password/v1\\x00"))
+	_, _ = mac.Write([]byte("tele-arch/auth/staff-password-reset-password/v1\x00"))
 	_, _ = mac.Write(keyBytes)
 	_, _ = mac.Write(fingerprint[:])
 	temporary := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
