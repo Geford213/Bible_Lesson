@@ -87,7 +87,7 @@ func TestPostgreSQLStaffProvisioningIdempotencyAndCredentialReplay(t *testing.T)
 
 	// Activation and the durable completion marker must be atomic. A later
 	// deactivation must survive a replay of the original create operation.
-	roleCommandKey := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	roleCommandKey := integrationIdempotencyKey(t)
 	if _, err := repository.GrantStaffRoleWithMetadata(
 		ctx, adminID, staffID, "curator", roleCommandKey,
 		"staff-provision-role-request", "staff-provision-role-correlation", 1,

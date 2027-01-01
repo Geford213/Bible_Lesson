@@ -46,7 +46,7 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 		t.Fatalf("assign administrator role: %v", err)
 	}
 
-	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	key := integrationIdempotencyKey(t)
 	requestID := "auth-contract-request-0001"
 	correlationID := "auth-contract-correlation-01"
 	snapshot, err := repository.GrantStaffRoleWithMetadata(
@@ -86,7 +86,7 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 		t.Fatalf("idempotent grant replay: snapshot=%#v err=%v", replayed, err)
 	}
 
-	noOpGrantKey := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	noOpGrantKey := integrationIdempotencyKey(t)
 	noOpGrant, err := repository.GrantStaffRoleWithMetadata(
 		ctx, adminID, targetID, "curator", noOpGrantKey,
 		"request-grant-noop", "correlation-grant-noop", 2,
@@ -95,7 +95,7 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 		t.Fatalf("no-op grant must preserve expected revision: snapshot=%#v err=%v", noOpGrant, err)
 	}
 
-	revokeKey := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+	revokeKey := integrationIdempotencyKey(t)
 	revoked, err := repository.RevokeStaffRoleWithMetadata(
 		ctx, adminID, targetID, "curator", revokeKey, "request-revoke", "correlation-revoke", 2,
 	)
@@ -103,7 +103,7 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 		t.Fatalf("revoke curator through User Service contract: snapshot=%#v err=%v", revoked, err)
 	}
 
-	noOpRevokeKey := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	noOpRevokeKey := integrationIdempotencyKey(t)
 	noOpRevoke, err := repository.RevokeStaffRoleWithMetadata(
 		ctx, adminID, targetID, "curator", noOpRevokeKey,
 		"request-revoke-noop", "correlation-revoke-noop", 3,
@@ -127,7 +127,7 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 	); !errors.Is(err, ErrConflict) {
 		t.Fatalf("reused key for a different operation error=%v, want conflict", err)
 	}
-	staleKey := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	staleKey := integrationIdempotencyKey(t)
 	if _, err := repository.GrantStaffRoleWithMetadata(
 		ctx, adminID, targetID, "curator", staleKey, "request-stale", "corr-stale", 1,
 	); !errors.Is(err, ErrConflict) {
@@ -180,8 +180,8 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 	}
 
 	runConcurrentRoleCommands("grant", 3, true, []string{
-		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-		"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+		integrationIdempotencyKey(t),
+		integrationIdempotencyKey(t),
 	})
 	afterConcurrentGrant, err := repository.GetStaffAuthorizationSnapshot(ctx, targetID)
 	if err != nil || afterConcurrentGrant.AuthorizationRevision != 4 ||
@@ -190,8 +190,8 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 	}
 
 	runConcurrentRoleCommands("revoke", 4, false, []string{
-		"1111111111111111111111111111111111111111111111111111111111111111",
-		"2222222222222222222222222222222222222222222222222222222222222222",
+		integrationIdempotencyKey(t),
+		integrationIdempotencyKey(t),
 	})
 	afterConcurrentRevoke, err := repository.GetStaffAuthorizationSnapshot(ctx, targetID)
 	if err != nil || afterConcurrentRevoke.AuthorizationRevision != 5 ||
@@ -205,7 +205,7 @@ func TestPostgreSQLUserServiceStaffAuthorizationCommandContract(t *testing.T) {
 	}
 	if _, err := repository.GrantStaffRoleWithMetadata(
 		ctx, unauthorizedID, targetID, "curator",
-		"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+		integrationIdempotencyKey(t),
 		"request-forbidden", "corr-forbidden", 3,
 	); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("non-admin actor error=%v, want ErrForbidden", err)
@@ -295,7 +295,7 @@ func TestPostgreSQLAuthorizationAuditOutboxFailureRollsBackCommand(t *testing.T)
 		t.Fatalf("install audit failure trigger: %v", err)
 	}
 
-	idempotencyKey := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	idempotencyKey := integrationIdempotencyKey(t)
 	_, err = repository.GrantStaffRoleWithMetadata(
 		ctx, adminID, targetID, "curator", idempotencyKey,
 		"request-audit-failure", "correlation-audit-failure", 1,

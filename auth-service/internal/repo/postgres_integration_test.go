@@ -356,6 +356,21 @@ func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 		t.Fatalf("grant second administrator role: %v", err)
 	}
 
+	var activeAdministratorsBefore int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		  FROM auth.staff_auth_accounts account
+		  JOIN auth.staff_role_assignments assignment
+		    ON assignment.staff_id = account.staff_id AND assignment.revoked_at IS NULL
+		  JOIN auth.staff_roles role ON role.id = assignment.role_id
+		 WHERE account.auth_status = 'active' AND role.role_code = 'administrator'
+	`).Scan(&activeAdministratorsBefore); err != nil {
+		t.Fatalf("count active administrators before reciprocal deactivation: %v", err)
+	}
+	if activeAdministratorsBefore < 2 {
+		t.Fatalf("reciprocal-deactivation fixture has %d active administrators, want at least 2", activeAdministratorsBefore)
+	}
+
 	type statusMutationResult struct{ err error }
 	statusResults := make(chan statusMutationResult, 2)
 	var statusWG sync.WaitGroup
@@ -392,8 +407,8 @@ func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 		    ON assignment.staff_id = account.staff_id AND assignment.revoked_at IS NULL
 		  JOIN auth.staff_roles role ON role.id = assignment.role_id
 		 WHERE account.auth_status = 'active' AND role.role_code = 'administrator'
-	`).Scan(&activeAdministrators); err != nil || activeAdministrators != 1 {
-		t.Fatalf("active administrator count after reciprocal deactivation: %d err=%v, want 1", activeAdministrators, err)
+	`).Scan(&activeAdministrators); err != nil || activeAdministrators != activeAdministratorsBefore-1 {
+		t.Fatalf("active administrator count after reciprocal deactivation: %d err=%v, want baseline %d minus exactly one", activeAdministrators, err, activeAdministratorsBefore)
 	}
 }
 
@@ -445,12 +460,39 @@ func TestPostgreSQLAuthRuntimeSecurityBoundary(t *testing.T) {
 		"CREATE TABLE public.auth_runtime_probe(id integer)",
 		"SET ROLE auth_owner",
 		"SET ROLE tele_arch_migrator",
-		"GRANT SELECT ON auth.staff_auth_accounts TO user_runtime",
 		"INSERT INTO public.tele_arch_schema_migrations(version,name,checksum,execution_duration_ns) VALUES (999999,'forbidden',repeat('0',64),0)",
 	} {
 		if _, err := pool.Exec(ctx, statement); err == nil {
 			t.Errorf("auth_runtime unexpectedly executed: %s", statement)
 		}
+	}
+
+	// PostgreSQL may emit only a WARNING when a role attempts a GRANT
+	// without grant-option. Assert the resulting privileges, not command status.
+	var tableOwner string
+	var runtimeHasGrantOption, runtimeCanAssumeOwner bool
+	if err := pool.QueryRow(ctx, `
+		SELECT pg_catalog.pg_get_userbyid(class.relowner),
+		       pg_catalog.has_table_privilege('auth_runtime', 'auth.staff_auth_accounts', 'SELECT WITH GRANT OPTION'),
+		       pg_catalog.pg_has_role('auth_runtime', 'auth_owner', 'MEMBER')
+		  FROM pg_catalog.pg_class class
+		 WHERE class.oid = 'auth.staff_auth_accounts'::regclass
+	`).Scan(&tableOwner, &runtimeHasGrantOption, &runtimeCanAssumeOwner); err != nil {
+		t.Fatalf("inspect Auth runtime table ownership and grant-option: %v", err)
+	}
+	if tableOwner != "auth_owner" || runtimeHasGrantOption || runtimeCanAssumeOwner {
+		t.Fatalf("Auth runtime has unexpected ownership/escalation path: owner=%q grant_option=%t owner_membership=%t",
+			tableOwner, runtimeHasGrantOption, runtimeCanAssumeOwner)
+	}
+	_, _ = pool.Exec(ctx, "GRANT SELECT ON auth.staff_auth_accounts TO user_runtime")
+	var userRuntimeCanRead bool
+	if err := pool.QueryRow(ctx,
+		"SELECT pg_catalog.has_table_privilege('user_runtime', 'auth.staff_auth_accounts', 'SELECT')",
+	).Scan(&userRuntimeCanRead); err != nil {
+		t.Fatalf("inspect user_runtime access after attempted grant: %v", err)
+	}
+	if userRuntimeCanRead {
+		t.Fatal("auth_runtime escalated privileges by granting Auth account access to user_runtime")
 	}
 
 	// Unsigned identity GUCs are not accepted as a substitute for the C2
@@ -518,6 +560,15 @@ func integrationUUID(t *testing.T) string {
 	raw[6] = (raw[6] & 0x0f) | 0x40
 	raw[8] = (raw[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:16])
+}
+
+func integrationIdempotencyKey(t *testing.T) string {
+	t.Helper()
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(raw[:])
 }
 
 func integrationRecoveryHashes(t *testing.T) [][32]byte {
