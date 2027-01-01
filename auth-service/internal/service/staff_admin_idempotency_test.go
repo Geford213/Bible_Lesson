@@ -165,19 +165,19 @@ func TestProvisionAndActivationUseTheSameIdempotencyDigest(t *testing.T) {
 
 type passwordResetIdempotencyStoreStub struct {
 	StaffAuthStore
-	keyHash, fingerprint, credentialDigest []byte
+	keyHash, fingerprint, credentialDigest, temporaryPasswordDigest []byte
 	actorID, targetID int64
 	commits int
 }
 
 func (s *passwordResetIdempotencyStoreStub) ResetStaffPasswordWithIdempotencyKey(
-	_ context.Context, actorID, targetID int64, _ string, keyHash, fingerprint, credentialDigest []byte,
+	_ context.Context, actorID, targetID int64, _ string, keyHash, fingerprint, credentialDigest, temporaryPasswordDigest []byte,
 ) error {
 	if s.commits > 0 {
 		if s.actorID != actorID || s.targetID != targetID ||
 			!reflect.DeepEqual(s.keyHash, keyHash) ||
 			!reflect.DeepEqual(s.fingerprint, fingerprint) ||
-			!reflect.DeepEqual(s.credentialDigest, credentialDigest) {
+			!reflect.DeepEqual(s.temporaryPasswordDigest, temporaryPasswordDigest) {
 			return domain.ErrConflict
 		}
 		return nil
@@ -186,6 +186,7 @@ func (s *passwordResetIdempotencyStoreStub) ResetStaffPasswordWithIdempotencyKey
 	s.keyHash = append([]byte(nil), keyHash...)
 	s.fingerprint = append([]byte(nil), fingerprint...)
 	s.credentialDigest = append([]byte(nil), credentialDigest...)
+	s.temporaryPasswordDigest = append([]byte(nil), temporaryPasswordDigest...)
 	s.commits++
 	return nil
 }
