@@ -761,6 +761,16 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 		_ = serviceTx.Rollback(ctx)
 		t.Fatalf("set signed service context: %v", err)
 	}
+	// verified_context intentionally converts invalid tokens to NULL. Ask the
+	// verifier directly here so a rejected service token reports the actual
+	// security-contract failure instead of looking like an empty RLS result.
+	var serviceContextVerified string
+	if err := serviceTx.QueryRow(ctx, `
+		SELECT platform.verify_rls_context($1, 'user', 'user', 'user_data', 'access', 'service')::text
+	`, serviceToken).Scan(&serviceContextVerified); err != nil {
+		_ = serviceTx.Rollback(ctx)
+		t.Fatalf("verify signed User service context: %v", err)
+	}
 	var serviceProjectionRows int
 	if err := serviceTx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_authorization_projection WHERE staff_id IN ($1, $2)`, actorID, actorID+1).Scan(&serviceProjectionRows); err != nil {
 		_ = serviceTx.Rollback(ctx)
