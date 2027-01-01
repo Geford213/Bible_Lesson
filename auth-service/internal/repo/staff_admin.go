@@ -524,8 +524,9 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 }
 
 // BootstrapAdministrator creates the deployment's first administrator only
-// when Auth has no staff accounts. Existing accounts are never promoted and
-// existing password hashes are never replaced by this operation.
+// when no administrator-role assignment has ever existed. Unrelated staff
+// accounts may already exist; an existing account is never promoted and an
+// existing password hash is never replaced by this operation.
 func (r *StaffAuthRepository) BootstrapAdministrator(
 	ctx context.Context,
 	email string,
@@ -543,16 +544,39 @@ func (r *StaffAuthRepository) BootstrapAdministrator(
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	// Serialize bootstrap attempts across replicas and with role mutations.
+	// This lock is also used by every normal Auth role grant/revoke command.
 	if err := lockStaffAuthorizationMutationTx(ctx, tx); err != nil {
 		return domain.StaffAuthorizationSnapshot{}, false, err
 	}
 
-	var accountCount int64
-	if err := tx.QueryRow(ctx, "SELECT count(*) FROM auth.staff_auth_accounts").Scan(&accountCount); err != nil {
-		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("check existing Auth staff accounts before bootstrap", err)
+	var administratorRoleID int64
+	if err := tx.QueryRow(ctx,
+		"SELECT id FROM auth.staff_roles WHERE role_code = 'administrator'",
+	).Scan(&administratorRoleID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.StaffAuthorizationSnapshot{}, false, domain.ErrInvalidState
+		}
+		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("find administrator role for bootstrap", err)
 	}
 
-	if accountCount > 0 {
+	// Automatic bootstrap closes permanently once an administrator assignment
+	// has existed, even after its account is disabled or its role is revoked.
+	// A count of all staff accounts is insufficient: non-admin staff may exist
+	// before the first administrator has been configured.
+	var administratorWasAssigned bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			  FROM auth.staff_role_assignments assignment
+			 WHERE assignment.role_id = $1
+		)
+	`, administratorRoleID).Scan(&administratorWasAssigned); err != nil {
+		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("check historical administrator assignment before bootstrap", err)
+	}
+
+	if administratorWasAssigned {
+		// If this deployment is still configured with the original admin email,
+		// return its current Auth-owned state without changing the account.
 		snapshot, lookupErr := readBootstrapAdministratorSnapshot(ctx, tx, email)
 		if errors.Is(lookupErr, pgx.ErrNoRows) {
 			if err := tx.Commit(ctx); err != nil {
@@ -575,14 +599,20 @@ func (r *StaffAuthRepository) BootstrapAdministrator(
 		return snapshot, false, nil
 	}
 
-	var administratorRoleID int64
-	if err := tx.QueryRow(ctx,
-		"SELECT id FROM auth.staff_roles WHERE role_code = 'administrator'",
-	).Scan(&administratorRoleID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return domain.StaffAuthorizationSnapshot{}, false, domain.ErrInvalidState
-		}
-		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("find administrator role for bootstrap", err)
+	// Never turn an existing curator, inactive staff account, or legacy account
+	// into the bootstrap administrator merely because its email matches config.
+	// Operators must choose an unused bootstrap email or recover that account
+	// through an explicit audited administration path.
+	var existingStaffID int64
+	emailErr := tx.QueryRow(ctx,
+		"SELECT staff_id FROM auth.staff_auth_accounts WHERE lower(login_email) = lower($1)",
+		email,
+	).Scan(&existingStaffID)
+	if emailErr == nil {
+		return domain.StaffAuthorizationSnapshot{}, false, domain.ErrConflict
+	}
+	if !errors.Is(emailErr, pgx.ErrNoRows) {
+		return domain.StaffAuthorizationSnapshot{}, false, mapDatabaseError("check bootstrap administrator email", emailErr)
 	}
 
 	var staffID int64
