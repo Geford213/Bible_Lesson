@@ -724,6 +724,13 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 		_ = tx.Rollback(ctx)
 		t.Fatal("Auth actor context mutated its own authorization projection")
 	}
+	// A rejected INSERT aborts the current PostgreSQL transaction. Isolate
+	// the expected RLS violation so the subsequent read-only transaction can
+	// still commit successfully.
+	if _, err := tx.Exec(ctx, `SAVEPOINT actor_projection_insert_denial`); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("create projection-insert denial savepoint: %v", err)
+	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO "user".staff_authorization_projection (
 			staff_id, auth_status, role_codes, authorization_revision, observed_at, updated_at
@@ -732,6 +739,14 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 	`, actorID+2); err == nil {
 		_ = tx.Rollback(ctx)
 		t.Fatal("Auth actor context can insert an Auth authorization projection")
+	}
+	if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT actor_projection_insert_denial`); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("recover from expected projection-insert RLS denial: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `RELEASE SAVEPOINT actor_projection_insert_denial`); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("release projection-insert denial savepoint: %v", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit Auth actor context transaction: %v", err)
