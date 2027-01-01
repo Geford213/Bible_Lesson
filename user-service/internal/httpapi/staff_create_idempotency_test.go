@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestStaffCreateIdempotencyKeyValidatesHeaderAndGeneratesLegacyFallback(t *testing.T) {
+func TestStaffCreateIdempotencyKeyRequiresStableClientSuppliedHeader(t *testing.T) {
 	valid := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	cases := []struct {
 		name string
@@ -16,6 +16,7 @@ func TestStaffCreateIdempotencyKeyValidatesHeaderAndGeneratesLegacyFallback(t *t
 	}{
 		{name: "valid", values: []string{valid}, want: valid, ok: true},
 		{name: "uppercase normalized", values: []string{strings.ToUpper(valid)}, want: valid, ok: true},
+		{name: "missing", values: nil, ok: false},
 		{name: "duplicate", values: []string{valid, valid}, ok: false},
 		{name: "short", values: []string{valid[:63]}, ok: false},
 		{name: "non hex", values: []string{strings.Repeat("g", 64)}, ok: false},
@@ -33,11 +34,4 @@ func TestStaffCreateIdempotencyKeyValidatesHeaderAndGeneratesLegacyFallback(t *t
 			}
 		})
 	}
-	t.Run("legacy caller receives server-generated key", func(t *testing.T) {
-		r := httptest.NewRequest("POST", "/api/v1/staff/admin/staff", nil)
-		got, ok := staffCreateIdempotencyKey(r)
-		if !ok || len(got) != 64 {
-			t.Fatalf("generated key = %q, ok=%t", got, ok)
-		}
-	})
 }
