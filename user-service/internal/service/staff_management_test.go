@@ -29,10 +29,13 @@ type staffManagementStoreStub struct {
 	projectionWrites int
 	projectedPermissions []string
 	projectedRevision int64
+	projectionLostResponseOnce bool
 	profileWrites int
+	profileLostResponseOnce bool
 	provisioningStates []string
 	businessProfile models.StaffAccountSummary
 	provisioningErr error
+	provisioningLostResponseOnce bool
 	provisioningKey string
 	provisioningState string
 	authorizationCommands map[string]staffAuthorizationCommandRecord
@@ -153,7 +156,15 @@ func (s *staffManagementStoreStub) SyncStaffAuthorizationProjectionWithPermissio
 ) error {
 	s.projectedPermissions = append([]string(nil), permissions...)
 	s.projectedRevision = revision
-	return s.SyncStaffAuthorizationProjection(ctx, staffID, status, roles, revision, email)
+	if err := s.SyncStaffAuthorizationProjection(ctx, staffID, status, roles, revision, email); err != nil {
+		return err
+	}
+	if s.projectionLostResponseOnce {
+		s.projectionLostResponseOnce = false
+		// Model a committed projection update whose response was lost.
+		return errors.New("simulated lost User authorization projection response")
+	}
+	return nil
 }
 
 func (s *staffManagementStoreStub) CreateStaffBusinessProfile(_ context.Context, actorID, staffID int64, displayName, key string) (models.StaffAccountSummary, error) {
@@ -170,6 +181,11 @@ func (s *staffManagementStoreStub) CreateStaffBusinessProfile(_ context.Context,
 		return models.StaffAccountSummary{}, models.ErrConflict
 	}
 	s.actorID = actorID
+	if s.profileLostResponseOnce {
+		s.profileLostResponseOnce = false
+		// Model a committed profile INSERT whose response was lost.
+		return models.StaffAccountSummary{}, errors.New("simulated lost User profile response")
+	}
 	return s.businessProfile, nil
 }
 
@@ -185,6 +201,11 @@ func (s *staffManagementStoreStub) SetStaffBusinessProvisioningState(_ context.C
 	if s.provisioningErr != nil { return s.provisioningErr }
 	if s.provisioningState == "active" && state != "active" { return models.ErrConflict }
 	s.provisioningState = state
+	if state == "active" && s.provisioningLostResponseOnce {
+		s.provisioningLostResponseOnce = false
+		// Model a committed final transition whose response was lost.
+		return errors.New("simulated lost User provisioning-state response")
+	}
 	return nil
 }
 
@@ -829,6 +850,104 @@ func TestCreateStaffAccountResumesAfterLostProvisionAndActivationResponses(t *te
 	if auth.provisionCalls != 3 || auth.activationCalls != 2 || store.profileWrites != 2 {
 		t.Fatalf("retries duplicated provisioning or activation: authProvision=%d activationCalls=%d profileCalls=%d",
 			auth.provisionCalls, auth.activationCalls, store.profileWrites)
+	}
+}
+
+func TestCreateStaffAccountResumesAfterLostResponsesAtEverySagaBoundary(t *testing.T) {
+	store := &staffManagementStoreStub{
+		profileLostResponseOnce: true,
+		projectionLostResponseOnce: true,
+		provisioningLostResponseOnce: true,
+	}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{StaffID: 7, AuthStatus: "active", RoleCodes: []string{"administrator"}, AuthorizationRevision: 11},
+		authclient.StaffAuthorizationSnapshot{StaffID: 31, AuthStatus: "inactive", AuthorizationRevision: 1, LoginEmail: "curator@example.com"},
+	)
+	auth.provision = authclient.StaffAccountProvision{
+		StaffID: 31, TemporaryPassword: "same-temporary-password", AccountStatus: "inactive",
+	}
+	auth.grantLostResponseOnce = true
+	auth.statusLostResponseOnce = true
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	ctx := repository.WithActorRLS(context.Background(), 7, 11, "validated-session-for-staff-7")
+	key := "4444444444444444444444444444444444444444444444444444444444444444"
+
+	// Attempt 1: Auth committed provisioning, User committed the profile, but
+	// the User response was lost. Retry must reuse both durable identities.
+	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key); err == nil {
+		t.Fatal("first attempt unexpectedly succeeded after simulated lost profile response")
+	}
+	if store.businessProfile.ID != 31 || store.provisioningState != "pending" {
+		t.Fatalf("profile commit was not retained: profile=%+v state=%q", store.businessProfile, store.provisioningState)
+	}
+
+	// Attempt 2: Auth committed the initial role grant, but its response was
+	// lost. User must keep the same role-command reservation for the next retry.
+	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
+		t.Fatalf("second attempt error = %v, want lost Auth role-grant response", err)
+	}
+	if !reflect.DeepEqual(auth.snapshots[31].RoleCodes, []string{"curator"}) || store.provisioningState != "pending" {
+		t.Fatalf("role-grant commit was not retained for replay: snapshot=%+v state=%q", auth.snapshots[31], store.provisioningState)
+	}
+
+	// Attempt 3: Auth replays the original role command; User commits the
+	// authorization projection but loses that response. The command ledger
+	// must remain incomplete so the exact Auth result can be replayed again.
+	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key); err == nil {
+		t.Fatal("third attempt unexpectedly succeeded after simulated projection response loss")
+	}
+	if store.projectedRevision != 2 || store.provisioningState != "pending" {
+		t.Fatalf("projection commit or pending saga state was lost: revision=%d state=%q", store.projectedRevision, store.provisioningState)
+	}
+
+	// Attempt 4: Role command and projection now recover; Auth commits account
+	// activation, but its response is lost.
+	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key); !errors.Is(err, authclient.ErrUnavailable) {
+		t.Fatalf("fourth attempt error = %v, want lost Auth activation response", err)
+	}
+	if auth.snapshots[31].AuthStatus != "active" || store.provisioningState != "role_assigned" {
+		t.Fatalf("activation commit was not retained for replay: snapshot=%+v state=%q", auth.snapshots[31], store.provisioningState)
+	}
+
+	// Attempt 5: The Auth activation marker is replayed without reactivation;
+	// User commits its final active state but loses the response.
+	if _, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key); err == nil {
+		t.Fatal("fifth attempt unexpectedly succeeded after simulated lost final-state response")
+	}
+	if store.provisioningState != "active" {
+		t.Fatalf("final User state commit was not retained: %q", store.provisioningState)
+	}
+
+	// Attempt 6: User sees its durable active marker and performs a read-only
+	// recovery path. It must return the original credential and same staff ID.
+	created, err := management.CreateStaffAccountWithIdempotencyKey(ctx, 7, "Curator", "curator@example.com", "curator", key)
+	if err != nil {
+		t.Fatalf("sixth attempt did not resume completed saga: %v", err)
+	}
+	if created.Account.ID != 31 || created.Account.AccountStatus != "active" ||
+		created.TemporaryPassword != "same-temporary-password" ||
+		store.businessProfile.ID != 31 || store.provisioningState != "active" {
+		t.Fatalf("unexpected recovered result/state: result=%+v profile=%+v state=%q", created, store.businessProfile, store.provisioningState)
+	}
+	if auth.provisionCalls != 6 || auth.activationCalls != 2 || store.profileWrites != 6 {
+		t.Fatalf("retries duplicated or skipped durable stages: provisions=%d activations=%d profileCalls=%d",
+			auth.provisionCalls, auth.activationCalls, store.profileWrites)
+	}
+	if len(auth.grantIdempotencyKeys) != 4 {
+		t.Fatalf("role grant was not replayed through its durable command key: calls=%d keys=%v",
+			len(auth.grantIdempotencyKeys), auth.grantIdempotencyKeys)
+	}
+	for _, gotKey := range auth.grantIdempotencyKeys {
+		if gotKey != staffProvisioningRoleCommandKey(key) {
+			t.Fatalf("role grant retry changed command identity: got %q", gotKey)
+		}
+	}
+	if store.completedCommands[staffProvisioningRoleCommandKey(key)] <= 0 {
+		t.Fatal("User role command ledger was not completed after projection recovery")
+	}
+	if !store.projectionLostResponseOnce && store.projectedRevision != auth.snapshots[31].AuthorizationRevision {
+		t.Fatalf("User projection did not converge to Auth revision: projected=%d auth=%d",
+			store.projectedRevision, auth.snapshots[31].AuthorizationRevision)
 	}
 }
 
