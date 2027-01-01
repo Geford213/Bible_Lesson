@@ -21,6 +21,7 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
   const [notice, setNotice] = useState('')
   const [createdPassword, setCreatedPassword] = useState('')
   const [createdPasswordFingerprint, setCreatedPasswordFingerprint] = useState<string | null>(null)
+  const [createdPasswordResetTarget, setCreatedPasswordResetTarget] = useState<number | null>(null)
   const [passwordResetCandidate, setPasswordResetCandidate] = useState<StaffAccount | null>(null)
   const [passwordResetEmail, setPasswordResetEmail] = useState('')
   const [mfaResetCandidate, setMfaResetCandidate] = useState<StaffAccount | null>(null)
@@ -174,11 +175,33 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
     setCreatedPassword('')
     setBusy(true)
     try {
-      const temporaryPassword = await resetStaffPassword(account.id)
+      const storageKey = 'staff-password-reset-pending-v1'
+      const operationKey = String(staff.id) + ':' + String(account.id)
+      let pending: Record<string, string> = {}
+      try {
+        const raw = window.localStorage.getItem(storageKey)
+        if (raw) {
+          const parsed = JSON.parse(raw) as Record<string, unknown>
+          for (const [key, value] of Object.entries(parsed)) {
+            if (/^\\d+:\\d+$/.test(key) && typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)) pending[key] = value
+          }
+        }
+      } catch {
+        pending = {}
+      }
+      const idempotencyKey = pending[operationKey] ?? newStaffCreateIdempotencyKey()
+      pending[operationKey] = idempotencyKey
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(pending))
+      } catch {
+        throw new Error('Не удалось сохранить ключ операции. Разрешите локальное хранилище браузера и повторите сброс.')
+      }
+      const temporaryPassword = await resetStaffPassword(account.id, idempotencyKey)
       setPasswordResetCandidate(null)
       setPasswordResetEmail('')
       setCreatedPassword(temporaryPassword)
       setCreatedPasswordFingerprint(null)
+      setCreatedPasswordResetTarget(account.id)
       setNotice(`Пароль для ${account.email} сброшен. Передайте новый временный пароль лично; при следующем входе его нужно сменить.`)
       setRevision((value) => value + 1)
     } catch (reason: unknown) {
@@ -305,6 +328,21 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
     }
     if (createRequest.current?.fingerprint === fingerprint) createRequest.current = null
     setCreatedPasswordFingerprint(null)
+  }
+
+  function finishPasswordResetOperation(targetID: number) {
+    const storageKey = 'staff-password-reset-pending-v1'
+    const operationKey = String(staff.id) + ':' + String(targetID)
+    try {
+      const raw = window.localStorage.getItem(storageKey)
+      const pending = raw ? JSON.parse(raw) as Record<string, unknown> : {}
+      delete pending[operationKey]
+      if (Object.keys(pending).length === 0) window.localStorage.removeItem(storageKey)
+      else window.localStorage.setItem(storageKey, JSON.stringify(pending))
+    } catch {
+      // The completed operation remains safe to replay; stale keys are harmless.
+    }
+    setCreatedPasswordResetTarget(null)
   }
 
   async function copyPassword() {
@@ -450,8 +488,9 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
       <code>{createdPassword}</code>
       <div className="management-actions"><button className="primary-button" type="button" onClick={() => void copyPassword()}>Скопировать пароль</button><button className="text-button" type="button" onClick={() => {
         if (createdPasswordFingerprint) finishStaffCreateOperation(createdPasswordFingerprint)
+        if (createdPasswordResetTarget !== null) finishPasswordResetOperation(createdPasswordResetTarget)
         setCreatedPassword('')
-      }}>{createdPasswordFingerprint ? 'Скрыть и завершить выдачу' : 'Скрыть пароль'}</button></div>
+      }}>{createdPasswordFingerprint || createdPasswordResetTarget !== null ? 'Скрыть и завершить выдачу' : 'Скрыть пароль'}</button></div>
     </div>}
     <div className="panel management-create-panel">
       <div className="panel-heading"><div><h2>Новый сотрудник</h2><p>Пароль генерируется случайно, хранится в БД только в виде хеша и меняется при первом входе.</p></div></div>
