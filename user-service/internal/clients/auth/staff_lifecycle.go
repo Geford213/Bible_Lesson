@@ -114,8 +114,8 @@ type BootstrapAdministratorResult struct {
 }
 
 // BootstrapAdministrator asks Auth to create the first administrator only if
-// its staff account table is empty. The operation never changes an existing
-// account password and is safe to repeat on every User Service restart.
+// no administrator-role assignment has ever existed. Unrelated staff accounts
+// do not block first-admin setup; existing accounts and passwords are never promoted or replaced.
 func (c *Client) BootstrapAdministrator(
 	ctx context.Context,
 	email string,
