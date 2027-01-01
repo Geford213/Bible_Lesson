@@ -671,6 +671,18 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 		_ = tx.Rollback(ctx)
 		t.Fatalf("curator actor exposed %d unrelated staff profiles", foreignProfileRows)
 	}
+	// Check the complete relation, not only the administrator fixture above.
+	// Curators must never receive directory visibility through a correlated
+	// predicate that accidentally binds the target staff_id to the projection.
+	var allForeignProfileRows int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_profiles WHERE staff_id <> $1`, actorID).Scan(&allForeignProfileRows); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("count unrelated staff profiles under curator actor context: %v", err)
+	}
+	if allForeignProfileRows != 0 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("curator actor exposed %d total unrelated staff profiles, want 0", allForeignProfileRows)
+	}
 	var actorProjectionRows int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_authorization_projection WHERE staff_id IN ($1, $2)`, actorID, actorID+1).Scan(&actorProjectionRows); err != nil {
 		_ = tx.Rollback(ctx)
