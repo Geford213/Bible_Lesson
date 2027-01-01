@@ -30,6 +30,7 @@ type staffManagementStoreStub struct {
 	projectedPermissions []string
 	projectedRevision int64
 	projectionLostResponseOnce bool
+	projectionLostResponseStaffID int64
 	profileWrites int
 	profileLostResponseOnce bool
 	provisioningStates []string
@@ -159,7 +160,8 @@ func (s *staffManagementStoreStub) SyncStaffAuthorizationProjectionWithPermissio
 	if err := s.SyncStaffAuthorizationProjection(ctx, staffID, status, roles, revision, email); err != nil {
 		return err
 	}
-	if s.projectionLostResponseOnce {
+	if s.projectionLostResponseOnce &&
+		(s.projectionLostResponseStaffID == 0 || s.projectionLostResponseStaffID == staffID) {
 		s.projectionLostResponseOnce = false
 		// Model a committed projection update whose response was lost.
 		return errors.New("simulated lost User authorization projection response")
@@ -857,6 +859,7 @@ func TestCreateStaffAccountResumesAfterLostResponsesAtEverySagaBoundary(t *testi
 	store := &staffManagementStoreStub{
 		profileLostResponseOnce: true,
 		projectionLostResponseOnce: true,
+		projectionLostResponseStaffID: 31,
 		provisioningLostResponseOnce: true,
 	}
 	auth := newStaffManagementAuthStub(
