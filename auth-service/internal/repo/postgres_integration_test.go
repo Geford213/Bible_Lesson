@@ -50,6 +50,130 @@ func openAuthPostgresIntegrationPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+func TestAAABootstrapAdministratorAllowsUnassignedStaffAndClosesAfterFirstAssignment(t *testing.T) {
+	pool := openAuthPostgresIntegrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	repository := NewStaffAuthRepository(pool)
+
+	// A pre-existing inactive staff account without an administrator role must
+	// not block installation of the first administrator.
+	legacyPasswordHash, err := auth.HashPassword("LegacyStaff-Password-987!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyEmail := integrationEmail(t)
+	legacyStaffID, err := repository.ProvisionStaffAccount(ctx, "Legacy curator", legacyEmail, legacyPasswordHash)
+	if err != nil {
+		t.Fatalf("provision unassigned legacy staff: %v", err)
+	}
+
+	// Bootstrap must never promote an existing non-admin account based only on
+	// a matching environment email.
+	if _, created, err := repository.BootstrapAdministrator(ctx, legacyEmail, legacyPasswordHash); !errors.Is(err, domain.ErrConflict) || created {
+		t.Fatalf("bootstrap using an existing non-admin email: created=%v err=%v, want conflict", created, err)
+	}
+
+	adminEmail := integrationEmail(t)
+	adminPasswordHash, err := auth.HashPassword("InitialAdmin-Password-987!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, created, err := repository.BootstrapAdministrator(ctx, adminEmail, adminPasswordHash)
+	if err != nil {
+		t.Fatalf("bootstrap first administrator with existing non-admin staff: %v", err)
+	}
+	if !created || snapshot.StaffID <= 0 || snapshot.StaffID == legacyStaffID ||
+		snapshot.AccountStatus != "active" || snapshot.AuthorizationRevision <= 0 ||
+		!containsBootstrapRole(snapshot.Roles, "administrator") {
+		t.Fatalf("unexpected first administrator bootstrap result: created=%v snapshot=%+v", created, snapshot)
+	}
+
+	var legacyStatus string
+	var legacyPasswordStillUnchanged bool
+	var legacyAdminAssignments int
+	if err := pool.QueryRow(ctx, `
+		SELECT account.auth_status,
+		       account.password_hash = $2,
+		       (SELECT count(*) FROM auth.staff_role_assignments assignment
+		         JOIN auth.staff_roles role ON role.id = assignment.role_id
+		        WHERE assignment.staff_id = account.staff_id
+		          AND role.role_code = 'administrator')
+		  FROM auth.staff_auth_accounts account
+		 WHERE account.staff_id = $1
+	`, legacyStaffID, legacyPasswordHash).Scan(&legacyStatus, &legacyPasswordStillUnchanged, &legacyAdminAssignments); err != nil {
+		t.Fatalf("verify existing non-admin account after bootstrap: %v", err)
+	}
+	if legacyStatus != "inactive" || !legacyPasswordStillUnchanged || legacyAdminAssignments != 0 {
+		t.Fatalf("bootstrap modified the existing non-admin account: status=%q password_unchanged=%t admin_assignments=%d",
+			legacyStatus, legacyPasswordStillUnchanged, legacyAdminAssignments)
+	}
+
+	// Replaying bootstrap with changed environment credentials must return the
+	// existing administrator without replacing its password.
+	replacementPasswordHash, err := auth.HashPassword("ReplacementAdmin-Password-987!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, replayCreated, err := repository.BootstrapAdministrator(ctx, adminEmail, replacementPasswordHash)
+	if err != nil {
+		t.Fatalf("replay first administrator bootstrap: %v", err)
+	}
+	if replayCreated || replayed.StaffID != snapshot.StaffID || replayed.AuthorizationRevision != snapshot.AuthorizationRevision {
+		t.Fatalf("bootstrap replay changed identity or revision: created=%v snapshot=%+v first=%+v",
+			replayCreated, replayed, snapshot)
+	}
+	var storedAdminPasswordHash string
+	if err := pool.QueryRow(ctx,
+		"SELECT password_hash FROM auth.staff_auth_accounts WHERE staff_id = $1",
+		snapshot.StaffID,
+	).Scan(&storedAdminPasswordHash); err != nil {
+		t.Fatalf("read stored bootstrap administrator password hash: %v", err)
+	}
+	if storedAdminPasswordHash != adminPasswordHash {
+		t.Fatal("bootstrap replay replaced the first administrator password")
+	}
+
+	// A historical administrator assignment permanently closes automatic
+	// bootstrap, even if the original admin is later disabled and the role revoked.
+	if _, err := pool.Exec(ctx,
+		"UPDATE auth.staff_auth_accounts SET auth_status = 'inactive' WHERE staff_id = $1",
+		snapshot.StaffID,
+	); err != nil {
+		t.Fatalf("deactivate bootstrap administrator fixture: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE auth.staff_role_assignments
+		   SET revoked_at = clock_timestamp()
+		 WHERE staff_id = $1 AND revoked_at IS NULL
+		   AND role_id = (SELECT id FROM auth.staff_roles WHERE role_code = 'administrator')
+	`, snapshot.StaffID); err != nil {
+		t.Fatalf("revoke bootstrap administrator role fixture: %v", err)
+	}
+	secondEmail := integrationEmail(t)
+	secondPasswordHash, err := auth.HashPassword("SecondAdmin-Password-987!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, secondCreated, err := repository.BootstrapAdministrator(ctx, secondEmail, secondPasswordHash)
+	if err != nil {
+		t.Fatalf("bootstrap after administrator deactivation/revocation: %v", err)
+	}
+	if secondCreated {
+		t.Fatal("bootstrap created a second administrator after a historical administrator assignment")
+	}
+	var secondEmailCount int
+	if err := pool.QueryRow(ctx,
+		"SELECT count(*) FROM auth.staff_auth_accounts WHERE lower(login_email) = lower($1)",
+		secondEmail,
+	).Scan(&secondEmailCount); err != nil {
+		t.Fatalf("verify no second bootstrap account was created: %v", err)
+	}
+	if secondEmailCount != 0 {
+		t.Fatalf("bootstrap created %d second administrator accounts after the bootstrap window closed", secondEmailCount)
+	}
+}
+
 func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 	pool := openAuthPostgresIntegrationPool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
