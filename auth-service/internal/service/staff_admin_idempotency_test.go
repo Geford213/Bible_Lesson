@@ -161,3 +161,71 @@ func TestProvisionAndActivationUseTheSameIdempotencyDigest(t *testing.T) {
 			store.keyHash, store.activationKeyHash, store.activationCalls)
 	}
 }
+
+
+type passwordResetIdempotencyStoreStub struct {
+	StaffAuthStore
+	keyHash, fingerprint, credentialDigest []byte
+	actorID, targetID int64
+	commits int
+}
+
+func (s *passwordResetIdempotencyStoreStub) ResetStaffPasswordWithIdempotencyKey(
+	_ context.Context, actorID, targetID int64, _ string, keyHash, fingerprint, credentialDigest []byte,
+) error {
+	if s.commits > 0 {
+		if s.actorID != actorID || s.targetID != targetID ||
+			!reflect.DeepEqual(s.keyHash, keyHash) ||
+			!reflect.DeepEqual(s.fingerprint, fingerprint) ||
+			!reflect.DeepEqual(s.credentialDigest, credentialDigest) {
+			return domain.ErrConflict
+		}
+		return nil
+	}
+	s.actorID, s.targetID = actorID, targetID
+	s.keyHash = append([]byte(nil), keyHash...)
+	s.fingerprint = append([]byte(nil), fingerprint...)
+	s.credentialDigest = append([]byte(nil), credentialDigest...)
+	s.commits++
+	return nil
+}
+
+func TestResetStaffPasswordWithIdempotencyKeyReplaysSameTemporaryPassword(t *testing.T) {
+	store := &passwordResetIdempotencyStoreStub{}
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	firstService := &StaffAuthService{store: store, mfaEncryptionKey: secret}
+	first, err := firstService.ResetStaffPasswordWithIdempotencyKey(context.Background(), 7, 81, key)
+	if err != nil { t.Fatalf("first reset: %v", err) }
+	// A new service instance simulates a process restart after Auth committed
+	// but the HTTP response was lost.
+	restartedService := &StaffAuthService{store: store, mfaEncryptionKey: append([]byte(nil), secret...)}
+	second, err := restartedService.ResetStaffPasswordWithIdempotencyKey(context.Background(), 7, 81, key)
+	if err != nil { t.Fatalf("replayed reset: %v", err) }
+	if first != second { t.Fatal("replayed reset returned a different temporary password") }
+	if store.commits != 1 { t.Fatalf("password reset committed %d times, want once", store.commits) }
+	if len(first) < 40 { t.Fatalf("derived temporary password too short: %d", len(first)) }
+}
+
+func TestResetStaffPasswordWithIdempotencyKeyRejectsDifferentActorOrTarget(t *testing.T) {
+	store := &passwordResetIdempotencyStoreStub{}
+	svc := &StaffAuthService{store: store, mfaEncryptionKey: []byte("0123456789abcdef0123456789abcdef")}
+	key := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if _, err := svc.ResetStaffPasswordWithIdempotencyKey(context.Background(), 7, 81, key); err != nil {
+		t.Fatalf("first reset: %v", err)
+	}
+	if _, err := svc.ResetStaffPasswordWithIdempotencyKey(context.Background(), 8, 81, key); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("reusing key for another actor returned %v, want conflict", err)
+	}
+	if store.commits != 1 { t.Fatalf("different actor caused %d commits, want one", store.commits) }
+}
+
+func TestResetStaffPasswordWithIdempotencyKeyRequiresStableSecret(t *testing.T) {
+	store := &passwordResetIdempotencyStoreStub{}
+	svc := &StaffAuthService{store: store}
+	key := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if _, err := svc.ResetStaffPasswordWithIdempotencyKey(context.Background(), 7, 81, key); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("reset without stable secret returned %v", err)
+	}
+	if store.commits != 0 { t.Fatal("reset reached store without stable server secret") }
+}
