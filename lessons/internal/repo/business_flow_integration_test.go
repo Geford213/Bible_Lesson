@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -233,5 +232,4 @@ func TestBusinessFlowPostgreSQL(t *testing.T) {
 
 	t.Logf("verified course=%d lesson=%d run=%d enrollment=%d attempt=%d review=%d",
 		course.ID, lesson.ID, run.Enrollment.ID, enrollment.ID, saved.AttemptID, review.ID)
-	_ = fmt.Sprintf("business-flow-%s", suffix)
 }
