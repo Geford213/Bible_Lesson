@@ -28,7 +28,7 @@ CREATE INDEX staff_password_reset_commands_target_created_idx
     ON auth.staff_password_reset_commands(target_staff_id, created_at DESC);
 
 REVOKE ALL ON auth.staff_password_reset_commands FROM PUBLIC, auth_runtime;
-GRANT SELECT, INSERT ON auth.staff_password_reset_commands TO auth_runtime;
+GRANT SELECT, INSERT, UPDATE ON auth.staff_password_reset_commands TO auth_runtime;
 ALTER TABLE auth.staff_password_reset_commands OWNER TO auth_owner;
 
 RESET ROLE;
