@@ -3,9 +3,11 @@ name: User PostgreSQL implementation
 on:
   push:
     branches:
+      - main
       - validation/postgresql-auth-user
   pull_request:
     branches:
+      - main
       - validation/postgresql-auth-user
   workflow_dispatch:
 
