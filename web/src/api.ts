@@ -952,11 +952,11 @@ export async function resetStaffMFA(
   await readJSONResponse<unknown>(response)
 }
 
-export async function resetStaffPassword(staffID: number): Promise<string> {
-  if (!Number.isSafeInteger(staffID) || staffID <= 0) throw new Error('Некорректный идентификатор сотрудника.')
+export async function resetStaffPassword(staffID: number, idempotencyKey: string): Promise<string> {
+  if (!Number.isSafeInteger(staffID) || staffID <= 0 || !/^[0-9a-f]{64}$/.test(idempotencyKey)) throw new Error('Некорректный идентификатор сотрудника или ключ операции.')
   const response = await fetch(`/api/v1/staff/admin/staff/${staffID}/reset-password`, {
     method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...csrfHeaders() },
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey, ...csrfHeaders() },
     cache: 'no-store', credentials: 'same-origin', body: '{}',
   })
   const body = await readJSONResponse<{ temporary_password: string }>(response)
