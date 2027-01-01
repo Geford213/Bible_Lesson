@@ -42,7 +42,7 @@ func TestStaffCreateIdempotencyKeyRequiresStableClientSuppliedHeader(t *testing.
 	}
 }
 
-func TestStaffCreateHandlerRejectsMissingIdempotencyKeyBeforeOnboarding(t *testing.T) {
+func TestStaffCreateHandlerRejectsMalformedIdempotencyKeyBeforeOnboarding(t *testing.T) {
 	expires := time.Now().Add(time.Hour).UTC()
 	authServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -75,6 +75,7 @@ func TestStaffCreateHandlerRejectsMissingIdempotencyKeyBeforeOnboarding(t *testi
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Origin", "http://example.com")
 	request.Header.Set("X-CSRF-Token", "csrf-value")
+	request.Header.Set("Idempotency-Key", "malformed")
 	request.AddCookie(&http.Cookie{Name: "staff_session", Value: "opaque-auth-session"})
 	request.AddCookie(&http.Cookie{Name: "staff_csrf", Value: "csrf-value"})
 
@@ -93,3 +94,40 @@ func TestStaffCreateHandlerRejectsMissingIdempotencyKeyBeforeOnboarding(t *testi
 	}
 }
 
+
+ 
+func TestLegacyStaffCreateIdempotencyKeyIsDeterministicAndActorScoped(t *testing.T) {
+	input := staffCreateAccountRequest{
+		DisplayName: "  New curator  ",
+		Email:       " Curator@Example.Invalid ",
+		RoleCode:    "curator",
+	}
+	first := legacyStaffCreateIdempotencyKey(5, input)
+	retry := legacyStaffCreateIdempotencyKey(5, staffCreateAccountRequest{
+		DisplayName: "New curator",
+		Email:       "curator@example.invalid",
+		RoleCode:    "curator",
+	})
+	otherActor := legacyStaffCreateIdempotencyKey(6, input)
+	otherPayload := legacyStaffCreateIdempotencyKey(5, staffCreateAccountRequest{
+		DisplayName: "Another curator",
+		Email:       "curator@example.invalid",
+		RoleCode:    "curator",
+	})
+
+	if len(first) != 64 {
+		t.Fatalf("legacy key length = %d, want 64", len(first))
+	}
+	if first != retry {
+		t.Fatalf("normalized legacy retry key changed: first=%q retry=%q", first, retry)
+	}
+	if first == otherActor {
+		t.Fatal("legacy operation key was shared between different administrators")
+	}
+	if first == otherPayload {
+		t.Fatal("legacy operation key was shared between different request payloads")
+	}
+	if _, err := hex.DecodeString(first); err != nil {
+		t.Fatalf("legacy operation key is not hexadecimal: %v", err)
+	}
+}
