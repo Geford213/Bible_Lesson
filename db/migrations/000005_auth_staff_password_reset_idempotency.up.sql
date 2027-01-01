@@ -10,6 +10,7 @@ CREATE TABLE auth.staff_password_reset_commands (
     target_staff_id bigint NOT NULL
         REFERENCES auth.staff_auth_accounts(staff_id) ON DELETE RESTRICT,
     credential_hash_digest bytea NOT NULL,
+    temporary_password_digest bytea NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT staff_password_reset_key_hash_size
         CHECK (pg_catalog.octet_length(idempotency_key_hash) = 32),
@@ -17,6 +18,8 @@ CREATE TABLE auth.staff_password_reset_commands (
         CHECK (pg_catalog.octet_length(request_fingerprint) = 32),
     CONSTRAINT staff_password_reset_credential_digest_size
         CHECK (pg_catalog.octet_length(credential_hash_digest) = 32),
+    CONSTRAINT staff_password_reset_temporary_digest_size
+        CHECK (pg_catalog.octet_length(temporary_password_digest) = 32),
     CONSTRAINT staff_password_reset_actor_target_distinct
         CHECK (actor_staff_id <> target_staff_id)
 );
