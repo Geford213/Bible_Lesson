@@ -880,6 +880,8 @@ func TestCreateStaffAccountResumesAfterLostResponsesAtEverySagaBoundary(t *testi
 	if store.businessProfile.ID != 31 || store.provisioningState != "pending" {
 		t.Fatalf("profile commit was not retained: profile=%+v state=%q", store.businessProfile, store.provisioningState)
 	}
+	// Recreate the service object to model a User Service process restart.
+	management = NewStaffManagementServiceWithAuth(store, auth)
 
 	// Attempt 2: Auth committed the initial role grant, but its response was
 	// lost. User must keep the same role-command reservation for the next retry.
@@ -889,6 +891,7 @@ func TestCreateStaffAccountResumesAfterLostResponsesAtEverySagaBoundary(t *testi
 	if !reflect.DeepEqual(auth.snapshots[31].RoleCodes, []string{"curator"}) || store.provisioningState != "pending" {
 		t.Fatalf("role-grant commit was not retained for replay: snapshot=%+v state=%q", auth.snapshots[31], store.provisioningState)
 	}
+	management = NewStaffManagementServiceWithAuth(store, auth)
 
 	// Attempt 3: Auth replays the original role command; User commits the
 	// authorization projection but loses that response. The command ledger
@@ -899,6 +902,7 @@ func TestCreateStaffAccountResumesAfterLostResponsesAtEverySagaBoundary(t *testi
 	if store.projectedRevision != 2 || store.provisioningState != "pending" {
 		t.Fatalf("projection commit or pending saga state was lost: revision=%d state=%q", store.projectedRevision, store.provisioningState)
 	}
+	management = NewStaffManagementServiceWithAuth(store, auth)
 
 	// Attempt 4: Role command and projection now recover; Auth commits account
 	// activation, but its response is lost.
@@ -908,6 +912,7 @@ func TestCreateStaffAccountResumesAfterLostResponsesAtEverySagaBoundary(t *testi
 	if auth.snapshots[31].AuthStatus != "active" || store.provisioningState != "role_assigned" {
 		t.Fatalf("activation commit was not retained for replay: snapshot=%+v state=%q", auth.snapshots[31], store.provisioningState)
 	}
+	management = NewStaffManagementServiceWithAuth(store, auth)
 
 	// Attempt 5: The Auth activation marker is replayed without reactivation;
 	// User commits its final active state but loses the response.
@@ -917,6 +922,7 @@ func TestCreateStaffAccountResumesAfterLostResponsesAtEverySagaBoundary(t *testi
 	if store.provisioningState != "active" {
 		t.Fatalf("final User state commit was not retained: %q", store.provisioningState)
 	}
+	management = NewStaffManagementServiceWithAuth(store, auth)
 
 	// Attempt 6: User sees its durable active marker and performs a read-only
 	// recovery path. It must return the original credential and same staff ID.
