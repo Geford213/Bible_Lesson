@@ -260,6 +260,7 @@ type staffAccountAuthStub struct {
 	activationCompleted bool
 	resetPasswordActor int64
 	resetPasswordTarget int64
+	resetPasswordKey string
 	resetPassword string
 	mfaActor int64
 	mfaTarget int64
@@ -493,8 +494,8 @@ func (s *staffAccountAuthStub) SetStaffAccountStatus(_ context.Context, actorID,
 	return nil
 }
 
-func (s *staffAccountAuthStub) ResetStaffPassword(_ context.Context, actorID, targetID int64) (string, error) {
-	s.resetPasswordActor, s.resetPasswordTarget = actorID, targetID
+func (s *staffAccountAuthStub) ResetStaffPasswordWithIdempotencyKey(_ context.Context, actorID, targetID int64, key string) (string, error) {
+	s.resetPasswordActor, s.resetPasswordTarget, s.resetPasswordKey = actorID, targetID, key
 	return "temporary-password", nil
 }
 
@@ -637,11 +638,11 @@ func TestStaffAccountLifecycleDelegatesToAuthAndRejectsSelfMutation(t *testing.T
 		t.Fatalf("self-deactivation error = %v, want invalid input", err)
 	}
 
-	password, err := management.ResetPassword(context.Background(), 7, 9)
-	if err != nil || password != "temporary-password" || auth.resetPasswordActor != 7 || auth.resetPasswordTarget != 9 {
+	password, err := management.ResetPassword(context.Background(), 7, 9, strings.Repeat("a", 64))
+	if err != nil || password != "temporary-password" || auth.resetPasswordActor != 7 || auth.resetPasswordTarget != 9 || auth.resetPasswordKey != strings.Repeat("a", 64) {
 		t.Fatalf("ResetPassword() = (%q, %v), delegation = %+v", password, err, auth)
 	}
-	if _, err := management.ResetPassword(context.Background(), 7, 7); !errors.Is(err, models.ErrInvalidInput) {
+	if _, err := management.ResetPassword(context.Background(), 7, 7, strings.Repeat("a", 64)); !errors.Is(err, models.ErrInvalidInput) {
 		t.Fatalf("self password reset error = %v, want invalid input", err)
 	}
 
