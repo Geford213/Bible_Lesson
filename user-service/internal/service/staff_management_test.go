@@ -244,7 +244,23 @@ func (s *staffAccountAuthStub) ListStaffManagementAccounts(_ context.Context, ac
 	if s.directoryErr != nil {
 		return nil, s.directoryErr
 	}
-	return append([]authclient.StaffManagementAccount(nil), s.directoryAccounts...), nil
+	if s.directoryAccounts != nil {
+		return append([]authclient.StaffManagementAccount(nil), s.directoryAccounts...), nil
+	}
+	createdAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	accounts := make([]authclient.StaffManagementAccount, 0, len(s.snapshots))
+	for staffID, snapshot := range s.snapshots {
+		accounts = append(accounts, authclient.StaffManagementAccount{
+			StaffID: staffID,
+			Email: snapshot.LoginEmail,
+			AccountStatus: snapshot.AuthStatus,
+			MustChangePassword: true,
+			MFAEnabled: false,
+			Roles: append([]string(nil), snapshot.RoleCodes...),
+			CreatedAt: createdAt,
+		})
+	}
+	return accounts, nil
 }
 
 func (s *staffAccountAuthStub) GetStaffAuthorizationSnapshot(_ context.Context, staffID int64) (authclient.StaffAuthorizationSnapshot, error) {
@@ -920,3 +936,46 @@ func TestListStaffAccountsUsesAuthOwnedLifecycleAndMFAState(t *testing.T) {
 		t.Fatalf("legacy Auth account without User profile was lost or misrepresented: %#v", second)
 	}
 }
+
+func TestCreateStaffAccountResponseUsesCurrentAuthOwnedPasswordAndMFAState(t *testing.T) {
+	store := &staffManagementStoreStub{}
+	auth := newStaffManagementAuthStub(
+		authclient.StaffAuthorizationSnapshot{
+			StaffID: 7, AuthStatus: "active", RoleCodes: []string{"administrator"},
+			AuthorizationRevision: 11,
+		},
+		authclient.StaffAuthorizationSnapshot{
+			StaffID: 31, AuthStatus: "inactive", AuthorizationRevision: 1,
+			LoginEmail: "curator@example.com",
+		},
+	)
+	auth.provision = authclient.StaffAccountProvision{
+		StaffID: 31, TemporaryPassword: "same-temporary-password", AccountStatus: "inactive",
+	}
+	resetAt := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	auth.directoryAccounts = []authclient.StaffManagementAccount{{
+		StaffID: 31, Email: "curator@example.com", AccountStatus: "active",
+		MustChangePassword: false, MFAEnabled: true,
+		MFALastResetAt: &resetAt, MFALastResetBy: "admin@example.com",
+		Roles: []string{"curator"}, CreatedAt: resetAt,
+	}}
+	management := NewStaffManagementServiceWithAuth(store, auth)
+	ctx := repository.WithActorRLS(context.Background(), 7, 11, "validated-session-for-staff-7")
+	key := "4444444444444444444444444444444444444444444444444444444444444444"
+
+	created, err := management.CreateStaffAccountWithIdempotencyKey(
+		ctx, 7, "Curator", "curator@example.com", "curator", key,
+	)
+	if err != nil {
+		t.Fatalf("create staff account: %v", err)
+	}
+	account := created.Account
+	if account.ID != 31 || account.Email != "curator@example.com" ||
+		account.AccountStatus != "active" || account.MustChangePassword ||
+		!account.MFAEnabled || account.MFALastResetAt == nil ||
+		!account.MFALastResetAt.Equal(resetAt) ||
+		account.MFALastResetBy != "admin@example.com" {
+		t.Fatalf("create response used stale User defaults instead of Auth metadata: %#v", account)
+	}
+}
+

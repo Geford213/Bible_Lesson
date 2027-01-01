@@ -445,6 +445,10 @@ func (s *StaffManagementService) CreateStaffAccountWithIdempotencyKey(
 		}
 		account.Email, account.AccountStatus = snapshot.LoginEmail, snapshot.AuthStatus
 		account.Roles = append([]string(nil), snapshot.RoleCodes...)
+		account, err = s.mergeStaffSecurityStateFromAuth(ctx, actorID, account)
+		if err != nil {
+			return models.CreatedStaffAccount{}, err
+		}
 		return models.CreatedStaffAccount{Account: account, TemporaryPassword: provision.TemporaryPassword}, nil
 	}
 
@@ -497,7 +501,41 @@ func (s *StaffManagementService) CreateStaffAccountWithIdempotencyKey(
 	}
 	account.Email, account.AccountStatus = snapshot.LoginEmail, snapshot.AuthStatus
 	account.Roles = append([]string(nil), snapshot.RoleCodes...)
+	account, err = s.mergeStaffSecurityStateFromAuth(ctx, actorID, account)
+	if err != nil {
+		return models.CreatedStaffAccount{}, err
+	}
 	return models.CreatedStaffAccount{Account: account, TemporaryPassword: provision.TemporaryPassword}, nil
+}
+
+func (s *StaffManagementService) mergeStaffSecurityStateFromAuth(
+	ctx context.Context,
+	actorID int64,
+	account models.StaffAccountSummary,
+) (models.StaffAccountSummary, error) {
+	directoryReader, ok := s.auth.(staffManagementDirectoryReader)
+	if !ok {
+		return models.StaffAccountSummary{}, models.ErrServiceUnavailable
+	}
+	accounts, err := directoryReader.ListStaffManagementAccounts(ctx, actorID)
+	if err != nil {
+		return models.StaffAccountSummary{}, err
+	}
+	for _, current := range accounts {
+		if current.StaffID != account.ID {
+			continue
+		}
+		account.Email = current.Email
+		account.AccountStatus = current.AccountStatus
+		account.MustChangePassword = current.MustChangePassword
+		account.MFAEnabled = current.MFAEnabled
+		account.MFALastResetAt = current.MFALastResetAt
+		account.MFALastResetBy = current.MFALastResetBy
+		account.Roles = append([]string(nil), current.Roles...)
+		account.CreatedAt = current.CreatedAt
+		return account, nil
+	}
+	return models.StaffAccountSummary{}, models.ErrNotFound
 }
 
 func containsStaffRole(roles []string, want string) bool {
