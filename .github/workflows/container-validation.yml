@@ -213,6 +213,15 @@ jobs:
           set -euo pipefail
           go test -c -o "$RUNNER_TEMP/auth-repo-postgres-tests" ./internal/repo
 
+      - name: Compile Lessons business-flow PostgreSQL integration test executable
+        working-directory: lessons
+        env:
+          GOWORK: off
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          go test -c -o "$RUNNER_TEMP/lessons-business-flow-tests" ./internal/repo
+
       - name: Smoke-test PostgreSQL, Redis, migrations and signed-context keys
         run: |
           set -euo pipefail
@@ -258,6 +267,24 @@ jobs:
               export AUTH_TEST_DATABASE_URL="$(cat /run/tele-arch-db-secrets/auth/AUTH_DATABASE_URL)"
               exec /auth-repo-postgres-tests -test.v -test.timeout=5m -test.run "^TestPostgreSQL(AuthSchemaAndRepositoryLifecycle|UserServiceStaffAuthorizationCommandContract|StaffProvisioningIdempotencyAndCredentialReplay|StaffManagementDirectoryRequiresActiveAdministratorAndReturnsAuthOwnedState)$"
             '
+
+          lessons_secrets_volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/secrets/lessons"}}{{.Name}}{{end}}{{end}}' "$secret_init_container")"
+          platform_secrets_volume="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/secrets/platform"}}{{.Name}}{{end}}{{end}}' "$secret_init_container")"
+          test -n "$lessons_secrets_volume"
+          test -n "$platform_secrets_volume"
+          docker run --rm \
+            --network "$database_network" \
+            --volume "$lessons_secrets_volume:/run/tele-arch-db-secrets/lessons:ro" \
+            --volume "$platform_secrets_volume:/run/tele-arch-db-secrets/platform:ro" \
+            --volume "$RUNNER_TEMP/lessons-business-flow-tests:/lessons-business-flow-tests:ro" \
+            --entrypoint /bin/sh \
+            alpine:3.24 -ec '
+              export LESSONS_TEST_DATABASE_URL="$(cat /run/tele-arch-db-secrets/lessons/LESSONS_DATABASE_URL)"
+              export LESSONS_TEST_RLS_CONTEXT_KEY_FILE=/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_HMAC_KEY
+              export LESSONS_TEST_RLS_CONTEXT_KEY_ID_FILE=/run/tele-arch-db-secrets/platform/PLATFORM_CONTEXT_KEY_ID
+              exec /lessons-business-flow-tests -test.v -test.timeout=5m -test.run "^TestBusinessFlowPostgreSQL$"
+            '
+
           docker compose exec -T redis sh -ec 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG'
           postgres_password="$(docker compose exec -T postgres cat /run/tele-arch-db-secrets/postgres/bootstrap_superuser_password)"
           docker compose exec -T -e PGPASSWORD="$postgres_password" postgres \
