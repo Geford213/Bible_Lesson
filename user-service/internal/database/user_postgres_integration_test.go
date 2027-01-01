@@ -51,18 +51,6 @@ func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
 		t.Fatalf("load test-only Auth actor RLS key: %v", err)
 	}
 
-	// Inspect the non-secret scope metadata from the isolated CI key registry.
-	// This makes provisioning/scope mismatches visible before policy evaluation.
-	var userKeyContextTypes []string
-	if err := admin.QueryRow(ctx, `
-		SELECT allowed_context_types
-		FROM platform.security_context_keys
-		WHERE key_id = $1
-	`, keyID).Scan(&userKeyContextTypes); err != nil {
-		t.Fatalf("read isolated User test key context scope: %v", err)
-	}
-	t.Logf("User test HMAC key %q allows context types: %v", keyID, userKeyContextTypes)
-
 	assertUserSchemaCatalog(t, ctx, admin)
 	assertUserRuntimePrivileges(t, ctx, runtime)
 	studentA, studentB, actorID := seedUserRLSFixtures(t, ctx, admin)
@@ -72,7 +60,7 @@ func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
 	assertUntrustedContextCRUDDenied(t, ctx, runtime, studentA, studentB)
 	assertAdministratorRLSAccess(t, ctx, runtime, actorKey, actorKeyID, actorID+1, studentA, studentB)
 	assertUserKeyCannotSignActorContext(t, ctx, runtime, key, keyID, actorID)
-	assertActorContextAccess(t, ctx, runtime, actorKey, actorKeyID, actorID, studentA, studentB)
+	assertActorContextAccess(t, ctx, runtime, actorKey, actorKeyID, key, keyID, actorID, studentA, studentB)
 	assertCuratorStudentCRUD(t, ctx, runtime, actorKey, actorKeyID, actorID, studentA, studentB)
 	assertStaffProfileIsolation(t, ctx, runtime, actorKey, actorKeyID, actorID, studentA)
 	assertActorContextInvalidation(t, ctx, admin, runtime, actorKey, actorKeyID, actorID, studentA)
@@ -654,13 +642,13 @@ func assertAdministratorRLSAccess(t *testing.T, ctx context.Context, runtime *pg
 	}
 }
 
-func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Conn, key []byte, keyID string, actorID, assignedStudentID, foreignStudentID int64) {
+func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Conn, actorKey []byte, actorKeyID string, serviceKey []byte, serviceKeyID string, actorID, assignedStudentID, foreignStudentID int64) {
 	t.Helper()
 	tx, err := runtime.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin actor context transaction: %v", err)
 	}
-	token := signAuthActorTestContext(t, ctx, tx, key, keyID, fmt.Sprint(actorID), 1)
+	token := signAuthActorTestContext(t, ctx, tx, actorKey, actorKeyID, fmt.Sprint(actorID), 1)
 	if _, err := tx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", token); err != nil {
 		_ = tx.Rollback(ctx)
 		t.Fatalf("set signed Auth actor context: %v", err)
@@ -768,20 +756,10 @@ func assertActorContextAccess(t *testing.T, ctx context.Context, runtime *pgx.Co
 	if err != nil {
 		t.Fatalf("begin signed service context transaction: %v", err)
 	}
-	serviceToken := signUserTestContext(t, ctx, serviceTx, key, keyID, rlscontext.ServiceContext, "", "", 0)
+	serviceToken := signUserTestContext(t, ctx, serviceTx, serviceKey, serviceKeyID, rlscontext.ServiceContext, "", "", 0)
 	if _, err := serviceTx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", serviceToken); err != nil {
 		_ = serviceTx.Rollback(ctx)
 		t.Fatalf("set signed service context: %v", err)
-	}
-	// verified_context intentionally converts invalid tokens to NULL. Ask the
-	// verifier directly here so a rejected service token reports the actual
-	// security-contract failure instead of looking like an empty RLS result.
-	var serviceContextVerified string
-	if err := serviceTx.QueryRow(ctx, `
-		SELECT platform.verify_rls_context($1, 'user', 'user', 'user_data', 'access', 'service')::text
-	`, serviceToken).Scan(&serviceContextVerified); err != nil {
-		_ = serviceTx.Rollback(ctx)
-		t.Fatalf("verify signed User service context: %v", err)
 	}
 	var serviceProjectionRows int
 	if err := serviceTx.QueryRow(ctx, `SELECT count(*) FROM "user".staff_authorization_projection WHERE staff_id IN ($1, $2)`, actorID, actorID+1).Scan(&serviceProjectionRows); err != nil {
