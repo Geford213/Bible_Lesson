@@ -62,7 +62,7 @@ func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
 	assertUserKeyCannotSignActorContext(t, ctx, runtime, key, keyID, actorID)
 	assertActorContextAccess(t, ctx, runtime, actorKey, actorKeyID, key, keyID, actorID, studentA, studentB)
 	assertCuratorStudentCRUD(t, ctx, runtime, actorKey, actorKeyID, actorID, studentA, studentB)
-	assertStaffProfileIsolation(t, ctx, runtime, actorKey, actorKeyID, actorID, studentA)
+	assertStaffProfileIsolation(t, ctx, runtime, key, keyID, actorKey, actorKeyID, actorID, studentA)
 	assertActorContextInvalidation(t, ctx, admin, runtime, actorKey, actorKeyID, actorID, studentA)
 	assertUserSystemRoleRetired(t, ctx, admin)
 	assertConversationForeignKeyConsistency(t, ctx, admin, studentA, studentB)
@@ -839,13 +839,13 @@ func assertCuratorStudentCRUD(t *testing.T, ctx context.Context, runtime *pgx.Co
 	}
 }
 
-func assertStaffProfileIsolation(t *testing.T, ctx context.Context, runtime *pgx.Conn, actorKey []byte, actorKeyID string, curatorID, assignedStudentID int64) {
+func assertStaffProfileIsolation(t *testing.T, ctx context.Context, runtime *pgx.Conn, userKey []byte, userKeyID string, actorKey []byte, actorKeyID string, curatorID, assignedStudentID int64) {
 	t.Helper()
 	studentTx, err := runtime.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin Student assigned staff-profile test: %v", err)
 	}
-	studentToken := signUserTestContext(t, ctx, studentTx, actorKey, actorKeyID, rlscontext.StudentContext, fmt.Sprint(assignedStudentID), "", 0)
+	studentToken := signUserTestContext(t, ctx, studentTx, userKey, userKeyID, rlscontext.StudentContext, fmt.Sprint(assignedStudentID), "", 0)
 	if _, err := studentTx.Exec(ctx, "SELECT pg_catalog.set_config('app.rls_context', $1, true)", studentToken); err != nil {
 		_ = studentTx.Rollback(ctx)
 		t.Fatalf("set Student assigned-profile context: %v", err)
