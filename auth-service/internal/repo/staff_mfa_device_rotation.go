@@ -81,7 +81,7 @@ func (r *StaffAuthRepository) StartStaffMFADeviceRotation(
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'staff.mfa.device_rotation.started', 'staff_account', $1,
+		VALUES ($1, 'staff.mfa.device_rotation.started', 'staff_account', $1::bigint::text,
 			jsonb_build_object('rotation_id', $2::bigint, 'expires_at', $3::timestamptz))
 	`, staffID, rotationID, expiresAt); err != nil {
 		return 0, mapDatabaseError("записать начало замены MFA-устройства", err)
@@ -224,7 +224,7 @@ func (r *StaffAuthRepository) CompleteStaffMFADeviceRotation(
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'staff.mfa.device_rotation.completed', 'staff_account', $1,
+		VALUES ($1, 'staff.mfa.device_rotation.completed', 'staff_account', $1::bigint::text,
 			jsonb_build_object(
 				'rotation_id', $2::bigint,
 				'previous_totp_secret_replaced', TRUE,
@@ -283,7 +283,7 @@ func (r *StaffAuthRepository) CancelStaffMFADeviceRotation(
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'staff.mfa.device_rotation.cancelled', 'staff_account', $1,
+		VALUES ($1, 'staff.mfa.device_rotation.cancelled', 'staff_account', $1::bigint::text,
 			jsonb_build_object('rotation_id', $2::bigint))
 	`, staffID, rotationID); err != nil {
 		return mapDatabaseError("записать отмену замены MFA-устройства", err)
@@ -320,7 +320,7 @@ func expireStaffMFADeviceRotationsTx(ctx context.Context, tx pgx.Tx, staffID int
 	for _, id := range ids {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-			VALUES ($1, 'staff.mfa.device_rotation.expired', 'staff_account', $1,
+			VALUES ($1, 'staff.mfa.device_rotation.expired', 'staff_account', $1::bigint::text,
 				jsonb_build_object('rotation_id', $2::bigint))
 		`, staffID, id); err != nil {
 			return mapDatabaseError("записать истечение срока замены MFA-устройства", err)

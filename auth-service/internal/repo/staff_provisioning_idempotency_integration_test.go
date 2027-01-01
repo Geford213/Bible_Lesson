@@ -177,7 +177,7 @@ func TestPostgreSQLStaffManagementDirectoryRequiresActiveAdministratorAndReturns
 		INSERT INTO auth.security_events (
 			actor_staff_id, action, entity_type, entity_id, details, occurred_at
 		)
-		VALUES ($1, 'staff.mfa.reset', 'staff_account', $2,
+		VALUES ($1, 'staff.mfa.reset', 'staff_account', $2::bigint::text,
 		        jsonb_build_object('reason', 'integration test reset'), $3)
 	`, adminID, targetID, resetAt); err != nil {
 		t.Fatalf("insert target MFA reset audit event: %v", err)

@@ -387,7 +387,7 @@ func (r *StaffAuthRepository) changeStaffRole(
 				request_id, correlation_id
 			)
 			VALUES (
-				$1, 'staff.authorization.changed', 'staff_account', $2,
+				$1, 'staff.authorization.changed', 'staff_account', $2::bigint::text,
 				jsonb_build_object(
 					'operation', $3::text,
 					'role_code', $4::text,

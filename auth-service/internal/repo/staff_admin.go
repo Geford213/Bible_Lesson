@@ -217,7 +217,7 @@ func (r *StaffAuthRepository) ResetStaffPassword(ctx context.Context, actorID, t
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'staff.password.reset', 'staff_account', $2,
+		VALUES ($1, 'staff.password.reset', 'staff_account', $2::bigint::text,
 		        jsonb_build_object('must_change_password', TRUE, 'sessions_revoked', $3::bigint,
 		                           'pending_mfa_rotations_cancelled', $4::bigint))
 	`, actorID, targetID, sessionTag.RowsAffected(), cancelledRotations); err != nil {
@@ -342,7 +342,7 @@ func (r *StaffAuthRepository) SetStaffAccountStatus(ctx context.Context, actorID
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'staff.account.status_change', 'staff_account', $2,
+		VALUES ($1, 'staff.account.status_change', 'staff_account', $2::bigint::text,
 		        jsonb_build_object('from', $3::text, 'to', $4::text,
 		                           'sessions_revoked', $5::bigint,
 		                           'pending_mfa_rotations_cancelled', $6::bigint))
@@ -351,7 +351,7 @@ func (r *StaffAuthRepository) SetStaffAccountStatus(ctx context.Context, actorID
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'staff.authorization.changed', 'staff_account', $2,
+		VALUES ($1, 'staff.authorization.changed', 'staff_account', $2::bigint::text,
 		        jsonb_build_object(
 		            'account_status', $3::text,
 		            'authorization_revision', $4::bigint
@@ -509,7 +509,7 @@ func (r *StaffAuthRepository) ResetStaffMFAByAdmin(
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'staff.mfa.reset', 'staff_account', $2,
+		VALUES ($1, 'staff.mfa.reset', 'staff_account', $2::bigint::text,
 		        jsonb_build_object('reason', $3::text, 'totp_secret_deleted', TRUE,
 		          'totp_counter_reset', TRUE, 'sessions_revoked', $4::bigint,
 		          'recovery_codes_deleted', $5::bigint, 'challenges_invalidated', $6::bigint,

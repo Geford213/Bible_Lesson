@@ -163,7 +163,7 @@ func (r *StaffAuthRepository) UpdatePasswordAndRevokeSessions(ctx context.Contex
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'staff.password.change', 'staff_account', $1, jsonb_build_object('sessions_revoked', TRUE, 'pending_mfa_rotations_cancelled', $2::bigint))
+		VALUES ($1, 'staff.password.change', 'staff_account', $1::bigint::text, jsonb_build_object('sessions_revoked', TRUE, 'pending_mfa_rotations_cancelled', $2::bigint))
 	`, staffID, cancelledRotations); err != nil {
 		return mapDatabaseError("записать аудит смены пароля", err)
 	}
@@ -404,7 +404,7 @@ func (r *StaffAuthRepository) RevokeSessionByID(
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'staff.session.revoke', 'staff_session', $2,
+		VALUES ($1, 'staff.session.revoke', 'staff_session', $2::bigint::text,
 		        jsonb_build_object('was_current', $3::boolean))
 	`, staffID, sessionID, wasCurrent); err != nil {
 		return false, mapDatabaseError("записать отзыв сессии сотрудника", err)
@@ -459,7 +459,7 @@ func (r *StaffAuthRepository) RevokeOtherSessions(
 	revokedCount := tag.RowsAffected()
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'staff.sessions.revoke_others', 'staff_account', $1,
+		VALUES ($1, 'staff.sessions.revoke_others', 'staff_account', $1::bigint::text,
 		        jsonb_build_object('sessions_revoked', $2::bigint))
 	`, staffID, revokedCount); err != nil {
 		return 0, mapDatabaseError("записать завершение остальных сессий сотрудника", err)

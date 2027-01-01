@@ -69,7 +69,7 @@ func (r *StaffAuthRepository) RotateStaffMFARecoveryCodes(
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-		VALUES ($1, 'staff.mfa.recovery_codes.rotated', 'staff_account', $1,
+		VALUES ($1, 'staff.mfa.recovery_codes.rotated', 'staff_account', $1::bigint::text,
 			jsonb_build_object('old_codes_deleted', TRUE, 'new_codes_issued', $2::integer,
 			                   'other_sessions_revoked', TRUE))
 	`, staffID, len(recoveryHashes)); err != nil {

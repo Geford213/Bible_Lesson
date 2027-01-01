@@ -126,7 +126,7 @@ func (r *StaffAuthRepository) ActivateStaffAccountForProvisioning(
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-			VALUES ($1, 'staff.account.status_change', 'staff_account', $2,
+			VALUES ($1, 'staff.account.status_change', 'staff_account', $2::bigint::text,
 			        jsonb_build_object('from', $3::text, 'to', 'active',
 			                           'sessions_revoked', $4::bigint,
 			                           'pending_mfa_rotations_cancelled', $5::bigint))
@@ -135,7 +135,7 @@ func (r *StaffAuthRepository) ActivateStaffAccountForProvisioning(
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO auth.security_events (actor_staff_id, action, entity_type, entity_id, details)
-			VALUES ($1, 'staff.authorization.changed', 'staff_account', $2,
+			VALUES ($1, 'staff.authorization.changed', 'staff_account', $2::bigint::text,
 			        jsonb_build_object('account_status', 'active',
 			                           'authorization_revision', $3::bigint))
 		`, actorID, targetID, revision); err != nil {
