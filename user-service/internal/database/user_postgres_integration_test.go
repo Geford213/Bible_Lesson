@@ -85,7 +85,7 @@ func assertUserSchemaCatalog(t *testing.T, ctx context.Context, admin *pgx.Conn)
 	for _, name := range required {
 		var exists bool
 		if err := admin.QueryRow(ctx, `
-			SELECT pg_catalog.to_regclass(pg_catalog.format('%I.%I', 'user', $1)) IS NOT NULL
+			SELECT pg_catalog.to_regclass(pg_catalog.format('%I.%I', 'user', $1::text)) IS NOT NULL
 		`, name).Scan(&exists); err != nil {
 			t.Fatalf("resolve User relation %s: %v", name, err)
 		}
