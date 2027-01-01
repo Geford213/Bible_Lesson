@@ -183,7 +183,7 @@ export default function StaffManagementPage({ staff, onSessionExpired }: { staff
         if (raw) {
           const parsed = JSON.parse(raw) as Record<string, unknown>
           for (const [key, value] of Object.entries(parsed)) {
-            if (/^\\d+:\\d+$/.test(key) && typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)) pending[key] = value
+            if (/^\d+:\d+$/.test(key) && typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)) pending[key] = value
           }
         }
       } catch {
