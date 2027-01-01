@@ -58,6 +58,10 @@ type staffBusinessProfileProjectionWriter interface {
 	EnsureStaffBusinessProfileProjection(context.Context, int64, string) error
 }
 
+type staffManagementDirectoryReader interface {
+	ListStaffManagementAccounts(context.Context, int64) ([]authclient.StaffManagementAccount, error)
+}
+
 // SyncStaffActorProjection persists only the trusted Auth-issued authorization
 // snapshot and User-owned display profile. It is called by the staff-session
 // middleware after Auth validates the session and the current revision.
@@ -296,13 +300,58 @@ func (s *StaffManagementService) RevokeStaffRole(ctx context.Context, actorID, t
 }
 
 func (s *StaffManagementService) ListStaffAccounts(ctx context.Context, actorID int64) ([]models.StaffAccountSummary, error) {
-	if s == nil || s.store == nil || actorID <= 0 {
+	if s == nil || s.store == nil || s.auth == nil || actorID <= 0 {
 		return nil, models.ErrInvalidInput
 	}
 	if _, err := s.requireCurrentStaffAuthorization(ctx, actorID, "administrator"); err != nil {
 		return nil, err
 	}
-	return s.store.ListStaffAccounts(ctx, actorID)
+	directoryReader, ok := s.auth.(staffManagementDirectoryReader)
+	if !ok {
+		return nil, models.ErrServiceUnavailable
+	}
+	profiles, err := s.store.ListStaffAccounts(ctx, actorID)
+	if err != nil {
+		return nil, err
+	}
+	authAccounts, err := directoryReader.ListStaffManagementAccounts(ctx, actorID)
+	if err != nil {
+		return nil, err
+	}
+
+	displayNames := make(map[int64]string, len(profiles))
+	for _, profile := range profiles {
+		if profile.ID > 0 && strings.TrimSpace(profile.DisplayName) != "" {
+			displayNames[profile.ID] = strings.TrimSpace(profile.DisplayName)
+		}
+	}
+	// Auth is authoritative for account lifecycle, roles, password and MFA state.
+	// Profiles are optional during legacy cutover; keep an explicit safe fallback
+	// rather than silently dropping an Auth account without a User projection.
+	result := make([]models.StaffAccountSummary, 0, len(authAccounts))
+	for _, account := range authAccounts {
+		displayName := displayNames[account.StaffID]
+		if displayName == "" {
+			displayName = fmt.Sprintf("Staff %d", account.StaffID)
+		}
+		roles := append([]string(nil), account.Roles...)
+		if roles == nil {
+			roles = []string{}
+		}
+		result = append(result, models.StaffAccountSummary{
+			ID: account.StaffID,
+			DisplayName: displayName,
+			Email: account.Email,
+			AccountStatus: account.AccountStatus,
+			MustChangePassword: account.MustChangePassword,
+			MFAEnabled: account.MFAEnabled,
+			MFALastResetAt: account.MFALastResetAt,
+			MFALastResetBy: account.MFALastResetBy,
+			Roles: roles,
+			CreatedAt: account.CreatedAt,
+		})
+	}
+	return result, nil
 }
 
 func (s *StaffManagementService) ListStaffAuditEvents(ctx context.Context, actorID int64, limit int, beforeID int64) (models.StaffAuditEventsPage, error) {
