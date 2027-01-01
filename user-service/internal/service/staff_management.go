@@ -28,7 +28,7 @@ type StaffManagementStore interface {
 
 type StaffAccountAuth interface {
 	ProvisionStaffAccount(context.Context, string, string) (authclient.StaffAccountProvision, error)
-	ResetStaffPassword(context.Context, int64, int64) (string, error)
+	ResetStaffPasswordWithIdempotencyKey(context.Context, int64, int64, string) (string, error)
 	SetStaffAccountStatus(context.Context, int64, int64, string) error
 	ResetStaffMFAByAdmin(context.Context, int64, int64, string, string, string, string, string) error
 }
@@ -587,11 +587,11 @@ func (s *StaffManagementService) SetAccountStatus(ctx context.Context, actorID, 
 	return s.auth.SetStaffAccountStatus(ctx, actorID, targetID, status)
 }
 
-func (s *StaffManagementService) ResetPassword(ctx context.Context, actorID, targetID int64) (string, error) {
+func (s *StaffManagementService) ResetPassword(ctx context.Context, actorID, targetID int64, idempotencyKey string) (string, error) {
 	if s == nil || s.auth == nil || actorID <= 0 || targetID <= 0 || actorID == targetID {
 		return "", models.ErrInvalidInput
 	}
-	return s.auth.ResetStaffPassword(ctx, actorID, targetID)
+	return s.auth.ResetStaffPasswordWithIdempotencyKey(ctx, actorID, targetID, idempotencyKey)
 }
 
 func (s *StaffManagementService) ResetStaffMFA(
