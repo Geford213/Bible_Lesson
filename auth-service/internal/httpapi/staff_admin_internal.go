@@ -128,6 +128,7 @@ func (h *Handler) provisionInternalStaffAccount(w http.ResponseWriter, r *http.R
 }
 
 func (h *Handler) resetInternalStaffPassword(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
 	api, ok := h.staffLifecycle()
 	if !ok {
 		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "staff_lifecycle_unavailable"})
