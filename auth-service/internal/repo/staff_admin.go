@@ -162,17 +162,17 @@ func (r *StaffAuthRepository) ResetStaffPasswordWithIdempotencyKey(
 	ctx context.Context,
 	actorID, targetID int64,
 	passwordHash string,
-	keyHash, fingerprint, credentialDigest []byte,
+	keyHash, fingerprint, credentialDigest, temporaryPasswordDigest []byte,
 ) error {
-	if len(keyHash) != 32 || len(fingerprint) != 32 || len(credentialDigest) != 32 {
+	if len(keyHash) != 32 || len(fingerprint) != 32 || len(credentialDigest) != 32 || len(temporaryPasswordDigest) != 32 {
 		return domain.ErrInvalidInput
 	}
-	return r.resetStaffPassword(ctx, actorID, targetID, passwordHash, keyHash, fingerprint, credentialDigest)
+	return r.resetStaffPassword(ctx, actorID, targetID, passwordHash, keyHash, fingerprint, credentialDigest, temporaryPasswordDigest)
 }
 
 func (r *StaffAuthRepository) resetStaffPassword(
 	ctx context.Context, actorID, targetID int64, passwordHash string,
-	keyHash, fingerprint, credentialDigest []byte,
+	keyHash, fingerprint, credentialDigest, temporaryPasswordDigest []byte,
 ) error {
 	if r == nil || r.pool == nil || actorID <= 0 || targetID <= 0 || actorID == targetID || passwordHash == "" {
 		return domain.ErrInvalidInput
@@ -205,18 +205,18 @@ func (r *StaffAuthRepository) resetStaffPassword(
 	if !actorIsAdmin { return domain.ErrForbidden }
 
 	if len(keyHash) != 0 {
-		var storedFingerprint, storedCredentialDigest []byte
+		var storedFingerprint, storedCredentialDigest, storedTemporaryPasswordDigest []byte
 		var storedActorID, storedTargetID int64
 		err := tx.QueryRow(ctx, `
-			SELECT request_fingerprint, credential_hash_digest, actor_staff_id, target_staff_id
+			SELECT request_fingerprint, credential_hash_digest, temporary_password_digest, actor_staff_id, target_staff_id
 			  FROM auth.staff_password_reset_commands
 			 WHERE idempotency_key_hash = $1
 			 FOR UPDATE
-		`, keyHash).Scan(&storedFingerprint, &storedCredentialDigest, &storedActorID, &storedTargetID)
+		`, keyHash).Scan(&storedFingerprint, &storedCredentialDigest, &storedTemporaryPasswordDigest, &storedActorID, &storedTargetID)
 		if err == nil {
 			if storedActorID != actorID || storedTargetID != targetID ||
 				!bytes.Equal(storedFingerprint, fingerprint) ||
-				!bytes.Equal(storedCredentialDigest, credentialDigest) {
+				!bytes.Equal(storedTemporaryPasswordDigest, temporaryPasswordDigest) {
 				return domain.ErrConflict
 			}
 			var currentPasswordHash string
@@ -269,9 +269,9 @@ func (r *StaffAuthRepository) resetStaffPassword(
 	if len(keyHash) != 0 {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO auth.staff_password_reset_commands
-				(idempotency_key_hash, request_fingerprint, actor_staff_id, target_staff_id, credential_hash_digest)
-			VALUES ($1, $2, $3, $4, $5)
-		`, keyHash, fingerprint, actorID, targetID, credentialDigest); err != nil {
+				(idempotency_key_hash, request_fingerprint, actor_staff_id, target_staff_id, credential_hash_digest, temporary_password_digest)
+			VALUES ($1, $2, $3, $4, $5, $6)
+		`, keyHash, fingerprint, actorID, targetID, credentialDigest, temporaryPasswordDigest); err != nil {
 			return mapDatabaseError("persist staff password reset idempotency record", err)
 		}
 	}
