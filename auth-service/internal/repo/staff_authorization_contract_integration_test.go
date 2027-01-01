@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -335,5 +336,89 @@ func TestPostgreSQLAuthorizationAuditOutboxFailureRollsBackCommand(t *testing.T)
 	}
 	if auditCount != 0 {
 		t.Fatalf("security audit event survived failed outbox transaction: count=%d", auditCount)
+	}
+}
+
+
+func TestPostgreSQLStaffPasswordResetIdempotencyReplaysCommittedCredential(t *testing.T) {
+	pool := openAuthPostgresIntegrationPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	repository := NewStaffAuthRepository(pool)
+
+	initialHash, err := auth.HashPassword("Initial-Password-987!")
+	if err != nil { t.Fatal(err) }
+	adminID, err := repository.ProvisionStaffAccount(ctx, "Reset Admin", integrationEmail(t), initialHash)
+	if err != nil { t.Fatalf("provision admin: %v", err) }
+	targetID, err := repository.ProvisionStaffAccount(ctx, "Reset Target", integrationEmail(t), initialHash)
+	if err != nil { t.Fatalf("provision target: %v", err) }
+	if _, err := pool.Exec(ctx, "UPDATE auth.staff_auth_accounts SET auth_status = 'active' WHERE staff_id = $1", adminID); err != nil {
+		t.Fatalf("activate admin: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO auth.staff_role_assignments(staff_id, role_id)
+		SELECT $1, id FROM auth.staff_roles WHERE role_code = 'administrator'
+	`, adminID); err != nil {
+		t.Fatalf("assign administrator role: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE auth.staff_auth_accounts SET auth_status = 'active' WHERE staff_id = $1", targetID); err != nil {
+		t.Fatalf("activate target: %v", err)
+	}
+
+	firstHash, err := auth.HashPassword("Replay-Stable-Temporary-Password-987!")
+	if err != nil { t.Fatal(err) }
+	secondHash, err := auth.HashPassword("Replay-Stable-Temporary-Password-987!")
+	if err != nil { t.Fatal(err) }
+	keyHash := make([]byte, 32)
+	fingerprint := make([]byte, 32)
+	credentialDigest := sha256.Sum256([]byte(firstHash))
+	temporaryDigest := sha256.Sum256([]byte("Replay-Stable-Temporary-Password-987!"))
+	for i := range keyHash { keyHash[i] = byte(i + 1); fingerprint[i] = byte(255 - i) }
+
+	if err := repository.ResetStaffPasswordWithIdempotencyKey(ctx, adminID, targetID,
+		firstHash, keyHash, fingerprint, credentialDigest[:], temporaryDigest[:]); err != nil {
+		t.Fatalf("first password reset: %v", err)
+	}
+	var versionAfterFirst int64
+	if err := pool.QueryRow(ctx, "SELECT auth_version FROM auth.staff_auth_accounts WHERE staff_id = $1", targetID).Scan(&versionAfterFirst); err != nil {
+		t.Fatal(err)
+	}
+	var auditAfterFirst int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM auth.security_events
+		 WHERE actor_staff_id = $1 AND action = 'staff.password.reset' AND entity_id = $2::text
+	`, adminID, fmt.Sprint(targetID)).Scan(&auditAfterFirst); err != nil {
+		t.Fatal(err)
+	}
+
+	// A fresh bcrypt salt produces a different hash on retry. Auth must return
+	// the original command result without installing that new hash or repeating
+	// session/MFA invalidation and audit side effects.
+	secondCredentialDigest := sha256.Sum256([]byte(secondHash))
+	if err := repository.ResetStaffPasswordWithIdempotencyKey(ctx, adminID, targetID,
+		secondHash, keyHash, fingerprint, secondCredentialDigest[:], temporaryDigest[:]); err != nil {
+		t.Fatalf("replay committed password reset: %v", err)
+	}
+	var versionAfterReplay int64
+	if err := pool.QueryRow(ctx, "SELECT auth_version FROM auth.staff_auth_accounts WHERE staff_id = $1", targetID).Scan(&versionAfterReplay); err != nil {
+		t.Fatal(err)
+	}
+	var auditAfterReplay int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*) FROM auth.security_events
+		 WHERE actor_staff_id = $1 AND action = 'staff.password.reset' AND entity_id = $2::text
+	`, adminID, fmt.Sprint(targetID)).Scan(&auditAfterReplay); err != nil {
+		t.Fatal(err)
+	}
+	if versionAfterReplay != versionAfterFirst || auditAfterReplay != auditAfterFirst || auditAfterFirst != 1 {
+		t.Fatalf("replay repeated side effects: auth_version %d -> %d, audit rows %d -> %d",
+			versionAfterFirst, versionAfterReplay, auditAfterFirst, auditAfterReplay)
+	}
+
+	otherFingerprint := append([]byte(nil), fingerprint...)
+	otherFingerprint[0]++
+	if err := repository.ResetStaffPasswordWithIdempotencyKey(ctx, adminID, targetID,
+		secondHash, keyHash, otherFingerprint, secondCredentialDigest[:], temporaryDigest[:]); !errors.Is(err, ErrConflict) {
+		t.Fatalf("reusing reset key with another fingerprint error=%v, want conflict", err)
 	}
 }
