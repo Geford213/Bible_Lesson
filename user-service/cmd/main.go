@@ -104,7 +104,7 @@ func main() {
 				)
 			}
 		} else if bootstrapErr == nil {
-			logger.Info("bootstrap administrator skipped because Auth already contains staff accounts")
+			logger.Info("bootstrap administrator skipped because Auth already has an administrator assignment")
 		}
 		bootstrapCancel()
 		if bootstrapErr != nil {
