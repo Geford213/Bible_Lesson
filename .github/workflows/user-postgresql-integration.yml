@@ -86,13 +86,14 @@ jobs:
         run: go mod download
 
       - name: Verify and apply Platform + User migrations with the shared runner
-        working-directory: db/migrate
+        # The migration catalog default is repository-root-relative: db/migrations.
+        # Run the workspace module from the repository root, not db/migrate.
         env:
           TELE_ARCH_MIGRATOR_DATABASE_URL: postgres://tele_arch_migrator:migrator_ci_password@127.0.0.1:5432/tele_arch?sslmode=disable
         run: |
-          go run ./cmd/migrate up
-          go run ./cmd/migrate status
-          go run ./cmd/migrate up
+          go run ./db/migrate/cmd/migrate up
+          go run ./db/migrate/cmd/migrate status
+          go run ./db/migrate/cmd/migrate up
 
       - name: Provision isolated User and Auth actor test HMAC keys
         env:
