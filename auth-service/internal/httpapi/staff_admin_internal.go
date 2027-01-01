@@ -51,6 +51,7 @@ type resetStaffMFAByAdminRequest struct {
 }
 
 func registerStaffLifecycleInternal(mux *http.ServeMux, h *Handler) {
+	mux.Handle("GET /internal/v1/auth/staff/management-directory", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.listInternalStaffManagementDirectory)))
 	mux.Handle("POST /internal/v1/auth/staff/bootstrap/administrator", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.bootstrapInternalAdministrator)))
 	mux.Handle("POST /internal/v1/auth/staff/accounts/provision", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.provisionInternalStaffAccount)))
 	mux.Handle("POST /internal/v1/auth/staff/accounts/provision-idempotent", servicehttp.RequireInternalServiceToken(h.internalTokens, []string{"user-service"}, http.HandlerFunc(h.provisionInternalStaffAccount)))
@@ -301,3 +302,33 @@ func (h *Handler) activateInternalStaffProvisioning(w http.ResponseWriter, r *ht
 	writeJSON(w, http.StatusOK, map[string]bool{"activation_completed": completed})
 }
 
+
+type staffManagementDirectoryAPI interface {
+	ListStaffManagementAccounts(context.Context, int64) ([]domain.StaffManagementAccount, error)
+}
+
+func (h *Handler) listInternalStaffManagementDirectory(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	actorID, ok := parsePositiveID(r.URL.Query().Get("actor_staff_id"))
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, apiErrorResponse{Error: "invalid_actor_staff_id"})
+		return
+	}
+	api, ok := h.api.(staffManagementDirectoryAPI)
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, apiErrorResponse{Error: "staff_directory_unavailable"})
+		return
+	}
+	accounts, err := api.ListStaffManagementAccounts(r.Context(), actorID)
+	if err != nil {
+		writeServiceError(w, err, h.logger)
+		return
+	}
+	if accounts == nil {
+		accounts = []domain.StaffManagementAccount{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"api_version": 1,
+		"accounts": accounts,
+	})
+}
