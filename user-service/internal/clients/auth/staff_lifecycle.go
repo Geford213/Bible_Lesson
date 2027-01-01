@@ -73,6 +73,23 @@ func (c *Client) ResetStaffPassword(ctx context.Context, actorID, targetID int64
 	return result.TemporaryPassword, nil
 }
 
+// ResetStaffPasswordWithIdempotencyKey forwards the browser's stable command
+// identity to Auth; callers must retain the key until the password is safely handed over.
+func (c *Client) ResetStaffPasswordWithIdempotencyKey(ctx context.Context, actorID, targetID int64, key string) (string, error) {
+	if actorID <= 0 || targetID <= 0 || len(key) != 64 {
+		return "", ErrUnauthorized
+	}
+	var result struct { TemporaryPassword string `json:"temporary_password"` }
+	path := "/internal/v1/auth/staff/accounts/" + strconv.FormatInt(targetID, 10) + "/password/reset"
+	if err := c.post(ctx, path, map[string]any{
+		"actor_staff_id": actorID, "idempotency_key": strings.ToLower(strings.TrimSpace(key)),
+	}, &result); err != nil {
+		return "", err
+	}
+	if len(result.TemporaryPassword) < 32 { return "", ErrUnavailable }
+	return result.TemporaryPassword, nil
+}
+
 func (c *Client) SetStaffAccountStatus(ctx context.Context, actorID, targetID int64, status string) error {
 	if actorID <= 0 || targetID <= 0 {
 		return ErrUnauthorized
