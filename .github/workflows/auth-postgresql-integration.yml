@@ -271,6 +271,39 @@ jobs:
           FROM tele_arch_migrator;
           SQL
 
+      - name: Create isolated first-administrator bootstrap database
+        run: |
+          psql --no-psqlrc --set ON_ERROR_STOP=1 -d postgres <<'SQL'
+          CREATE DATABASE tele_arch_bootstrap;
+          REVOKE CONNECT ON DATABASE tele_arch_bootstrap FROM PUBLIC;
+          GRANT CONNECT ON DATABASE tele_arch_bootstrap TO auth_runtime, tele_arch_migrator;
+          GRANT CREATE ON DATABASE tele_arch_bootstrap TO tele_arch_migrator WITH GRANT OPTION;
+          SQL
+          psql --no-psqlrc --set ON_ERROR_STOP=1 -d tele_arch_bootstrap <<'SQL'
+          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE, CREATE ON SCHEMA public TO tele_arch_migrator;
+          SQL
+
+      - name: Apply Platform and Auth migrations to bootstrap test database
+        working-directory: db/migrate
+        env:
+          TELE_ARCH_MIGRATOR_DATABASE_URL: postgres://tele_arch_migrator:migrator-ci-password@127.0.0.1:5432/tele_arch_bootstrap?sslmode=disable
+        run: |
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" up
+          GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" status
+
+      - name: Verify first administrator bootstrap with existing non-admin staff
+        working-directory: auth-service
+        env:
+          AUTH_BOOTSTRAP_TEST_DATABASE_URL: postgres://auth_runtime:auth-runtime-ci-password@127.0.0.1:5432/tele_arch_bootstrap?sslmode=disable
+        run: GOWORK=off go test -count=1 -run '^TestPostgreSQLBootstrapAdministratorAllowsUnassignedStaffAndClosesAfterFirstAssignment
+      - name: Auth static analysis
+        working-directory: auth-service
+        run: |
+          GOWORK=off go vet ./...
+          GOWORK=off go build ./...
+ ./internal/repo
+
       - name: Auth unit and real PostgreSQL integration tests
         working-directory: auth-service
         run: GOWORK=off go test -count=1 ./...
