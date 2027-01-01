@@ -142,6 +142,8 @@ func (s *Server) staffSetAccountStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) staffResetPassword(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	identity, ok := staffAdminIdentity(w, r)
 	if !ok {
 		return
