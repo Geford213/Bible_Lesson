@@ -3,9 +3,11 @@ name: Auth PostgreSQL integration
 on:
   push:
     branches:
+      - main
       - validation/postgresql-auth-user
   pull_request:
     branches:
+      - main
       - validation/postgresql-auth-user
   workflow_dispatch:
 
@@ -247,6 +249,7 @@ jobs:
           cp ../migrations/000001_platform_security_foundation.up.sql "$RUNNER_TEMP/auth-migrations/"
           cp ../migrations/000002_auth_domain_schema.up.sql "$RUNNER_TEMP/auth-migrations/"
           cp ../migrations/000003_platform_context_key_type_scoping.up.sql "$RUNNER_TEMP/auth-migrations/"
+          cp ../migrations/000004_auth_staff_provisioning_idempotency.up.sql "$RUNNER_TEMP/auth-migrations/"
           GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" up
           GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" status
           GOWORK=off go run ./cmd/migrate --migrations-dir "$RUNNER_TEMP/auth-migrations" up
