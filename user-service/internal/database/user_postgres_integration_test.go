@@ -497,9 +497,18 @@ func assertStudentContextCRUD(t *testing.T, ctx context.Context, runtime *pgx.Co
 		t.Fatalf("Student DELETE foreign row should affect zero rows: rows=%d err=%v", tag.RowsAffected(), err)
 	}
 	tag, err = tx.Exec(ctx, `DELETE FROM "user".students WHERE id = $1`, studentA)
-	if err != nil || tag.RowsAffected() != 1 {
+	if err != nil || tag.RowsAffected() != 0 {
 		_ = tx.Rollback(ctx)
-		t.Fatalf("Student DELETE own row: rows=%d err=%v", tag.RowsAffected(), err)
+		t.Fatalf("Student DELETE own row must be denied: rows=%d err=%v", tag.RowsAffected(), err)
+	}
+	var ownRowsAfterDelete int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM "user".students WHERE id = $1`, studentA).Scan(&ownRowsAfterDelete); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("verify Student DELETE did not remove own row: %v", err)
+	}
+	if ownRowsAfterDelete != 1 {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("Student DELETE removed own protected row, remaining rows=%d want 1", ownRowsAfterDelete)
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatalf("rollback Student CRUD fixture changes: %v", err)
