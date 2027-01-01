@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/Quantum103/Tele_arch/shared/pkg/rlscontext"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestUserPostgreSQLSchemaAndRLSIntegration(t *testing.T) {
@@ -884,9 +886,18 @@ func assertStaffProfileIsolation(t *testing.T, ctx context.Context, runtime *pgx
 		_ = curatorTx.Rollback(ctx)
 		t.Fatalf("curator UPDATE another staff profile must be denied: rows=%d err=%v", tag.RowsAffected(), err)
 	}
-	if tag, err := curatorTx.Exec(ctx, `DELETE FROM "user".staff_profiles WHERE staff_id = $1`, curatorID+1); err != nil || tag.RowsAffected() != 0 {
+	// user_runtime intentionally has no general DELETE grant on staff_profiles.
+	// If a grant is added later, the operation must still be filtered by RLS.
+	tag, err = curatorTx.Exec(ctx, `DELETE FROM "user".staff_profiles WHERE staff_id = $1`, curatorID+1)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" || !strings.Contains(pgErr.Message, "staff_profiles") {
+			_ = curatorTx.Rollback(ctx)
+			t.Fatalf("curator DELETE another staff profile returned unexpected error: %v", err)
+		}
+	} else if tag.RowsAffected() != 0 {
 		_ = curatorTx.Rollback(ctx)
-		t.Fatalf("curator DELETE another staff profile must affect zero rows: rows=%d err=%v", tag.RowsAffected(), err)
+		t.Fatalf("curator DELETE another staff profile affected %d rows, want 0", tag.RowsAffected())
 	}
 	_ = curatorTx.Rollback(ctx)
 }
