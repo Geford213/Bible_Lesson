@@ -152,7 +152,7 @@ func (r *StaffAuthRepository) ProvisionStaffAccountWithIdempotencyKey(
 // ResetStaffPassword remains for legacy callers. New callers must use the
 // idempotent variant so a lost response cannot strand the generated credential.
 func (r *StaffAuthRepository) ResetStaffPassword(ctx context.Context, actorID, targetID int64, passwordHash string) error {
-	return r.resetStaffPassword(ctx, actorID, targetID, passwordHash, nil, nil, nil)
+	return r.resetStaffPassword(ctx, actorID, targetID, passwordHash, nil, nil, nil, nil)
 }
 
 // ResetStaffPasswordWithIdempotencyKey commits the credential mutation and its
