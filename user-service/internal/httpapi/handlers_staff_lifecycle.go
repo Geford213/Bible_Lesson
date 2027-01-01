@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"crypto/rand"
 	"encoding/hex"
 	"net/http"
 	"strings"
@@ -35,15 +34,19 @@ type staffResetMFARequest struct {
 
 func staffCreateIdempotencyKey(r *http.Request) (string, bool) {
 	values := r.Header.Values("Idempotency-Key")
-	if len(values) == 0 {
-		raw := make([]byte, 32)
-		if _, err := rand.Read(raw); err != nil { return "", false }
-		return hex.EncodeToString(raw), true
+	// The caller must know and persist the key before the request. A key
+	// generated inside this handler cannot be reused when the response is lost,
+	// leaving an Auth-side inactive account that the client cannot resume.
+	if len(values) != 1 {
+		return "", false
 	}
-	if len(values) != 1 { return "", false }
 	key := strings.ToLower(strings.TrimSpace(values[0]))
-	if len(key) != 64 { return "", false }
-	if _, err := hex.DecodeString(key); err != nil { return "", false }
+	if len(key) != 64 {
+		return "", false
+	}
+	if _, err := hex.DecodeString(key); err != nil {
+		return "", false
+	}
 	return key, true
 }
 
