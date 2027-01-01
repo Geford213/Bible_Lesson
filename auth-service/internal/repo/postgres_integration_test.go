@@ -85,10 +85,12 @@ func TestPostgreSQLAuthSchemaAndRepositoryLifecycle(t *testing.T) {
 		t.Fatalf("provision administrator account: %v", err)
 	}
 	assertAuthSchemaConstraintsAndIndexes(t, ctx, pool, adminID)
+	assertProvisionedAccountTimestamps(t, ctx, pool, adminID)
 	targetID, err := repository.ProvisionStaffAccount(ctx, "Target display name must not persist", targetEmail, passwordHash)
 	if err != nil {
 		t.Fatalf("provision target account: %v", err)
 	}
+	assertProvisionedAccountTimestamps(t, ctx, pool, targetID)
 	if _, err := pool.Exec(ctx, "UPDATE auth.staff_auth_accounts SET auth_status = 'active' WHERE staff_id = $1", adminID); err != nil {
 		t.Fatalf("activate integration administrator fixture: %v", err)
 	}
@@ -707,5 +709,20 @@ func TestPostgreSQLAuthLegacySecurityStateBackfill(t *testing.T) {
 	}
 	if cooldownEvents != 1 {
 		t.Fatalf("backfilled MFA reset cooldown events = %d, want 1", cooldownEvents)
+	}
+}
+
+func assertProvisionedAccountTimestamps(t *testing.T, ctx context.Context, pool *pgxpool.Pool, staffID int64) {
+	t.Helper()
+	var ordered bool
+	if err := pool.QueryRow(ctx, `
+		SELECT created_at <= updated_at
+		  FROM auth.staff_auth_accounts
+		 WHERE staff_id = $1
+	`, staffID).Scan(&ordered); err != nil {
+		t.Fatalf("read provisioning timestamps for staff %d: %v", staffID, err)
+	}
+	if !ordered {
+		t.Fatalf("provisioned account %d has updated_at earlier than created_at", staffID)
 	}
 }

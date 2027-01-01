@@ -40,6 +40,7 @@ func TestPostgreSQLStaffProvisioningIdempotencyAndCredentialReplay(t *testing.T)
 		key[:], fingerprint[:], passwordHash, credentialDigest[:], temporaryPasswordDigest[:],
 	)
 	if err != nil { t.Fatalf("first idempotent provision: %v", err) }
+	assertProvisionedAccountTimestamps(t, ctx, pool, staffID)
 
 	// HashPassword uses a fresh salt. A replay hashes the same plaintext again;
 	// the repository keeps the original password hash while checking its digest.

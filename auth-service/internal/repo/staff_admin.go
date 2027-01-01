@@ -26,9 +26,9 @@ func (r *StaffAuthRepository) ProvisionStaffAccount(ctx context.Context, display
 	err := r.pool.QueryRow(ctx, `
 		INSERT INTO auth.staff_auth_accounts (
 			login_email, password_hash, auth_status, must_change_password,
-			auth_version, updated_at
+			auth_version, created_at, updated_at
 		)
-		VALUES ($1, $2, 'inactive', TRUE, 1, now())
+		VALUES ($1, $2, 'inactive', TRUE, 1, now(), now())
 		RETURNING id
 	`, email, passwordHash).Scan(&staffID)
 	if err != nil {
@@ -128,9 +128,9 @@ func (r *StaffAuthRepository) ProvisionStaffAccountWithIdempotencyKey(
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO auth.staff_auth_accounts (
 			login_email, password_hash, auth_status, must_change_password,
-			auth_version, authorization_revision, updated_at
+			auth_version, authorization_revision, created_at, updated_at
 		)
-		VALUES ($1, $2, 'inactive', TRUE, 1, 1, clock_timestamp())
+		VALUES ($1, $2, 'inactive', TRUE, 1, 1, now(), now())
 		RETURNING staff_id
 	`, email, passwordHash).Scan(&staffID); err != nil {
 		return 0, mapDatabaseError("create idempotent inactive staff credentials", err)
