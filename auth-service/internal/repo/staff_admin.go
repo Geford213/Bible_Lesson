@@ -211,7 +211,6 @@ func (r *StaffAuthRepository) resetStaffPassword(
 			SELECT request_fingerprint, credential_hash_digest, temporary_password_digest, actor_staff_id, target_staff_id
 			  FROM auth.staff_password_reset_commands
 			 WHERE idempotency_key_hash = $1
-			 FOR UPDATE
 		`, keyHash).Scan(&storedFingerprint, &storedCredentialDigest, &storedTemporaryPasswordDigest, &storedActorID, &storedTargetID)
 		if err == nil {
 			if storedActorID != actorID || storedTargetID != targetID ||
