@@ -1,6 +1,9 @@
 -- 000005: read signed-context key material and scope into explicit scalar fields.
 -- Keep verification semantics unchanged while avoiding a composite rowtype
 -- descriptor for a key table whose schema was extended by migration 000003.
+SET LOCAL ROLE platform_owner;
+GRANT CREATE ON SCHEMA platform TO platform_context_verifier;
+RESET ROLE;
 SET LOCAL ROLE platform_context_verifier;
 
 CREATE OR REPLACE FUNCTION platform.verify_rls_context(
@@ -221,4 +224,7 @@ BEGIN
 END
 $function$;
 
+RESET ROLE;
+SET LOCAL ROLE platform_owner;
+REVOKE CREATE ON SCHEMA platform FROM platform_context_verifier;
 RESET ROLE;
